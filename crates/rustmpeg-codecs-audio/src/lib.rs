@@ -175,6 +175,9 @@ pub mod wmavoice_tables;
 pub mod cook_parser;
 pub mod ftr_parser;
 pub mod latm_parser;
+pub mod sipr_parser;
+pub mod ahx_parser;
+pub mod xma_parser;
 
 pub use pcm::{pcm_desc, PcmDecoder, PcmEncoder, PCM_TABLE};
 pub use pcm_bluray::{PcmBlurayDecoder, PcmPamfDecoder};
