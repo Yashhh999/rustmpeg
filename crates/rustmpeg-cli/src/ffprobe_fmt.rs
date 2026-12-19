@@ -37,8 +37,20 @@ pub struct PacketInfo {
 }
 
 impl PacketInfo {
+    /// `AV_PKT_DATA_SKIP_SAMPLES` (a `AVPacketSideDataType`, value 11 - not the
+    /// `AV_FRAME_DATA_SKIP_SAMPLES` 9 used by frames).
+    const PKT_DATA_SKIP_SAMPLES: i32 = 11;
+
     #[must_use]
     pub fn from_packet(p: &AVPacket) -> Self {
+        let mut side_data = Vec::new();
+        for (ty, data) in &p.side_data {
+            if *ty == Self::PKT_DATA_SKIP_SAMPLES && data.len() >= 8 {
+                let skip = u32::from_le_bytes([data[0], data[1], data[2], data[3]]);
+                let discard = i32::from_le_bytes([data[4], data[5], data[6], data[7]]);
+                side_data.push((i64::from(skip), i64::from(discard)));
+            }
+        }
         Self {
             stream_index: p.stream_index,
             pts: p.pts,
@@ -48,7 +60,7 @@ impl PacketInfo {
             pos: p.pos,
             flags: p.flags,
             time_base: p.time_base,
-            side_data: Vec::new(),
+            side_data,
         }
     }
 }

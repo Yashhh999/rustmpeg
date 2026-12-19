@@ -449,7 +449,7 @@ pub fn run(args: &[String]) -> i32 {
             }
         }
         synthesize_mkv_packet_durations(&ctx, &mut packets);
-        apply_mkv_aac_priming(&ctx, &mut packets);
+        apply_mkv_initial_padding_side_data(&ctx, &mut packets);
         apply_mkv_block_events(&ctx, &mut packets, &mkv_info);
         // Upstream Matroska packets for compressed video carry pts
         // only (dts is not derivable from block timestamps when frames
@@ -950,40 +950,28 @@ fn nal_is_keyframe(payload: &[u8], codec_id: i32, nal_len: usize) -> Option<bool
     seen.then_some(false)
 }
 
-/// Matroska AAC packets carry the encoder priming in their timestamps:
-/// upstream shifts every AAC packet by -1024 samples (converted to the
-/// stream time base) and marks the first with Skip Samples side data.
-/// Our demuxer reports unshifted block timestamps, so apply the same
-/// shift here (1024 samples is ffmpeg's native AAC priming).
-fn apply_mkv_aac_priming(ctx: &AVFormatContext, packets: &mut [PacketInfo]) {
+/// `demux.c` attaches a stream's `initial_padding` as Skip Samples side data
+/// on its first packet (the `start_skip_samples` path). The Matroska demuxer
+/// already applies the timestamp shift itself, so only the side data is added
+/// here; AAC falls back to FFmpeg's native 1024-sample priming when the
+/// container carries no CodecDelay.
+fn apply_mkv_initial_padding_side_data(ctx: &AVFormatContext, packets: &mut [PacketInfo]) {
     for st in &ctx.streams {
-        if st.codecpar.codec_id != AV_CODEC_ID_AAC || st.codecpar.sample_rate <= 0 {
+        let pad = if st.codecpar.initial_padding > 0 {
+            st.codecpar.initial_padding
+        } else if st.codecpar.codec_id == AV_CODEC_ID_AAC {
+            1024
+        } else {
+            0
+        };
+        if pad <= 0 {
             continue;
         }
-        let tb = st.time_base;
-        if tb.den == 0 || tb.num == 0 {
-            continue;
-        }
-        // ticks = 1024 samples * tb_den / (sample_rate * tb_num), rounded.
-        let num = 1024i128 * i128::from(tb.den);
-        let den = i128::from(st.codecpar.sample_rate) * i128::from(tb.num);
-        let shift = ((num + den / 2) / den) as i64;
-        if shift <= 0 {
-            continue;
-        }
-        let mut first = true;
-        for p in packets.iter_mut().filter(|p| p.stream_index == st.index) {
-            if p.pts != AV_NOPTS_VALUE {
-                p.pts -= shift;
-            }
-            if p.dts != AV_NOPTS_VALUE {
-                p.dts -= shift;
-            }
-            if first {
-                // Unlike MOV, Matroska packets keep the K__ flag here;
-                // only the side data is attached upstream.
-                p.side_data.push((1024, 0));
-                first = false;
+        if let Some(p) = packets.iter_mut().find(|p| p.stream_index == st.index) {
+            if let Some(existing) = p.side_data.first_mut() {
+                existing.0 = existing.0.max(i64::from(pad));
+            } else {
+                p.side_data.push((i64::from(pad), 0));
             }
         }
     }
