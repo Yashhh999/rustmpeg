@@ -544,7 +544,7 @@ pub struct ReferenceFrameState {
 }
 
 /// `CodedBitstreamAV1Context`: parsing state shared across OBUs.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct CbsAv1Context {
     pub seen_frame_header: bool,
     pub frame_header: Vec<u8>,
@@ -942,7 +942,7 @@ impl CbsAv1Context {
 
 impl CbsAv1Context {
     /// `set_frame_refs` (cbs_av1_syntax_template.c).
-    fn set_frame_refs(
+    pub(crate) fn set_frame_refs(
         &mut self,
         gb: &mut GetBitContext,
         seq: &SequenceHeader,
@@ -2182,7 +2182,7 @@ impl CbsAv1Context {
     }
 
     /// The `update_refs` label at the end of `uncompressed_header`.
-    fn update_refs(&mut self, seq: &SequenceHeader, fh: &FrameHeader) {
+    pub(crate) fn update_refs(&mut self, seq: &SequenceHeader, fh: &FrameHeader) {
         for i in 0..AV1_NUM_REF_FRAMES {
             if fh.refresh_frame_flags & (1 << i) != 0 {
                 let mut r = ReferenceFrameState {

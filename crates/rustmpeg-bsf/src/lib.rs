@@ -9,8 +9,8 @@
 //! `av1_frame_merge`, `av1_frame_split`, `av1_metadata`, `eac3_core`,
 //! `truehd_core`, `mpeg2_metadata`, `opus_metadata`, `dv_error_marker`,
 //! `dovi_rpu`, `dovi_split`, `h266_metadata` (`vvc_metadata`), `lcevc_metadata` and
-//! `vvc_mp4toannexb`, plus `trace_headers` (H.264, HEVC parameter sets,
-//! MPEG-2 and the log-only CBS trace infrastructure) and `dts2pts`
+//! `vvc_mp4toannexb`, plus `trace_headers` (H.264, HEVC, AV1, MPEG-2 and the
+//! log-only CBS trace infrastructure) and `dts2pts`
 //! (H.264/HEVC PTS reconstruction from DTS), `ahx_to_mp2`, `apv_metadata`,
 //! `evc_frame_merge`, `h264_redundant_pps`, `trim`, and the graph endpoints
 //! `sink` and `source`.
@@ -36,6 +36,7 @@ pub mod ahx_to_mp2;
 mod apv_cbs;
 pub mod apv_metadata;
 mod av1_cbs;
+mod av1_trace;
 pub mod av1_frame_merge;
 pub mod av1_frame_split;
 pub mod av1_metadata;
