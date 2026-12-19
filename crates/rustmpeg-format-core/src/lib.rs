@@ -4,18 +4,22 @@
 
 #![forbid(unsafe_code)]
 
+pub mod av1;
 pub mod avformat;
 pub mod avio;
 pub mod aviobuf;
+pub mod avc;
 pub mod avlanguage;
 pub mod context;
 pub mod data_uri;
 pub mod demux;
 pub mod dvbtxt;
+mod bits;
 mod errno;
 pub mod format;
 pub mod metadata;
 pub mod mux;
+pub mod nal;
 pub mod options;
 pub mod packet_list;
 pub mod protocols;

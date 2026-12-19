@@ -3641,3 +3641,7 @@
 ## wave-221 - codec-core batch 4: raw.c, rl.c, canopus.c (2026-12-19)
 - [DONE] 3 entries -> rustmpeg-codec-core. 9 oracle tests (tag table vs PixDesc, RL static store + per-q VLC digests, Canopus INFO vectors from compiled C).
 - Traps: duplicate raw tags mean first-match; RL index_run/max_level use different integer types per function and ff_rl_init never clears the store; canopus truncated tags read as TT because clamped reads return 0.
+
+## wave-221b - format-core batch 7: av1.c, avc.c, nal.c (2026-12-19)
+- [DONE] 3 entries -> rustmpeg-format-core (+ shared bits.rs). 15 oracle tests; avcC and av1C boxes are byte-identical to ffmpeg mp4 muxer output.
+- Traps: checked-mode bit reads zero-fill and clamp at size+8; se-golomb in u32; the av1c 4-byte case returns 0; ff_avc_decode_sps starts at profile_idc (callers pass sps+3).
