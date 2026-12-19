@@ -6,6 +6,13 @@ pub mod aac;
 pub mod aac_swb;
 pub mod aac_tables;
 pub mod tx;
+pub mod opus;
+pub mod opus_celt;
+pub mod opus_parse;
+pub mod opus_pvq;
+pub mod opus_rc;
+pub mod opus_silk;
+pub mod opus_tables;
 pub mod cook;
 pub mod on2avc;
 pub mod on2avcdata;
@@ -251,6 +258,8 @@ pub use ftr_parser::FtrParser;
 pub use latm_parser::LatmParser;
 
 pub use aac::AacDecoder;
+
+pub use opus::OpusDecoder;
 
 pub use dca::{DcaDecoder, DcaParser};
 

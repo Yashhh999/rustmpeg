@@ -4106,3 +4106,8 @@
 ## wave-315 - CLI: stop double-applying Matroska AAC priming (2026-12-20)
 - The Matroska demuxer now applies priming/discard itself (wave-314 audit), so the CLI workaround that shifted AAC timestamps by -1024 samples was removed; only the initial-padding Skip Samples side data is still attached on the first packet (demux.c's start_skip_samples path, with a 1024 fallback for AAC). PacketInfo::from_packet now carries AV_PKT_DATA_SKIP_SAMPLES (packet side type 11, not the frame 9) through to ffprobe output.
 - cli_ffprobe_flat_oracle is back to 6/6 (packet pts/dts -23/0/23 and skip/discard side data all match ffprobe 9.1).
+
+## wave-316 - Opus decoder (2026-12-20)
+- [DONE] the Opus decode path (dec/celt/dec_celt/dsp/pvq/silk/rc/parse/tab/frame_duration_tab) -> codecs-audio (opus.rs + 6 submodules, 10256-line tables). 26 oracle tests: BIT-EXACT, max error 0, 1,454,280 samples/channel over 23 fixtures (SILK NB/MB/WB 10-60ms mono/stereo + LBRR, CELT 2.5-20ms transient/long VBR/CBR, hybrid, 5.1 mapping family 1 both CELT and SILK, FEC, no extradata, garbage/truncation).
+- Traps: the range decoder's CDF search starts at index 1; celt_cwrsi mixes N-row and K-row indexing and reuses p; vector_fmul_window writes at dst[len+j]; C double literals; iMDCT length is the transform length; extrabits/mbits bookkeeping; overlapping PVQ rows; mono packets still get two output pointers.
+- Limits: decoder only, no PLC (upstream has none), no DRED/extensions, mapping family 2 unfixtured, scalar C paths, unreachable C OOB reads clamped.

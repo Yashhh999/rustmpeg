@@ -10040,37 +10040,37 @@
    "c_file": "libavcodec/opus/celt.c",
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-codecs-audio/src/opus.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-316: Opus decoder (codecs-audio opus.rs, opus_celt.rs, opus_pvq.rs, opus_silk.rs, opus_rc.rs, opus_parse.rs, opus_tables.rs) - the full decode path of dec.c/celt.c/dec_celt.c/dsp.c/pvq.c/silk.c/rc.c/parse.c/tab.c/frame_duration_tab.c: packet dispatch, multistream mapping, SILK->48k resampling, LBRR, delay compensation, CELT allocation/PVQ/postfilter/iMDCT, stereo unmixing. 26 oracle tests, BIT-EXACT (max error 0) on 1,454,280 samples/channel across 23 fixtures vs ffmpeg 9.1 -cpuflags 0: SILK NB/MB/WB 10-60ms mono/stereo + LBRR, CELT 2.5-20ms mono/stereo transient/long VBR/CBR, hybrid 10/20/60ms, 5.1 (mapping family 1, CELT and SILK), FEC, no extradata, garbage/truncation. Traps: ff_opus_rc_dec_cdf starts its search at index 1 (total = *cdf++); celt_cwrsi indexes the N row in the pulse loop but the K row in the do-while and must reuse the loop's p; vector_fmul_window writes dst[len + j]; C double literals must be evaluated in double; iMDCT output length is the transform length; extrabits carry and mbits rebalance change allocation; the PVQ row table has overlapping rows; a mono packet still receives two output pointers; C int truncations reproduced explicitly. Limits: decoder only (no encoder or parser), no PLC (upstream has none), DRED/extensions not parsed (PATCHWELCOME for version > 15 / unknown mapping), mapping family 2 has no fixture, scalar C paths only, two unreachable C OOB reads are clamped so malformed input cannot panic."
   },
   {
    "c_file": "libavcodec/opus/dec.c",
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-codecs-audio/src/opus.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-316: Opus decoder (codecs-audio opus.rs, opus_celt.rs, opus_pvq.rs, opus_silk.rs, opus_rc.rs, opus_parse.rs, opus_tables.rs) - the full decode path of dec.c/celt.c/dec_celt.c/dsp.c/pvq.c/silk.c/rc.c/parse.c/tab.c/frame_duration_tab.c: packet dispatch, multistream mapping, SILK->48k resampling, LBRR, delay compensation, CELT allocation/PVQ/postfilter/iMDCT, stereo unmixing. 26 oracle tests, BIT-EXACT (max error 0) on 1,454,280 samples/channel across 23 fixtures vs ffmpeg 9.1 -cpuflags 0: SILK NB/MB/WB 10-60ms mono/stereo + LBRR, CELT 2.5-20ms mono/stereo transient/long VBR/CBR, hybrid 10/20/60ms, 5.1 (mapping family 1, CELT and SILK), FEC, no extradata, garbage/truncation. Traps: ff_opus_rc_dec_cdf starts its search at index 1 (total = *cdf++); celt_cwrsi indexes the N row in the pulse loop but the K row in the do-while and must reuse the loop's p; vector_fmul_window writes dst[len + j]; C double literals must be evaluated in double; iMDCT output length is the transform length; extrabits carry and mbits rebalance change allocation; the PVQ row table has overlapping rows; a mono packet still receives two output pointers; C int truncations reproduced explicitly. Limits: decoder only (no encoder or parser), no PLC (upstream has none), DRED/extensions not parsed (PATCHWELCOME for version > 15 / unknown mapping), mapping family 2 has no fixture, scalar C paths only, two unreachable C OOB reads are clamped so malformed input cannot panic."
   },
   {
    "c_file": "libavcodec/opus/dec_celt.c",
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-codecs-audio/src/opus.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-316: Opus decoder (codecs-audio opus.rs, opus_celt.rs, opus_pvq.rs, opus_silk.rs, opus_rc.rs, opus_parse.rs, opus_tables.rs) - the full decode path of dec.c/celt.c/dec_celt.c/dsp.c/pvq.c/silk.c/rc.c/parse.c/tab.c/frame_duration_tab.c: packet dispatch, multistream mapping, SILK->48k resampling, LBRR, delay compensation, CELT allocation/PVQ/postfilter/iMDCT, stereo unmixing. 26 oracle tests, BIT-EXACT (max error 0) on 1,454,280 samples/channel across 23 fixtures vs ffmpeg 9.1 -cpuflags 0: SILK NB/MB/WB 10-60ms mono/stereo + LBRR, CELT 2.5-20ms mono/stereo transient/long VBR/CBR, hybrid 10/20/60ms, 5.1 (mapping family 1, CELT and SILK), FEC, no extradata, garbage/truncation. Traps: ff_opus_rc_dec_cdf starts its search at index 1 (total = *cdf++); celt_cwrsi indexes the N row in the pulse loop but the K row in the do-while and must reuse the loop's p; vector_fmul_window writes dst[len + j]; C double literals must be evaluated in double; iMDCT output length is the transform length; extrabits carry and mbits rebalance change allocation; the PVQ row table has overlapping rows; a mono packet still receives two output pointers; C int truncations reproduced explicitly. Limits: decoder only (no encoder or parser), no PLC (upstream has none), DRED/extensions not parsed (PATCHWELCOME for version > 15 / unknown mapping), mapping family 2 has no fixture, scalar C paths only, two unreachable C OOB reads are clamped so malformed input cannot panic."
   },
   {
    "c_file": "libavcodec/opus/dsp.c",
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-codecs-audio/src/opus.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-316: Opus decoder (codecs-audio opus.rs, opus_celt.rs, opus_pvq.rs, opus_silk.rs, opus_rc.rs, opus_parse.rs, opus_tables.rs) - the full decode path of dec.c/celt.c/dec_celt.c/dsp.c/pvq.c/silk.c/rc.c/parse.c/tab.c/frame_duration_tab.c: packet dispatch, multistream mapping, SILK->48k resampling, LBRR, delay compensation, CELT allocation/PVQ/postfilter/iMDCT, stereo unmixing. 26 oracle tests, BIT-EXACT (max error 0) on 1,454,280 samples/channel across 23 fixtures vs ffmpeg 9.1 -cpuflags 0: SILK NB/MB/WB 10-60ms mono/stereo + LBRR, CELT 2.5-20ms mono/stereo transient/long VBR/CBR, hybrid 10/20/60ms, 5.1 (mapping family 1, CELT and SILK), FEC, no extradata, garbage/truncation. Traps: ff_opus_rc_dec_cdf starts its search at index 1 (total = *cdf++); celt_cwrsi indexes the N row in the pulse loop but the K row in the do-while and must reuse the loop's p; vector_fmul_window writes dst[len + j]; C double literals must be evaluated in double; iMDCT output length is the transform length; extrabits carry and mbits rebalance change allocation; the PVQ row table has overlapping rows; a mono packet still receives two output pointers; C int truncations reproduced explicitly. Limits: decoder only (no encoder or parser), no PLC (upstream has none), DRED/extensions not parsed (PATCHWELCOME for version > 15 / unknown mapping), mapping family 2 has no fixture, scalar C paths only, two unreachable C OOB reads are clamped so malformed input cannot panic."
   },
   {
    "c_file": "libavcodec/opus/enc.c",
@@ -10094,19 +10094,19 @@
    "c_file": "libavcodec/opus/frame_duration_tab.c",
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-codecs-audio/src/opus.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-316: Opus decoder (codecs-audio opus.rs, opus_celt.rs, opus_pvq.rs, opus_silk.rs, opus_rc.rs, opus_parse.rs, opus_tables.rs) - the full decode path of dec.c/celt.c/dec_celt.c/dsp.c/pvq.c/silk.c/rc.c/parse.c/tab.c/frame_duration_tab.c: packet dispatch, multistream mapping, SILK->48k resampling, LBRR, delay compensation, CELT allocation/PVQ/postfilter/iMDCT, stereo unmixing. 26 oracle tests, BIT-EXACT (max error 0) on 1,454,280 samples/channel across 23 fixtures vs ffmpeg 9.1 -cpuflags 0: SILK NB/MB/WB 10-60ms mono/stereo + LBRR, CELT 2.5-20ms mono/stereo transient/long VBR/CBR, hybrid 10/20/60ms, 5.1 (mapping family 1, CELT and SILK), FEC, no extradata, garbage/truncation. Traps: ff_opus_rc_dec_cdf starts its search at index 1 (total = *cdf++); celt_cwrsi indexes the N row in the pulse loop but the K row in the do-while and must reuse the loop's p; vector_fmul_window writes dst[len + j]; C double literals must be evaluated in double; iMDCT output length is the transform length; extrabits carry and mbits rebalance change allocation; the PVQ row table has overlapping rows; a mono packet still receives two output pointers; C int truncations reproduced explicitly. Limits: decoder only (no encoder or parser), no PLC (upstream has none), DRED/extensions not parsed (PATCHWELCOME for version > 15 / unknown mapping), mapping family 2 has no fixture, scalar C paths only, two unreachable C OOB reads are clamped so malformed input cannot panic."
   },
   {
    "c_file": "libavcodec/opus/parse.c",
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-codecs-audio/src/opus.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-316: Opus decoder (codecs-audio opus.rs, opus_celt.rs, opus_pvq.rs, opus_silk.rs, opus_rc.rs, opus_parse.rs, opus_tables.rs) - the full decode path of dec.c/celt.c/dec_celt.c/dsp.c/pvq.c/silk.c/rc.c/parse.c/tab.c/frame_duration_tab.c: packet dispatch, multistream mapping, SILK->48k resampling, LBRR, delay compensation, CELT allocation/PVQ/postfilter/iMDCT, stereo unmixing. 26 oracle tests, BIT-EXACT (max error 0) on 1,454,280 samples/channel across 23 fixtures vs ffmpeg 9.1 -cpuflags 0: SILK NB/MB/WB 10-60ms mono/stereo + LBRR, CELT 2.5-20ms mono/stereo transient/long VBR/CBR, hybrid 10/20/60ms, 5.1 (mapping family 1, CELT and SILK), FEC, no extradata, garbage/truncation. Traps: ff_opus_rc_dec_cdf starts its search at index 1 (total = *cdf++); celt_cwrsi indexes the N row in the pulse loop but the K row in the do-while and must reuse the loop's p; vector_fmul_window writes dst[len + j]; C double literals must be evaluated in double; iMDCT output length is the transform length; extrabits carry and mbits rebalance change allocation; the PVQ row table has overlapping rows; a mono packet still receives two output pointers; C int truncations reproduced explicitly. Limits: decoder only (no encoder or parser), no PLC (upstream has none), DRED/extensions not parsed (PATCHWELCOME for version > 15 / unknown mapping), mapping family 2 has no fixture, scalar C paths only, two unreachable C OOB reads are clamped so malformed input cannot panic."
   },
   {
    "c_file": "libavcodec/opus/parser.c",
@@ -10121,37 +10121,37 @@
    "c_file": "libavcodec/opus/pvq.c",
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-codecs-audio/src/opus.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-316: Opus decoder (codecs-audio opus.rs, opus_celt.rs, opus_pvq.rs, opus_silk.rs, opus_rc.rs, opus_parse.rs, opus_tables.rs) - the full decode path of dec.c/celt.c/dec_celt.c/dsp.c/pvq.c/silk.c/rc.c/parse.c/tab.c/frame_duration_tab.c: packet dispatch, multistream mapping, SILK->48k resampling, LBRR, delay compensation, CELT allocation/PVQ/postfilter/iMDCT, stereo unmixing. 26 oracle tests, BIT-EXACT (max error 0) on 1,454,280 samples/channel across 23 fixtures vs ffmpeg 9.1 -cpuflags 0: SILK NB/MB/WB 10-60ms mono/stereo + LBRR, CELT 2.5-20ms mono/stereo transient/long VBR/CBR, hybrid 10/20/60ms, 5.1 (mapping family 1, CELT and SILK), FEC, no extradata, garbage/truncation. Traps: ff_opus_rc_dec_cdf starts its search at index 1 (total = *cdf++); celt_cwrsi indexes the N row in the pulse loop but the K row in the do-while and must reuse the loop's p; vector_fmul_window writes dst[len + j]; C double literals must be evaluated in double; iMDCT output length is the transform length; extrabits carry and mbits rebalance change allocation; the PVQ row table has overlapping rows; a mono packet still receives two output pointers; C int truncations reproduced explicitly. Limits: decoder only (no encoder or parser), no PLC (upstream has none), DRED/extensions not parsed (PATCHWELCOME for version > 15 / unknown mapping), mapping family 2 has no fixture, scalar C paths only, two unreachable C OOB reads are clamped so malformed input cannot panic."
   },
   {
    "c_file": "libavcodec/opus/rc.c",
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-codecs-audio/src/opus.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-316: Opus decoder (codecs-audio opus.rs, opus_celt.rs, opus_pvq.rs, opus_silk.rs, opus_rc.rs, opus_parse.rs, opus_tables.rs) - the full decode path of dec.c/celt.c/dec_celt.c/dsp.c/pvq.c/silk.c/rc.c/parse.c/tab.c/frame_duration_tab.c: packet dispatch, multistream mapping, SILK->48k resampling, LBRR, delay compensation, CELT allocation/PVQ/postfilter/iMDCT, stereo unmixing. 26 oracle tests, BIT-EXACT (max error 0) on 1,454,280 samples/channel across 23 fixtures vs ffmpeg 9.1 -cpuflags 0: SILK NB/MB/WB 10-60ms mono/stereo + LBRR, CELT 2.5-20ms mono/stereo transient/long VBR/CBR, hybrid 10/20/60ms, 5.1 (mapping family 1, CELT and SILK), FEC, no extradata, garbage/truncation. Traps: ff_opus_rc_dec_cdf starts its search at index 1 (total = *cdf++); celt_cwrsi indexes the N row in the pulse loop but the K row in the do-while and must reuse the loop's p; vector_fmul_window writes dst[len + j]; C double literals must be evaluated in double; iMDCT output length is the transform length; extrabits carry and mbits rebalance change allocation; the PVQ row table has overlapping rows; a mono packet still receives two output pointers; C int truncations reproduced explicitly. Limits: decoder only (no encoder or parser), no PLC (upstream has none), DRED/extensions not parsed (PATCHWELCOME for version > 15 / unknown mapping), mapping family 2 has no fixture, scalar C paths only, two unreachable C OOB reads are clamped so malformed input cannot panic."
   },
   {
    "c_file": "libavcodec/opus/silk.c",
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-codecs-audio/src/opus.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-316: Opus decoder (codecs-audio opus.rs, opus_celt.rs, opus_pvq.rs, opus_silk.rs, opus_rc.rs, opus_parse.rs, opus_tables.rs) - the full decode path of dec.c/celt.c/dec_celt.c/dsp.c/pvq.c/silk.c/rc.c/parse.c/tab.c/frame_duration_tab.c: packet dispatch, multistream mapping, SILK->48k resampling, LBRR, delay compensation, CELT allocation/PVQ/postfilter/iMDCT, stereo unmixing. 26 oracle tests, BIT-EXACT (max error 0) on 1,454,280 samples/channel across 23 fixtures vs ffmpeg 9.1 -cpuflags 0: SILK NB/MB/WB 10-60ms mono/stereo + LBRR, CELT 2.5-20ms mono/stereo transient/long VBR/CBR, hybrid 10/20/60ms, 5.1 (mapping family 1, CELT and SILK), FEC, no extradata, garbage/truncation. Traps: ff_opus_rc_dec_cdf starts its search at index 1 (total = *cdf++); celt_cwrsi indexes the N row in the pulse loop but the K row in the do-while and must reuse the loop's p; vector_fmul_window writes dst[len + j]; C double literals must be evaluated in double; iMDCT output length is the transform length; extrabits carry and mbits rebalance change allocation; the PVQ row table has overlapping rows; a mono packet still receives two output pointers; C int truncations reproduced explicitly. Limits: decoder only (no encoder or parser), no PLC (upstream has none), DRED/extensions not parsed (PATCHWELCOME for version > 15 / unknown mapping), mapping family 2 has no fixture, scalar C paths only, two unreachable C OOB reads are clamped so malformed input cannot panic."
   },
   {
    "c_file": "libavcodec/opus/tab.c",
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-codecs-audio/src/opus.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-316: Opus decoder (codecs-audio opus.rs, opus_celt.rs, opus_pvq.rs, opus_silk.rs, opus_rc.rs, opus_parse.rs, opus_tables.rs) - the full decode path of dec.c/celt.c/dec_celt.c/dsp.c/pvq.c/silk.c/rc.c/parse.c/tab.c/frame_duration_tab.c: packet dispatch, multistream mapping, SILK->48k resampling, LBRR, delay compensation, CELT allocation/PVQ/postfilter/iMDCT, stereo unmixing. 26 oracle tests, BIT-EXACT (max error 0) on 1,454,280 samples/channel across 23 fixtures vs ffmpeg 9.1 -cpuflags 0: SILK NB/MB/WB 10-60ms mono/stereo + LBRR, CELT 2.5-20ms mono/stereo transient/long VBR/CBR, hybrid 10/20/60ms, 5.1 (mapping family 1, CELT and SILK), FEC, no extradata, garbage/truncation. Traps: ff_opus_rc_dec_cdf starts its search at index 1 (total = *cdf++); celt_cwrsi indexes the N row in the pulse loop but the K row in the do-while and must reuse the loop's p; vector_fmul_window writes dst[len + j]; C double literals must be evaluated in double; iMDCT output length is the transform length; extrabits carry and mbits rebalance change allocation; the PVQ row table has overlapping rows; a mono packet still receives two output pointers; C int truncations reproduced explicitly. Limits: decoder only (no encoder or parser), no PLC (upstream has none), DRED/extensions not parsed (PATCHWELCOME for version > 15 / unknown mapping), mapping family 2 has no fixture, scalar C paths only, two unreachable C OOB reads are clamped so malformed input cannot panic."
   },
   {
    "c_file": "libavcodec/osq.c",
