@@ -32,13 +32,17 @@
 //!   from `avformat_find_stream_info`'s bitrate estimate, which is outside
 //!   this crate.
 //! - Seeks use the `AVIndexEntry` analogue built by `ff_voc_get_packet`
-//!   (one entry per packet read, keyed by the pts at read time). This port
-//!   has no generic `seek_frame_generic` fallback, so `read_seek` mirrors
-//!   `voc_read_seek` exactly and returns -1 where upstream defers to it.
-//!   The trait only carries `by_bytes`, so [`VocDemuxer::read_seek_flags`]
-//!   exposes the raw `flags` word of upstream's `read_seek` callback:
-//!   `AVSEEK_FLAG_BACKWARD` selects the last index entry at or before the
-//!   requested timestamp instead of the first one at or after it.
+//!   (one entry per packet read, keyed by the pts at read time).
+//!   [`VocDemuxer::read_seek_flags`] mirrors `voc_read_seek` exactly and
+//!   returns -1 where upstream defers to `seek_frame_generic`; the trait only
+//!   carries `by_bytes`, so it exposes the raw `flags` word of upstream's
+//!   `read_seek` callback (`AVSEEK_FLAG_BACKWARD` selects the last index
+//!   entry at or before the requested timestamp instead of the first one at
+//!   or after it). The full `av_seek_frame`/`avformat_seek_file` flow -
+//!   including the `seek_frame_generic` fallback from the literal
+//!   `libavformat/seek.c` port - is [`VocDemuxer::read_seek_frame`],
+//!   [`VocDemuxer::read_seek_file`] and [`VocDemuxer::read_seek_time`] (the
+//!   exact call ffprobe's `-read_intervals` makes); see the `seek` module.
 //! - `avpriv_set_pts_info(st, 64, 1, sample_rate)` also sets
 //!   `st.pts_wrap_bits = 64`; the demuxer mirrors that next to every
 //!   `time_base` assignment (an invalid rate is ignored, as upstream does).
@@ -51,10 +55,20 @@
 //!   `validate_codec_tag()` accepts it (and `AVERROR_INVALIDDATA` is
 //!   returned otherwise), while a zero tag is resolved from the codec id
 //!   through the VOC tag list.
-//! - Defensive deviation: the upstream muxer would divide by zero for a
-//!   zero sample rate; this port returns `AVERROR(EINVAL)` instead.
+//! - The muxer's rate/channel arithmetic is the C `int` expression of
+//!   `vocenc.c`, wrapping exactly like two's complement `int` on overflow
+//!   (e.g. a sample rate of `INT_MAX` with stereo input wraps the block 8
+//!   divisor word to `0x1FFF`); the 16-bit/8-bit fields truncate like
+//!   `avio_wl16`/`avio_w8`.
+//! - Defensive deviation: upstream `vocenc.c` would divide by zero (SIGFPE)
+//!   when `sample_rate * channels == 0` for the extended block or
+//!   `sample_rate == 0` for the voice block; this port returns
+//!   `AVERROR(EINVAL)` instead. Negative rates are *not* rejected - they
+//!   take the same wrapping `int` arithmetic as upstream.
 
 #![forbid(unsafe_code)]
+
+mod seek;
 
 use rustmpeg_codec_core::codec_id::{
     AV_CODEC_ID_ADPCM_CT, AV_CODEC_ID_ADPCM_SBPRO_2, AV_CODEC_ID_ADPCM_SBPRO_3,
@@ -344,6 +358,9 @@ pub struct VocDemuxer {
     remaining_size: i64,
     pts: i64,
     index: Vec<VocIndexEntry>,
+    /// `AVFormatContext.data_offset`: position after `read_header`, recorded
+    /// by `avformat_open_input` (26 for a valid VOC header).
+    data_offset: i64,
     /// `AVFormatContext.audio_codec_id` stand-in (the shared context has no
     /// such field): set by the caller before reading, `AV_CODEC_ID_NONE` by
     /// default. Only consulted by `ff_voc_get_packet` when a codec tag is
@@ -439,12 +456,11 @@ impl VocDemuxer {
                     sample_rate = i32::from(avio_rl16(io));
                     avio_r8(io); // codec, ignored by upstream
                     channels = i32::from(avio_r8(io)) + 1;
-                    let den = i64::from(channels) * i64::from(65536 - sample_rate);
-                    sample_rate = if den != 0 {
-                        i32::try_from(256_000_000 / den).unwrap_or(0)
-                    } else {
-                        0
-                    };
+                    // int: 256000000 / (channels * (65536 - sample_rate)).
+                    // The rate is a u16 (so 65536 - rate is 1..=65536) and
+                    // channels is 1..=256: the divisor is 1..=16777216 and
+                    // the C division can never trap.
+                    sample_rate = 256_000_000 / (channels * (65536 - sample_rate));
                     self.remaining_size = 0;
                     max_size -= 4;
                 }
@@ -621,6 +637,9 @@ impl InputFormat for VocDemuxer {
         }
         avio_skip(io, i64::from(header_size));
         self.remaining_size = 0;
+        // avformat_open_input(): s->data_offset = avio_tell(pb) after
+        // read_header.
+        self.data_offset = io.avio_tell();
         ctx.format_name = self.name().to_string();
         ctx.format_long_name = self.long_name().to_string();
         Ok(())
@@ -810,24 +829,27 @@ impl OutputFormat for VocMuxer {
                 Self::wl32(io, 0)?;
             } else {
                 if channels > 1 {
-                    if rate <= 0 || channels <= 0 {
+                    // C int arithmetic: par->sample_rate * nb_channels.
+                    let rate_ch = rate.wrapping_mul(channels);
+                    if rate_ch == 0 {
                         return Err(-22); // upstream would divide by zero
                     }
-                    let rate_ch = i64::from(rate) * i64::from(channels);
-                    let divisor = (256_000_000 + rate_ch / 2) / rate_ch;
+                    // (256000000 + rate_ch / 2) / rate_ch, wrapping like int.
+                    let divisor = 256_000_000i32.wrapping_add(rate_ch / 2) / rate_ch;
                     Self::w8(io, voc_type::EXTENDED)?;
                     Self::wl24(io, 4)?;
-                    Self::wl16(io, (65536i64 - divisor) as u16)?;
+                    Self::wl16(io, 65536i32.wrapping_sub(divisor) as u16)?;
                     Self::w8(io, tag as u8)?;
-                    Self::w8(io, (channels - 1) as u8)?;
+                    Self::w8(io, channels.wrapping_sub(1) as u8)?;
                 }
-                if rate <= 0 {
+                if rate == 0 {
                     return Err(-22); // upstream would divide by zero
                 }
-                let divisor = (1_000_000 + i64::from(rate) / 2) / i64::from(rate);
+                // 256 - (1000000 + sample_rate / 2) / sample_rate.
+                let divisor = 1_000_000i32.wrapping_add(rate / 2) / rate;
                 Self::w8(io, voc_type::VOICE_DATA)?;
                 Self::wl24(io, size.wrapping_add(2))?;
-                Self::w8(io, (256i64 - divisor) as u8)?;
+                Self::w8(io, 256i32.wrapping_sub(divisor) as u8)?;
                 Self::w8(io, tag as u8)?;
             }
             self.param_written = true;
