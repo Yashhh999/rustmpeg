@@ -206,14 +206,14 @@ const INTERLACED_DITHER_PATTERNS: [[[u8; 4]; 8]; 9] = [
 
 /// `AVLFG` (lfg.h): 64-word state plus write index.
 #[derive(Debug, Clone)]
-struct AvLfg {
+pub(crate) struct AvLfg {
     state: [u32; 64],
     index: i32,
 }
 
 impl AvLfg {
     /// `av_lfg_init(c, seed)`: state derived from MD5.
-    fn init(seed: u32) -> Self {
+    pub(crate) fn init(seed: u32) -> Self {
         let mut lfg = Self {
             state: [0; 64],
             index: 0,
@@ -238,7 +238,7 @@ impl AvLfg {
     }
 
     /// `av_lfg_get()`: additive lagged Fibonacci over the 64-word ring.
-    fn get(&mut self) -> u32 {
+    pub(crate) fn get(&mut self) -> u32 {
         let i = self.index;
         let a = self.state[(i.wrapping_sub(24) & 63) as usize]
             .wrapping_add(self.state[(i.wrapping_sub(55) & 63) as usize]);
@@ -744,7 +744,7 @@ impl ElbgWork {
 /// `AVERROR(ERANGE)` exactly where the C buffer-size check fails; allocation
 /// failure (`AVERROR(ENOMEM)`) cannot be reported by Rust's allocator.
 #[allow(clippy::too_many_arguments)]
-fn elbg_do(
+pub(crate) fn elbg_do(
     points: &[i32],
     dim: usize,
     numpoints: usize,

@@ -1,0 +1,2 @@
+cmd ffmpeg -f rawvideo -pix_fmt gray -s 32x24 -r 1 -i gray8_32x24_in.yuv -frames:v 2 -c:v cinepak -f rawvideo gray8_32x24_oracle.raw
+pkt_sizes 519 197

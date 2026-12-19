@@ -1,0 +1,2 @@
+cmd ffmpeg -f rawvideo -pix_fmt rgb24 -s 32x24 -r 1 -i rgb24_32x24_in.rgb -frames:v 2 -c:v cinepak -f rawvideo rgb24_32x24_oracle.raw
+pkt_sizes 1011 346

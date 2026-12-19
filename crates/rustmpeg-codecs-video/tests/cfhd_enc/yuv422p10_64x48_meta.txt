@@ -1,0 +1,2 @@
+cmd ffmpeg -f rawvideo -pix_fmt yuv422p10le -s 64x48 -r 1 -i yuv422p10_64x48_in.yuv -frames:v 2 -c:v cfhd -f rawvideo yuv422p10_64x48_oracle.raw
+pkt_sizes 6960 7028

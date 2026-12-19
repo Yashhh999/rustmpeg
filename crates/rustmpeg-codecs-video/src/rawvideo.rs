@@ -10,6 +10,8 @@ use rustmpeg_codec_core::codec_par::AVCodecParameters;
 use rustmpeg_codec_core::traits::{Decoder, Encoder, AVERROR_EAGAIN};
 use rustmpeg_util::imgutils::{av_image_fill_linesizes, av_image_fill_plane_sizes};
 use rustmpeg_util::*;
+// Disambiguate the constant exported by both codec_id::* and util::*.
+use rustmpeg_util::AVMEDIA_TYPE_VIDEO;
 use std::collections::VecDeque;
 
 fn plane_heights(fmt: i32, h: i32, desc: Option<&PixDesc>) -> [i32; 4] {

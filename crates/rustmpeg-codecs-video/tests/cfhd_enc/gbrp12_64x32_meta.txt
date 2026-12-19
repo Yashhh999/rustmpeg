@@ -1,0 +1,2 @@
+cmd ffmpeg -f rawvideo -pix_fmt gbrp12le -s 64x32 -r 1 -i gbrp12_64x32_in.yuv -frames:v 2 -c:v cfhd -quality high -f rawvideo gbrp12_64x32_oracle.raw
+pkt_sizes 5196 5164

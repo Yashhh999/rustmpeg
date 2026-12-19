@@ -378,6 +378,13 @@ pub mod cfhd;
 pub use cfhd::CfhdDecoder;
 pub mod zmbvenc;
 pub use zmbvenc::ZmbvEncoder;
+pub mod cfhd_enc;
+pub use cfhd_enc::CfhdEncoder;
+pub mod roq_video_enc;
+pub use roq_video_enc::RoqVideoEncoder;
+pub mod cinepak_enc;
+pub use cinepak_enc::CinepakEncoder;
+pub mod ass;
 pub mod pdvenc;
 pub use pdvenc::PdvEncoder;
 

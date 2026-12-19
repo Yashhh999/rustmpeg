@@ -1,0 +1,2 @@
+cmd ffmpeg -f rawvideo -pix_fmt yuvj444p -s 64x64 -r 1 -i roq_64x64_in.yuv -frames:v 3 -c:v roqvideo -f rawvideo roq_64x64_oracle.raw
+pkt_sizes 2616 2319 2034

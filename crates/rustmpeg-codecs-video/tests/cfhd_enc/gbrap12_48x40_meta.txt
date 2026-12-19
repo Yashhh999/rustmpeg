@@ -1,0 +1,2 @@
+cmd ffmpeg -f rawvideo -pix_fmt gbrap12le -s 48x40 -r 1 -i gbrap12_48x40_in.yuv -frames:v 2 -c:v cfhd -f rawvideo gbrap12_48x40_oracle.raw
+pkt_sizes 8288 8344
