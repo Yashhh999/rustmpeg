@@ -253,6 +253,24 @@ const FIXTURES: &[Fixture] = &[
         timecode_at_mark_in: Some("00:00:00:00"),
         timecode_at_mark_out: Some("00:00:00:02"),
     },
+    Fixture {
+        // `ffmpeg ... -metadata timecode=01:02:03;04 ... -f gxf gxf_timecode_drop.gxf`
+        // (drop-frame timecode: the `;` separator sets the drop bit, and the
+        // UMF mark-out is computed from the resulting field count).
+        name: "gxf_timecode_drop.gxf",
+        hex: "tests/fixtures/gxf_timecode_drop.gxf.hex",
+        height: 480,
+        video_bit_rate: 0,
+        creation_time: None,
+        streams: &[
+            StreamExpect::new(AVMEDIA_TYPE_VIDEO, AV_CODEC_ID_MPEG2VIDEO, AVRational::new(1001, 60000)).timing(0, 4),
+            StreamExpect::new(AVMEDIA_TYPE_DATA, AV_CODEC_ID_NONE, AVRational::new(1001, 60000)).timing(0, 4),
+        ],
+        packets: &[(0, 5300, 0, 4804), (0, 288, 2, 10136)],
+        timecode: Some("01:02:03;04"),
+        timecode_at_mark_in: Some("01:02:03;04"),
+        timecode_at_mark_out: Some("01:02:03;06"),
+    },
 ];
 
 /// `ffmpeg -f s16le -ar 48000 -ac 1 -i pcm_ramp.raw -c:a copy -f gxf
@@ -493,6 +511,11 @@ fn oracle_gxf_timecode() {
 #[test]
 fn oracle_gxf_creation_time() {
     check(&FIXTURES[7]);
+}
+
+#[test]
+fn oracle_gxf_timecode_drop() {
+    check(&FIXTURES[8]);
 }
 
 /// The `pcm_rechunk` BSF `gxf_write_header` installs (`n=32768`): the source

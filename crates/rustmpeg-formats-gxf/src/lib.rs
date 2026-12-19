@@ -26,6 +26,10 @@
 //! - A clean end of file yields `AVERROR_EOF`; a truncated or garbage tail
 //!   makes `parse_packet_header` fail and yields `AVERROR_INVALIDDATA`, like
 //!   upstream (whose `eof_reached` handling depends on the IO layer).
+//! - `av_get_packet` semantics are kept for media payloads: a short read
+//!   returns the bytes it got with `AV_PKT_FLAG_CORRUPT`, while a payload
+//!   with nothing left to read returns the read error (`AVERROR_EOF` at end
+//!   of file) instead of an empty packet.
 //! - Container metadata (`AVFormatContext.metadata`) is used exactly like
 //!   upstream: the demuxer sets "timecode" (from the material's timecode
 //!   track aux data), "timecode_at_mark_in" and "timecode_at_mark_out" (from
@@ -63,7 +67,10 @@
 //!   buffer for seekable output (`file.c: max_packet_size = 262144`), so
 //!   nothing is flushed - and `avio_size` reports the on-disk file size, 0 -
 //!   for outputs shorter than 256 KiB, while longer outputs report their
-//!   final size. [`estimated_size`] ports that observable rule.
+//!   final size. [`estimated_size`] ports that observable rule (verified
+//!   against a 594816-byte GXF produced by ffmpeg 9.1, whose map packet
+//!   carries `MAT_SIZE` 580; every checked-in fixture is below the
+//!   threshold and carries 0).
 //! - The muxer's custom `interleave_packet` (field-number ordered queue) is
 //!   muxer-core behaviour that this crate's [`OutputFormat`] API does not
 //!   expose: `write_packet` expects packets in the interleaved order and
@@ -89,6 +96,83 @@
 //!   (`AVIOContext.seekable`, default `AVIO_SEEKABLE_NORMAL`) models it:
 //!   `write_header` rejects anything else with `AVERROR_PATCHWELCOME`,
 //!   exactly like the `gxf` muxer's streamed-output check.
+//!
+//! ## Upstream coverage (release/9.1 audit)
+//!
+//! Line-by-line audit of `libavformat/gxf.c` and `libavformat/gxfenc.c` at
+//! release/9.1. Every function is accounted for: "ported" means the upstream
+//! behaviour is implemented, and the right column names the Rust item that
+//! carries it (the scope notes above explain the modelling differences).
+//!
+//! ### `gxf.c` (demuxer)
+//!
+//! | upstream | status | this crate |
+//! |---|---|---|
+//! | `add_timecode_metadata` | ported | `add_timecode_metadata` |
+//! | `parse_packet_header` | ported | `parse_packet_header` |
+//! | `gxf_probe` | ported | `GxfDemuxer::probe_bytes` (`InputFormat::probe`) |
+//! | `get_sindex` | ported | `get_sindex` |
+//! | `gxf_material_tags` | ported | `gxf_material_tags` |
+//! | `fps_tag2avr` | ported | `fps_tag2avr` |
+//! | `fps_umf2avr` | ported | `fps_umf2avr` |
+//! | `gxf_track_tags` | ported | `gxf_track_tags` |
+//! | `gxf_read_index` | ported | `GxfDemuxer::read_index` (+ `add_index_entry`) |
+//! | `gxf_header` | ported | `GxfDemuxer::read_header` |
+//! | `gxf_resync_media` | ported | `GxfDemuxer::resync_media` |
+//! | `gxf_packet` | ported | `GxfDemuxer::read_packet` |
+//! | `gxf_seek` | ported | `GxfDemuxer::seek_stream` / `InputFormat::read_seek` |
+//! | `gxf_read_timestamp` | ported | `GxfDemuxer::read_timestamp` |
+//! | `ff_gxf_demuxer` | ported | `impl InputFormat for GxfDemuxer` |
+//!
+//! ### `gxfenc.c` (muxer)
+//!
+//! | upstream | status | this crate |
+//! |---|---|---|
+//! | `gxf_find_lines_index` | ported | `gxf_find_lines_index` |
+//! | `gxf_write_padding` | ported | `BufWriter::fill` |
+//! | `update_packet_size` | ported | `BufWriter::update_packet_size` |
+//! | `update_size` | ported | `BufWriter::update_size` |
+//! | `gxf_write_packet_header` | ported | `write_packet_header` |
+//! | `gxf_write_mpeg_auxiliary` | ported | `GxfMuxer::write_mpeg_auxiliary` (+ `mpeg_gop_stats`) |
+//! | `gxf_write_dv_auxiliary` | ported | `GxfMuxer::write_dv_auxiliary` |
+//! | `gxf_write_timecode_auxiliary` | ported | `GxfMuxer::write_timecode_auxiliary` |
+//! | `gxf_write_track_description` | ported | `GxfMuxer::write_track_description` |
+//! | `gxf_write_material_data_section` | ported | `GxfMuxer::write_material_data_section` |
+//! | `gxf_write_track_description_section` | ported | `GxfMuxer::write_track_description_section` |
+//! | `gxf_write_map_packet` | ported | `GxfMuxer::build_map_packet` + [`GxfMuxer::patch`] |
+//! | `gxf_write_flt_packet` | ported | `GxfMuxer::build_flt_packet` |
+//! | `gxf_write_umf_material_description` | ported | `GxfMuxer::write_umf_material_description` |
+//! | `gxf_write_umf_payload` | ported | `GxfMuxer::write_umf_payload` |
+//! | `gxf_write_umf_track_description` | ported | `GxfMuxer::write_umf_track_description` |
+//! | `gxf_write_umf_media_mpeg` | ported | `GxfMuxer::write_umf_media_mpeg` |
+//! | `gxf_write_umf_media_timecode` | ported | `GxfMuxer::write_umf_media_timecode` |
+//! | `gxf_write_umf_media_dv` | ported | `GxfMuxer::write_umf_media_dv` |
+//! | `gxf_write_umf_media_audio` | ported | `GxfMuxer::write_umf_media_audio` |
+//! | `gxf_write_umf_media_description` | ported | `GxfMuxer::write_umf_media_description` |
+//! | `gxf_write_umf_packet` | ported | `GxfMuxer::write_umf_packet` |
+//! | `gxf_init_timecode_track` | ported | `GxfMuxer::init_timecode_track` |
+//! | `gxf_init_timecode` | ported | `GxfMuxer::init_timecode` (+ `sscanf_timecode`) |
+//! | `gxf_write_header` | ported | `GxfMuxer::write_header` |
+//! | `gxf_write_eos_packet` | ported | `GxfMuxer::write_trailer` |
+//! | `gxf_write_trailer` | ported | `GxfMuxer::write_trailer` + [`GxfMuxer::patch`] |
+//! | `gxf_deinit` | n/a | Rust `Drop` (the muxer owns its vectors) |
+//! | `gxf_parse_mpeg_frame` | ported | `gxf_parse_mpeg_frame` |
+//! | `gxf_write_media_preamble` | ported | `GxfMuxer::write_media_preamble` |
+//! | `gxf_write_packet` | ported | `GxfMuxer::write_packet` |
+//! | `gxf_compare_field_nb` | ported | [`GxfInterleaver::compare_field_nb`] |
+//! | `gxf_interleave_packet` | ported | [`GxfInterleaver::interleave`] (+ `add_packet`, `per_dts`, `pop_head`) |
+//! | `ff_gxf_muxer` | ported | `impl OutputFormat for GxfMuxer` + `output_format_desc` |
+//!
+//! The two files also rely on library code that is ported locally:
+//! `avpriv_set_pts_info` (`set_pts_info`), `av_add_index_entry` /
+//! `ff_index_search_timestamp` (`GxfDemuxer::add_index_entry` /
+//! [`GxfDemuxer::index_search_timestamp`]), `ff_interleave_add_packet` /
+//! `ff_interleave_packet_per_dts` / `ff_packet_list_get`
+//! ([`GxfInterleaver`]), `ff_parse_creation_time_metadata`
+//! (`parse_creation_time_metadata`), [`av_get_bits_per_sample`],
+//! [`av_double2int`] and the `pcm_rechunk` bitstream filter ([`PcmRechunk`]).
+//! `tests/oracle_gxf.rs` checks the result against real GXF files written by
+//! ffmpeg 9.1 (byte-identical mux for every fixture).
 
 #![forbid(unsafe_code)]
 // C-width casts are intentional in this literal port (uint32_t/int truncation
@@ -116,6 +200,7 @@ use rustmpeg_codec_core::codec_id::{
 use rustmpeg_codec_core::codec_par::{AVCodecParameters, ChannelLayout};
 use rustmpeg_format_core::avio::{AvioRead, AvioWrite, AVIO_SEEKABLE_NORMAL};
 use rustmpeg_format_core::context::{flags, AVFormatContext, AVStream, InputFormat, OutputFormat};
+use rustmpeg_format_core::format::OutputFormatDesc;
 use rustmpeg_util::intreadwrite::{
     av_rb16, av_rb32, av_rl32, av_rl64, av_wb16, av_wb24, av_wb32, av_wl16, av_wl32, av_wl64,
 };
@@ -248,6 +333,24 @@ pub fn estimated_size(final_len: i64) -> u32 {
         (final_len / 1024) as u32
     } else {
         0
+    }
+}
+
+/// `ff_gxf_muxer.p.extensions`.
+pub const EXTENSIONS: &str = "gxf";
+
+/// The `AVOutputFormat` lookup fields of `ff_gxf_muxer` (the local
+/// [`OutputFormat`] trait carries no format metadata, so they live here).
+#[must_use]
+pub fn output_format_desc() -> OutputFormatDesc {
+    OutputFormatDesc {
+        name: "gxf",
+        extensions: Some(EXTENSIONS),
+        mime_type: None,
+        flags: 0,
+        video_codec: AV_CODEC_ID_MPEG2VIDEO,
+        audio_codec: AV_CODEC_ID_PCM_S16LE,
+        subtitle_codec: AV_CODEC_ID_NONE,
     }
 }
 
@@ -1071,16 +1174,28 @@ impl InputFormat for GxfDemuxer {
             let pos = io.avio_tell();
             let mut data = vec![0u8; pkt_len.max(0) as usize];
             let mut filled = 0usize;
+            let mut read_err = None;
             while filled < data.len() {
                 match io.avio_read(&mut data[filled..]) {
-                    Ok(0) | Err(_) => break,
+                    Ok(0) => break,
                     Ok(n) => filled += n,
+                    Err(e) => {
+                        read_err = Some(e);
+                        break;
+                    }
                 }
             }
             let corrupt = filled < data.len();
             data.truncate(filled);
             if trailing_skip > 0 {
                 skip(io, i64::from(trailing_skip));
+            }
+            // av_get_packet: a short read keeps the bytes it got (flagged
+            // AV_PKT_FLAG_CORRUPT), but when it read nothing at all the packet
+            // is unref'ed and the read error (AVERROR_EOF at end of file) is
+            // returned - gxf_packet returns it too.
+            if corrupt && data.is_empty() {
+                return Err(read_err.unwrap_or(AVERROR_EOF));
             }
             let mut pkt = AVPacket::new(&data);
             pkt.pos = pos;
@@ -1726,7 +1841,8 @@ impl GxfMuxer {
     /// `gxf_write_flt_packet`.
     fn build_flt_packet(&self) -> Vec<u8> {
         let mut w = BufWriter::new();
-        let fields_per_flt = (self.nb_fields + 1) / 1000 + 1;
+        // uint32_t arithmetic upstream: (nb_fields + 1) wraps.
+        let fields_per_flt = self.nb_fields.wrapping_add(1) / 1000 + 1;
         let flt_entries = self.nb_fields / fields_per_flt;
         let mut i: u32 = 0;
         write_packet_header(&mut w, pkt_type::FLT);
@@ -1739,7 +1855,8 @@ impl GxfMuxer {
                 i += 1;
             }
         }
-        w.fill(i64::from(1000 - i) * 4);
+        // ffio_fill(pb, 0, (1000 - i) * 4): a non-positive count writes nothing.
+        w.fill(i64::from(1000u32.saturating_sub(i)) * 4);
         w.update_packet_size(0);
         w.data
     }
@@ -1783,11 +1900,13 @@ impl GxfMuxer {
             i64::from(tc.ff),
         );
 
-        let nb_fields: u64 = u64::from(self.nb_fields)
-            + (tc.hh as i64 * (timecode_base as i64 * 3600)) as u64
-            + (tc.mm as i64 * (timecode_base as i64 * 60)) as u64
-            + (tc.ss as i64 * timecode_base as i64) as u64
-            + tc.ff as u64;
+        // Upstream sums `uint32_t nb_fields` and the int timecode terms in
+        // unsigned 32-bit arithmetic and only then widens the result.
+        let tc_fields = i64::from(tc.hh) * (timecode_base as i64 * 3600)
+            + i64::from(tc.mm) * (timecode_base as i64 * 60)
+            + i64::from(tc.ss) * timecode_base as i64
+            + i64::from(tc.ff);
+        let nb_fields = u64::from(self.nb_fields.wrapping_add(tc_fields as u32));
 
         let timecode_out = gxf_timecode(
             tc.color,
@@ -2599,7 +2718,9 @@ impl GxfInterleaver {
                 }
                 let last_dts =
                     av_rescale_q(self.queue[last].dts, self.stream_time_base[i], AV_TIME_BASE_Q);
-                delta_dts = delta_dts.max(last_dts - top_dts);
+                // C's signed subtraction: keep the two's-complement result
+                // (and stay panic-free in debug builds).
+                delta_dts = delta_dts.max(last_dts.wrapping_sub(top_dts));
             }
             if delta_dts > self.max_interleave_delta {
                 flush = true;
@@ -3264,6 +3385,22 @@ mod tests {
     }
 
     #[test]
+    fn media_packet_without_payload_is_eof() {
+        // Header and media preamble present, payload entirely missing:
+        // av_get_packet reads nothing and returns AVERROR_EOF instead of an
+        // empty packet (a partial read returns the bytes with the corrupt
+        // flag - see truncated_media_packet_is_corrupt).
+        let map = map_packet(&[(0x8b, 0xc0, 0, vec![])], &[]);
+        let media = media_packet(11, 0, 0, 0, &[0u8; 16]);
+        let f = file(&[map, empty_umf_packet(), media[..32].to_vec()]);
+        let mut d = GxfDemuxer::new();
+        let mut ctx = AVFormatContext::new("t.gxf");
+        let mut io = MemoryIo::from_slice(&f);
+        d.read_header(&mut ctx, &mut io).unwrap();
+        assert_eq!(d.read_packet(&mut ctx, &mut io).unwrap_err(), AVERROR_EOF);
+    }
+
+    #[test]
     fn truncated_media_packet_is_corrupt() {
         let map = map_packet(&[(0x8b, 0xc0, 0, vec![])], &[]);
         let mut media = media_packet(11, 0, 0, 0, &[1, 2, 3, 4, 5, 6, 7, 8]);
@@ -3435,6 +3572,18 @@ mod tests {
     }
 
     #[test]
+    fn output_format_desc_matches_gxf_muxer() {
+        let d = output_format_desc();
+        assert_eq!(d.name, "gxf");
+        assert_eq!(d.extensions, Some("gxf"));
+        assert_eq!(d.mime_type, None);
+        assert_eq!(d.flags, 0);
+        assert_eq!(d.video_codec, AV_CODEC_ID_MPEG2VIDEO);
+        assert_eq!(d.audio_codec, AV_CODEC_ID_PCM_S16LE);
+        assert_eq!(d.subtitle_codec, AV_CODEC_ID_NONE);
+    }
+
+    #[test]
     fn codec_tag_and_lines_tables() {
         assert_eq!(gxf_codec_get_tag(AV_CODEC_ID_MPEG2VIDEO), 11);
         assert_eq!(gxf_codec_get_tag(AV_CODEC_ID_MPEG1VIDEO), 22);
@@ -3466,6 +3615,84 @@ mod tests {
         assert_eq!(estimated_size(262_144), 256);
         assert_eq!(estimated_size(312_384), 305);
         assert_eq!(estimated_size(791_532), 772);
+    }
+
+    /// `MAT_SIZE` tag value of a map packet.
+    fn mat_size(map: &[u8]) -> Option<u32> {
+        map.windows(6)
+            .find(|w| w[0] == mat_tag::SIZE && w[1] == 4)
+            .map(|w| u32::from_be_bytes([w[2], w[3], w[4], w[5]]))
+    }
+
+    #[test]
+    fn material_size_past_avio_buffer() {
+        // Below the 256 KiB AVIO buffer nothing is flushed when the trailer
+        // rewrites the map, so avio_size() is 0; four 64 KiB audio packets
+        // push the finished file past it and the map then carries the final
+        // size in KiB (the rule was verified against ffmpeg 9.1 output).
+        let mut small = audio_ctx("out.gxf", 48000, 1);
+        let mut mux = GxfMuxer::new();
+        let small_bytes = mux_all(&mut small, &mut mux, &[&[0u8; 100]]);
+        assert!(small_bytes.len() < AVIO_OUTPUT_BUFFER_SIZE as usize);
+        assert_eq!(mat_size(&mux.map_packet(small_bytes.len() as i64)), Some(0));
+
+        let mut ctx = audio_ctx("out.gxf", 48000, 1);
+        let mut mux = GxfMuxer::new();
+        let payload = vec![0u8; GXF_AUDIO_PACKET_SIZE as usize];
+        let pkts: Vec<&[u8]> = (0..4).map(|_| payload.as_slice()).collect();
+        let bytes = mux_all(&mut ctx, &mut mux, &pkts);
+        assert!(bytes.len() > AVIO_OUTPUT_BUFFER_SIZE as usize);
+        let map = mux.map_packet(bytes.len() as i64);
+        assert_eq!(mat_size(&map), Some((bytes.len() / 1024) as u32));
+        // patch() rewrote the header map in the finished file.
+        assert_eq!(&bytes[..map.len()], map.as_slice());
+    }
+
+    #[test]
+    fn mpeg_auxiliary_starting_line_by_height() {
+        // gxf_write_mpeg_auxiliary: VBI heights start at line 7, NTSC at 20,
+        // everything else (PAL) at 23; nl16 is the height in 16-line blocks.
+        for (height, line) in [(480, 20), (512, 7), (576, 23), (608, 7)] {
+            let mut ctx = video_ctx("out.gxf", height, AV_CODEC_ID_MPEG2VIDEO);
+            let mut mux = GxfMuxer::new();
+            let bytes = mux_all(&mut ctx, &mut mux, &[&[0u8; 4]]);
+            for needle in [
+                format!("Sl {line}\n"),
+                format!("nl16 {}\n", (height + 15) / 16),
+            ] {
+                let needle = needle.into_bytes();
+                assert!(
+                    bytes.windows(needle.len()).any(|w| w == needle.as_slice()),
+                    "height {height}: missing {:?}",
+                    String::from_utf8_lossy(&needle)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn flt_packet_index_math() {
+        // fields_per_flt = (nb_fields+1)/1000 + 1 and entry i is
+        // flt_entries[(i*fields_per_flt)>>1] (gxf_write_flt_packet).
+        let mut mux = GxfMuxer::new();
+        mux.nb_fields = 2001;
+        mux.flt_entries = (0..1001).collect();
+        let flt = mux.flt_packet();
+        assert_eq!(flt.len(), 16 + 8 + 1000 * 4); // header + counts + entries
+        let fields_per_flt = 3u32;
+        let entries = 2001 / fields_per_flt; // 667
+        assert_eq!(u32::from_le_bytes(flt[16..20].try_into().unwrap()), fields_per_flt);
+        assert_eq!(u32::from_le_bytes(flt[20..24].try_into().unwrap()), entries);
+        for i in 0..entries {
+            let off = 24 + i as usize * 4;
+            let want = mux.flt_entries[(u64::from(i) * u64::from(fields_per_flt) >> 1) as usize];
+            assert_eq!(
+                u32::from_le_bytes(flt[off..off + 4].try_into().unwrap()),
+                want,
+                "entry {i}"
+            );
+        }
+        assert!(flt[24 + entries as usize * 4..].iter().all(|&b| b == 0));
     }
 
     #[test]
