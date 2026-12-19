@@ -3583,3 +3583,7 @@
 ## wave-200 - util batch 13: float2half/float_scalarproduct/framepool/gain_map (2026-12-19)
 - [DONE] 4 entries -> rustmpeg-util. 6 oracle tests against C harnesses linked with the real libavutil.a.
 - Traps: float2half truncates (sNaN collapses to inf); frame pool uninit sets type to VIDEO; gain-map headroom parses unsigned while min/max are signed, and reserved bits only matter for writer_version 0.
+
+## wave-201 - MP4 crate: CENC encryption + TTML queue + NAL finder (2026-12-19)
+- [DONE] movenccenc.c, movenc_ttml.c, nal.c -> formats-mp4. 11 oracle tests: every encrypted sample byte-identical for AAC/H.264/4-tile AV1, senc/saio/saiz/sinf rewritten at their original offsets byte-identically.
+- Traps: ff_nal_find_startcode includes a preceding zero byte; an empty NAL yields a negative encrypt size/-1 subsample length in C; fh_data persists across AV1 OBU iterations; TD/padding OBUs are dropped; TTML re-queues the overflowing tail before the out-of-range packet.

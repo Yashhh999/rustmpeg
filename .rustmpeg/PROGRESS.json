@@ -24332,19 +24332,19 @@
    "c_file": "libavformat/movenc_ttml.c",
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-formats-mp4/src/movenc_ttml.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-201: movenc_ttml.rs - the TTML muxer queue/time-range logic (ttmlenc.c itself is a separate PENDING entry, so TtmlMuxer is a trait boundary and there is no byte-level XML oracle; the queue/time logic is tested: fragment start/end vs other tracks, DFXP offsets, empty document, time-limited squash, unlimited). Traps: when a packet is clamped to the fragment start only pts is rewritten (not dts); the overflowing tail is re-queued BEFORE the out-of-range packet; avio_close_dyn_buf returns a padded allocation so the logical size must truncate before av_packet_from_data."
   },
   {
    "c_file": "libavformat/movenccenc.c",
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-formats-mp4/src/movenccenc.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-201: movenccenc.rs - Common Encryption (CENC) sample encryption: per-track AES-CTR, senc/saio/saiz/sinf bookkeeping, subsample mode, H.264 Annex-B NAL parsing (ff_mov_cenc_avc_parse/write_nal_units cross-checked), AV1 OBU tiles (local av1_cbs read path copied from the bsf port). Oracle: real ffmpeg 9.1 files (AAC plain/cenc, H.264 plain/cenc, 4-tile AV1 IVF/cenc) - every encrypted mdat sample byte-identical, the IV sequence from senc reproduced, aux info/saiz/saio/senc payload offsets exact, and senc/saio/saiz/sinf rewritten at their original offsets byte-identical. Traps: ff_nal_find_startcode includes a preceding zero byte and ignores start codes in the last three bytes; an empty NAL gives a negative encrypt size and -1 as uint32 subsample length in C; fh_data persists across OBU loop iterations; temporal delimiters and padding OBUs are DROPPED from output (576 -> 574 bytes). Limits: av_assert0 -> debug_assert, OOM paths not representable, non-bitexact IV is a random stand-in."
   },
   {
    "c_file": "libavformat/movenchint.c",
@@ -24629,10 +24629,10 @@
    "c_file": "libavformat/nal.c",
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-formats-mp4/src/movenccenc.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-201: ff_nal_find_startcode ported inside movenccenc.rs (the mp4 crate has no nal.c module). It returns the start code including a preceding zero byte and ignores start codes in the last three bytes; the C end-pointer arithmetic goes before the buffer for short inputs, so the port uses signed offsets with the same result."
   },
   {
    "c_file": "libavformat/ncdec.c",

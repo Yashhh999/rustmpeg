@@ -7,6 +7,7 @@
 #![forbid(unsafe_code)]
 
 pub mod demux;
+pub mod av1_cbs;
 pub mod dovi_isom;
 pub mod iamf;
 pub mod iamf_parse;
@@ -19,6 +20,8 @@ pub mod isom;
 pub mod isom_tags;
 pub mod mov_chan;
 pub mod mov_esds;
+pub mod movenccenc;
+pub mod movenc_ttml;
 pub mod movenchint;
 pub mod mux;
 
