@@ -3587,3 +3587,8 @@
 ## wave-201 - MP4 crate: CENC encryption + TTML queue + NAL finder (2026-12-19)
 - [DONE] movenccenc.c, movenc_ttml.c, nal.c -> formats-mp4. 11 oracle tests: every encrypted sample byte-identical for AAC/H.264/4-tile AV1, senc/saio/saiz/sinf rewritten at their original offsets byte-identically.
 - Traps: ff_nal_find_startcode includes a preceding zero byte; an empty NAL yields a negative encrypt size/-1 subsample length in C; fh_data persists across AV1 OBU iterations; TD/padding OBUs are dropped; TTML re-queues the overflowing tail before the out-of-range packet.
+
+## wave-202 - format-core batch 4: avformat.c, packet_list.c, rawutils.c (2026-12-19)
+- [DONE] 3 entries -> rustmpeg-format-core. 34 oracle tests (specifier functions also verified against a verbatim C harness on 70 cases and ffprobe -select_streams).
+- Traps: av_find_best_stream's retry-without-program branch is unreachable; find_program_from_stream uses pointer identity; whitelists copy before the recursion check (recursion_limit 10); rawutils stride comes from the packet size and the palette return is 2.
+- Context model extended (AVStream discard/event_flags/pts_wrap_bits/attached_pic, AVFormatContext metadata/programs/chapters/stream_groups/packet queues/whitelists).

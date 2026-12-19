@@ -4,6 +4,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod avformat;
 pub mod avio;
 pub mod aviobuf;
 pub mod avlanguage;
@@ -14,7 +15,9 @@ pub mod format;
 pub mod metadata;
 pub mod mux;
 pub mod options;
+pub mod packet_list;
 pub mod protocols;
+pub mod rawutils;
 pub mod replaygain;
 pub mod seek;
 pub mod urldecode;
@@ -37,7 +40,14 @@ pub use aviobuf::{
 };
 pub use context::{
     AV_TIME_BASE, AV_TIME_BASE_Q, AVFormatContext, AVStream, DemuxerRegistry, InputFormat,
-    OutputFormat, disposition, flags, probe_score,
+    OutputFormat, discard, disposition, flags, probe_score,
+};
+pub use packet_list::{
+    FF_PACKETLIST_FLAG_PREPEND, PacketList, ff_packet_list_free, ff_packet_list_get,
+    ff_packet_list_put,
+};
+pub use rawutils::{
+    AVPALETTE_COUNT, AVPALETTE_SIZE, CONTAINS_PAL, ff_get_packet_palette, ff_reshuffle_raw_rgb,
 };
 pub use url::{
     AVIOInterruptCB, FILE_PROTOCOL, MEM_PROTOCOL, URLContext, URLPrivData, URLProtocol,

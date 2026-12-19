@@ -22190,10 +22190,10 @@
    "c_file": "libavformat/avformat.c",
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-format-core/src/avformat.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-202: avformat.rs - 18 functions (stream/stream-group free+remove, packet queue flush, avformat_free_context, stream clone/copy, AVProgram helpers, av_find_program_from_stream, av_find_default_stream_index, av_find_best_stream, match_stream_specifier + avformat_match_stream_specifier, av_guess_sample_aspect_ratio/frame_rate, avpriv_set_pts_info, white/blacklist copy, ff_is_intra_only, ff_format_set_url) + AVProgram/AVChapter/AVStreamGroup models. 34 oracle tests; the specifier functions were also copied verbatim into a C harness and agree on 70 cases, and ffprobe -select_streams matches on a real AVI. Traps: the retry-without-program branch is unreachable; av_find_program_from_stream(last) skips when last is not an element (pointer identity); a lower program id clears monotonicity only if absent; av_program_copy match inference; whitelists are copied BEFORE the recursion check; recursion_limit defaults to 10; specifier m: keys match case-insensitively but whole, values case-sensitively, strtol base 0. Limits: no decoder registry (ff_find_decoder skipped, decoder_ret models NULL), ff_format_check_set_url/io_close skipped, strtol is LP64."
   },
   {
    "c_file": "libavformat/avidec.c",
@@ -24944,10 +24944,10 @@
    "c_file": "libavformat/packet_list.c",
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-format-core/src/packet_list.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-202: packet_list.rs - PacketList (VecDeque stand-in for the intrusive list), FF_PACKETLIST_FLAG_PREPEND and ff_packet_list_put/get/free. Allocator-failure branches are unrepresentable."
   },
   {
    "c_file": "libavformat/paf.c",
@@ -25142,10 +25142,10 @@
    "c_file": "libavformat/rawutils.c",
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-format-core/src/rawutils.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-202: rawutils.rs - AVPALETTE constants, ff_reshuffle_raw_rgb, ff_get_packet_palette. Traps: the row stride comes from the packet size (or palette-stripped size), never min_stride; bits_per_coded_sample 15 only changes the palette-heuristic bpc to 16; the already-at-stride check uses the raw size before palette stripping; the palette return is 1+contains_pal = 2. ff_is_intra_only(PNG) is 0 upstream despite PNG being intra-only."
   },
   {
    "c_file": "libavformat/rawvideodec.c",

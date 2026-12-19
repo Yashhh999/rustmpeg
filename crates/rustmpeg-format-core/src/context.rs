@@ -1,7 +1,10 @@
 //! `AVStream` / `AVFormatContext` / demuxer-muxer traits (libavformat core).
 
+use crate::avformat::{AVChapter, AVProgram, AVStreamGroup};
 use crate::avio::{AvioRead, AvioWrite};
+use crate::packet_list::PacketList;
 use rustmpeg_codec_core::codec_par::AVCodecParameters;
+use rustmpeg_util::opt::AVDictionary;
 use rustmpeg_util::{av_rescale_q, AVRational, AV_NOPTS_VALUE, AVPacket};
 
 /// `AV_TIME_BASE` (microsecond timebase) + `AV_TIME_BASE_Q`.
@@ -32,6 +35,18 @@ pub mod disposition {
     pub const MULTIPLE: i32 = MULTILAYER;
 }
 
+/// `enum AVDiscard` (avformat.h).
+pub mod discard {
+    pub const NONE: i32 = -16;
+    pub const DEFAULT: i32 = 0;
+    pub const ALL: i32 = 48;
+    pub const NONREF: i32 = 8;
+    pub const BIDIR: i32 = 16;
+    pub const NONINTRA: i32 = 24;
+    pub const NONKEY: i32 = 32;
+    pub const NOPTS: i32 = -1;
+}
+
 /// `AVStream`.
 #[derive(Debug, Clone)]
 pub struct AVStream {
@@ -49,7 +64,19 @@ pub struct AVStream {
     pub r_frame_rate: AVRational,
     /// Metadata key/value pairs (AVDictionary analogue).
     pub metadata: Vec<(String, String)>,
-    priv_data: Vec<u8>,
+    /// `AVStream.discard` (`AVDISCARD_*`).
+    pub discard: i32,
+    /// `AVStream.event_flags` (`AVSTREAM_EVENT_FLAG_*`).
+    pub event_flags: i32,
+    /// `AVStream.pts_wrap_bits`.
+    pub pts_wrap_bits: i32,
+    /// The inline `AVStream.attached_pic`; `None` models `data == NULL`.
+    pub attached_pic: Option<AVPacket>,
+    /// `FFStream.codec_info_nb_frames` (frames decoded while probing).
+    pub codec_info_nb_frames: i32,
+    /// `FFStream.avctx->framerate` once a decoder is opened.
+    pub codec_framerate: AVRational,
+    pub(crate) priv_data: Vec<u8>,
 }
 
 impl AVStream {
@@ -68,6 +95,12 @@ impl AVStream {
             avg_frame_rate: AVRational::new(0, 1),
             r_frame_rate: AVRational::new(0, 1),
             metadata: Vec::new(),
+            discard: discard::DEFAULT,
+            event_flags: 0,
+            pts_wrap_bits: 33,
+            attached_pic: None,
+            codec_info_nb_frames: 0,
+            codec_framerate: AVRational::new(0, 1),
             priv_data: Vec::new(),
         }
     }
@@ -105,6 +138,44 @@ pub struct AVFormatContext {
     pub format_name: String,
     /// Long name (upstream `iformat->long_name`).
     pub format_long_name: String,
+
+    // ---- avformat.c state (programs / chapters / stream groups / queues) ----
+    /// `AVFormatContext.metadata`.
+    pub metadata: Option<AVDictionary>,
+    /// `AVFormatContext.programs` (pointer identity is modelled by index).
+    pub programs: Vec<AVProgram>,
+    /// `AVFormatContext.chapters`.
+    pub chapters: Vec<AVChapter>,
+    /// `AVFormatContext.stream_groups`.
+    pub stream_groups: Vec<AVStreamGroup>,
+    /// `FFFormatContext.id3v2_meta`.
+    pub id3v2_meta: Option<AVDictionary>,
+    /// `AVFormatContext.priv_data` (demuxer/muxer private state).
+    pub priv_data: Vec<u8>,
+    /// `FFFormatContext.packet_buffer`.
+    pub packet_buffer: PacketList,
+    /// `FormatContextInternal.parse_queue`.
+    pub parse_queue: PacketList,
+    /// `FormatContextInternal.raw_packet_buffer`.
+    pub raw_packet_buffer: PacketList,
+    /// `FormatContextInternal.raw_packet_buffer_size`.
+    pub raw_packet_buffer_size: i64,
+    /// `FFFormatContext.pkt`.
+    pub pkt: Option<AVPacket>,
+    /// `FFFormatContext.parse_pkt`.
+    pub parse_pkt: Option<AVPacket>,
+    /// `FFFormatContext.program_ids_monotonic`.
+    pub program_ids_monotonic: bool,
+    /// `AVFormatContext.codec_whitelist`.
+    pub codec_whitelist: Option<String>,
+    /// `AVFormatContext.format_whitelist`.
+    pub format_whitelist: Option<String>,
+    /// `AVFormatContext.protocol_whitelist`.
+    pub protocol_whitelist: Option<String>,
+    /// `AVFormatContext.protocol_blacklist`.
+    pub protocol_blacklist: Option<String>,
+    /// `AVFormatContext.recursion_limit` (avformat_alloc_context default 10).
+    pub recursion_limit: i32,
 }
 
 /// `AVFMT_FLAG_*`.
@@ -139,6 +210,24 @@ impl AVFormatContext {
             flags: 0,
             format_name: String::new(),
             format_long_name: String::new(),
+            metadata: None,
+            programs: Vec::new(),
+            chapters: Vec::new(),
+            stream_groups: Vec::new(),
+            id3v2_meta: None,
+            priv_data: Vec::new(),
+            packet_buffer: PacketList::new(),
+            parse_queue: PacketList::new(),
+            raw_packet_buffer: PacketList::new(),
+            raw_packet_buffer_size: 0,
+            pkt: None,
+            parse_pkt: None,
+            program_ids_monotonic: false,
+            codec_whitelist: None,
+            format_whitelist: None,
+            protocol_whitelist: None,
+            protocol_blacklist: None,
+            recursion_limit: 10,
         }
     }
 
