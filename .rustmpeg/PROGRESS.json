@@ -24110,7 +24110,7 @@
    "rust_module": "rustmpeg-formats-matroska/src/demux.rs",
    "status": "DONE",
    "oracle": "KAT_PASS",
-   "notes": "wave-5"
+   "notes": "wave-5 wave-234: Matroska chapters (demux + mux) - matroska_chapters/chapter/chapter_entry/chapter_display parsing with the read_header filter (start != NOPTS, uid != 0, increasing start) and avpriv_new_chapter semantics, plus mkv_write_chapters (EditionEntry/Default, ChapterAtom UID/TimeStart/TimeEnd ns, Display/ChapString/ChapLanguage und), id regeneration and trailer write-once. Oracle: an ffmpeg 9.1 MKV with 3 chapters demuxes exactly like ffprobe -show_chapters, and our muxed MKV is read back by ffprobe 9.1 and remuxed by ffmpeg without error. Traps: MatroskaChapter start/end are uint64 defaulting to NOPTS (not -1); max_start == 0 lets a second chapter at 0 pass; avpriv_new_chapter always overwrites fields and a NULL title deletes the dict entry; EBML strings truncate at embedded NUL; SeekPosition is segment-relative. Limits: chapter Tags are not ported (titles come only from ChapterDisplay), no attachments; byte-identical mux is not claimed (pre-existing EBML/CRC/UID/MuxingApp differences)."
   },
   {
    "c_file": "libavformat/matroskaenc.c",
@@ -24119,7 +24119,7 @@
    "rust_module": "rustmpeg-formats-matroska/src/mux.rs",
    "status": "DONE",
    "oracle": "KAT_PASS",
-   "notes": "wave-5"
+   "notes": "wave-5 wave-234: Matroska chapters (demux + mux) - matroska_chapters/chapter/chapter_entry/chapter_display parsing with the read_header filter (start != NOPTS, uid != 0, increasing start) and avpriv_new_chapter semantics, plus mkv_write_chapters (EditionEntry/Default, ChapterAtom UID/TimeStart/TimeEnd ns, Display/ChapString/ChapLanguage und), id regeneration and trailer write-once. Oracle: an ffmpeg 9.1 MKV with 3 chapters demuxes exactly like ffprobe -show_chapters, and our muxed MKV is read back by ffprobe 9.1 and remuxed by ffmpeg without error. Traps: MatroskaChapter start/end are uint64 defaulting to NOPTS (not -1); max_start == 0 lets a second chapter at 0 pass; avpriv_new_chapter always overwrites fields and a NULL title deletes the dict entry; EBML strings truncate at embedded NUL; SeekPosition is segment-relative. Limits: chapter Tags are not ported (titles come only from ChapterDisplay), no attachments; byte-identical mux is not claimed (pre-existing EBML/CRC/UID/MuxingApp differences)."
   },
   {
    "c_file": "libavformat/mca.c",

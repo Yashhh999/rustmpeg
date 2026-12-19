@@ -8,9 +8,10 @@ use crate::codec_tags::mkv_codec_id_from_string;
 use crate::ebml::{read_id, read_size, read_uint};
 use rustmpeg_codec_core::codec_id::*;
 use rustmpeg_codec_core::codec_par::ChannelLayout;
+use rustmpeg_format_core::avformat::AVChapter;
 use rustmpeg_format_core::avio::AvioRead;
 use rustmpeg_format_core::context::{InputFormat, AVFormatContext};
-use rustmpeg_util::{mktag, AVRational, AVERROR_EOF, AVERROR_INVALIDDATA, AVPacket};
+use rustmpeg_util::{mktag, AVRational, AV_NOPTS_VALUE, AVERROR_EOF, AVERROR_INVALIDDATA, AVPacket};
 
 pub const AVPROBE_SCORE_MAX: i32 = 100;
 
@@ -52,6 +53,16 @@ const ID_BLOCK_REFERENCE: u32 = 0xFB;
 const ID_BLOCK_DURATION: u32 = 0x9B;
 const ID_DOCTYPE: u32 = 0x4282;
 
+// Chapters (matroskadec.c matroska_chapters / matroska_chapter /
+// matroska_chapter_entry / matroska_chapter_display).
+const ID_EDITION_ENTRY: u32 = 0x45B9;
+const ID_CHAPTER_ATOM: u32 = 0xB6;
+const ID_CHAPTER_UID: u32 = 0x73C4;
+const ID_CHAPTER_TIME_START: u32 = 0x91;
+const ID_CHAPTER_TIME_END: u32 = 0x92;
+const ID_CHAPTER_DISPLAY: u32 = 0x80;
+const ID_CHAP_STRING: u32 = 0x85;
+
 #[derive(Debug, Clone)]
 pub struct TrackState {
     pub track_number: i64,
@@ -67,11 +78,28 @@ pub struct TrackState {
     pub color_space_fourcc: [u8; 4],
 }
 
+/// One `MatroskaChapter` (matroskadec.c): a ChapterAtom inside an
+/// EditionEntry. `start`/`end` keep the C `uint64_t` fields together with
+/// their `AV_NOPTS_VALUE` default; `title` is the last ChapterDisplay's
+/// ChapString (the C field is overwritten by every parsed display).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChapterEntry {
+    pub start: u64,
+    pub end: u64,
+    pub uid: u64,
+    pub title: Option<String>,
+}
+
 /// Matroska demuxer state.
 #[derive(Debug)]
 pub struct MatroskaDemuxer {
     pub timestamp_scale_ns: i64, // default 1_000_000 (1ms units per spec default? upstream default 1000000)
     pub tracks: Vec<TrackState>,
+    /// Parsed `MatroskaChapter` list (`MatroskaDemuxContext.chapters`).
+    pub chapters: Vec<ChapterEntry>,
+    /// `FormatContextInternal.chapter_ids_monotonic`, used by the
+    /// `avpriv_new_chapter()` emulation when chapters are materialized.
+    chapter_ids_monotonic: bool,
     cluster_timecode: i64,
     pending: std::collections::VecDeque<AVPacket>,
     data: Vec<u8>,
@@ -92,6 +120,8 @@ impl MatroskaDemuxer {
         Self {
             timestamp_scale_ns: 1_000_000,
             tracks: Vec::new(),
+            chapters: Vec::new(),
+            chapter_ids_monotonic: false,
             cluster_timecode: 0,
             pending: std::collections::VecDeque::new(),
             data: Vec::new(),
@@ -322,6 +352,128 @@ impl MatroskaDemuxer {
         let _ = ID_CODEC_ID;
     }
 
+    /// `matroska_chapters`: an EditionEntry list. Only EditionEntry's
+    /// ChapterAtom children are parsed; EditionUID and the edition flags are
+    /// EBML_NONE upstream.
+    fn parse_chapters(&mut self, data: &[u8], mut p: usize, end: usize) {
+        while p < end {
+            let (id, size, _hl, ds) = match Self::elem(data, p) {
+                Ok(v) => v,
+                Err(_) => break,
+            };
+            let elem_end = Self::master_end(size, ds, end);
+            if id == ID_EDITION_ENTRY {
+                let mut q = ds;
+                while q < elem_end {
+                    let (eid, esz, _ehl, eds) = match Self::elem(data, q) {
+                        Ok(v) => v,
+                        Err(_) => break,
+                    };
+                    let child_end = Self::master_end(esz, eds, elem_end);
+                    if eid == ID_CHAPTER_ATOM {
+                        self.parse_chapter_atom(data, eds, child_end);
+                    }
+                    q = child_end;
+                    if esz < 0 {
+                        break;
+                    }
+                }
+            }
+            p = elem_end;
+            if size < 0 {
+                break;
+            }
+        }
+    }
+
+    /// `matroska_chapter_entry`: one ChapterAtom. A nested ChapterAtom is
+    /// EBML_NONE upstream, so it is skipped, not recursed into.
+    fn parse_chapter_atom(&mut self, data: &[u8], mut p: usize, end: usize) {
+        let mut ch = ChapterEntry {
+            start: AV_NOPTS_VALUE as u64,
+            end: AV_NOPTS_VALUE as u64,
+            uid: 0,
+            title: None,
+        };
+        while p < end {
+            let (id, size, _hl, ds) = match Self::elem(data, p) {
+                Ok(v) => v,
+                Err(_) => break,
+            };
+            let elem_end = Self::master_end(size, ds, end);
+            let payload = if size > 0 && ds + size as usize <= data.len() {
+                &data[ds..ds + size as usize]
+            } else if size < 0 {
+                &data[ds..elem_end]
+            } else {
+                &[][..]
+            };
+            match id {
+                ID_CHAPTER_TIME_START => ch.start = read_uint(payload),
+                ID_CHAPTER_TIME_END => ch.end = read_uint(payload),
+                ID_CHAPTER_UID => ch.uid = read_uint(payload),
+                ID_CHAPTER_DISPLAY => {
+                    if let Some(t) = Self::parse_chapter_display(data, ds, elem_end) {
+                        ch.title = Some(t);
+                    }
+                }
+                _ => {}
+            }
+            p = elem_end;
+            if size < 0 {
+                break;
+            }
+        }
+        self.chapters.push(ch);
+    }
+
+    /// `matroska_chapter_display`: ChapString is EBML_UTF8, ChapLanguage and
+    /// ChapCountry are EBML_NONE. Returns the last ChapString seen.
+    fn parse_chapter_display(data: &[u8], mut p: usize, end: usize) -> Option<String> {
+        let mut title = None;
+        while p < end {
+            let (id, size, _hl, ds) = match Self::elem(data, p) {
+                Ok(v) => v,
+                Err(_) => break,
+            };
+            let elem_end = Self::master_end(size, ds, end);
+            if id == ID_CHAP_STRING {
+                let plen = if size > 0 { size as usize } else { 0 };
+                let stop = (ds + plen).min(data.len());
+                title = Some(ebml_utf8(&data[ds..stop]));
+            }
+            p = elem_end;
+            if size < 0 {
+                break;
+            }
+        }
+        title
+    }
+
+    /// matroska_read_header(): only chapters with a start, a nonzero uid
+    /// and a strictly increasing start (or the very first start) become
+    /// AVChapters.
+    fn materialize_chapters(&mut self, ctx: &mut AVFormatContext) {
+        let mut max_start: u64 = 0;
+        for ch in &self.chapters {
+            if ch.start != AV_NOPTS_VALUE as u64
+                && ch.uid != 0
+                && (max_start == 0 || ch.start > max_start)
+            {
+                add_chapter(
+                    &mut ctx.chapters,
+                    &mut self.chapter_ids_monotonic,
+                    ch.uid as i64,
+                    AVRational::new(1, 1_000_000_000),
+                    ch.start as i64,
+                    ch.end as i64,
+                    ch.title.as_deref(),
+                );
+                max_start = ch.start;
+            }
+        }
+    }
+
     fn parse_cluster_header(&mut self, data: &[u8], mut p: usize, end: usize) -> usize {
         // returns pos after cluster header elements? We parse Timecode here; blocks consumed by caller loop.
         while p < end {
@@ -480,6 +632,70 @@ fn signed_vint(_data: &[u8], _pos: usize, _adv: usize) -> i64 {
     0
 }
 
+/// EBML UTF-8 (matroskadec `ebml_read_ascii`): the raw payload is
+/// NUL-terminated in C, so an embedded NUL ends the string for every
+/// consumer (av_dict_set uses strlen).
+fn ebml_utf8(payload: &[u8]) -> String {
+    let end = payload.iter().position(|&b| b == 0).unwrap_or(payload.len());
+    String::from_utf8_lossy(&payload[..end]).into_owned()
+}
+
+/// `av_dict_set(&meta, key, value, 0)` over the crate's
+/// `Vec<(String, String)>` dictionary stand-in: a value overwrites the
+/// first entry with that key, `None` removes it.
+fn dict_set(meta: &mut Vec<(String, String)>, key: &str, value: Option<&str>) {
+    match value {
+        Some(v) => {
+            if let Some(e) = meta.iter_mut().find(|(k, _)| k == key) {
+                e.1 = v.to_string();
+            } else {
+                meta.push((key.to_string(), v.to_string()));
+            }
+        }
+        None => meta.retain(|(k, _)| k != key),
+    }
+}
+
+/// `avpriv_new_chapter()` (libavformat/demux_utils.c) without the
+/// `AVChapter` allocation: deduplicates by id while ids are monotonic and
+/// always (re)sets id/time_base/start/end and the title metadata.
+#[allow(clippy::too_many_arguments)]
+fn add_chapter(
+    chapters: &mut Vec<AVChapter>,
+    chapter_ids_monotonic: &mut bool,
+    id: i64,
+    time_base: AVRational,
+    start: i64,
+    end: i64,
+    title: Option<&str>,
+) {
+    if end != AV_NOPTS_VALUE && start > end {
+        return;
+    }
+    let mut existing: Option<usize> = None;
+    if chapters.is_empty() {
+        *chapter_ids_monotonic = true;
+    } else if !*chapter_ids_monotonic || chapters[chapters.len() - 1].id >= id {
+        existing = chapters.iter().position(|c| c.id == id);
+        if existing.is_none() {
+            *chapter_ids_monotonic = false;
+        }
+    }
+    let idx = match existing {
+        Some(i) => i,
+        None => {
+            chapters.push(AVChapter::default());
+            chapters.len() - 1
+        }
+    };
+    let chapter = &mut chapters[idx];
+    dict_set(&mut chapter.metadata, "title", title);
+    chapter.id = id;
+    chapter.time_base = time_base;
+    chapter.start = start;
+    chapter.end = end;
+}
+
 fn stream_timebase(scale_ns: i64) -> AVRational {
     // upstream: avpriv_set_pts_info(stream, 64, scale, 1e9) then reduced by av_reduce in find_stream_info to tb.
     // Common case scale=1_000_000 -> 1/1000.
@@ -572,6 +788,7 @@ impl InputFormat for MatroskaDemuxer {
             match id {
                 ID_INFO => self.parse_info(&data, ds, elem_end, ctx),
                 ID_TRACKS => self.parse_tracks(&data, ds, elem_end),
+                ID_CHAPTERS => self.parse_chapters(&data, ds, elem_end),
                 _ => {}
             }
             q = elem_end;
@@ -618,6 +835,7 @@ impl InputFormat for MatroskaDemuxer {
                 _ => -1,
             };
         }
+        self.materialize_chapters(ctx);
         ctx.format_name = if doctype.starts_with("webm") { "webm" } else { "matroska,webm" }.to_string();
         ctx.format_long_name = "Matroska".to_string();
         // position io at segment data start for packet reading (linear scan state kept in self.data)
@@ -810,5 +1028,79 @@ mod tests {
     fn timebase_reduction() {
         assert_eq!(stream_timebase(1_000_000), AVRational::new(1, 1000));
         assert_eq!(stream_timebase(1000), AVRational::new(1, 1_000_000));
+    }
+
+    fn chapter(start: u64, uid: u64, title: Option<&str>) -> ChapterEntry {
+        ChapterEntry {
+            start,
+            end: start + 10,
+            uid,
+            title: title.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn materialize_chapters_keeps_increasing_starts_only() {
+        let mut d = MatroskaDemuxer::new();
+        d.chapters = vec![
+            chapter(0, 1, Some("zero")),
+            // max_start is still 0 after a chapter at 0, so another one at 0
+            // is *also* accepted (upstream `max_start == 0` trap).
+            chapter(0, 2, Some("zero2")),
+            chapter(500, 3, None),
+            // same start as the previous chapter: dropped
+            chapter(500, 4, Some("dup")),
+            // out of order: dropped
+            chapter(400, 5, Some("back")),
+            // uid 0: dropped
+            chapter(600, 0, Some("noid")),
+            // start == AV_NOPTS_VALUE: dropped
+            ChapterEntry {
+                start: AV_NOPTS_VALUE as u64,
+                end: AV_NOPTS_VALUE as u64,
+                uid: 9,
+                title: None,
+            },
+            chapter(700, 6, Some("last")),
+        ];
+        let mut ctx = AVFormatContext::new("chapters.mkv");
+        d.materialize_chapters(&mut ctx);
+        let ids: Vec<i64> = ctx.chapters.iter().map(|c| c.id).collect();
+        assert_eq!(ids, vec![1, 2, 3, 6]);
+        assert_eq!(ctx.chapters[0].metadata, vec![("title".to_string(), "zero".to_string())]);
+        assert!(ctx.chapters[2].metadata.is_empty());
+        assert_eq!(ctx.chapters[3].start, 700);
+        assert_eq!(ctx.chapters[0].time_base, AVRational::new(1, 1_000_000_000));
+    }
+
+    #[test]
+    fn avpriv_new_chapter_dedups_and_validates() {
+        let mut chapters: Vec<AVChapter> = Vec::new();
+        let mut monotonic = false;
+        let tb = AVRational::new(1, 1000);
+        add_chapter(&mut chapters, &mut monotonic, 5, tb, 0, 100, Some("a"));
+        add_chapter(&mut chapters, &mut monotonic, 6, tb, 50, 200, Some("b"));
+        assert!(monotonic);
+        // ids go backwards: monotonic turns off, id 6 is still found later
+        add_chapter(&mut chapters, &mut monotonic, 4, tb, 300, 400, None);
+        assert!(!monotonic);
+        add_chapter(&mut chapters, &mut monotonic, 6, tb, 70, 210, Some("b2"));
+        assert_eq!(chapters.len(), 3);
+        assert_eq!(chapters[1].start, 70);
+        assert_eq!(chapters[1].metadata, vec![("title".to_string(), "b2".to_string())]);
+        // end before start: rejected
+        add_chapter(&mut chapters, &mut monotonic, 9, tb, 500, 450, Some("bad"));
+        assert_eq!(chapters.len(), 3);
+        // None title removes it
+        add_chapter(&mut chapters, &mut monotonic, 7, tb, 500, 600, Some("c"));
+        add_chapter(&mut chapters, &mut monotonic, 7, tb, 500, 600, None);
+        assert!(chapters[3].metadata.is_empty());
+    }
+
+    #[test]
+    fn ebml_utf8_stops_at_embedded_nul() {
+        assert_eq!(ebml_utf8(b"Intro"), "Intro");
+        assert_eq!(ebml_utf8(b"Main\0Part"), "Main");
+        assert_eq!(ebml_utf8(b""), "");
     }
 }

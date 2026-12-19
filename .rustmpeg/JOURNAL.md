@@ -3705,3 +3705,8 @@
 - [DONE] af_channelmap, af_afreqshift (afreqshift+aphaseshift), af_superequalizer, af_adynamicequalizer, af_adrc -> filters61.rs. 10 oracle tests byte-exact.
 - MP4: creation_time parsing (mvhd/mdhd, pre-1970 heuristic) and chpl chapters (with avpriv_new_chapter) added; 2 oracle tests match ffprobe exactly, crate total 103.
 - Traps: adrc needs a scaled RDFT folded into fact[]; adynamicequalizer's ChannelContext is calloc-zeroed; afreqshift mixes double constants with float trig; chpl version != 0 has an unaccounted 4-byte field.
+
+## wave-234 - Matroska chapters demux+mux (2026-12-19)
+- Chapters parsed (with the read_header filter and avpriv_new_chapter semantics) and written (EditionEntry/ChapterAtom/Display, id regeneration, trailer write-once). 6 new oracle tests; demux matches ffprobe -show_chapters exactly and our muxed file is read by ffprobe 9.1 and remuxed by ffmpeg 9.1.
+- Traps: chapter start/end are uint64 defaulting to NOPTS; max_start == 0 accepts a second chapter at 0; a NULL title deletes the dict entry; EBML strings truncate at NUL.
+- Limit: chapter Tags are not ported; byte-identical mux not claimed (pre-existing EBML/CRC/UID differences).

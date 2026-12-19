@@ -3,6 +3,10 @@
 //! reading (no lacing in wave-5 mux output; demux handles Xiph/fixed/
 //! EBML lacing per matroskadec), SeekHead pointing at Info/Tracks/Cues.
 //!
+//! Chapters are parsed into `AVFormatContext.chapters` (matroskadec
+//! `matroska_chapters` + `avpriv_new_chapter`) and written by the muxer
+//! (`matroskaenc` `mkv_write_chapters`).
+//!
 //! Additional libavformat WebM tools ported from release/9.1:
 //! - [`webm_chunk`]: `webm_chunk.c`, the DASH chunk muxer (header chunk +
 //!   one file per chunk over the crate's Matroska/WebM muxer).

@@ -1,7 +1,8 @@
 //! Matroska muxer — port of `matroskaenc.c` core layout:
 //! EBML header (DocType matroska v4 / read v2), Segment (unknown size),
 //! SeekHead placeholder Void, Info (TimestampScale=1000000, MuxingApp),
-//! Tracks, one Cluster per `cluster_size`-ish grouping (we emit one
+//! Tracks, Chapters (from `AVFormatContext.chapters`, mkv_write_chapters),
+//! one Cluster per `cluster_size`-ish grouping (we emit one
 //! cluster per write_header..trailer session with SimpleBlocks, then
 //! patch SeekHead/Cues minimally: Cues written at trailer like upstream
 //! default (no live cues), SeekHead entries for Info/Tracks/Cues).
@@ -11,7 +12,7 @@
 //! but demux-by-oracle compatibility is verified in tests.
 
 use crate::codec_tags::mkv_string_for_codec;
-use crate::demux::{MatroskaDemuxer, ID_CUES, ID_DURATION, ID_CLUSTER, ID_EBML_HEADER, ID_INFO, ID_SEGMENT, ID_SEEKHEAD, ID_TRACKS};
+use crate::demux::{MatroskaDemuxer, ID_CHAPTERS, ID_CUES, ID_DURATION, ID_CLUSTER, ID_EBML_HEADER, ID_INFO, ID_SEGMENT, ID_SEEKHEAD, ID_TRACKS};
 use rustmpeg_format_core::context::InputFormat as MkvInputFormat;
 use crate::ebml::{write_id, write_size_min, write_uint};
 use rustmpeg_codec_core::codec_id::*;
@@ -83,6 +84,11 @@ pub struct MatroskaMuxer {
     segment_pos: usize,
     info_pos: usize,
     tracks_pos: usize,
+    /// Absolute position of the Chapters element written from
+    /// `AVFormatContext.chapters` (0 when none).
+    chapters_pos: usize,
+    /// `mkv->wrote_chapters`: chapters are written at most once.
+    wrote_chapters: bool,
     seekhead_pos: usize,
     cluster_pos: usize,
     cues: Vec<(i64, i64, i64)>, // (timecode, track, cluster_pos)
@@ -229,7 +235,8 @@ impl MatroskaMuxer {
         self.write_block(io, pkt)
     }
 
-    fn build_header(&mut self, ctx: &AVFormatContext, out: &mut Vec<u8>) {
+    fn build_header(&mut self, ctx: &AVFormatContext, out: &mut Vec<u8>) -> Result<(), i32> {
+        self.chapters_pos = 0;
         // EBML header
         let mut h = ElemWriter::new();
         h.uint_elem(0x4286, 1); // EBMLVersion
@@ -254,12 +261,16 @@ impl MatroskaMuxer {
         // Upstream reserves space; we write placeholder Void of 64 bytes then overwrite at trailer in seekable buffer.
         // Live output (webm_chunk) writes no SeekHead at all (matroskaenc `is_live`).
         if !self.live {
+            // One Seek entry per level-1 element: Info, Tracks, Cues, plus
+            // Chapters when chapters are muxed. A 4-byte SeekPosition still
+            // fits the extra entry in 72 bytes.
+            let reserve = if ctx.chapters.is_empty() { 58 } else { 72 };
             self.seekhead_pos = out.len();
             write_id(out, ID_SEEKHEAD);
-            write_size_min(out, 58);
+            write_size_min(out, reserve);
             let void_start = out.len();
             out.extend_from_slice(&vec![0xECu8; 1]); // Void marker inside (content overwritten at trailer)
-            out.resize(void_start + 58, 0);
+            out.resize(void_start + reserve as usize, 0);
         }
 
         // Info
@@ -336,6 +347,71 @@ impl MatroskaMuxer {
         tw.master(ID_TRACKS, &tracks.buf);
         out.extend_from_slice(&tw.buf);
         let _ = &mut iw;
+
+        // Chapters (mkv_write_chapters) come after Tracks and before
+        // Attachments/Tags.
+        let chapters_pos = out.len();
+        if self.write_chapters(ctx, out)? {
+            self.chapters_pos = chapters_pos;
+        }
+        Ok(())
+    }
+
+    /// `mkv_new_chapter_ids_needed()`: ids are regenerated (i + 1) when any
+    /// chapter has id 0 or shares its id with an earlier chapter.
+    fn new_chapter_ids_needed(ctx: &AVFormatContext) -> bool {
+        for (i, c) in ctx.chapters.iter().enumerate() {
+            if c.id == 0 {
+                return true;
+            }
+            if ctx.chapters[..i].iter().any(|prev| prev.id == c.id) {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// `mkv_write_chapters()`: Chapters > EditionEntry
+    /// (EditionFlagDefault unless WebM) > ChapterAtom(UID, TimeStart,
+    /// TimeEnd, ChapterDisplay(ChapString, ChapLanguage "und")).
+    /// Chapter tags (mkv_write_tag for the chapter metadata) are not
+    /// written: the Tags element is not ported.
+    fn write_chapters(&mut self, ctx: &AVFormatContext, out: &mut Vec<u8>) -> Result<bool, i32> {
+        if ctx.chapters.is_empty() || self.wrote_chapters {
+            return Ok(false);
+        }
+        let scale = AVRational::new(1, 1_000_000_000);
+        let create_new_ids = Self::new_chapter_ids_needed(ctx);
+        let mut chapters = ElemWriter::new();
+        let mut edition = ElemWriter::new();
+        if !self.webm {
+            edition.uint_elem(0x45DB, 1); // EditionFlagDefault
+        }
+        for (i, c) in ctx.chapters.iter().enumerate() {
+            let chapterstart = rustmpeg_util::av_rescale_q(c.start, c.time_base, scale);
+            let chapterend = rustmpeg_util::av_rescale_q(c.end, c.time_base, scale);
+            if chapterstart < 0 || chapterstart > chapterend || chapterend < 0 {
+                return Err(rustmpeg_util::AVERROR_INVALIDDATA);
+            }
+            let uid: u64 = if create_new_ids { i as u64 + 1 } else { c.id as u64 };
+            let mut atom = ElemWriter::new();
+            atom.uint_elem(0x73C4, uid); // ChapterUID
+            atom.uint_elem(0x91, chapterstart as u64); // ChapterTimeStart
+            atom.uint_elem(0x92, chapterend as u64); // ChapterTimeEnd
+            if let Some((_, title)) = c.metadata.iter().find(|(k, _)| k == "title") {
+                let mut disp = ElemWriter::new();
+                disp.str_elem(0x85, title); // ChapString
+                disp.str_elem(0x437C, "und"); // ChapLanguage
+                atom.master(0x80, &disp.buf); // ChapterDisplay
+            }
+            edition.master(0xB6, &atom.buf); // ChapterAtom
+        }
+        chapters.master(0x45B9, &edition.buf); // EditionEntry
+        let mut w = ElemWriter::new();
+        w.master(ID_CHAPTERS, &chapters.buf);
+        out.extend_from_slice(&w.buf);
+        self.wrote_chapters = true;
+        Ok(true)
     }
 }
 
@@ -373,7 +449,7 @@ impl OutputFormat for MatroskaMuxer {
         }
         // Build into memory then write (io may be MemoryIo in tests/CLI)
         let mut buf = Vec::new();
-        self.build_header(ctx, &mut buf);
+        self.build_header(ctx, &mut buf)?;
         io.avio_write(&buf)?;
         self.started = true;
         ctx.format_name = "matroska".to_string();
@@ -418,11 +494,19 @@ impl OutputFormat for MatroskaMuxer {
         }
     }
 
-    fn write_trailer(&mut self, _ctx: &mut AVFormatContext, io: &mut dyn AvioWrite) -> Result<(), i32> {
+    fn write_trailer(&mut self, ctx: &mut AVFormatContext, io: &mut dyn AvioWrite) -> Result<(), i32> {
         if let Some(cached) = self.cur_audio_pkt.take() {
             self.write_one(io, &cached)?;
         }
         self.flush_cluster(io)?;
+        // mkv_write_trailer() writes chapters that appeared after the
+        // header; mkv_write_chapters() is a no-op once written.
+        let chapters_pos = io.avio_tell() as usize;
+        let mut chapters = Vec::new();
+        if self.write_chapters(ctx, &mut chapters)? {
+            self.chapters_pos = chapters_pos;
+            io.avio_write(&chapters)?;
+        }
         io.avio_flush()
     }
 }
@@ -440,7 +524,18 @@ fn pkt_pts_ms(pkt: &AVPacket) -> i64 {
 /// In-memory finish helper: patches SeekHead positions + Duration into a
 /// completed mux buffer (used by CLI/tests with MemoryIo).
 pub fn patch_seekhead(buf: &mut [u8], info_pos: usize, tracks_pos: usize, cues_pos: usize, duration_ms: f64) {
-    // Find SeekHead element: rebuild its content in place if fits reserved 58 bytes.
+    patch_seekhead_entries(buf, info_pos, tracks_pos, 0, cues_pos, duration_ms);
+}
+
+fn patch_seekhead_entries(
+    buf: &mut [u8],
+    info_pos: usize,
+    tracks_pos: usize,
+    chapters_pos: usize,
+    cues_pos: usize,
+    duration_ms: f64,
+) {
+    // Find SeekHead element: rebuild its content in place if fits the reserved space.
     // SeekHead entries: SeekID (bytes of target ID) + SeekPosition (segment-relative).
     // Segment data starts after Segment header (unknown size 1 byte at segment_pos+4).
     // Our header layout: EBML hdr (variable) then Segment id(4)+0xFF. Segment-relative pos = abs_pos - (segment_pos+5).
@@ -456,6 +551,9 @@ pub fn patch_seekhead(buf: &mut [u8], info_pos: usize, tracks_pos: usize, cues_p
     };
     entry(&mut seek, &ID_INFO.to_be_bytes(), info_pos);
     entry(&mut seek, &ID_TRACKS.to_be_bytes(), tracks_pos);
+    if chapters_pos > 0 {
+        entry(&mut seek, &ID_CHAPTERS.to_be_bytes(), chapters_pos);
+    }
     if cues_pos > 0 {
         entry(&mut seek, &ID_CUES.to_be_bytes(), cues_pos);
     }
@@ -539,7 +637,14 @@ pub fn finish_buffer(buf: &mut Vec<u8>, mux: &MatroskaMuxer, duration_ms: f64) {
         buf.extend_from_slice(&w.buf);
         pos
     };
-    patch_seekhead(buf, mux.info_pos, mux.tracks_pos, cues_pos, duration_ms);
+    patch_seekhead_entries(
+        buf,
+        mux.info_pos,
+        mux.tracks_pos,
+        mux.chapters_pos,
+        cues_pos,
+        duration_ms,
+    );
     let _ = MemoryIo::new_writable();
 }
 
