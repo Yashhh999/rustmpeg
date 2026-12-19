@@ -1,0 +1,6 @@
+[rc=1]
+[stderr]
+[fsb @ 000002680f9c4ec0] Format fsb detected only with low score of 1, misdetection possible!
+[fsb @ 000002680f9c4ec0] version 9 is not implemented. Update your FFmpeg version to the newest one from Git. If the problem still occurs, it means that your file has a feature which has not been implemented.
+[fsb @ 000002680f9c4ec0] If you want to help, upload a sample of this file to https://streams.videolan.org/upload/ and contact the ffmpeg-devel mailing list. (ffmpeg-devel@ffmpeg.org)
+C:\Users\gupta\AppData\Local\Temp\opencode\w266_fmt\probe\fsb_bad_version.fsb: Not yet implemented in FFmpeg, patches welcome

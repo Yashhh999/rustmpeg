@@ -1,0 +1,4 @@
+[rc=1]
+[stderr]
+[hxvs @ 00000271d81a2840] invalid tag HXAF at pos 40
+C:\Users\gupta\AppData\Local\Temp\opencode\w266_fmt\probe\hxvs_bad_index.h264: Invalid data found when processing input

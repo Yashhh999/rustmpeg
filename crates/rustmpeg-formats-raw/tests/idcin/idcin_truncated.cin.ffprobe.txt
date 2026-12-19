@@ -1,0 +1,4 @@
+[rc=1]
+[stderr]
+[idcin @ 0000022b6cbf2b00] incomplete header
+C:\Users\gupta\AppData\Local\Temp\opencode\w266_fmt\probe\idcin_truncated.cin: End of file

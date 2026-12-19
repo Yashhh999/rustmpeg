@@ -1,0 +1,4 @@
+[rc=1]
+[stderr]
+[idcin @ 00000222e49957c0] invalid sample rate: 10
+C:\Users\gupta\AppData\Local\Temp\opencode\w266_fmt\probe\idcin_bad_rate.cin: Invalid data found when processing input

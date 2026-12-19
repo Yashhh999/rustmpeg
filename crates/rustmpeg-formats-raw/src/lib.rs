@@ -73,6 +73,9 @@
 //!
 //! Argonaut Games CVG (demux + mux), Westwood Studios VQA and Sierra VMD
 //! complete the batch.
+//!
+//! FMOD Sample Bank (FSB), HXVF/HXVS IP camera and id Quake II CIN demuxers
+//! close the batch.
 
 #![forbid(unsafe_code)]
 
@@ -117,6 +120,7 @@ pub mod fits;
 pub mod flic;
 pub mod fourxm;
 pub mod frm;
+pub mod fsb;
 pub mod fwse;
 pub mod gdv;
 pub mod g722;
@@ -125,9 +129,11 @@ pub mod gsm;
 pub mod hca;
 pub mod hcom;
 pub mod hnm;
+pub mod hxvs;
 pub mod ico;
 pub mod imx;
 pub mod idroq;
+pub mod idcin;
 mod idx;
 pub mod shorten;
 pub mod g726;
@@ -267,10 +273,13 @@ pub use gsm::GsmDemuxer;
 pub use hcom::HcomDemuxer;
 pub use hca::HcaDemuxer;
 pub use hnm::HnmDemuxer;
+pub use hxvs::HxvsDemuxer;
 pub use ico::{IcoDemuxer, IcoMuxer};
 pub use imx::ImxDemuxer;
 pub use idroq::{RoqDemuxer, RoqMuxer};
+pub use idcin::IdcinDemuxer;
 pub use fwse::FwseDemuxer;
+pub use fsb::FsbDemuxer;
 pub use gdv::GdvDemuxer;
 pub use shorten::{ShortenDemuxer, ShortenMuxer};
 pub use g726::{G726Demuxer, G726Muxer};

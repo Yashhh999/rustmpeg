@@ -1,0 +1,4 @@
+[rc=1]
+[stderr]
+[idcin @ 000002633e754a00] invalid channels: 3
+C:\Users\gupta\AppData\Local\Temp\opencode\w266_fmt\probe\idcin_bad_channels.cin: Invalid data found when processing input

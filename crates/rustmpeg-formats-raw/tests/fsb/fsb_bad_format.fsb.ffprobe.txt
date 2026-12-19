@@ -1,0 +1,5 @@
+[rc=1]
+[stderr]
+[fsb @ 000001d7fa9970c0] format 0x4000000 is not implemented. Update your FFmpeg version to the newest one from Git. If the problem still occurs, it means that your file has a feature which has not been implemented.
+[fsb @ 000001d7fa9970c0] If you want to help, upload a sample of this file to https://streams.videolan.org/upload/ and contact the ffmpeg-devel mailing list. (ffmpeg-devel@ffmpeg.org)
+C:\Users\gupta\AppData\Local\Temp\opencode\w266_fmt\probe\fsb_bad_format.fsb: Not yet implemented in FFmpeg, patches welcome

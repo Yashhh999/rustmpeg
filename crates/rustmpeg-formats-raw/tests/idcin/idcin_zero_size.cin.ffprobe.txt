@@ -1,0 +1,4 @@
+[rc=1]
+[stderr]
+[idcin @ 000002a526774c80] [IMGUTILS @ 000000a579bff230] Picture size 0x200 is invalid
+C:\Users\gupta\AppData\Local\Temp\opencode\w266_fmt\probe\idcin_zero_size.cin: Invalid data found when processing input
