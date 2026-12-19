@@ -7,20 +7,27 @@
 //! finished buffer.
 //!
 //! Scope notes:
-//! - `write_id3v2`/picture APIC queuing is not implemented (option
-//!   default is off; no ID3v2 writer exists in this workspace yet).
-//! - Format metadata (`title`, `author`, `copyright`, `comment`) is read
-//!   from the audio stream's metadata list because `AVFormatContext` has
-//!   no format-level dictionary in this port.
+//! - `write_id3v2` (default off) and `id3v2_version` (default 4) are the
+//!   upstream `AVOption`s, exposed as public fields of [`AiffMuxer`]; when
+//!   enabled, `write_trailer` appends the `ID3 ` chunk built by
+//!   `id3v2enc.rs` from `AVFormatContext::metadata`, the context chapters
+//!   and the queued picture packets, exactly like `put_id3v2_tags`.
+//! - `metadata_header_padding` (default 0) is likewise a public field.
+//! - Format metadata (`title`, `author`, `copyright`, `comment`) for the
+//!   AIFF text chunks is read from the audio stream's metadata list (the
+//!   port convention); the `ID3 ` chunk reads `AVFormatContext::metadata`
+//!   like upstream.
 //! - `CHAN` is emitted for >2 channels using the native layout mask,
 //!   matching `ff_mov_write_chan`.
 
 use crate::aiff::{aiff_codec_get_tag, bits_per_sample, chan_payload, tag, TAG_NONE};
+use crate::id3v2::ID3V2_DEFAULT_MAGIC;
+use crate::id3v2enc::{Id3v2Writer, Metadata};
 use rustmpeg_codec_core::codec_id::*;
 use rustmpeg_format_core::avio::AvioWrite;
 use rustmpeg_format_core::context::{OutputFormat, AVFormatContext};
 use rustmpeg_util::intreadwrite::{av_wb16, av_wb32, av_wb64, av_wl32};
-use rustmpeg_util::{AVPacket, AVRational};
+use rustmpeg_util::{av_dict_set, AVPacket, AVRational};
 
 const TAG_QDM2: u32 = tag(b'Q', b'D', b'M', b'2');
 const TAG_QCELP: u32 = tag(b'Q', b'c', b'l', b'p');
@@ -35,12 +42,31 @@ pub struct AiffMuxState {
     pub block_align: i32,
     pub data_size: Option<i64>,
     pub started: bool,
+    /// `AIFFOutputContext.pict_list`: first picture packet per stream.
+    pub pict_list: Vec<AVPacket>,
 }
 
 /// AIFF / AIFF-C muxer.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct AiffMuxer {
     state: AiffMuxState,
+    /// `write_id3v2` AVOption (default 0 = off).
+    pub write_id3v2: bool,
+    /// `id3v2_version` AVOption (default 4; 3 and 4 supported).
+    pub id3v2_version: i32,
+    /// `AVFormatContext.metadata_header_padding` (default 0).
+    pub metadata_header_padding: i32,
+}
+
+impl Default for AiffMuxer {
+    fn default() -> Self {
+        Self {
+            state: AiffMuxState::default(),
+            write_id3v2: false,
+            id3v2_version: 4,
+            metadata_header_padding: 0,
+        }
+    }
 }
 
 impl AiffMuxer {
@@ -107,6 +133,66 @@ impl AiffMuxer {
             .get(idx)
             .map(|s| s.metadata.clone())
             .unwrap_or_default()
+    }
+
+    /// `put_id3v2_tags`: write the `ID3 ` chunk (header, ID3v2 tag from
+    /// `AVFormatContext::metadata` + chapters + queued APIC pictures, then
+    /// the required padding byte for an odd payload).
+    fn put_id3v2_tags(
+        &mut self,
+        ctx: &mut AVFormatContext,
+        io: &mut dyn AvioWrite,
+    ) -> Result<(), i32> {
+        if ctx.metadata.is_none() && ctx.chapters.is_empty() && self.state.pict_list.is_empty() {
+            return Ok(());
+        }
+        // `id3v2_version` AVOption range is 3..4.
+        if !(3..=4).contains(&self.id3v2_version) {
+            return Err(-22);
+        }
+
+        // The port's `AVDictionary` is a `Vec` model inside id3v2enc; the C
+        // writer mutates `s->metadata` in place, so the result is copied back
+        // with the same MULTIKEY|DEDUP semantics used by ff_metadata_conv.
+        let mut metadata: Metadata = match &ctx.metadata {
+            Some(d) => d
+                .entries()
+                .iter()
+                .map(|e| (e.key.clone(), e.value.clone().unwrap_or_default()))
+                .collect(),
+            None => Vec::new(),
+        };
+
+        let mut writer = Id3v2Writer::start(self.id3v2_version, ID3V2_DEFAULT_MAGIC);
+        writer.write_metadata(&mut metadata, &mut ctx.chapters)?;
+
+        ctx.metadata = None;
+        for (k, v) in &metadata {
+            av_dict_set(
+                &mut ctx.metadata,
+                Some(k.as_str()),
+                Some(v.as_str()),
+                rustmpeg_util::opt::AV_DICT_MULTIKEY | rustmpeg_util::opt::AV_DICT_DEDUP,
+            );
+        }
+
+        for pkt in &self.state.pict_list {
+            let Some(st) = ctx.streams.get(pkt.stream_index.max(0) as usize) else {
+                return Err(-22);
+            };
+            let stream_metadata: Metadata = st.metadata.clone();
+            writer.write_apic(st.codecpar.codec_id, &stream_metadata, pkt.data())?;
+        }
+        writer.finish(self.metadata_header_padding);
+        let tag = writer.into_bytes();
+
+        Self::fourcc(io, b"ID3 ")?;
+        Self::wb32(io, tag.len() as u32)?;
+        io.avio_write(&tag)?;
+        if tag.len() & 1 != 0 {
+            io.avio_write(&[0u8])?;
+        }
+        Ok(())
     }
 
     /// Apply the three trailer seek-back fixups to a finished buffer.
@@ -274,22 +360,35 @@ impl OutputFormat for AiffMuxer {
     ) -> Result<(), i32> {
         if pkt.stream_index as usize == self.state.audio_stream_idx {
             io.avio_write(pkt.data())?;
+            if let Some(st) = ctx.streams.get_mut(self.state.audio_stream_idx) {
+                st.nb_frames += 1;
+            }
         } else if let Some(st) = ctx.streams.get_mut(pkt.stream_index.max(0) as usize) {
-            // Picture packets are only used by ID3v2 APIC writing; count
-            // them like upstream's nb_frames guard.
-            st.nb_frames += 1;
+            // mux.c `write_packet()` increments nb_frames after the muxer's
+            // write_packet returns, so this check sees the pre-increment
+            // value: only the first picture of each stream is queued.
+            let n = st.nb_frames;
+            st.nb_frames = n + 1;
+            if n >= 1 {
+                return Ok(());
+            }
+            self.state.pict_list.push(pkt.clone());
         }
         Ok(())
     }
 
     fn write_trailer(
         &mut self,
-        _ctx: &mut AVFormatContext,
+        ctx: &mut AVFormatContext,
         io: &mut dyn AvioWrite,
     ) -> Result<(), i32> {
         let data_size = io.avio_tell();
+        // Chunks sizes must be even
         if data_size & 1 != 0 {
             io.avio_write(&[0u8])?;
+        }
+        if self.write_id3v2 {
+            self.put_id3v2_tags(ctx, io)?;
         }
         self.state.data_size = Some(data_size);
         io.avio_flush()?;

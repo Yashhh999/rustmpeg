@@ -5,9 +5,11 @@
 //! Scope notes:
 //! - PCM / float PCM / A-law / mu-law / ADPCM / GSM / QDM / QCELP tag
 //!   mapping and block_align/duration rules are ported verbatim.
-//! - The `ID3 ` chunk is skipped as a whole: upstream parses ID3v2 tags,
-//!   APIC pictures, and chapters through `id3v2.c`; this crate has no
-//!   format-level metadata dictionary and does not attach APIC streams.
+//! - The `ID3 ` chunk is parsed with the local `id3v2.c` port: tag metadata
+//!   goes into `ctx.metadata` (upstream `s->metadata`), APIC frames create
+//!   attached-picture streams (`AVStream::attached_pic`) and CHAP frames
+//!   create chapters, exactly like `aiff_read_header`'s `ff_id3v2_read` /
+//!   `ff_id3v2_parse_apic` / `ff_id3v2_parse_chapters` calls.
 //! - `NAME`/`AUTH`/`(c) `/`ANNO` metadata is exposed on stream 0's
 //!   metadata list (the port's `AVFormatContext` has no format-level
 //!   dictionary, matching the APE/FLAC demuxer convention).
@@ -407,8 +409,24 @@ impl InputFormat for AiffDemuxer {
                     }
                 }
                 TAG_ID3 => {
-                    // ID3v2 metadata/pictures/chapters deliberately skipped.
-                    skip(io, size)?;
+                    // aiffdec.c: parse the ID3 chunk, materialize APIC
+                    // pictures and CHAP chapters, then skip to the chunk end.
+                    let position = io.avio_tell();
+                    let id3v2_extra_meta = crate::id3v2::id3v2_read(
+                        io,
+                        crate::id3v2::ID3V2_DEFAULT_MAGIC,
+                        &mut ctx.metadata,
+                        size,
+                    );
+                    if !id3v2_extra_meta.is_empty() {
+                        crate::id3v2::parse_apic(ctx, &id3v2_extra_meta)?;
+                        crate::id3v2::parse_chapters(ctx, &id3v2_extra_meta)?;
+                    }
+                    let end = position + size;
+                    let now = io.avio_tell();
+                    if end > now {
+                        skip(io, end - now)?;
+                    }
                 }
                 TAG_FVER => {
                     version = read_rb32(io)?;
