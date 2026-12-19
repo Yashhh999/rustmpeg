@@ -3747,3 +3747,8 @@
 - [DONE] ac3dec.c VBR path: running-average bit_rate (AC-3 only; E-AC-3 keeps the first frame's probe), estimate_timings_from_bit_rate duration and update_stream_timings format duration/bit rate (double truncation). Eac3Muxer added; both muxers enforce their codec with EINVAL, correct names/MIME/extensions.
 - Oracle: VBR AC-3 (256000 / 21600 / 0.24) and E-AC-3 (192000 / 28800 / 0.32) match ffprobe exactly; mismatched muxers exit -22 like ffmpeg; 6 fixtures remux byte-identically. 7 unit + 12 oracle tests.
 - Traps: the parser averages only N-1 frames (counts a frame when the next sync is found); format bit rate is recomputed from the rounded duration; write_packet before write_header is EINVAL.
+
+## wave-246 - swscale continuation 8: MSB planar + semi-planar high-bit outputs (2026-12-19)
+- 432 fixtures now BYTE-EXACT (21 added): MSB planar YUV 10/12 (LE/BE), P010/P012/P210/P410, NV20, P016/P216/P416, with PlanarWriter selection mirroring ff_sws_init_output_funcs. 25 unit + 4 oracle tests.
+- Traps: writer choice follows component depth, not the descriptor shift (10-bit semi-planar uses shift 6, 12-bit 4, NV20 0; P016 mixes yuv2plane16 luma with yuv2nv12cX16 chroma); yuv2p01xcX ignores chroma dither and does not honour isSwappedChroma; 10-bit/MSB templates truncate the source to int16 while 16-bit ones wrap int32 sums; NV20 is 4:2:2.
+- Remaining: half-float/32-bit int planar RGB input, float gray output, dither tails, odd packed tails, remaining packed-YUV destinations, cross-endian rgb wrapper.
