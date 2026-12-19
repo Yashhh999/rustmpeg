@@ -56,6 +56,26 @@
 //!   codecs) of `ff_mmf_muxer`.
 //! - `av_get_packet` sets `AV_PKT_FLAG_CORRUPT` on a short read; the demuxer
 //!   keeps that flag when `Awa` claims more bytes than the file holds.
+//!
+//! ## Upstream coverage (release/9.1 audit)
+//!
+//! Every function of `libavformat/mmf.c` at release/9.1 is ported:
+//! `mmf_probe` ([`MmfDemuxer::probe_bytes`]), `mmf_read_header` and
+//! `mmf_read_packet` (the [`MmfDemuxer`] [`InputFormat`] impl; packet
+//! timestamps follow `av_get_packet` + `compute_pkt_fields`, and
+//! [`rustmpeg_format_core::demux::av_get_audio_frame_duration2`] is the
+//! literal duration helper), `mmf_rate`/`mmf_rate_code` ([`mmf_rate`],
+//! [`mmf_rate_code`]), `mmf_write_header`, `put_varlength`, `mmf_write_trailer`
+//! and the local `end_tag_be` (the [`MmfMuxer`] [`OutputFormat`] impl plus
+//! [`MmfMuxer::write_trailer_seekable`] / [`MmfMuxer::patch`]), and both
+//! format registrations (`FFInputFormat`/`FFOutputFormat` fields:
+//! [`output_format_desc`], [`MMF_MUXER_FLAGS_INTERNAL`], [`validate_streams`]).
+//! The 9.1 file has no AVOptions on either format (`ffmpeg -h muxer=mmf` and
+//! `-h demuxer=mmf` list none), and the only SMAF chunks it knows are the ones
+//! above. `tests/oracle_mmf.rs` additionally replays upstream's own FATE
+//! vector for this muxer (`tests/ref/lavf/mmf`: 22611 bytes, MD5
+//! `643fadf7482f6d937ed75ec4f508e4f1`, decoded CRC `0x8dea1388`), embedded as
+//! `fate_mmf.mmf.hex`.
 
 #![forbid(unsafe_code)]
 // C-width casts are intentional in this literal port: AVIO offsets are
@@ -75,7 +95,7 @@ use rustmpeg_format_core::avformat::avpriv_set_pts_info;
 use rustmpeg_format_core::avio::{AvioRead, AvioWrite, AVIO_SEEKABLE_NORMAL};
 use rustmpeg_format_core::aviobuf::{SEEK_CUR, SEEK_SET};
 use rustmpeg_format_core::context::{flags, AVFormatContext, AVStream, InputFormat, OutputFormat};
-use rustmpeg_format_core::demux::{is_relative, RELATIVE_TS_BASE};
+use rustmpeg_format_core::demux::{av_get_audio_frame_duration2, is_relative, RELATIVE_TS_BASE};
 use rustmpeg_format_core::format::{AVFMT_GENERIC_INDEX, OutputFormatDesc};
 use rustmpeg_format_core::seek::{
     av_add_index_entry, ff_reduce_index, SeekCaps, SeekContext, SeekFormat, SeekIo,
@@ -197,18 +217,18 @@ fn default_channel_layout(nb_channels: i32) -> ChannelLayout {
     }
 }
 
-/// `av_get_audio_frame_duration2` for the ADPCM-Yamaha stream MMF creates:
-/// the generic exact-bits path `frame_bytes * 8 / (bits_per_coded_sample *
-/// channels)` (verified against ffprobe: 1024 mono bytes -> 2048 ticks,
-/// 1024 stereo bytes -> 1024 ticks).
+/// `av_get_audio_frame_duration2` for the ADPCM-Yamaha stream MMF creates,
+/// delegating to the literal `libavcodec/utils.c` port in
+/// [`rustmpeg_format_core::demux`]. For `ADPCM_YAMAHA`
+/// `av_get_exact_bits_per_sample` is 4, so the exact-bits path
+/// `frame_bytes * 8 / (4 * channels)` applies (verified against ffprobe:
+/// 1024 mono bytes -> 2048 ticks, 1024 stereo bytes -> 1024 ticks).
+///
+/// Upstream calls it with `pkt->size` (an `int`); `frame_bytes` is converted
+/// exactly like that argument, so values above `i32::MAX` truncate.
 #[must_use]
 pub fn audio_frame_duration(par: &AVCodecParameters, frame_bytes: usize) -> i64 {
-    let ch = par.ch_layout.nb_channels;
-    let bps = par.bits_per_coded_sample;
-    if bps > 0 && ch > 0 && frame_bytes > 0 {
-        return frame_bytes as i64 * 8 / (i64::from(bps) * i64::from(ch));
-    }
-    0
+    i64::from(av_get_audio_frame_duration2(par, frame_bytes as i32))
 }
 
 /// One `AVIO` read into `buf`; short at EOF, rest stays zero. This mirrors
@@ -992,6 +1012,21 @@ mod tests {
     }
 
     #[test]
+    fn audio_frame_duration_uses_exact_bits() {
+        // av_get_audio_frame_duration2() takes bits from
+        // av_get_exact_bits_per_sample(ADPCM_YAMAHA) = 4; codecpar's
+        // bits_per_coded_sample is not consulted for this codec.
+        let mut par = AVCodecParameters::new(AVMEDIA_TYPE_AUDIO, AV_CODEC_ID_ADPCM_YAMAHA);
+        par.sample_rate = 8000;
+        par.bits_per_coded_sample = 0;
+        par.ch_layout = default_channel_layout(1);
+        assert_eq!(audio_frame_duration(&par, 1024), 2048);
+        par.ch_layout = default_channel_layout(2);
+        assert_eq!(audio_frame_duration(&par, 1024), 1024);
+        assert_eq!(audio_frame_duration(&par, 0), 0);
+    }
+
+    #[test]
     fn varlength_symbols() {
         let mut v = Vec::new();
         put_varlength(&mut v, 64);
@@ -1005,6 +1040,30 @@ mod tests {
         v.clear();
         put_varlength(&mut v, 625);
         assert_eq!(v, [0x83, 0x71]);
+    }
+
+    #[test]
+    fn varlength_boundaries_and_truncation() {
+        let enc = |val: i32| {
+            let mut v = Vec::new();
+            put_varlength(&mut v, val);
+            v
+        };
+        assert_eq!(enc(0), [0x00]);
+        // 127 is the last one-byte symbol, 128 the first two-byte one.
+        assert_eq!(enc(127), [0x7f]);
+        assert_eq!(enc(128), [0x80, 0x00]);
+        assert_eq!(enc(255), [0x80, 0x7f]);
+        assert_eq!(enc(256), [0x81, 0x00]);
+        assert_eq!(enc(0x3fff), [0xfe, 0x7f]);
+        assert_eq!(enc(0x4000), [0xff, 0x00]);
+        // Upstream only ever writes two bytes: the high bits of val - 128
+        // beyond bit 13 are lost, so 16512 encodes exactly like 128 ...
+        assert_eq!(enc(16512), [0x80, 0x00]);
+        // ... and INT_MAX exactly like 0x3fff.
+        assert_eq!(enc(i32::MAX), [0xfe, 0x7f]);
+        // Negative values take the val < 128 path and truncate to u8.
+        assert_eq!(enc(-1), [0xff]);
     }
 
     #[test]
@@ -1255,6 +1314,28 @@ mod tests {
         mux.write_header(&mut mctx, &mut out).unwrap();
         assert_eq!(mctx.streams[0].pts_wrap_bits, 64);
         assert_eq!(mctx.streams[0].time_base, AVRational::new(1, 8000));
+    }
+
+    #[test]
+    fn truncated_header_uses_eof_zero_reads() {
+        // avio_rl32/avio_r8 return 0 at EOF, so a truncated file walks the
+        // same branches as a zero-filled one.
+        let mut d = MmfDemuxer::new();
+        let mut ctx = AVFormatContext::new("t.mmf");
+        // No chunk tag after the magic: tag 0 is neither MTR nor ATR.
+        let mut io = MemoryIo::from_slice(b"MMMD\x00\x00\x00\x00");
+        assert_eq!(d.read_header(&mut ctx, &mut io).unwrap_err(), AVERROR_PATCHWELCOME);
+
+        // ATR cut after format/sequence: params reads 0 (rate code 0 = 4000)
+        // and the missing Awa chunk is invalid data.
+        let mut f = Vec::new();
+        f.extend_from_slice(b"MMMD");
+        f.extend_from_slice(&wb32v(0));
+        f.extend_from_slice(b"ATR\x00");
+        f.extend_from_slice(&wb32v(0));
+        f.extend_from_slice(&[0, 0]);
+        let mut io = MemoryIo::from_slice(&f);
+        assert_eq!(d.read_header(&mut ctx, &mut io).unwrap_err(), AVERROR_INVALIDDATA);
     }
 
     #[test]

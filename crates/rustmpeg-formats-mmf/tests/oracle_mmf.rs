@@ -15,14 +15,53 @@
 //! `pos` shifted by 11. `mono8000_01_bitexact.mmf` comes from
 //! `ffmpeg -i mono8000_01.mmf -c copy -fflags +bitexact -f mmf`.
 //!
+//! `fate_mmf.mmf` is upstream's own FATE vector for this muxer, reproduced
+//! with the system ffmpeg 9.1:
+//!
+//! ```text
+//! tests/audiogen asynth1.sw            # upstream tests/audiogen.c defaults
+//! ffmpeg -auto_conversion_filters -flags +bitexact -idct simple \
+//!        -sws_flags +accurate_rnd+bitexact -fflags +bitexact -threads 1 \
+//!        -ar 44100 -f s16le -i asynth1.sw \
+//!        -flags +bitexact -idct simple -sws_flags +accurate_rnd+bitexact \
+//!        -fflags +bitexact -threads 1 -dct fastint -metadata title=lavftest \
+//!        -t 1 -qscale 10 -f mmf fate_mmf.mmf
+//! ```
+//!
+//! It matches `tests/ref/lavf/mmf` exactly: 22611 bytes, MD5
+//! `643fadf7482f6d937ed75ec4f508e4f1`, decoded output CRC `0x8dea1388`. The
+//! FATE command is bitexact (OPDA `VN:Lavf,`, header 83 bytes) and the
+//! ADPCM-Yamaha encoder pads the 44100 samples to 45056 (six packets:
+//! 4096x5 + 2048).
+//!
+//! The hand-assembled edge fixtures are derived from `mono8000_01.mmf`
+//! (sizes fixed like `aspi_variant`):
+//! - `multi_skip_head.mmf`: an extra `CNTI` + `OPDA` chunk after the first
+//!   `CNTI` (two of each are skipped before `ATR`),
+//! - `multi_skip_tail.mmf`: `Atsq` + `AspI` + `Atsq` before `Awa` (the wave
+//!   skip loop runs three times),
+//! - `trailing_chunk.mmf`: an `Mtsq` chunk after the `Awa` payload (ignored:
+//!   packets stop at `data_end`),
+//! - `awa_zero.mmf`: `Awa` size 0 (no packets),
+//! - `awa_short.mmf`: `Awa` size 2 (one 2-byte packet),
+//! - `awa_short_read.mmf`: `Awa` size 5000 but 1024 bytes present
+//!   (`av_get_packet` flags the short read CORRUPT).
+//!
+//! `zero8000.mmf` is `ffmpeg -f lavfi -i anullsrc=r=8000:cl=mono -t 0 -c:a
+//! adpcm_yamaha -f mmf` (header only, gatetime 0). `stereo_pipe.mmf` and
+//! `bitexact_pipe.mmf` are the same encode written to `pipe:1` (stereo with
+//! `-strict -2`; bitexact with `-fflags +bitexact` after `-i`): `Awa` keeps
+//! the `0xffffffff` placeholder and the short final read is CORRUPT.
+//!
 //! Expected stream/packet values below are ffprobe 9.1 output for those
 //! files. At dev time `ffmpeg -i fixture -c copy [-strict -2] -f mmf out.mmf`
-//! reproduced every fixture byte-for-byte, so the mux assertions compare our
-//! output against the embedded oracle bytes directly. `piped8000_15.mmf` is
-//! the same encode written to a pipe (`-f mmf pipe:1`): `mmf_write_trailer`
-//! patches nothing there, and the final short packet is flagged
-//! `AV_PKT_FLAG_CORRUPT` by `av_get_packet`. Re-muxing it to a seekable
-//! output reproduces `seekable8000_15.mmf`.
+//! reproduced every fixture byte-for-byte (`piped8000_15.mmf` remuxes to
+//! `seekable8000_15.mmf`), so the mux assertions compare our output against
+//! the embedded oracle bytes directly. `piped8000_15.mmf` is the same encode
+//! written to a pipe (`-f mmf pipe:1`): `mmf_write_trailer` patches nothing
+//! there, and the final short packet is flagged `AV_PKT_FLAG_CORRUPT` by
+//! `av_get_packet`. Re-muxing it to a seekable output reproduces
+//! `seekable8000_15.mmf`.
 //!
 //! Stream `start_time`/`duration` are `AV_NOPTS_VALUE`: `mmf_read_header`
 //! never sets them (ffprobe's `duration_ts` comes from
@@ -231,6 +270,145 @@ const FIXTURES: &[Fixture] = &[
             (2048, 8192, 4096, 4188, KEY_CORRUPT),
         ],
     },
+    Fixture {
+        // Upstream FATE vector (tests/ref/lavf/mmf), bitexact 44100 Hz mono.
+        name: "fate_mmf.mmf",
+        hex: "tests/fixtures/fate_mmf.mmf.hex",
+        remux_hex: "tests/fixtures/fate_mmf.mmf.hex",
+        strict: false,
+        bitexact: true,
+        seekable: true,
+        sample_rate: 44100,
+        channels: 1,
+        bit_rate: 176_400,
+        packets: &[
+            (4096, 0, 8192, 83, KEY),
+            (4096, 8192, 8192, 4179, KEY),
+            (4096, 16384, 8192, 8275, KEY),
+            (4096, 24576, 8192, 12371, KEY),
+            (4096, 32768, 8192, 16467, KEY),
+            (2048, 40960, 4096, 20563, KEY),
+        ],
+    },
+    Fixture {
+        // Zero audio packets: Awa size 0, Atsq gatetime 0.
+        name: "zero8000.mmf",
+        hex: "tests/fixtures/zero8000.mmf.hex",
+        remux_hex: "tests/fixtures/zero8000.mmf.hex",
+        strict: false,
+        bitexact: false,
+        seekable: true,
+        sample_rate: 8000,
+        channels: 1,
+        bit_rate: 32000,
+        packets: &[],
+    },
+    Fixture {
+        // Extra CNTI + OPDA chunks before ATR: pos shifts by 25.
+        name: "multi_skip_head.mmf",
+        hex: "tests/fixtures/multi_skip_head.mmf.hex",
+        remux_hex: "tests/fixtures/mono8000_01.mmf.hex",
+        strict: false,
+        bitexact: false,
+        seekable: true,
+        sample_rate: 8000,
+        channels: 1,
+        bit_rate: 32000,
+        packets: &[(1024, 0, 2048, 117, KEY)],
+    },
+    Fixture {
+        // Atsq + AspI + Atsq before Awa: pos shifts by 59.
+        name: "multi_skip_tail.mmf",
+        hex: "tests/fixtures/multi_skip_tail.mmf.hex",
+        remux_hex: "tests/fixtures/mono8000_01.mmf.hex",
+        strict: false,
+        bitexact: false,
+        seekable: true,
+        sample_rate: 8000,
+        channels: 1,
+        bit_rate: 32000,
+        packets: &[(1024, 0, 2048, 151, KEY)],
+    },
+    Fixture {
+        // Mtsq chunk after the Awa payload: not read as audio (data_end).
+        name: "trailing_chunk.mmf",
+        hex: "tests/fixtures/trailing_chunk.mmf.hex",
+        remux_hex: "tests/fixtures/mono8000_01.mmf.hex",
+        strict: false,
+        bitexact: false,
+        seekable: true,
+        sample_rate: 8000,
+        channels: 1,
+        bit_rate: 32000,
+        packets: &[(1024, 0, 2048, 92, KEY)],
+    },
+    Fixture {
+        // Awa size 0 despite 1024 payload bytes: no packets.
+        name: "awa_zero.mmf",
+        hex: "tests/fixtures/awa_zero.mmf.hex",
+        remux_hex: "tests/fixtures/zero8000.mmf.hex",
+        strict: false,
+        bitexact: false,
+        seekable: true,
+        sample_rate: 8000,
+        channels: 1,
+        bit_rate: 32000,
+        packets: &[],
+    },
+    Fixture {
+        // Awa size 2: one 2-byte packet, duration 4.
+        name: "awa_short.mmf",
+        hex: "tests/fixtures/awa_short.mmf.hex",
+        remux_hex: "tests/fixtures/awa_short_remux.mmf.hex",
+        strict: false,
+        bitexact: false,
+        seekable: true,
+        sample_rate: 8000,
+        channels: 1,
+        bit_rate: 32000,
+        packets: &[(2, 0, 4, 92, KEY)],
+    },
+    Fixture {
+        // Awa claims 5000 bytes, 1024 present: short read -> CORRUPT.
+        name: "awa_short_read.mmf",
+        hex: "tests/fixtures/awa_short_read.mmf.hex",
+        remux_hex: "tests/fixtures/mono8000_01.mmf.hex",
+        strict: false,
+        bitexact: false,
+        seekable: true,
+        sample_rate: 8000,
+        channels: 1,
+        bit_rate: 32000,
+        packets: &[(1024, 0, 2048, 92, KEY_CORRUPT)],
+    },
+    Fixture {
+        // Stereo written to a pipe (-strict -2): Awa size placeholder and
+        // Atsq zeros stay.
+        name: "stereo_pipe.mmf (non-seekable)",
+        hex: "tests/fixtures/stereo_pipe.mmf.hex",
+        remux_hex: "tests/fixtures/stereo_pipe.mmf.hex",
+        strict: true,
+        bitexact: false,
+        seekable: false,
+        sample_rate: 8000,
+        channels: 2,
+        bit_rate: 32000,
+        packets: &[(4096, 0, 4096, 92, KEY)],
+    },
+    Fixture {
+        // Bitexact written to a pipe: header 83 bytes, one 2048-byte packet
+        // requested as 4096 -> CORRUPT.
+        name: "bitexact_pipe.mmf (non-seekable)",
+        hex: "tests/fixtures/bitexact_pipe.mmf.hex",
+        remux_hex: "tests/fixtures/bitexact_pipe.mmf.hex",
+        strict: false,
+        bitexact: true,
+        seekable: false,
+        sample_rate: 8000,
+        channels: 1,
+        bit_rate: 32000,
+        packets: &[(2048, 0, 4096, 83, KEY_CORRUPT)],
+    },
 ];
 
 fn load_hex(path: &str) -> Vec<u8> {
@@ -431,4 +609,55 @@ fn oracle_mmf_pipe_nonseekable() {
 #[test]
 fn oracle_mmf_pipe_remux_seekable() {
     check(&FIXTURES[11]);
+}
+
+#[test]
+fn oracle_mmf_fate_reference() {
+    // Upstream tests/ref/lavf/mmf: 22611 bytes, md5 643fadf7...
+    check(&FIXTURES[12]);
+}
+
+#[test]
+fn oracle_mmf_zero_packets() {
+    check(&FIXTURES[13]);
+}
+
+#[test]
+fn oracle_mmf_multi_skip_head_chunks() {
+    check(&FIXTURES[14]);
+}
+
+#[test]
+fn oracle_mmf_multi_skip_tail_chunks() {
+    check(&FIXTURES[15]);
+}
+
+#[test]
+fn oracle_mmf_trailing_chunk_ignored() {
+    check(&FIXTURES[16]);
+}
+
+#[test]
+fn oracle_mmf_awa_zero_size() {
+    check(&FIXTURES[17]);
+}
+
+#[test]
+fn oracle_mmf_awa_short_size() {
+    check(&FIXTURES[18]);
+}
+
+#[test]
+fn oracle_mmf_awa_short_read_corrupt() {
+    check(&FIXTURES[19]);
+}
+
+#[test]
+fn oracle_mmf_stereo_pipe() {
+    check(&FIXTURES[20]);
+}
+
+#[test]
+fn oracle_mmf_bitexact_pipe() {
+    check(&FIXTURES[21]);
 }

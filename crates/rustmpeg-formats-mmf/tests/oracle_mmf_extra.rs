@@ -26,10 +26,13 @@
 //! ffprobe seeks with `avformat_seek_file(ic, -1, -INT64_MAX, start,
 //! INT64_MAX, 0)`, which resolves to `AVSEEK_FLAG_BACKWARD` for these
 //! targets (for target 0 both directions land on the first entry); the test
-//! calls `av_seek_frame(&mut ctx, -1, us, AVSEEK_FLAG_BACKWARD, ...)` with
-//! the same `AV_TIME_BASE` target, so the `AV_TIME_BASE` -> stream-time-base
-//! rescale is the literal one. The first packet printed by ffprobe after the
-//! seek is the packet at the landing position.
+//! calls both `av_seek_frame(&mut ctx, -1, us, AVSEEK_FLAG_BACKWARD, ...)` and
+//! that literal `avformat_seek_file` interval with the same `AV_TIME_BASE`
+//! target, so the `AV_TIME_BASE` -> stream-time-base rescale and the
+//! interval direction resolution are the literal ones. The first packet
+//! printed by ffprobe after the seek is the packet at the landing position.
+//! `AVSEEK_FLAG_ANY` (no ffprobe equivalent) is checked as a documented
+//! C-logic expectation of `av_index_search_timestamp`.
 
 // The oracle tables store C-sized fields; the casts are intentional.
 #![allow(
@@ -40,11 +43,11 @@
 
 use rustmpeg_codec_core::codec_id::AV_CODEC_ID_ADPCM_YAMAHA;
 use rustmpeg_format_core::avio::{
-    AvioRead, MemoryIo, AVSEEK_FLAG_BACKWARD, AVSEEK_FLAG_BYTE,
+    AvioRead, MemoryIo, AVSEEK_FLAG_ANY, AVSEEK_FLAG_BACKWARD, AVSEEK_FLAG_BYTE,
 };
 use rustmpeg_format_core::context::{AVFormatContext, InputFormat};
 use rustmpeg_format_core::format::{media_type, AVFMT_GENERIC_INDEX};
-use rustmpeg_format_core::seek::{av_seek_frame, SeekContext, SeekFormat};
+use rustmpeg_format_core::seek::{av_seek_frame, avformat_seek_file, SeekContext, SeekFormat};
 use rustmpeg_formats_mmf::{MmfDemuxer, MmfSeekable};
 use rustmpeg_util::{pkt_flag, AVPacket, AVRational, AVERROR_EOF};
 
@@ -212,7 +215,85 @@ fn check(f: &SeekFixture) {
             "{} seek {target_us}us pkt data",
             f.name
         );
+
+        // The literal ffprobe call: avformat_seek_file(ic, -1, INT64_MIN,
+        // ts, INT64_MAX, 0). The interval resolves to BACKWARD for these
+        // targets and lands on the same entry.
+        assert_eq!(
+            avformat_seek_file(
+                &mut s,
+                -1,
+                i64::MIN,
+                target_us,
+                i64::MAX,
+                0,
+                &mut io,
+                &mut seeker
+            ),
+            0,
+            "{} seek_file {target_us}us",
+            f.name
+        );
+        assert_eq!(
+            AvioRead::avio_tell(&mut io),
+            expected_pos,
+            "{} seek_file {target_us}us landing",
+            f.name
+        );
+        let mut p = AVPacket::default();
+        assert!(
+            seeker.read_packet(&mut s, &mut io, &mut p) >= 0,
+            "{} seek_file {target_us}us read",
+            f.name
+        );
+        assert_eq!(
+            p.pos, expected_pos,
+            "{} seek_file {target_us}us pkt pos",
+            f.name
+        );
     }
+
+    // AVSEEK_FLAG_ANY with a forward interval (min == ts, so the direction
+    // resolution in avformat_seek_file keeps the forward search): no
+    // ffprobe equivalent, documented C-logic expectation -
+    // av_index_search_timestamp without BACKWARD returns the first entry
+    // with timestamp >= target, so 0.1 s lands on the second packet.
+    assert_eq!(
+        avformat_seek_file(
+            &mut s,
+            -1,
+            100_000,
+            100_000,
+            i64::MAX,
+            AVSEEK_FLAG_ANY,
+            &mut io,
+            &mut seeker
+        ),
+        0,
+        "{} seek_file any",
+        f.name
+    );
+    assert_eq!(
+        AvioRead::avio_tell(&mut io),
+        4188,
+        "{} seek_file any landing",
+        f.name
+    );
+
+    // Invalid interval (min > ts) and stream index are rejected before any
+    // IO: avformat_seek_file returns -1 / AVERROR(EINVAL).
+    assert_eq!(
+        avformat_seek_file(&mut s, -1, 200, 100, 300, 0, &mut io, &mut seeker),
+        -1,
+        "{} seek_file bad interval",
+        f.name
+    );
+    assert_eq!(
+        avformat_seek_file(&mut s, 7, i64::MIN, 0, i64::MAX, 0, &mut io, &mut seeker),
+        -22,
+        "{} seek_file bad stream",
+        f.name
+    );
 
     // AVSEEK_FLAG_BYTE: seek_frame_byte clamps to [data_offset, size - 1] and
     // seek_frame_internal flushes first, so cur_dts restarts at
