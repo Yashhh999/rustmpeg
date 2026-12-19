@@ -3956,3 +3956,8 @@
 - hpeldsp put/avg_no_rnd_pixels_xy2 ((a+b+c+d+1)>>2, optional pavgb into dst) and range_convert lum_range_to/from_jpeg8 (pmaddwd/paddd/psrad 14) as AVX2 intrinsics with scalar references and dispatch. 16 + 11 + 11 + 11 + 13 + 10 + 10 tests, exit 0.
 - Traps: pmaddwd treats the coefficient as signed i16 while C uses uint16 (equal for coeff < 0x8000, true for all FFmpeg coefficients); packssdw SATURATES while C truncates, so the AVX2 path sign-extends before packing to be C-exact (the one documented deviation from the literal asm); paddd wraps where C is UB.
 - Limits: only 8-bit luma range conversion (16-bit uses a logical vs arithmetic shift difference); AVX2 half-pel needs len >= 32. yuv2rgb was rejected (9.1 has no AVX2 instantiation there).
+
+## wave-286 - VOC: generic seek fallback + C int math in the muxer (2026-12-20)
+- seek.rs wires VocDemuxer into the literal seek.c port (SeekContext + VocSeekFormat vtable): read_seek_frame, read_seek_file and read_seek_time (the exact ffprobe call). data_offset (26) added. The muxer now uses wrapping i32 like C (rate*channels, 256000000/1000000 rounding, 65536/256 subtraction) with EINVAL only where C would trap; block-8 demux division is literal.
+- Oracle: 17 seek targets on 2 files match ffprobe -read_intervals exactly on (size, pts, pos) - including the last-entry cases that only work via seek_frame_generic - and a partial-index forward scan; muxer outputs for rate INT_MAX and 2000000000 are BYTE-IDENTICAL to ffmpeg (0x1FFF / 0x0000 rate words). 51 tests, LASTEXITCODE=0.
+- Traps: the index exists twice and must be mirrored before each seek; the SeekIo bridge must init its position with SEEK_CUR; voc_read_seek restores pts on its fallback branch; rate*channels can wrap to exactly 0.
