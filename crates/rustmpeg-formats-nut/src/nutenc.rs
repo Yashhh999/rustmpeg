@@ -34,6 +34,10 @@ pub const FF_COMPLIANCE_NORMAL: i32 = 0;
 /// `FF_COMPLIANCE_EXPERIMENTAL`.
 pub const FF_COMPLIANCE_EXPERIMENTAL: i32 = -2;
 
+/// `LIBAVFORMAT_IDENT` = `"Lavf" LIBAVFORMAT_VERSION` of the reference build
+/// (used in NUT user-data side-data names unless `AVFMT_FLAG_BITEXACT`).
+pub const LIBAVFORMAT_IDENT: &str = "Lavf63.16.100";
+
 // ---------------------------------------------------------------------------
 // Write-side AVIO with checksum
 // ---------------------------------------------------------------------------
@@ -145,6 +149,16 @@ pub struct NutMuxerOptions {
     pub write_index: bool,
     /// `AVFormatContext.strict_std_compliance` (default normal).
     pub strict_std_compliance: i32,
+    /// Replay queue for the `NUT_BROADCAST` syncpoint wallclock, in the
+    /// units of the syncpoint's stream time base (the value `put_tt` stores
+    /// before the time-base index is folded in). Consumed one entry per
+    /// syncpoint; once exhausted the system clock is used exactly like
+    /// upstream's `av_rescale_q(av_gettime(), AV_TIME_BASE_Q, tb)`.
+    ///
+    /// Local extension: the wall clock is not reproducible, so a broadcast
+    /// stream demuxed with `Syncpoint::wallclock` values can only be
+    /// re-muxed byte-identically when they are replayed here.
+    pub broadcast_wallclock: Vec<i64>,
 }
 
 impl Default for NutMuxerOptions {
@@ -153,6 +167,7 @@ impl Default for NutMuxerOptions {
             flags: 0,
             write_index: true,
             strict_std_compliance: FF_COMPLIANCE_NORMAL,
+            broadcast_wallclock: Vec::new(),
         }
     }
 }
@@ -168,6 +183,8 @@ pub struct NutMuxer {
     pub chapters: Vec<NutChapter>,
     /// Muxer options.
     pub options: NutMuxerOptions,
+    /// Number of `broadcast_wallclock` entries already consumed.
+    broadcast_used: usize,
     started: bool,
 }
 
@@ -185,6 +202,7 @@ impl NutMuxer {
             metadata: Vec::new(),
             chapters: Vec::new(),
             options: NutMuxerOptions::default(),
+            broadcast_used: 0,
             started: false,
         }
     }
@@ -202,6 +220,13 @@ impl NutMuxer {
     /// Muxer `write_index` option.
     pub fn set_write_index(&mut self, write_index: bool) {
         self.options.write_index = write_index;
+    }
+
+    /// Replay queue for the `NUT_BROADCAST` syncpoint wallclock (see
+    /// [`NutMuxerOptions::broadcast_wallclock`]).
+    pub fn set_broadcast_wallclock(&mut self, wallclock: Vec<i64>) {
+        self.options.broadcast_wallclock = wallclock;
+        self.broadcast_used = 0;
     }
 
     /// `AVFormatContext.strict_std_compliance`.
@@ -948,126 +973,154 @@ impl NutMuxer {
     }
 
     /// `write_sm_data` - side/metadata stored in the frame header (NUT v4).
-    fn write_sm_data(&self, out: &mut Vec<u8>, pkt: &AVPacket, is_meta: bool) -> Result<(), i32> {
+    /// `bitexact` is `AVFormatContext.flags & AVFMT_FLAG_BITEXACT`.
+    fn write_sm_data(
+        &self,
+        out: &mut Vec<u8>,
+        pkt: &AVPacket,
+        is_meta: bool,
+        bitexact: bool,
+    ) -> Result<(), i32> {
         let mut count = 0u64;
-        for (type_, data) in &pkt.side_data {
-            if is_meta {
-                if *type_ == sd::METADATA_UPDATE || *type_ == sd::STRINGS_METADATA {
-                    if data.is_empty() || *data.last().unwrap() != 0 {
-                        return Err(AVERROR_EINVAL);
-                    }
-                    let mut d = 0usize;
-                    while d < data.len() {
-                        let key_end = data[d..].iter().position(|&b| b == 0).map(|p| d + p);
-                        let Some(key_end) = key_end else { break };
-                        let key = String::from_utf8_lossy(&data[d..key_end]).into_owned();
-                        let val_start = key_end + 1;
-                        if val_start >= data.len() {
+        let mut entries = Vec::new();
+        // Upstream builds the entries in an inner dynamic buffer and writes
+        // them after the count (the `fail:` label writes the count to the
+        // packet buffer first), so the count precedes its entries.
+        {
+            let out = &mut entries;
+            for (type_, data) in &pkt.side_data {
+                if is_meta {
+                    if *type_ == sd::METADATA_UPDATE || *type_ == sd::STRINGS_METADATA {
+                        if data.is_empty() || *data.last().unwrap() != 0 {
                             return Err(AVERROR_EINVAL);
                         }
-                        let val_end = data[val_start..]
-                            .iter()
-                            .position(|&b| b == 0)
-                            .map(|p| val_start + p)
-                            .unwrap_or(data.len());
-                        let val = String::from_utf8_lossy(&data[val_start..val_end]).into_owned();
-                        put_str(out, &key);
-                        put_s(out, -1);
-                        put_str(out, &val);
-                        d = val_end + 1;
-                        count += 1;
+                        let mut d = 0usize;
+                        while d < data.len() {
+                            let key_end = data[d..].iter().position(|&b| b == 0).map(|p| d + p);
+                            let Some(key_end) = key_end else { break };
+                            let key = String::from_utf8_lossy(&data[d..key_end]).into_owned();
+                            let val_start = key_end + 1;
+                            if val_start >= data.len() {
+                                return Err(AVERROR_EINVAL);
+                            }
+                            let val_end = data[val_start..]
+                                .iter()
+                                .position(|&b| b == 0)
+                                .map(|p| val_start + p)
+                                .unwrap_or(data.len());
+                            let val =
+                                String::from_utf8_lossy(&data[val_start..val_end]).into_owned();
+                            put_str(out, &key);
+                            put_s(out, -1);
+                            put_str(out, &val);
+                            d = val_end + 1;
+                            count += 1;
+                        }
                     }
-                }
-            } else {
-                match *type_ {
-                    t if t == sd::PALETTE
-                        || t == sd::NEW_EXTRADATA
-                        || t == sd::MATROSKA_BLOCKADDITIONAL =>
-                    {
-                        if *type_ == sd::PALETTE {
-                            put_str(out, "Palette");
-                        } else if *type_ == sd::NEW_EXTRADATA {
-                            put_str(out, "Extradata");
-                        } else {
-                            let v64 = if data.len() >= 8 {
-                                i64::from_be_bytes([
-                                    data[0], data[1], data[2], data[3], data[4], data[5], data[6],
-                                    data[7],
-                                ])
+                } else {
+                    match *type_ {
+                        t if t == sd::PALETTE
+                            || t == sd::NEW_EXTRADATA
+                            || t == sd::MATROSKA_BLOCKADDITIONAL =>
+                        {
+                            if *type_ == sd::PALETTE {
+                                put_str(out, "Palette");
+                            } else if *type_ == sd::NEW_EXTRADATA {
+                                put_str(out, "Extradata");
+                            } else {
+                                let v64 = if data.len() >= 8 {
+                                    i64::from_be_bytes([
+                                        data[0], data[1], data[2], data[3], data[4], data[5],
+                                        data[6], data[7],
+                                    ])
+                                } else {
+                                    0
+                                };
+                                put_str(out, &format!("CodecSpecificSide{v64}"));
+                            }
+                            put_s(out, -2);
+                            put_str(out, "bin");
+                            let payload =
+                                if *type_ == sd::MATROSKA_BLOCKADDITIONAL && data.len() >= 8 {
+                                    &data[8..]
+                                } else {
+                                    &data[..]
+                                };
+                            put_v(out, payload.len() as u64);
+                            out.extend_from_slice(payload);
+                            count += 1;
+                        }
+                        t if t == sd::PARAM_CHANGE => {
+                            let mut d = 0usize;
+                            let mut get_le32 = || -> u32 {
+                                if d + 4 <= data.len() {
+                                    let v = u32::from_le_bytes([
+                                        data[d],
+                                        data[d + 1],
+                                        data[d + 2],
+                                        data[d + 3],
+                                    ]);
+                                    d += 4;
+                                    v
+                                } else {
+                                    d = data.len();
+                                    0
+                                }
+                            };
+                            let flags = get_le32();
+                            if flags & sd::PARAM_CHANGE_SAMPLE_RATE != 0 {
+                                put_str(out, "SampleRate");
+                                put_s(out, i64::from(get_le32() as i32));
+                                count += 1;
+                            }
+                            if flags & sd::PARAM_CHANGE_DIMENSIONS != 0 {
+                                put_str(out, "Width");
+                                put_s(out, i64::from(get_le32() as i32));
+                                put_str(out, "Height");
+                                put_s(out, i64::from(get_le32() as i32));
+                                count += 2;
+                            }
+                        }
+                        t if t == sd::SKIP_SAMPLES => {
+                            let v0 = if data.len() >= 4 {
+                                u32::from_le_bytes([data[0], data[1], data[2], data[3]])
                             } else {
                                 0
                             };
-                            put_str(out, &format!("CodecSpecificSide{v64}"));
-                        }
-                        put_s(out, -2);
-                        put_str(out, "bin");
-                        let payload = if *type_ == sd::MATROSKA_BLOCKADDITIONAL && data.len() >= 8 {
-                            &data[8..]
-                        } else {
-                            &data[..]
-                        };
-                        put_v(out, payload.len() as u64);
-                        out.extend_from_slice(payload);
-                        count += 1;
-                    }
-                    t if t == sd::PARAM_CHANGE => {
-                        let mut d = 0usize;
-                        let mut get_le32 = || -> u32 {
-                            if d + 4 <= data.len() {
-                                let v = u32::from_le_bytes([
-                                    data[d],
-                                    data[d + 1],
-                                    data[d + 2],
-                                    data[d + 3],
-                                ]);
-                                d += 4;
-                                v
+                            let v1 = if data.len() >= 8 {
+                                u32::from_le_bytes([data[4], data[5], data[6], data[7]])
                             } else {
-                                d = data.len();
                                 0
+                            };
+                            if v0 != 0 {
+                                put_str(out, "SkipStart");
+                                put_s(out, i64::from(v0));
+                                count += 1;
                             }
-                        };
-                        let flags = get_le32();
-                        if flags & sd::PARAM_CHANGE_SAMPLE_RATE != 0 {
-                            put_str(out, "SampleRate");
-                            put_s(out, i64::from(get_le32() as i32));
-                            count += 1;
+                            if v1 != 0 {
+                                put_str(out, "SkipEnd");
+                                put_s(out, i64::from(v1));
+                                count += 1;
+                            }
                         }
-                        if flags & sd::PARAM_CHANGE_DIMENSIONS != 0 {
-                            put_str(out, "Width");
-                            put_s(out, i64::from(get_le32() as i32));
-                            put_str(out, "Height");
-                            put_s(out, i64::from(get_le32() as i32));
-                            count += 2;
-                        }
-                    }
-                    t if t == sd::SKIP_SAMPLES => {
-                        let v0 = if data.len() >= 4 {
-                            u32::from_le_bytes([data[0], data[1], data[2], data[3]])
-                        } else {
-                            0
-                        };
-                        let v1 = if data.len() >= 8 {
-                            u32::from_le_bytes([data[4], data[5], data[6], data[7]])
-                        } else {
-                            0
-                        };
-                        if v0 != 0 {
-                            put_str(out, "SkipStart");
-                            put_s(out, i64::from(v0));
-                            count += 1;
-                        }
-                        if v1 != 0 {
-                            put_str(out, "SkipEnd");
-                            put_s(out, i64::from(v1));
+                        _ => {
+                            // Upstream's default case: any other side data is
+                            // stored as user data (the demuxer skips unknown
+                            // names again).
+                            let ident = if bitexact { "Lavf" } else { LIBAVFORMAT_IDENT };
+                            put_str(out, &format!("UserData{ident}-SD-{}", *type_));
+                            put_s(out, -2);
+                            put_str(out, "bin");
+                            put_v(out, data.len() as u64);
+                            out.extend_from_slice(data);
                             count += 1;
                         }
                     }
-                    _ => {}
                 }
             }
         }
         put_v(out, count);
+        out.extend_from_slice(&entries);
         Ok(())
     }
 
@@ -1089,9 +1142,10 @@ impl NutMuxer {
         let mut data_size = pkt.size() as i32;
         let mut sm_buf: Option<Vec<u8>> = None;
         if !pkt.side_data.is_empty() && self.nut.version > 3 {
+            let bitexact = ctx.flags & rustmpeg_format_core::context::flags::BITEXACT != 0;
             let mut sm = Vec::new();
-            self.write_sm_data(&mut sm, pkt, false)?;
-            self.write_sm_data(&mut sm, pkt, true)?;
+            self.write_sm_data(&mut sm, pkt, false, bitexact)?;
+            self.write_sm_data(&mut sm, pkt, true, bitexact)?;
             data_size = data_size.wrapping_add(sm.len() as i32);
             sm_buf = Some(sm);
         }
@@ -1292,7 +1346,8 @@ impl NutMuxer {
                 i64::from(nus_tb.den) * i64::from(self.nut.stream[i].time_base.num),
                 rustmpeg_util::AvRounding::Down,
             );
-            let entries = &self.nut.stream[i].index_entries;
+            let write_index = self.nut.write_index;
+            let entries = &mut self.nut.stream[i].index_entries;
             let index = crate::nutdec::index_search_timestamp(
                 entries,
                 dts_tb,
@@ -1300,6 +1355,11 @@ impl NutMuxer {
             );
             if index >= 0 {
                 sp_pos = sp_pos.min(entries[index as usize].pos);
+                // Without a trailer index the entries before the current
+                // syncpoint are dead weight: upstream drops them.
+                if !write_index && 2 * index > entries.len() as i32 {
+                    entries.drain(..index as usize);
+                }
             }
         }
 
@@ -1316,18 +1376,28 @@ impl NutMuxer {
             },
         );
         if self.nut.flags & NUT_BROADCAST != 0 {
-            let now = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_micros() as i64)
-                .unwrap_or(0);
-            let val = av_rescale_q(now, rustmpeg_format_core::context::AV_TIME_BASE_Q, nus_tb);
+            let replayed = self
+                .options
+                .broadcast_wallclock
+                .get(self.broadcast_used)
+                .copied();
+            let val = if let Some(v) = replayed {
+                self.broadcast_used += 1;
+                v
+            } else {
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_micros() as i64)
+                    .unwrap_or(0);
+                av_rescale_q(now, rustmpeg_format_core::context::AV_TIME_BASE_Q, nus_tb)
+            };
             put_tt(&mut dyn_buf, self.nut.time_base_count, tb_idx, val);
         }
         put_packet(w, &mut dyn_buf, SYNCPOINT_STARTCODE)?;
 
         if self.nut.write_index {
             self.nut
-                .add_sp(self.nut.last_syncpoint_pos as u64, 0, pkt.dts);
+                .add_sp(self.nut.last_syncpoint_pos as u64, 0, pkt.dts, None);
             let sp_count = self.nut.sp_count;
             if (1i64 << 60) % i64::from(sp_count) == 0 {
                 for s in 0..self.nut.stream.len() {

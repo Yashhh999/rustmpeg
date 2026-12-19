@@ -1038,8 +1038,12 @@ impl NutDemuxer {
         let tb = *self.nut.time_base.get(idx).ok_or(AVERROR_INVALIDDATA)?;
         self.nut.reset_ts(tb, (tmp / count) as i64);
 
+        let mut wallclock = None;
         if self.nut.flags & crate::nut::NUT_BROADCAST != 0 {
             tmp = r.v();
+            // Stored without the time-base index; `ts` below uses the
+            // overwritten `tmp` exactly like upstream.
+            wallclock = Some((tmp / count) as i64);
         }
 
         if skip_reserved(r, end as i64) != 0 || r.get_checksum() != 0 {
@@ -1048,8 +1052,12 @@ impl NutDemuxer {
 
         *ts = ((tmp / count) as f64 * tb.q2d() * AV_TIME_BASE) as i64;
 
-        self.nut
-            .add_sp(self.nut.last_syncpoint_pos as u64, *back_ptr as u64, *ts);
+        self.nut.add_sp(
+            self.nut.last_syncpoint_pos as u64,
+            *back_ptr as u64,
+            *ts,
+            wallclock,
+        );
         Ok(())
     }
 
@@ -1616,6 +1624,7 @@ impl NutDemuxer {
             pos: 0,
             back_ptr: AV_NOPTS_VALUE as u64,
             ts: AV_NOPTS_VALUE,
+            wallclock: None,
         };
         let pos2;
 
@@ -1913,18 +1922,24 @@ fn read_sm_data(
     }
 
     if sample_rate != 0 || width != 0 || height != 0 {
-        let mut dst = Vec::with_capacity(16);
+        // av_packet_new_side_data(..., AV_PKT_DATA_PARAM_CHANGE, 16): the
+        // buffer is always 16 bytes, absent fields stay zero.
+        let mut dst = vec![0u8; 16];
+        let mut off = 0usize;
         let flags = u32::from(crate::nut::side_data::PARAM_CHANGE_SAMPLE_RATE)
             * u32::from(sample_rate != 0)
             + u32::from(crate::nut::side_data::PARAM_CHANGE_DIMENSIONS)
                 * u32::from(width != 0 || height != 0);
-        dst.extend_from_slice(&flags.to_le_bytes());
+        dst[off..off + 4].copy_from_slice(&flags.to_le_bytes());
+        off += 4;
         if sample_rate != 0 {
-            dst.extend_from_slice(&sample_rate.to_le_bytes());
+            dst[off..off + 4].copy_from_slice(&sample_rate.to_le_bytes());
+            off += 4;
         }
         if width != 0 || height != 0 {
-            dst.extend_from_slice(&width.to_le_bytes());
-            dst.extend_from_slice(&height.to_le_bytes());
+            dst[off..off + 4].copy_from_slice(&width.to_le_bytes());
+            off += 4;
+            dst[off..off + 4].copy_from_slice(&height.to_le_bytes());
         }
         pkt.side_data
             .push((crate::nut::side_data::PARAM_CHANGE, dst));

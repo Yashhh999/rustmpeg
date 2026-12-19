@@ -81,6 +81,13 @@ pub struct Syncpoint {
     pub pos: u64,
     pub back_ptr: u64,
     pub ts: i64,
+    /// `NUT_BROADCAST` wallclock field of the syncpoint, in the units of the
+    /// syncpoint's time base (the value before the time-base index is folded
+    /// in by `put_tt`). `None` when the syncpoint has none. Upstream only
+    /// reads it for the verbose log; keeping it lets a demuxed broadcast
+    /// stream be re-muxed byte-identically (see
+    /// `NutMuxerOptions::broadcast_wallclock`).
+    pub wallclock: Option<i64>,
 }
 
 /// `AVIndexEntry`-shaped record. Upstream stores these in `FFStream`;
@@ -217,9 +224,14 @@ impl NutContext {
 
     /// `ff_nut_add_sp` (av_tree_insert semantics: a duplicate position keeps
     /// the already present element).
-    pub fn add_sp(&mut self, pos: u64, back_ptr: u64, ts: i64) {
+    pub fn add_sp(&mut self, pos: u64, back_ptr: u64, ts: i64, wallclock: Option<i64>) {
         self.sp_count += 1;
-        let sp = Syncpoint { pos, back_ptr, ts };
+        let sp = Syncpoint {
+            pos,
+            back_ptr,
+            ts,
+            wallclock,
+        };
         match self
             .syncpoints
             .binary_search_by(|e| match Self::sp_pos_cmp(e.pos, pos) {
