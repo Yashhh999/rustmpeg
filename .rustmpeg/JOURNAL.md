@@ -3723,3 +3723,8 @@
 - [DONE] MP3 extras: VBRI, iTunSMPB gapless, Xing Info CBR, concatenation detection, id3v2enc helpers + the 3 upstream id3v2 test programs as Rust tests (10 oracle tests).
 - [DONE] dss.c and iff.c -> formats-dsf (25 oracle tests; DSS PCM byte-identical, seek matches ffprobe intervals; IFF/DSDIFF metadata and packets exact).
 - [DONE] VOC: audio_codec_id fallback for unknown tags and strict_std_compliance for codec-tag validation (3 oracle tests).
+
+## wave-241 - SIMD batch 2 (y2/no_rnd_x2/pixelutils SAD) + MMF muxer fidelity (2026-12-19)
+- [DONE] hpeldsp y2 and no_rnd_x2 put/avg + pixelutils sad 8x8/16x16/32x32 as AVX2 intrinsics with scalar fallback: 11 oracle tests (exhaustive byte pairs, constant-plane SAD, canaries).
+- MMF: avpriv_set_pts_info (pts_wrap_bits 64), av_get_packet CORRUPT on short reads, AVIO_SEEKABLE gate with 0xffffffff placeholders, init_muxer stream constraints, output format descriptor. 17+12+2 tests; 12 file fixtures remux byte-identically.
+- Traps: ff_start_tag writes 0xffffffff (seekable fixtures masked it); ATR size covers Atsq+Awa+audio; MAX_ONE_OF_EACH rejects data/attachment streams too.
