@@ -1589,10 +1589,10 @@
    "c_file": "libavcodec/ahx_parser.c",
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-codecs-audio/src/ahx_parser.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-236: ahx_parser.rs - 1769 golden rows match. Traps: next = i-3 leaves the repeated 4-byte header to the next frame; header/size persist across calls; key_frame starts -1. ff_combine_frame flushes at EOF while the local next stays -100: rows show consumed 0 with out_size flushed but duration 1152/key 1 still published. No AHX decoder exists in FFmpeg."
   },
   {
    "c_file": "libavcodec/aic.c",
@@ -12317,10 +12317,10 @@
    "c_file": "libavcodec/sipr_parser.c",
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-codecs-audio/src/sipr_parser.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-236: sipr_parser.rs - packet split and metadata match 134 golden rows generated from the real release/9.1 C parser through av_parser_parse2. Traps: switches on exact block_align 19/20/29/37 else strict bit-rate thresholds (12200/7500/5750) and returns next, not out_size. Limit: no decoded-sample assertion - the crate's SIPR decoder is not oracle-exact (pre-existing)."
   },
   {
    "c_file": "libavcodec/siren.c",
@@ -15548,10 +15548,10 @@
    "c_file": "libavcodec/xma_parser.c",
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-codecs-audio/src/xma_parser.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-236: xma_parser.rs - 208 golden rows match (pass-through, skip_packets persists, duration/key cleared on a 0-byte EOF because 0 is a multiple of 2048). Limit: synthetic fixture - XMA2 decode is not implemented in this workspace."
   },
   {
    "c_file": "libavcodec/xpmdec.c",
@@ -21932,7 +21932,7 @@
    "rust_module": "crates/rustmpeg-cli/src/ffprobe_fmt.rs (tta_format_tags)",
    "status": "DONE",
    "oracle": "KAT_PASS",
-   "notes": "Wave-18: APEv2 footer/item (size+flags+key+value) parse for format tags (encoder)."
+   "notes": "Wave-18: APEv2 footer/item (size+flags+key+value) parse for format tags (encoder). wave-235: the demuxer half extended - tag text fields fill AVFormatContext metadata with av_dict_set order semantics, binary fields create streams (image -> attached_pic with disposition and KEY packet, else attachment extradata), helpers str2id/ff_guess_image2_codec/ff_add_attached_pic/ff_ape_parse_tag(ctx) ported. 4 new oracle tests (27 total) - 7 real tagged files match ffprobe for metadata order, stream fields, attached-pic disposition, extradata size, time bases and payload FNV. Traps: a filename-only field still leaves an empty stream; tag bytes belong to the last audio packet; replacement swaps with the last entry so order changes. Limits: no tag writer (no APE muxer), lossy UTF-8 filenames."
   },
   {
    "c_file": "libavformat/apm.c",
@@ -23864,10 +23864,10 @@
    "c_file": "libavformat/latmenc.c",
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-formats-aac/src/lib.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-235: LATM muxer (formats-aac) - LatmMuxer with extradata decode, header, copy_bits, frame header, packet (255-escape loop, DSE conversion, raw LOAS passthrough, NEW_EXTRADATA), check_bitstream and smc-interval. Oracle: output BYTE-IDENTICAL to ffmpeg 9.1 -f latm for interval 20, smc 5, smc 1, LOAS passthrough, NEW_EXTRADATA and the DSE case. Traps: latm_decode_extradata tests the stale ctx->object_type before assigning it; ff_copy_pce_data does not write ID_PCE; copy_bits reads past extradata relying on zero padding. Limit: always writes audioMuxVersion 0; no BSF chain."
   },
   {
    "c_file": "libavformat/lc3.c",
@@ -24017,10 +24017,10 @@
    "c_file": "libavformat/loasdec.c",
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-formats-aac/src/lib.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-235: LOAS/LATM demuxer (formats-aac) - LoasDemuxer, loas_probe (sync 0x2b7, 13-bit length, tiers 51/50/25/0), read_header (AAC_LATM, tb 1/28224000), raw partial packets (raw_packet_size 1024), LATM parser framing/timing folded in. Oracle: 19 new tests - packet lists/bytes match ffprobe for mono44, stereo48, 8k, smc5, junk prefix (kept in front), junk-only, truncated, raw_packet_size 1; stream fields match. Traps: the parser keeps junk before a frame and pos is the buffer start; EOF flushes partial bytes with no pts/duration; a first flush packet has no timing. Limits: audioMuxVersion 1 not parsed; PCE (channelConfiguration 0) layouts/ASC not derived; SBR output rate not modeled."
   },
   {
    "c_file": "libavformat/log2_tab.c",
@@ -24605,7 +24605,7 @@
    "rust_module": "rustmpeg-formats-mxf/src/mxfdec.rs",
    "status": "DONE",
    "oracle": "PASS",
-   "notes": "wave-74: MXF demuxer (new crate rustmpeg-formats-mxf): KLV/BER, primer pack + local tags, all metadata-set readers, partition/backward parsing, index tables (ptses/fake), structural metadata, edit units, seek. Oracle: 10 samples (generated + FATE: MPEG-2/PCM, JPEG2000, OPAtom, DV, ProRes HDR, MCA, missing index, multiple components, XDCAM, D-10 AES3) - 25/25 streams and 77/77 packets match ffprobe 9.1 with +nofillin+noparse (size/pts/dts/duration/pos/flags/payload MD5 and all stream fields). Limits: no parser stage, no mastering-display side data, metadata on the demuxer struct, MCA channel map approximated, encrypted triplets take the no-key path. Traps: ffprobe post-processing hides demuxer values without +nofillin+noparse; clip-wrapped seek can land mid-KLV."
+   "notes": "wave-74: MXF demuxer (new crate rustmpeg-formats-mxf): KLV/BER, primer pack + local tags, all metadata-set readers, partition/backward parsing, index tables (ptses/fake), structural metadata, edit units, seek. Oracle: 10 samples (generated + FATE: MPEG-2/PCM, JPEG2000, OPAtom, DV, ProRes HDR, MCA, missing index, multiple components, XDCAM, D-10 AES3) - 25/25 streams and 77/77 packets match ffprobe 9.1 with +nofillin+noparse (size/pts/dts/duration/pos/flags/payload MD5 and all stream fields). Limits: no parser stage, no mastering-display side data, metadata on the demuxer struct, MCA channel map approximated, encrypted triplets take the no-key path. Traps: ffprobe post-processing hides demuxer values without +nofillin+noparse; clip-wrapped seek can land mid-KLV. wave-235: HDR static metadata parsing added - mastering-display ULs 0x8301-0x8304 (order-independent) and Apple content-light attached per video stream (MxfDemuxer::stream_mastering_display/stream_content_light). Oracle: FATE HDR10 file values match ffprobe exactly (e.g. R 34000/50000, max 10000000/10000, CLL 1000/100). Traps: metadata only attaches to video streams; primer includes all four ULs when only one flag is set but the descriptor writes each pair only when its flag is."
   },
   {
    "c_file": "libavformat/mxfenc.c",
@@ -24614,7 +24614,7 @@
    "rust_module": "rustmpeg-formats-mxf/src/mxfenc.rs (MxfMuxer)",
    "status": "DONE",
    "oracle": "PASS",
-   "notes": "wave-75: MXF muxer (mxfenc.c): OP1a + OPAtom, lazy header on first packet, header/index/footer partitions, RIP, KLV fill, primer pack, UMID (time-seeded xorshift; zeroed with bitexact), patch_header via recorded MxfPatch writes, mxf_interleave incl. trailing-edit-unit purge. Oracle: 17 tests; 15 remuxes BYTE-IDENTICAL (mpeg2, A/V pcm16/24, DV, OPAtom pcm, jpeg2000, 300-frame long, ffv1, prores, dnxhd, metadata/signal/tapes/timecode variants). Limit: non-default mxf_audio_edit_rate is not byte-identical (pcm_rechunk bsf missing) but its tags are asserted. Traps: audio-only OP1a impossible upstream; CLI drops creation_time/company/product metadata; primer size depends on unused tags; AV_RB32 key+13 OOB read."
+   "notes": "wave-75: MXF muxer (mxfenc.c): OP1a + OPAtom, lazy header on first packet, header/index/footer partitions, RIP, KLV fill, primer pack, UMID (time-seeded xorshift; zeroed with bitexact), patch_header via recorded MxfPatch writes, mxf_interleave incl. trailing-edit-unit purge. Oracle: 17 tests; 15 remuxes BYTE-IDENTICAL (mpeg2, A/V pcm16/24, DV, OPAtom pcm, jpeg2000, 300-frame long, ffv1, prores, dnxhd, metadata/signal/tapes/timecode variants). Limit: non-default mxf_audio_edit_rate is not byte-identical (pcm_rechunk bsf missing) but its tags are asserted. Traps: audio-only OP1a impossible upstream; CLI drops creation_time/company/product metadata; primer size depends on unused tags; AV_RB32 key+13 OOB read. wave-235: mastering-display writing (set/clear_mastering_display) with rescale_mastering_chroma (av_clip_uint16) and luma (u32 wrap); content light is demux-only (9.1 mxfenc never writes it). Remux of the FATE video stream is BYTE-IDENTICAL (295993 bytes) to ffmpeg 9.1. Entire crate 42 tests green."
   },
   {
    "c_file": "libavformat/mxg.c",
@@ -27080,7 +27080,7 @@
    "rust_module": "rustmpeg-formats-wav/src/demux.rs",
    "status": "DONE",
    "oracle": "KAT_PASS",
-   "notes": "wave-1"
+   "notes": "wave-1 wave-235: LIST/INFO reading wired in (ff_read_riff_info, footer scan after data when seekable, generic metadata conversion) and the RIFX chunk-size read fixed (u32 swap). Oracle: 5 ffmpeg fixtures match ffprobe exactly (UTF-8, odd lengths, RF64+ds64, trailing LIST, native-only tags) and packets match. Traps: read_riff_info's -9 recovery ignores seek failure and eof_reached is sticky; a LIST shorter than 4 is INVALIDDATA; non-INFO LIST types are skipped."
   },
   {
    "c_file": "libavformat/wavenc.c",
@@ -27089,7 +27089,7 @@
    "rust_module": "rustmpeg-formats-wav/src/mux.rs (pad fix)",
    "status": "DONE",
    "oracle": "KAT_PASS",
-   "notes": "wave-9"
+   "notes": "wave-9 wave-235: LIST/INFO writing wired in (ff_riff_write_info in riff_tags table order, empty values skipped but counted, metadata mutated generic->native) with data_pos/fact_pos following ff_start_tag and patch_sizes fixed (it patched the fourcc, now the size field). Oracle: mux output BYTE-IDENTICAL to ffmpeg 9.1 for a scrambled metadata dictionary. Traps: ff_end_tag sizes before the pad byte; no LIST without metadata. Limit: RF64 muxing remains partial."
   },
   {
    "c_file": "libavformat/wc3movie.c",

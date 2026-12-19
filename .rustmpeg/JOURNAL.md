@@ -3710,3 +3710,10 @@
 - Chapters parsed (with the read_header filter and avpriv_new_chapter semantics) and written (EditionEntry/ChapterAtom/Display, id regeneration, trailer write-once). 6 new oracle tests; demux matches ffprobe -show_chapters exactly and our muxed file is read by ffprobe 9.1 and remuxed by ffmpeg 9.1.
 - Traps: chapter start/end are uint64 defaulting to NOPTS; max_start == 0 accepts a second chapter at 0; a NULL title deletes the dict entry; EBML strings truncate at NUL.
 - Limit: chapter Tags are not ported; byte-identical mux not claimed (pre-existing EBML/CRC/UID differences).
+
+## wave-235/236 - WAV LIST/INFO, LAOS/LATM, APE tag streams, MXF HDR, SIPR/AHX/XMA parsers (2026-12-19)
+- WAV: LIST/INFO read+write (mux byte-identical to ffmpeg), RIFX size and patch_sizes fixed.
+- AAC: LOAS demuxer + LATM muxer (19 tests; mux byte-identical for 6 configurations).
+- APE: demuxer tag streams (attached pic / attachment) with ffprobe-exact order (4 tests).
+- MXF: HDR mastering-display parse/write, content light demux; video remux byte-identical (5 tests).
+- Audio parsers: SIPR/AHX/XMA (7 tests; 2111 golden rows from the real C parsers).
