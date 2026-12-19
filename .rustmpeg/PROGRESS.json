@@ -21695,10 +21695,10 @@
    "c_file": "libavformat/ac3_channel_layout_tab.c",
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-formats-ac3/src/lib.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-224: AC3_CHANNEL_LAYOUT_TAB in formats-ac3 - ff_ac3_channel_layout_tab literally (uint16 truncation of AV_CH_LAYOUT_*). The old demuxer table had 2/2 and 5.0 as BACK channels (0x33/0x37) instead of SIDE (0x603/0x607), so 5.1 now reports 5.1(side) like ffprobe."
   },
   {
    "c_file": "libavformat/ac3dec.c",
@@ -25430,10 +25430,10 @@
    "c_file": "libavformat/rtpdec_ac3.c",
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-formats-ac3/src/lib.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-224: AC-3 RTP depacketizer (Ac3RtpPayloadContext, RFC 4184): complete-frame payloads, first-fragment types 1/2, continuation 3, nr_frames/last_frame/timestamp bookkeeping, marker handling, EAGAIN/INVALIDDATA paths, RTP_FLAG_KEY and RTP_FLAG_MARKER (=0x2). Oracle: real AC-3 frames as RTP payloads. Limit: payload-level only (no jitter buffer/SRTP/RTPDemuxContext)."
   },
   {
    "c_file": "libavformat/rtpdec_amr.c",

@@ -3656,3 +3656,8 @@
 - CAF: AAC kuki esds parsing via mov_esds/isom descriptor helpers (ffprobe fields all match).
 - W64: max_size option (ERANGE out of range, default packet size only when 0) - 4 ffprobe packet tables exact.
 - [DONE] eaidct.c, xvididct.c, smpte_436m.c, dvdsub.c -> codecs-video (8 tests, golden vectors from compiled C).
+
+## wave-224 - AC-3 family: channel layout table + RTP depacketizer (2026-12-19)
+- [DONE] ac3_channel_layout_tab.c, rtpdec_ac3.c -> formats-ac3. 15 tests (7 unit + 8 oracle). The layout table had 2/2 and 5.0 as back channels; now side, matching ffprobe (5.1(side)).
+- Also fixed E-AC-3 header fidelity: sr_code 3 half rate via sr_code2, numblkscod, bit_rate formula, sample-exact duration, and a literal ac3_eac3_probe.
+- Traps: the probe word-swap decision persists per chain; codec_id persists across chains; a first fragment sets last_frame so a 2-fragment frame announces nr_frames 2.
