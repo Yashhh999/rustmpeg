@@ -3947,3 +3947,7 @@
 - 49/49 upstream functions accounted for (tables in the crate docs). Fixes: av_get_packet error path (empty payload -> EOF instead of an empty CORRUPT packet), C-exact wrapping arithmetic in FLT packing / UMF material description / interleaver delta, output_format_desc, new drop-frame timecode fixture (fixed-point remux), and 5 unit tests.
 - Oracle: all 10 fixtures demux to ffprobe values and remux BYTE-IDENTICALLY. 47 lib + 13 oracle tests.
 - Traps: avio_size is the written size once flushed (MAT_SIZE threshold is exactly the 256 KiB AVIO buffer); the trailer-rewritten UMF keeps header-time lengths; mid-stream map packets get the final MAT_SIZE; a missing map is success; an invalid track continues WITHOUT skipping its body; gxf_resync_media sets last_found_pos before the match check; audio field numbers always rescale with 48000.
+
+## wave-284 - libavutil registry reconciliation (2026-12-20)
+- All 19 remaining PENDING libavutil entries were classified: 17 were already ported under another name (log2_tab, refstruct, slicethread, threadmessage, time, timecode_internal, timestamp, tx + 3 templates, utils, version, video_enc_params, video_hint, xga_font_data) and are now marked DONE with their modules/oracles; hwcontext.c and vulkan.c are documented as not feasible in a safe-Rust clean-room port and stay PENDING with notes.
+- Result: libavutil has no truly-pending portable C file left.

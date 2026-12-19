@@ -27827,7 +27827,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": "wave-284: registry reconciliation - NOT FEASIBLE in the safe-Rust clean-room port: generic hardware-context lifecycle over AVBufferRef/AVClass plus backend callbacks; every backend is out of scope and the C ownership model needs unsafe."
   },
   {
    "c_file": "libavutil/hwcontext_amf.c",
@@ -28031,10 +28031,10 @@
    "c_file": "libavutil/log2_tab.c",
    "library": "libavutil",
    "target_crate": "rustmpeg-util",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "crates/rustmpeg-util/src/char.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-284: registry reconciliation - this file was already ported as char.rs (FF_LOG2_TAB / ff_log2 (oracle_util_batch20)); verified function-by-function against release/9.1 by a full workspace search."
   },
   {
    "c_file": "libavutil/loongarch/cpu.c",
@@ -28256,10 +28256,10 @@
    "c_file": "libavutil/refstruct.c",
    "library": "libavutil",
    "target_crate": "rustmpeg-util",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "crates/rustmpeg-util/src/refstruct.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-284: registry reconciliation - this file was already ported as refstruct.rs (ref/unref/exclusive/replace + pool ops (oracle_util_batch17)); verified function-by-function against release/9.1 by a full workspace search."
   },
   {
    "c_file": "libavutil/reverse.c",
@@ -28364,10 +28364,10 @@
    "c_file": "libavutil/slicethread.c",
    "library": "libavutil",
    "target_crate": "rustmpeg-util",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "crates/rustmpeg-util/src/slicethread.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-284: registry reconciliation - this file was already ported as slicethread.rs (create/execute/free + worker distribution (oracle_util_batch17)); verified function-by-function against release/9.1 by a full workspace search."
   },
   {
    "c_file": "libavutil/spherical.c",
@@ -29111,19 +29111,19 @@
    "c_file": "libavutil/threadmessage.c",
    "library": "libavutil",
    "target_crate": "rustmpeg-util",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "crates/rustmpeg-util/src/threadmessage.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-284: registry reconciliation - this file was already ported as threadmessage.rs (alloc/send/recv/flush/err flags (oracle_util_batch17)); verified function-by-function against release/9.1 by a full workspace search."
   },
   {
    "c_file": "libavutil/time.c",
    "library": "libavutil",
    "target_crate": "rustmpeg-util",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "crates/rustmpeg-util/src/time.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-284: registry reconciliation - this file was already ported as time.rs (av_gettime*, av_usleep, monotonic flag (oracle_util_batch17)); verified function-by-function against release/9.1 by a full workspace search."
   },
   {
    "c_file": "libavutil/timecode.c",
@@ -29138,19 +29138,19 @@
    "c_file": "libavutil/timecode_internal.c",
    "library": "libavutil",
    "target_crate": "rustmpeg-util",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "crates/rustmpeg-util/src/timecode.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-284: registry reconciliation - this file was already ported as timecode.rs (bcd2uint, ff_timecode_set_smpte (oracle_util_batch20)); verified function-by-function against release/9.1 by a full workspace search."
   },
   {
    "c_file": "libavutil/timestamp.c",
    "library": "libavutil",
    "target_crate": "rustmpeg-util",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "crates/rustmpeg-util/src/timestamp.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-284: registry reconciliation - this file was already ported as timestamp.rs (544-case av_ts_make_time_string2 grid (oracle_util_batch18)); verified function-by-function against release/9.1 by a full workspace search."
   },
   {
    "c_file": "libavutil/tree.c",
@@ -29174,55 +29174,55 @@
    "c_file": "libavutil/tx.c",
    "library": "libavutil",
    "target_crate": "rustmpeg-util",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "crates/rustmpeg-util/src/tx.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-284: registry reconciliation - this file was already ported as tx.rs (framework, codelet tables, decomposition (oracle_util_batch19)); verified function-by-function against release/9.1 by a full workspace search."
   },
   {
    "c_file": "libavutil/tx_double.c",
    "library": "libavutil",
    "target_crate": "rustmpeg-util",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "crates/rustmpeg-util/src/tx.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-284: registry reconciliation - this file was already ported as tx.rs + tx_template.rs (TxSample for f64 (oracle_util_batch19)); verified function-by-function against release/9.1 by a full workspace search."
   },
   {
    "c_file": "libavutil/tx_float.c",
    "library": "libavutil",
    "target_crate": "rustmpeg-util",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "crates/rustmpeg-util/src/tx.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-284: registry reconciliation - this file was already ported as tx.rs + tx_template.rs (TxSample for f32 (oracle_util_batch19)); verified function-by-function against release/9.1 by a full workspace search."
   },
   {
    "c_file": "libavutil/tx_int32.c",
    "library": "libavutil",
    "target_crate": "rustmpeg-util",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "crates/rustmpeg-util/src/tx.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-284: registry reconciliation - this file was already ported as tx.rs + tx_template.rs (TxSample for i32 (oracle_util_batch19)); verified function-by-function against release/9.1 by a full workspace search."
   },
   {
    "c_file": "libavutil/tx_template.c",
    "library": "libavutil",
    "target_crate": "rustmpeg-util",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "crates/rustmpeg-util/src/tx_template.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-284: registry reconciliation - this file was already ported as tx_template.rs (generic template over TxSample (oracle_util_batch19)); verified function-by-function against release/9.1 by a full workspace search."
   },
   {
    "c_file": "libavutil/utils.c",
    "library": "libavutil",
    "target_crate": "rustmpeg-util",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "crates/rustmpeg-util/src/utils.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-284: registry reconciliation - this file was already ported as utils.rs (media/picture names, FourCC, time-base, FPU assert (oracle_util_batch18)); verified function-by-function against release/9.1 by a full workspace search."
   },
   {
    "c_file": "libavutil/uuid.c",
@@ -29237,28 +29237,28 @@
    "c_file": "libavutil/version.c",
    "library": "libavutil",
    "target_crate": "rustmpeg-util",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "crates/rustmpeg-util/src/version.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-284: registry reconciliation - this file was already ported as version.rs (version/configuration/license + LIBAVUTIL_VERSION_* (oracle_util_batch20)); verified function-by-function against release/9.1 by a full workspace search."
   },
   {
    "c_file": "libavutil/video_enc_params.c",
    "library": "libavutil",
    "target_crate": "rustmpeg-util",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "crates/rustmpeg-util/src/video_enc_params.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-284: registry reconciliation - this file was already ported as video_enc_params.rs (av_video_enc_params_alloc byte image (oracle_util_batch18)); verified function-by-function against release/9.1 by a full workspace search."
   },
   {
    "c_file": "libavutil/video_hint.c",
    "library": "libavutil",
    "target_crate": "rustmpeg-util",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "crates/rustmpeg-util/src/video_hint.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-284: registry reconciliation - this file was already ported as video_hint.rs (alloc + side-data creation (oracle_util_batch18)); verified function-by-function against release/9.1 by a full workspace search."
   },
   {
    "c_file": "libavutil/vulkan.c",
@@ -29267,7 +29267,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": "wave-284: registry reconciliation - NOT FEASIBLE in the safe-Rust clean-room port: 2865 lines of Vulkan GPU driver code requiring Vulkan FFI and unsafe, with no GPU runtime in this port."
   },
   {
    "c_file": "libavutil/wasm/cpu.c",
@@ -29345,10 +29345,10 @@
    "c_file": "libavutil/xga_font_data.c",
    "library": "libavutil",
    "target_crate": "rustmpeg-util",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "crates/rustmpeg-util/src/xga_font_data.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-284: registry reconciliation - this file was already ported as xga_font_data.rs (CGA 2048 B / VGA16 4096 B fonts (oracle_util_batch20)); verified function-by-function against release/9.1 by a full workspace search."
   },
   {
    "c_file": "libavutil/xtea.c",
