@@ -1,0 +1,11 @@
+# ffprobe -v trace <file> 2>&1 | grep "Probing flac"
+=== id3_tags.flac
+Probing flac score:100 size:1868
+=== id3_nometa.flac
+Probing flac score:100 size:1975
+=== raw_frames.flac
+Probing flac score:13 size:2048
+Probing flac score:13 size:4096
+Probing flac score:13 size:4630
+=== probe_low.flac
+Probing flac score:50 size:2048

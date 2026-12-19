@@ -26,16 +26,31 @@
 //!   `AV_PKT_DATA_REPLAYGAIN` coded side data.
 //! * `AVFormatContext.event_flags` (`AVFMT_EVENT_FLAG_METADATA_UPDATED`) is
 //!   not modelled.
-//! * ID3v2 tag stripping before `read_header` (`FF_INFMT_FLAG_ID3V2_AUTO`)
-//!   and the raw-frame `sr_table` time base are not ported; a file without
-//!   the `fLaC` marker is handled by peeking its first frame header.
-//! * [`FlacDemuxer::probe_bytes`] is the crate's documented heuristic, not
-//!   the full 9.1 `flac_probe` checks.
+//! * Leading ID3v2 tags are stripped like `FF_INFMT_FLAG_ID3V2_AUTO`
+//!   (`avformat_open_input` runs `ff_id3v2_read_dict()` before
+//!   `flac_read_header`): the tag-detection/skip helpers of
+//!   `libavformat/id3v2.c` (`ff_id3v2_match`, `ff_id3v2_tag_len`) come from
+//!   `rustmpeg-format-core`. The ID3v2 *payload* parsing into
+//!   `si->id3v2_meta` (text frames, APIC/chapter extra metadata) is
+//!   `id3v2.c`'s job and is not ported here; only the
+//!   `avformat_open_input()` merge rule is (a caller that has parsed the tags
+//!   can pre-fill `AVFormatContext.id3v2_meta` and the demuxer consumes it
+//!   exactly like upstream).
+//! * A file without the `fLaC` marker sets the `sr_table` time base of
+//!   `flac_read_header` and is then handled by peeking its first frame
+//!   header (upstream leaves codecpar to the FLAC parser).
+//! * [`FlacDemuxer::probe_bytes`] is the literal 9.1 `flac_probe()` /
+//!   `raw_flac_probe()`.
 
 use rustmpeg_bitstream::reader::GetBitContext;
 use rustmpeg_codec_core::codec_id::*;
+use rustmpeg_format_core::avformat::avpriv_set_pts_info;
 use rustmpeg_format_core::avio::{AvioRead, AVSEEK_FLAG_BYTE};
 use rustmpeg_format_core::context::{flags, InputFormat, AVFormatContext};
+use rustmpeg_format_core::format::{
+    ff_id3v2_match, ff_id3v2_tag_len, AVPROBE_SCORE_EXTENSION, AVPROBE_SCORE_MAX,
+    ID3V2_DEFAULT_MAGIC, ID3V2_HEADER_SIZE,
+};
 use rustmpeg_format_core::replaygain::{ff_replaygain_export, AVReplayGain};
 use rustmpeg_format_core::seek::{ff_index_search_timestamp, AVIndexEntry};
 use rustmpeg_util::{pkt_flag, AVPacket, AVERROR_EOF, AVERROR_INVALIDDATA, AVRational, AV_NOPTS_VALUE};
@@ -72,6 +87,101 @@ pub fn parse_streaminfo_body(d: &[u8]) -> Option<FlacStreamInfo> {
             | ((v(16) as i64) << 8)
             | v(17) as i64,
     })
+}
+
+/// Byte at `i`, or 0: `AVProbeData` guarantees `AVPROBE_PADDING_SIZE` zero
+/// bytes after `buf_size`, which an exact Rust slice models with this read.
+fn probe_byte(buf: &[u8], i: usize) -> u8 {
+    buf.get(i).copied().unwrap_or(0)
+}
+
+/// `raw_flac_probe()`: validate the fixed frame-header fields in bytes 2-3.
+fn raw_flac_probe(buf: &[u8]) -> i32 {
+    if probe_byte(buf, 2) & 0xF0 == 0 {
+        return 0; // blocksize code invalid
+    }
+    if probe_byte(buf, 2) & 0x0F == 0x0F {
+        return 0; // sample rate code invalid
+    }
+    // channel mode invalid; C: FLAC_MAX_CHANNELS + FLAC_CHMODE_MID_SIDE << 4
+    // (shift binds looser than +, so (8 + 3) << 4 = 0xB0: ch_assign >= 11).
+    if u32::from(probe_byte(buf, 3) & 0xF0) >= (8 + 3) << 4 {
+        return 0;
+    }
+    if probe_byte(buf, 3) & 0x06 == 0x06 {
+        return 0; // bits per sample code invalid
+    }
+    if probe_byte(buf, 3) & 0x01 == 0x01 {
+        return 0; // reserved bit set
+    }
+    AVPROBE_SCORE_EXTENSION / 4 + 1
+}
+
+/// `flac_probe()`: raw frame sync first, then `fLaC` + STREAMINFO checks.
+#[must_use]
+pub fn flac_probe(buf: &[u8]) -> i32 {
+    if (u16::from(probe_byte(buf, 0)) << 8 | u16::from(probe_byte(buf, 1))) & 0xFFFE == 0xFFF8 {
+        return raw_flac_probe(buf);
+    }
+    // file header + metadata header + checked bytes of streaminfo
+    if buf.len() >= 4 + 4 + 13 {
+        let typ = probe_byte(buf, 4) & 0x7F;
+        let size = i32::from(probe_byte(buf, 5)) << 16
+            | i32::from(probe_byte(buf, 6)) << 8
+            | i32::from(probe_byte(buf, 7));
+        let min_block_size = u16::from_be_bytes([probe_byte(buf, 8), probe_byte(buf, 9)]);
+        let max_block_size = u16::from_be_bytes([probe_byte(buf, 10), probe_byte(buf, 11)]);
+        let sample_rate = (i32::from(probe_byte(buf, 18)) << 16
+            | i32::from(probe_byte(buf, 19)) << 8
+            | i32::from(probe_byte(buf, 20)))
+            >> 4;
+        if &buf[0..4] != b"fLaC" {
+            return 0;
+        }
+        if typ == FLAC_METADATA_TYPE_STREAMINFO
+            && size == 34 // FLAC_STREAMINFO_SIZE
+            && min_block_size >= 16
+            && max_block_size >= min_block_size
+            && sample_rate != 0
+            && sample_rate <= 655_350
+        {
+            return AVPROBE_SCORE_MAX;
+        }
+        return AVPROBE_SCORE_EXTENSION;
+    }
+    0
+}
+
+/// Leading ID3v2 tags that `ff_id3v2_read_dict()` consumes before
+/// `flac_read_header` (`FF_INFMT_FLAG_ID3V2_AUTO`): consecutive tags, each
+/// `ff_id3v2_tag_len` bytes (10-byte header + syncsafe size + optional
+/// 10-byte footer). The C loop reads a 10-byte header, so fewer than
+/// `ID3v2_HEADER_SIZE` remaining bytes stop it.
+fn id3v2_strip_len(data: &[u8]) -> usize {
+    let mut off = 0usize;
+    while data.len().saturating_sub(off) >= ID3V2_HEADER_SIZE as usize
+        && ff_id3v2_match(&data[off..], ID3V2_DEFAULT_MAGIC)
+    {
+        let len = ff_id3v2_tag_len(&data[off..]);
+        if len <= 0 {
+            break;
+        }
+        off += len as usize;
+    }
+    off
+}
+
+/// `sr_table` (flacdec.c): sample rate code -> rate/50.
+const SR_TABLE: [u16; 16] = [
+    0, 1764, 3528, 3840, 160, 320, 441, 480, 640, 882, 960, 1920, 0, 0, 0, 0,
+];
+
+/// `const int sample_rate = 50 * sr_table[(marker >> 16) & 0xF]` of
+/// `flac_read_header`'s "no fLaC marker" branch, where `marker` is the
+/// little-endian first 32 bits of the stream (`avio_rl32`): byte 2's low
+/// nibble is the frame-header sample rate code.
+fn raw_frame_sample_rate(marker: u32) -> i32 {
+    50 * i32::from(SR_TABLE[((marker >> 16) & 0xF) as usize])
 }
 
 #[derive(Debug)]
@@ -133,23 +243,10 @@ impl FlacDemuxer {
         Self::default()
     }
 
-    /// Probe score mirroring `flac_probe`: `fLaC` magic with a STREAMINFO
-    /// block header (type 0, size 34) scores AVPROBE_SCORE_MAX; a bare
-    /// frame sync scores lower (50).
+    /// Probe score: the literal 9.1 `flac_probe()` (see [`flac_probe`]).
     #[must_use]
     pub fn probe_bytes(data: &[u8]) -> i32 {
-        if data.len() >= 12 && &data[0..4] == b"fLaC" {
-            let typ = data[4] & 0x7F;
-            let size = ((data[5] as usize) << 16) | ((data[6] as usize) << 8) | data[7] as usize;
-            if typ == 0 && size == 34usize {
-                return 100;
-            }
-            return 50;
-        }
-        if data.len() >= 2 && data[0] == 0xFF && (data[1] & 0xFE) == 0xF8 {
-            return 50;
-        }
-        0
+        flac_probe(data)
     }
 
     fn load_all(&mut self, io: &mut dyn AvioRead) -> Result<(), i32> {
@@ -176,21 +273,27 @@ impl FlacDemuxer {
         &self.seek_entries[..self.seek_nb.max(0) as usize]
     }
 
-    /// `flac_read_header`'s metadata loop. The audio stream already exists
+    /// `flac_read_header`'s metadata loop after any ID3v2 prefix: `start` is
+    /// the offset of the `fLaC` marker. The audio stream already exists
     /// (upstream creates it first), so blocks are processed in file order
     /// exactly like the C switch. Returns the offset of the first audio
     /// frame (= `avio_tell(s->pb)` at the end).
-    fn read_metadata(&mut self, ctx: &mut AVFormatContext) -> Result<usize, i32> {
+    fn read_metadata(&mut self, ctx: &mut AVFormatContext, start: usize) -> Result<usize, i32> {
         // Borrow the file bytes independently of `&mut self` while the
         // block handlers mutate the demuxer state.
         let d = std::mem::take(&mut self.data);
-        let r = self.read_metadata_inner(ctx, &d);
+        let r = self.read_metadata_inner(ctx, &d, start);
         self.data = d;
         r
     }
 
-    fn read_metadata_inner(&mut self, ctx: &mut AVFormatContext, d: &[u8]) -> Result<usize, i32> {
-        let mut pos = 4usize; // after the fLaC marker
+    fn read_metadata_inner(
+        &mut self,
+        ctx: &mut AVFormatContext,
+        d: &[u8],
+        start: usize,
+    ) -> Result<usize, i32> {
+        let mut pos = start + 4; // after the fLaC marker
         let mut found_streaminfo = false;
         loop {
             if pos + 4 > d.len() {
@@ -234,7 +337,8 @@ impl FlacDemuxer {
                     // sample rate and sample count from the STREAMINFO header
                     if let Some(i) = &self.info {
                         if i.sample_rate > 0 {
-                            st.time_base = AVRational::new(1, i.sample_rate);
+                            // avpriv_set_pts_info(st, 64, 1, samplerate)
+                            avpriv_set_pts_info(st, 64, 1, i.sample_rate as u32);
                             if i.total_samples > 0 {
                                 st.duration = i.total_samples;
                             }
@@ -336,9 +440,17 @@ impl InputFormat for FlacDemuxer {
             st.codecpar.codec_type = AVMEDIA_TYPE_AUDIO;
         }
 
-        let has_marker = self.data.len() >= 4 && self.data[0..4] == *b"fLaC";
+        // avformat_open_input(): for FF_INFMT_FLAG_ID3V2_AUTO formats
+        // ff_id3v2_read_dict() consumes leading ID3v2 tags from the IO
+        // context before read_header. The bytes stay in `data` (the C
+        // context keeps its absolute position after the strip) and parsing
+        // starts at `start`.
+        let start = id3v2_strip_len(&self.data);
+
+        let has_marker =
+            self.data.len().saturating_sub(start) >= 4 && self.data[start..start + 4] == *b"fLaC";
         if has_marker {
-            let first_frame_off = self.read_metadata(ctx)?;
+            let first_frame_off = self.read_metadata(ctx, start)?;
             self.pos = first_frame_off;
             // reset_index_position(): seek point offsets are relative to the
             // first frame, the index stores absolute file positions.
@@ -353,8 +465,21 @@ impl InputFormat for FlacDemuxer {
             // ff_replaygain_export(st, s->metadata)
             self.replaygain = ff_replaygain_export(ctx.metadata.as_ref());
         } else {
-            // "if fLaC marker is not found, assume there is no header"
-            self.pos = 0;
+            // "if fLaC marker is not found, assume there is no header":
+            // marker = avio_rl32(s->pb) (consumed by the check above),
+            // sample rate from sr_table, then avio_seek(s->pb, -4, SEEK_CUR).
+            let marker = u32::from_le_bytes([
+                probe_byte(&self.data, start),
+                probe_byte(&self.data, start + 1),
+                probe_byte(&self.data, start + 2),
+                probe_byte(&self.data, start + 3),
+            ]);
+            let sample_rate = raw_frame_sample_rate(marker);
+            if sample_rate != 0 {
+                // avpriv_set_pts_info(st, 64, 1, sample_rate)
+                avpriv_set_pts_info(&mut ctx.streams[0], 64, 1, sample_rate as u32);
+            }
+            self.pos = start;
         }
 
         // Stream parameters: STREAMINFO if present, else the first frame
@@ -365,7 +490,8 @@ impl InputFormat for FlacDemuxer {
             None => (0, 0, 0),
         };
         if self.info.is_none() {
-            if let Some(fh) = peek_frame_header(&self.data[self.pos..]) {
+            let from = self.pos.min(self.data.len());
+            if let Some(fh) = peek_frame_header(&self.data[from..]) {
                 sr = fh.sample_rate;
                 ch = fh.channels;
                 bps = fh.bps;
@@ -392,13 +518,25 @@ impl InputFormat for FlacDemuxer {
         } else {
             rustmpeg_util::AV_SAMPLE_FMT_S32P
         };
-        st.time_base = rustmpeg_util::AVRational::new(1, sr);
+        // The time base is set by the STREAMINFO branch (avpriv_set_pts_info)
+        // or by the raw-frame sr_table above; upstream never overrides it
+        // here.
         st.start_time = 0;
         if let Some(i) = &self.info {
             if i.total_samples > 0 {
                 st.duration = i.total_samples;
                 ctx.duration = i.total_samples * 1_000_000 / sr as i64;
             }
+        }
+        // avformat_open_input() after read_header: the ID3v2 tags are used
+        // only when the demuxer produced no metadata of its own, otherwise
+        // they are discarded (av_dict_free). The ID3v2 payload parser
+        // (id3v2.c) is not part of this crate: a caller that has one fills
+        // ctx.id3v2_meta before read_header.
+        if ctx.metadata.is_none() {
+            ctx.metadata = ctx.id3v2_meta.take();
+        } else {
+            ctx.id3v2_meta = None;
         }
         ctx.format_name = "flac".to_string();
         ctx.start_time = 0;
@@ -745,14 +883,51 @@ mod tests {
 
     #[test]
     fn probe_scores() {
-        let mut v = Vec::new();
-        v.extend_from_slice(b"fLaC");
+        // fLaC + STREAMINFO(34) with plausible block sizes and rate -> MAX.
+        let si = streaminfo_body();
+        let mut v = b"fLaC".to_vec();
         v.push(0x80);
         v.extend_from_slice(&[0, 0, 34]);
-        v.resize(4 + 4 + 34, 0);
+        v.extend_from_slice(&si);
         assert_eq!(FlacDemuxer::probe_bytes(&v), 100);
-        assert_eq!(FlacDemuxer::probe_bytes(&[0xFF, 0xF8, 0x69]), 50);
+
+        // Each STREAMINFO check failure drops to AVPROBE_SCORE_EXTENSION.
+        let base = v.clone();
+        let mut bad = base.clone();
+        bad[5..8].copy_from_slice(&[0, 0, 33]); // size != FLAC_STREAMINFO_SIZE
+        assert_eq!(FlacDemuxer::probe_bytes(&bad), 50);
+        let mut bad = base.clone();
+        bad[8..10].copy_from_slice(&15u16.to_be_bytes()); // min_block_size < 16
+        assert_eq!(FlacDemuxer::probe_bytes(&bad), 50);
+        let mut bad = base.clone();
+        bad[10..12].copy_from_slice(&1u16.to_be_bytes()); // max_block_size < min
+        assert_eq!(FlacDemuxer::probe_bytes(&bad), 50);
+        let mut bad = base.clone();
+        bad[18..21].copy_from_slice(&[0, 0, 0]); // sample_rate == 0
+        assert_eq!(FlacDemuxer::probe_bytes(&bad), 50);
+        let mut bad = base.clone();
+        bad[18..21].copy_from_slice(&[0xFF, 0xFF, 0xFF]); // 1048575 > 655350
+        assert_eq!(FlacDemuxer::probe_bytes(&bad), 50);
+        let mut bad = base.clone();
+        bad[4] = 1; // type != STREAMINFO
+        assert_eq!(FlacDemuxer::probe_bytes(&bad), 50);
+
+        // The STREAMINFO checks need 4 + 4 + 13 bytes.
+        assert_eq!(FlacDemuxer::probe_bytes(b"fLaC"), 0);
+        assert_eq!(FlacDemuxer::probe_bytes(&v[..20]), 0);
         assert_eq!(FlacDemuxer::probe_bytes(b"RIFF...."), 0);
+
+        // Raw frame sync: fixed header fields of bytes 2-3, score 13.
+        assert_eq!(FlacDemuxer::probe_bytes(&[0xFF, 0xF8, 0x69, 0x08]), 13);
+        assert_eq!(FlacDemuxer::probe_bytes(&[0xFF, 0xF9, 0x69, 0x08]), 13);
+        assert_eq!(FlacDemuxer::probe_bytes(&[0xFF, 0xFA, 0x69, 0x08]), 0); // not a sync
+        assert_eq!(FlacDemuxer::probe_bytes(&[0xFF, 0xF8, 0x09, 0x08]), 0); // blocksize code 0
+        assert_eq!(FlacDemuxer::probe_bytes(&[0xFF, 0xF8, 0x6F, 0x08]), 0); // sample rate code 15
+        assert_eq!(FlacDemuxer::probe_bytes(&[0xFF, 0xF8, 0x69, 0xB8]), 0); // channel mode 11
+        assert_eq!(FlacDemuxer::probe_bytes(&[0xFF, 0xF8, 0x69, 0x0E]), 0); // bps code 7
+        assert_eq!(FlacDemuxer::probe_bytes(&[0xFF, 0xF8, 0x69, 0x09]), 0); // reserved bit
+        // Truncated raw header: missing bytes read as probe padding zeros.
+        assert_eq!(FlacDemuxer::probe_bytes(&[0xFF, 0xF8]), 0);
     }
 
     fn streaminfo_body() -> Vec<u8> {
@@ -844,5 +1019,141 @@ mod tests {
         data.truncate(n - 2); // APPLICATION body short
         let ctx = open(&data).unwrap();
         assert_eq!(ctx.streams.len(), 1);
+    }
+
+    fn syncsafe(n: usize) -> [u8; 4] {
+        [
+            ((n >> 21) & 0x7F) as u8,
+            ((n >> 14) & 0x7F) as u8,
+            ((n >> 7) & 0x7F) as u8,
+            (n & 0x7F) as u8,
+        ]
+    }
+
+    /// ID3v2 tag with `body` (a v2.4 footer is appended when `footer`).
+    fn id3_tag(version: u8, flags: u8, body: &[u8], footer: bool) -> Vec<u8> {
+        let mut v = b"ID3".to_vec();
+        v.extend_from_slice(&[version, 0, flags]);
+        v.extend_from_slice(&syncsafe(body.len()));
+        v.extend_from_slice(body);
+        if footer {
+            v.extend_from_slice(b"3DI");
+            v.extend_from_slice(&[version, 0, flags]);
+            v.extend_from_slice(&syncsafe(body.len()));
+        }
+        v
+    }
+
+    #[test]
+    fn id3v2_prefix_is_stripped() {
+        let flac = flac_with(&[(0, streaminfo_body())]);
+        let tag = id3_tag(3, 0, &[1, 2, 3, 4], false);
+        let mut data = tag.clone();
+        data.extend_from_slice(&flac);
+        let ctx = open(&data).unwrap();
+        assert_eq!(ctx.streams[0].codecpar.sample_rate, 44100);
+
+        // Consecutive tags are all consumed; a v2.4 footer counts (+10).
+        let tag2 = id3_tag(4, 0x10, &[5, 6], true);
+        let mut data = tag.clone();
+        data.extend_from_slice(&tag2);
+        data.extend_from_slice(&flac);
+        assert_eq!(id3v2_strip_len(&data), tag.len() + tag2.len());
+
+        // No ID3v2: nothing consumed.
+        assert_eq!(id3v2_strip_len(&flac), 0);
+
+        // ff_id3v2_match() rejects a 0xFF version byte or a non-syncsafe size.
+        let mut bad = id3_tag(3, 0, &[1], false);
+        bad[3] = 0xFF;
+        assert_eq!(id3v2_strip_len(&bad), 0);
+        let mut bad = id3_tag(3, 0, &[1], false);
+        bad[9] = 0x80;
+        assert_eq!(id3v2_strip_len(&bad), 0);
+
+        // A tag longer than the file: the C context is seeked past EOF and
+        // flac_read_header then reads EOF (the local demuxer reports the
+        // missing stream parameters as INVALIDDATA).
+        let mut data = id3_tag(3, 0, &[0; 8], false);
+        data.truncate(12);
+        let mut io = MemoryIo::from_slice(&data);
+        let mut demux = FlacDemuxer::new();
+        let mut ctx = AVFormatContext::new("t.flac");
+        assert_eq!(demux.read_header(&mut ctx, &mut io), Err(AVERROR_INVALIDDATA));
+    }
+
+    #[test]
+    fn sr_table_matches_flacdec() {
+        // sr_table * 50: codes 12-15 (and 0) leave the time base unset.
+        let expected = [
+            0, 88200, 176400, 192000, 8000, 16000, 22050, 24000, 32000, 44100, 48000, 96000, 0, 0,
+            0, 0,
+        ];
+        for (code, rate) in expected.iter().enumerate() {
+            // marker = avio_rl32(): byte 2 holds the sample rate code in its
+            // low nibble.
+            let marker = (0x08u32 << 24) | ((code as u32) << 16) | (0xF8 << 8) | 0xFF;
+            assert_eq!(raw_frame_sample_rate(marker), *rate, "sample rate code {code}");
+        }
+    }
+
+    #[test]
+    fn id3v2_metadata_merge_rule() {
+        use rustmpeg_util::opt::av_dict_set;
+
+        let dict = |k: &str, v: &str| {
+            let mut m = None;
+            av_dict_set(&mut m, Some(k), Some(v), 0);
+            m
+        };
+        let read = |data: &[u8], ctx: &mut AVFormatContext| {
+            let mut io = MemoryIo::from_slice(data);
+            FlacDemuxer::new().read_header(ctx, &mut io).unwrap();
+        };
+
+        // No demuxer metadata: id3v2_meta becomes the format metadata.
+        let flac = flac_with(&[(0, streaminfo_body())]);
+        let mut ctx = AVFormatContext::new("t.flac");
+        ctx.id3v2_meta = dict("title", "ID3");
+        read(&flac, &mut ctx);
+        assert_eq!(
+            ctx.metadata
+                .as_ref()
+                .unwrap()
+                .get("title", None, 0)
+                .unwrap()
+                .value
+                .as_deref(),
+            Some("ID3")
+        );
+        assert!(ctx.id3v2_meta.is_none());
+
+        // A VORBIS_COMMENT with no entries leaves metadata NULL in C, so the
+        // ID3v2 tags are still used.
+        let mut vc0 = Vec::new();
+        vc0.extend_from_slice(&0u32.to_le_bytes()); // vendor length
+        vc0.extend_from_slice(&0u32.to_le_bytes()); // no comments
+        let empty_comment = flac_with(&[(0, streaminfo_body()), (4, vc0)]);
+        let mut ctx = AVFormatContext::new("t.flac");
+        ctx.id3v2_meta = dict("title", "ID3");
+        read(&empty_comment, &mut ctx);
+        assert!(ctx.metadata.as_ref().unwrap().get("title", None, 0).is_some());
+
+        // Demuxer metadata wins: the ID3v2 tags are discarded
+        // ("Discarding ID3 tags because more suitable tags were found.").
+        let mut vc = Vec::new();
+        vc.extend_from_slice(&0u32.to_le_bytes());
+        vc.extend_from_slice(&1u32.to_le_bytes());
+        let c = b"artist=flac";
+        vc.extend_from_slice(&(c.len() as u32).to_le_bytes());
+        vc.extend_from_slice(c);
+        let tagged = flac_with(&[(0, streaminfo_body()), (4, vc)]);
+        let mut ctx = AVFormatContext::new("t.flac");
+        ctx.id3v2_meta = dict("title", "ID3");
+        read(&tagged, &mut ctx);
+        let md = ctx.metadata.as_ref().unwrap();
+        assert!(md.get("title", None, 0).is_none());
+        assert_eq!(md.get("artist", None, 0).unwrap().value.as_deref(), Some("flac"));
+        assert!(ctx.id3v2_meta.is_none());
     }
 }

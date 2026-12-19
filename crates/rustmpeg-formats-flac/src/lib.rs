@@ -2,7 +2,8 @@
 //! `libavformat/flacenc.c` + `flacenc_header.c` (mux) and
 //! `libavformat/flac_picture.c` (METADATA_BLOCK_PICTURE).
 //!
-//! * [`demux`]: `fLaC` marker, metadata blocks, frame walking.
+//! * [`demux`]: ID3v2 pre-stripping, `fLaC` marker, metadata blocks,
+//!   `flac_probe`, frame walking.
 //! * [`mux`]: STREAMINFO/VORBIS_COMMENT/PADDING/PICTURE header emission,
 //!   packet queueing for attached pictures, trailer STREAMINFO rewrite.
 //! * [`picture`]: picture-block parser into an attached-pic stream.
@@ -18,7 +19,7 @@ pub mod metadata;
 pub mod mux;
 pub mod picture;
 
-pub use demux::{frame_len, parse_streaminfo_body, FlacDemuxer, FlacStreamInfo};
+pub use demux::{flac_probe, frame_len, parse_streaminfo_body, FlacDemuxer, FlacStreamInfo};
 pub use metadata::{
     apply_channel_mask, new_chapter, parse_block_header, parse_cuesheet, parse_seektable,
     parse_vorbis_comment, ChapterIdState, SEEKPOINT_SIZE, VORBISCOMMENT_METADATA_CONV,
