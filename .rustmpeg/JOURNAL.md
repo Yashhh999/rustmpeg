@@ -3821,3 +3821,9 @@
 - Oracle: 10 fixtures (MPSUB TIME/25/negative/9-digit/CRLF/bad FORMAT; AQTitle merged multiline/CRLF/decreasing marker/no marker) match ffprobe 9.1 exactly on every packet field, time base and start_time NOPTS, plus queue-seek and byte-seek ENOSYS.
 - Traps: MPSUB's read_chunk stops at the second line break (an unseparated timestamp is swallowed into the previous payload), fractions normalize to exactly 7 digits with int GCD truncation; AQTitle keeps the frame value across non-marker lines and joins merged lines with \n.
 - Limit: both are demux-only upstream (no mux oracle).
+
+## wave-260 - AIFF: ID3 chunk demux + ID3v2/APIC mux (2026-12-19)
+- id3v2.rs / id3v2enc.rs ported locally into formats-aiff (the existing id3v2 port lives in formats-mp3 and a formats->formats dependency was rejected): full v2.2/2.3/2.4 frame loop, APIC -> attached-pic stream, CHAP -> chapters; muxer write_id3v2/id3v2_version/metadata_header_padding with CTOC/CHAP/APIC after SSND and FORM size patched post-ID3.
+- Oracle: 4 real ffmpeg 9.1 AIFFs (v2.4 metadata, v2.3 UTF-16 TIT2, APIC PNG, CTOC+CHAP) demux exactly and re-mux BYTE-IDENTICALLY. 35 + 6 + 4 + 4 tests (clean HEAD checkout while a shared crate was mid-edit).
+- Traps: v2.4 plain-vs-syncsafe sizes need seek-back; merge_date's NULL removal reorders the dict (v2.3 roundtrip depends on reinsertion at date); APIC length excludes header fields; nb_frames increments after the muxer callback.
+- Limits: zlib-compressed frames skipped; attached pictures not queued as packets by read_packet; no encoder tag synthesized.
