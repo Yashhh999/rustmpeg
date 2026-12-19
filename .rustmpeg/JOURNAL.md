@@ -3836,3 +3836,9 @@
 ## wave-262 - SIMD batch 3: no_rnd y2 half-pel + y2/xy2 SAD (2026-12-19)
 - hpeldsp put/avg_no_rnd_pixels_y2 (NO_RND_PIXELS_Y2, a complement/pavgb/complement floor average - NOT the rounded pavgb) and me_cmp sad_y2/sad_xy2 ported as AVX2 intrinsics with scalar references and runtime dispatch. 9 + 11 + 11 + 11 tests green in-tree.
 - Traps: pixelutils.asm in 9.1 has only sad_8x8/16x16/32x32 (no sad_8x4/16x8); packuswb is per-128-bit-lane but the unpack order keeps pixels ordered; accumulation is exact u64 where the asm's paddw could wrap.
+
+## wave-263 - MP4 covr/loci/HMMT/----, swscale 461 fixtures, FLAC ID3/sr_table/probe, TTA ID3v2 (2026-12-19)
+- MP4 demuxer: cover-art streams, location, HMMT chapters and ---- freeform atoms - all matching ffprobe exactly (7 new tests).
+- swscale: 461 byte-exact fixtures now (float gray output + 16-bit packed YUV destinations YA16/Y210/Y212/Y216/XV30/V30X/XV36/XV48/AYUV64).
+- FLAC: ID3v2 pre-strip with the open_input merge rule, raw-frame sr_table time base, literal probe heuristics (probe scores equal ffprobe 100/100/13/50).
+- TTA: leading ID3v2 handling (metadata merge/discard, APIC/CHAP/PRIV), probe stripping, and read_packet/header audit fixes; 3 remux directions byte-identical (73 tests).
