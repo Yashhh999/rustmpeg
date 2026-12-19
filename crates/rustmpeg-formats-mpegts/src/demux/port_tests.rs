@@ -1280,3 +1280,210 @@ fn fuzz_no_panic_on_mutated_stream() {
         exercise(&data);
     }
 }
+
+// ---------------------------------------------------------------------------
+// Timestamp seek (seek.c port + mpegts_get_dts)
+// ---------------------------------------------------------------------------
+
+fn mpeg2_mp2_fixture() -> Vec<u8> {
+    std::fs::read(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/demux/mpeg2_mp2.ts"),
+    )
+    .expect("fixture")
+}
+
+fn open_fixture(data: &[u8]) -> (AVFormatContext, MpegTsDemuxer, MemoryIo) {
+    let mut d = MpegTsDemuxer::new();
+    let mut ctx = AVFormatContext::new("test.ts");
+    let mut io = MemoryIo::from_slice(data);
+    d.read_header(&mut ctx, &mut io).expect("read_header");
+    (ctx, d, io)
+}
+
+#[test]
+fn seek_context_mirrors_stream_state() {
+    let data = mpeg2_mp2_fixture();
+    let (ctx, d, _io) = open_fixture(&data);
+    let sc = d.seek_context(&ctx);
+    assert_eq!(sc.streams.len(), ctx.streams.len());
+    for (i, st) in ctx.streams.iter().enumerate() {
+        assert_eq!(sc.streams[i].time_base, st.time_base);
+        assert_eq!(sc.streams[i].codec_type, st.codecpar.codec_type);
+        assert_eq!(sc.streams[i].codec_id, st.codecpar.codec_id);
+        // The demuxer's StreamState owns the FFStream fields in this port.
+        assert_eq!(sc.streams[i].pts_wrap_bits, d.stream_states[i].pts_wrap_bits);
+        assert_eq!(
+            sc.streams[i].pts_wrap_reference,
+            d.stream_states[i].pts_wrap_reference
+        );
+        assert_eq!(
+            sc.streams[i].pts_wrap_behavior,
+            d.stream_states[i].pts_wrap_behavior
+        );
+    }
+}
+
+#[test]
+fn mpegts_get_dts_reads_first_packet_and_fills_index() {
+    let data = mpeg2_mp2_fixture();
+    let (_, _, full) = demux_packets(&data);
+    let (mut ctx, mut d, mut io) = open_fixture(&data);
+    let mut sc = d.seek_context(&ctx);
+    let default = rustmpeg_format_core::seek::av_find_default_stream_index(&sc);
+    assert!(default >= 0);
+
+    let mut pos = 0i64;
+    let dts = d.mpegts_get_dts(&mut sc, &mut ctx, &mut io, default, &mut pos, i64::MAX);
+    let first = full
+        .iter()
+        .find(|p| p.stream_index == default && p.pos >= 0)
+        .expect("first packet of the default stream");
+    assert_eq!(dts, first.dts);
+    assert_eq!(pos, first.pos);
+    // Every packet read so far with a DTS and a position has an index entry.
+    assert!(sc.streams[default as usize].nb_index_entries > 0);
+    let entries = &sc.streams[default as usize].index_entries;
+    assert!(entries.iter().any(|e| e.pos == first.pos && e.timestamp == first.dts));
+    // Entries are keyframe-flagged (mpegts_get_dts passes AVINDEX_KEYFRAME);
+    // the Vec is padded to the C allocation size, only the first
+    // nb_index_entries are valid.
+    let entries = &entries[..sc.streams[default as usize].nb_index_entries as usize];
+    assert!(entries.iter().all(|e| e.flags & rustmpeg_format_core::seek::AVINDEX_KEYFRAME != 0));
+
+    // A second call starting after the first packet returns the next one.
+    let mut pos2 = pos + 1;
+    let dts2 = d.mpegts_get_dts(&mut sc, &mut ctx, &mut io, default, &mut pos2, i64::MAX);
+    let second = full
+        .iter()
+        .find(|p| p.stream_index == default && p.pos > pos)
+        .expect("second packet of the default stream");
+    assert_eq!(dts2, second.dts);
+    assert_eq!(pos2, second.pos);
+}
+
+#[test]
+fn read_seek_file_validates_arguments() {
+    let data = mpeg2_mp2_fixture();
+    let (mut ctx, mut d, mut io) = open_fixture(&data);
+    let before = rustmpeg_format_core::avio::AvioRead::avio_tell(&mut io);
+
+    // min_ts > ts || max_ts < ts -> -1, no state change.
+    assert_eq!(d.read_seek_file(&mut ctx, &mut io, -1, 10, 5, 20, 0), Err(-1));
+    assert_eq!(d.read_seek_file(&mut ctx, &mut io, -1, 0, 5, 4, 0), Err(-1));
+    assert_eq!(rustmpeg_format_core::avio::AvioRead::avio_tell(&mut io), before);
+
+    // Invalid stream index -> AVERROR(EINVAL).
+    assert_eq!(
+        d.read_seek_file(&mut ctx, &mut io, 99, i64::MIN, 0, i64::MAX, 0),
+        Err(-22)
+    );
+    assert_eq!(
+        d.read_seek_file(&mut ctx, &mut io, -2, i64::MIN, 0, i64::MAX, 0),
+        Err(-22)
+    );
+}
+
+#[test]
+fn byte_seek_clamps_to_payload_range() {
+    let data = mpeg2_mp2_fixture();
+    let (mut ctx, mut d, mut io) = open_fixture(&data);
+
+    d.read_seek(&mut ctx, &mut io, -100, true).expect("byte seek low");
+    assert_eq!(rustmpeg_format_core::avio::AvioRead::avio_tell(&mut io), 0);
+
+    d.read_seek(&mut ctx, &mut io, i64::MAX, true).expect("byte seek high");
+    assert_eq!(
+        rustmpeg_format_core::avio::AvioRead::avio_tell(&mut io),
+        data.len() as i64 - 1
+    );
+}
+
+#[test]
+fn read_seek_file_pinned_interval_direction() {
+    let data = mpeg2_mp2_fixture();
+    let (ctx, _d, _pkts) = demux_packets(&data);
+    let audio = ctx
+        .streams
+        .iter()
+        .position(|st| st.codecpar.codec_type == AVMEDIA_TYPE_AUDIO)
+        .expect("audio stream") as i32;
+    let target = 9000i64; // 0.1 s in the 1/90000 time base
+
+    // [target, target, INT64_MAX]: min distance 0 -> forward search ->
+    // first packet with timestamp >= target.
+    let (mut ctx_f, mut d_f, mut io_f) = open_fixture(&data);
+    d_f.read_seek_file(&mut ctx_f, &mut io_f, audio, target, target, i64::MAX, 0)
+        .expect("forward seek");
+    loop {
+        match d_f.read_packet(&mut ctx_f, &mut io_f) {
+            Ok(p) if p.stream_index == audio => {
+                assert!(p.dts >= target, "forward: first audio dts {} >= {target}", p.dts);
+                break;
+            }
+            Ok(_) => {}
+            Err(e) => panic!("forward: EOF before an audio packet: {e}"),
+        }
+    }
+
+    // [INT64_MIN, target, target]: max distance 0 -> backward search ->
+    // last packet with timestamp <= target.
+    let (mut ctx_b, mut d_b, mut io_b) = open_fixture(&data);
+    d_b.read_seek_file(&mut ctx_b, &mut io_b, audio, i64::MIN, target, target, 0)
+        .expect("backward seek");
+    loop {
+        match d_b.read_packet(&mut ctx_b, &mut io_b) {
+            Ok(p) if p.stream_index == audio => {
+                assert!(p.dts <= target, "backward: first audio dts {} <= {target}", p.dts);
+                break;
+            }
+            Ok(_) => {}
+            Err(e) => panic!("backward: EOF before an audio packet: {e}"),
+        }
+    }
+}
+
+fn pkt_sig(p: &AVPacket) -> (i32, i64, i64, i64, usize, Vec<u8>) {
+    (p.stream_index, p.pts, p.dts, p.pos, p.size(), p.data().to_vec())
+}
+
+#[test]
+fn read_seek_timestamp_matches_read_seek_time() {
+    let data = mpeg2_mp2_fixture();
+    let target_90k = 9000i64; // 0.1 s in the 1/90000 stream time base
+    let target_us = rustmpeg_util::av_rescale_q(
+        target_90k,
+        AVRational::new(1, 90000),
+        rustmpeg_format_core::context::AV_TIME_BASE_Q,
+    );
+
+    let read_tail = |seek: &dyn Fn(&mut MpegTsDemuxer, &mut AVFormatContext, &mut MemoryIo)| {
+        let (mut ctx, mut d, mut io) = open_fixture(&data);
+        seek(&mut d, &mut ctx, &mut io);
+        let mut pkts = Vec::new();
+        loop {
+            match d.read_packet(&mut ctx, &mut io) {
+                Ok(p) => pkts.push(pkt_sig(&p)),
+                Err(e) => {
+                    assert_eq!(e, AVERROR_EOF);
+                    break;
+                }
+            }
+        }
+        pkts
+    };
+
+    let a = read_tail(&|d, ctx, io| {
+        d.read_seek(ctx, io, target_90k, false).expect("read_seek")
+    });
+    let b = read_tail(&|d, ctx, io| {
+        d.read_seek_time(ctx, io, target_us).expect("read_seek_time")
+    });
+    assert!(!a.is_empty());
+    assert_eq!(a, b);
+    // Backward seek: the first packet of the default stream is at or before
+    // the target.
+    let default = a[0].0;
+    let first = a.iter().find(|p| p.0 == default).unwrap();
+    assert!(first.2 <= target_90k, "first dts {} <= target", first.2);
+}
+

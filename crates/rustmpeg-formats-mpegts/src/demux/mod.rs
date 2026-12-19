@@ -9,7 +9,7 @@
 //! handles (Rust aliasing rules). The `FFStream` bookkeeping that `mpegts.c`
 //! touches (`request_probe`, `probe_packets`, `need_parsing`,
 //! `stream_identifier`, `pts_wrap_bits`, `pts_wrap_reference`,
-//! `pts_wrap_behavior`) lives in a parallel per-stream [`StreamState`] table.
+//! `pts_wrap_behavior`) lives in a parallel per-stream `StreamState` table.
 //!
 //! `AVProgram` does not exist in `rustmpeg-format-core`; the demuxer keeps the
 //! equivalent program list itself ([`MpegTsProgram`], exposed through
@@ -36,8 +36,10 @@
 //!   synthesis (`ff_mp4_read_dec_config_descr` from `isom.c` /
 //!   `mpeg4audio.c`) is not ported.
 //! - Timestamp seek: the generic binary-search driver lives in
-//!   `libavformat/seek.c`; byte-position seek is implemented, timestamp seek
-//!   is not available in this harness. Timestamp wrap unwrapping
+//!   `libavformat/seek.c` (ported in `rustmpeg-format-core::seek`) and is
+//!   driven by `mpegts_get_dts` (the `read_timestamp` callback).
+//!   [`MpegTsDemuxer::read_seek_file`] and [`MpegTsDemuxer::read_seek_time`]
+//!   expose `avformat_seek_file()`. Timestamp wrap unwrapping
 //!   (`update_wrap_reference` / `wrap_timestamp` from `demux.c`) is applied to
 //!   demuxed packets in `timestamps.rs`.
 
@@ -51,6 +53,7 @@ use rustmpeg_util::{AVPacket, AVRational, AV_NOPTS_VALUE, AVERROR_EOF, AVERROR_I
 mod parser_stage;
 mod pes;
 mod sections;
+mod seek;
 mod timestamps;
 mod id3v2;
 
@@ -583,6 +586,13 @@ struct StreamState {
     dovi: Option<DoviConfig>,
     /// `AVStream.discard` (default `AVDISCARD_DEFAULT`).
     discard: i32,
+    /// `FFStream.index_entries` (kept across seeks like upstream; filled by
+    /// `mpegts_get_dts`).
+    index_entries: Vec<rustmpeg_format_core::seek::AVIndexEntry>,
+    /// `FFStream.nb_index_entries`.
+    nb_index_entries: i32,
+    /// `FFStream.index_entries_allocated_size` in bytes.
+    index_entries_allocated_size: u32,
 }
 
 impl StreamState {
@@ -600,6 +610,9 @@ impl StreamState {
             need_context_update: false,
             dovi: None,
             discard: AVDISCARD_DEFAULT,
+            index_entries: Vec::new(),
+            nb_index_entries: 0,
+            index_entries_allocated_size: 0,
         }
     }
 }
@@ -1399,18 +1412,18 @@ impl InputFormat for MpegTsDemuxer {
         self.read_packet_impl(ctx, io)
     }
 
-    /// Byte-position seek (`av_seek_frame(..., AVSEEK_FLAG_BYTE)`): seek the
-    /// byte position and flush demuxer/parser state. Timestamp seek needs the
-    /// generic binary-search driver from `libavformat/seek.c`, which this
-    /// harness does not provide.
+    /// `av_seek_frame()` merged into one call: `ts` is in the first stream's
+    /// time base; `by_bytes` selects the `AVSEEK_FLAG_BYTE` path. Timestamp
+    /// seek goes through the literal `seek.c` port (`mpegts_get_dts` as
+    /// `read_timestamp`), byte seek through `seek_frame_byte`.
     fn read_seek(
         &mut self,
-        _ctx: &mut AVFormatContext,
+        ctx: &mut AVFormatContext,
         io: &mut dyn AvioRead,
         ts: i64,
         by_bytes: bool,
     ) -> Result<(), i32> {
-        self.seek_impl(io, ts, by_bytes)
+        self.read_seek_local(ctx, io, ts, by_bytes)
     }
 }
 
@@ -1477,12 +1490,18 @@ impl InputFormat for MpegTsRawDemuxer {
     }
     fn read_seek(
         &mut self,
-        _ctx: &mut AVFormatContext,
+        ctx: &mut AVFormatContext,
         io: &mut dyn AvioRead,
         ts: i64,
         by_bytes: bool,
     ) -> Result<(), i32> {
-        self.inner.seek_impl(io, ts, by_bytes)
+        if by_bytes {
+            self.inner.read_seek_local(ctx, io, ts, true)
+        } else {
+            // The raw demuxer's timestamp path is `mpegts_get_dts` over
+            // `mpegts_raw_read_packet`; only byte seek is wired here.
+            Err(AVERROR_EINVAL)
+        }
     }
 }
 
@@ -1641,26 +1660,6 @@ impl MpegTsDemuxer {
         Ok(pkt)
     }
 
-    /// Byte-position seek + demuxer/parser flush (see [`InputFormat::read_seek`]).
-    fn seek_impl(
-        &mut self,
-        io: &mut dyn AvioRead,
-        ts: i64,
-        by_bytes: bool,
-    ) -> Result<(), i32> {
-        if !by_bytes {
-            return Err(AVERROR_EINVAL);
-        }
-        io.avio_seek(ts, 0)?;
-        // ff_read_frame_flush(): drop queued packets and parser state.
-        self.raw_pending.clear();
-        self.out_queue.clear();
-        for st in &mut self.audio_split {
-            *st = parser_stage::AudioSplit::new();
-        }
-        self.eof = false;
-        Ok(())
-    }
 }
 
 // ---------------------------------------------------------------------------

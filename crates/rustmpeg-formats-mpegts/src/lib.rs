@@ -12,6 +12,10 @@
 //!   that reaches stream metadata, in `demux/id3v2.rs`)
 //! - `libavformat/demux.c` timestamp wrap handling (`update_wrap_reference`,
 //!   `wrap_timestamp`)
+//! - `libavformat/seek.c` timestamp seeking driven by `mpegts_get_dts` (the
+//!   `read_timestamp` callback), exposed as
+//!   [`MpegTsDemuxer::read_seek_file`] / [`MpegTsDemuxer::read_seek_time`]
+//!   over the `rustmpeg-format-core` seek port
 
 #![forbid(unsafe_code)]
 

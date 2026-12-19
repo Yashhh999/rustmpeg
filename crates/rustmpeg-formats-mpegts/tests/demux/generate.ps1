@@ -49,6 +49,13 @@ Encode ($v + $a + @('-t', '0.5') + @('-c:v', 'mpeg2video', '-c:a', 'mp2', '-pcr_
 # monotonically after the wrap.
 Encode (@('-i', 'mpeg2_mp2.ts', '-c', 'copy') + $zero + @('-mpegts_copyts', '1', '-output_ts_offset', '95443.66', '-f', 'mpegts', 'wrap_33bit.ts'))
 
+# Longer stream for the timestamp-seek oracle
+# (tests/oracle_mpegts_seek.rs): 12 s so several seek targets land inside the
+# file and the binary-search interpolation is exercised.
+$longv = @('-f', 'lavfi', '-i', 'testsrc2=size=160x120:rate=25:duration=12')
+$longa = @('-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000:duration=12')
+Encode ($longv + $longa + @('-c:v', 'mpeg2video', '-b:v', '120k', '-c:a', 'mp2', '-b:a', '48k') + $zero + @('-f', 'mpegts', 'long_mpeg2_mp2.ts'))
+
 # --- expectations -----------------------------------------------------------
 function Field([object]$v, [string]$name) {
     if ($null -eq $v) { return 'N/A' }
