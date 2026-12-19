@@ -1,13 +1,16 @@
 //! WAV muxer — port of `wav_write_header` / `wav_write_packet` /
-//! `wav_write_trailer` + `ff_put_wav_header` (PCM/MP3/MP2 core paths).
+//! `wav_write_trailer`, `ff_put_wav_header` and the peak envelope chunk
+//! (`peak_init_writer` / `peak_write_frame` / `peak_write_chunk`).
 
 use crate::wav_tags::wav_codec_get_tag;
+use rustmpeg_codec_core::avcodec::av_get_bits_per_sample;
 use rustmpeg_codec_core::codec_id::*;
+use rustmpeg_codec_core::utils::av_get_audio_frame_duration2;
 use rustmpeg_format_core::avio::{AvioRead, AvioWrite, MemoryIo};
 use rustmpeg_format_core::context::{OutputFormat, AVFormatContext};
 use rustmpeg_util::intreadwrite::{av_wl16, av_wl32, av_wl64};
 use rustmpeg_util::mathematics::av_rescale_q;
-use rustmpeg_util::{av_gcd, AVRational, AV_NOPTS_VALUE, AVPacket};
+use rustmpeg_util::{av_gcd, averror, AVRational, AV_NOPTS_VALUE, AVPacket};
 
 /// `RF64_AUTO` (`wavenc.c`): write an RF64 header if the file grows large
 /// enough (or reserve the space with a `JUNK` chunk up front).
@@ -16,6 +19,17 @@ pub const RF64_AUTO: i32 = -1;
 pub const RF64_NEVER: i32 = 0;
 /// `RF64_ALWAYS`: always write an RF64 header.
 pub const RF64_ALWAYS: i32 = 1;
+
+/// `PEAK_OFF`: do not write a peak envelope chunk.
+pub const PEAK_OFF: i32 = 0;
+/// `PEAK_ON`: append the peak envelope chunk after the WAV data.
+pub const PEAK_ON: i32 = 1;
+/// `PEAK_ONLY`: write only the peak envelope chunk, omitting the WAV data.
+pub const PEAK_ONLY: i32 = 2;
+/// `PEAK_FORMAT_UINT8` peak envelope sample format.
+pub const PEAK_FORMAT_UINT8: i32 = 1;
+/// `PEAK_FORMAT_UINT16` peak envelope sample format.
+pub const PEAK_FORMAT_UINT16: i32 = 2;
 
 /// `WAVMuxContext` subset.
 #[derive(Debug)]
@@ -30,6 +44,32 @@ pub struct WavMuxState {
     pub rf64: i32,
     /// `write_bext` muxer option (default 0).
     pub write_bext: bool,
+    /// `write_peak` muxer option ([`PEAK_OFF`] / [`PEAK_ON`] / [`PEAK_ONLY`]).
+    pub write_peak: i32,
+    /// `peak_block_size` muxer option (default 256).
+    pub peak_block_size: i32,
+    /// `peak_format` muxer option (default [`PEAK_FORMAT_UINT16`]).
+    pub peak_format: i32,
+    /// `peak_ppv` muxer option (1 or 2, default 2).
+    pub peak_ppv: i32,
+    /// `peak_bps`: bytes per sample of the audio codec.
+    pub peak_bps: i32,
+    /// Running maximum per channel for the current peak frame.
+    pub peak_maxpos: Vec<i16>,
+    /// Running minimum per channel for the current peak frame.
+    pub peak_maxneg: Vec<i16>,
+    /// Number of complete peak frames collected so far.
+    pub peak_num_frames: u32,
+    /// Serialized peak frames (the `levl` payload after its fixed fields).
+    pub peak_outbuf: Vec<u8>,
+    /// Bytes contributed by one peak frame (`channels * bps * ppv`).
+    pub size_increment: u32,
+    /// Samples accumulated into the current peak frame.
+    pub peak_block_pos: i32,
+    /// Next channel to accumulate (round-robin across packets).
+    pub peak_channel: i32,
+    /// `AVFMT_FLAG_BITEXACT` latched at header time (zero timestamp).
+    bitexact: bool,
     done_header: bool,
 }
 
@@ -50,6 +90,19 @@ impl Default for WavMuxState {
             last_duration: 0,
             rf64: RF64_NEVER,
             write_bext: false,
+            write_peak: PEAK_OFF,
+            peak_block_size: 256,
+            peak_format: PEAK_FORMAT_UINT16,
+            peak_ppv: 2,
+            peak_bps: 0,
+            peak_maxpos: Vec::new(),
+            peak_maxneg: Vec::new(),
+            peak_num_frames: 0,
+            peak_outbuf: Vec::new(),
+            size_increment: 0,
+            peak_block_pos: 0,
+            peak_channel: 0,
+            bitexact: false,
             done_header: false,
         }
     }
@@ -100,7 +153,34 @@ impl WavMuxer {
         self.state.rf64 = mode;
     }
 
-    /// `ff_put_wav_header` core (returns header bytes written; -1 on unsupported tag).
+    /// Set the `write_peak` muxer option ([`PEAK_OFF`] / [`PEAK_ON`] /
+    /// [`PEAK_ONLY`], `-write_peak`).
+    pub fn set_write_peak(&mut self, mode: i32) {
+        self.state.write_peak = mode;
+    }
+
+    /// Set the `peak_block_size` muxer option (samples per peak frame).
+    pub fn set_peak_block_size(&mut self, size: i32) {
+        self.state.peak_block_size = size;
+    }
+
+    /// Set the `peak_format` muxer option ([`PEAK_FORMAT_UINT8`] /
+    /// [`PEAK_FORMAT_UINT16`]).
+    pub fn set_peak_format(&mut self, format: i32) {
+        self.state.peak_format = format;
+    }
+
+    /// Set the `peak_ppv` muxer option (peak points per value, 1 or 2).
+    pub fn set_peak_ppv(&mut self, ppv: i32) {
+        self.state.peak_ppv = ppv;
+    }
+
+    /// `ff_put_wav_header` (riffenc.c): WAVEFORMATEX header.
+    ///
+    /// The C `AVFormatContext`/`flags` arguments are not part of the local
+    /// API: default (`NORMAL`) strict compliance and no
+    /// `FF_PUT_WAV_HEADER_*` flags are assumed. Returns the header size
+    /// (including the pad byte) or `-1` for an unsupported codec tag.
     pub fn put_wav_header(
         &self,
         io: &mut dyn AvioWrite,
@@ -110,16 +190,27 @@ impl WavMuxer {
         if par.codec_tag == 0 || par.codec_tag > 0xffff {
             return Err(-1);
         }
+        if par.codec_id == AV_CODEC_ID_ADPCM_SWF && par.block_align == 0 {
+            // "%s can only be written to WAVE with a constant frame size"
+            return Err(averror(22));
+        }
+        // Known constant frame size for the codec, else par.frame_size.
+        let frame_size = av_get_audio_frame_duration2(par, par.block_align);
         let channels = par.ch_layout.nb_channels;
         let sample_rate = par.sample_rate;
-        // riffenc.c: extensible when layout is neither mono nor stereo
-        // (and mask present), or rate > 48000, or EAC3/DFPWM, or bits>16 with tag != 0x0003.
-        let is_mono_or_stereo = channels == 1 || channels == 2;
-        let waveformatextensible = sample_rate > 48000
+        // AVChannelLayout has no `order` in the local model: mask 0 is read as
+        // the default native layout for 1/2 channels (see the audit notes).
+        let is_mono_or_stereo = matches!(
+            (channels, par.ch_layout.mask),
+            (1, 0) | (1, 0x4) | (2, 0) | (2, 0x3)
+        );
+        // Extensible when the layout is neither mono nor stereo, rate > 48000,
+        // EAC3/DFPWM, or bits > 16 with tag != 0x0003.
+        let waveformatextensible = !is_mono_or_stereo
+            || sample_rate > 48000
             || par.codec_id == AV_CODEC_ID_EAC3
             || par.codec_id == AV_CODEC_ID_DFPWM
-            || (par.ch_layout.mask != 0 && !is_mono_or_stereo)
-            || (bits_per_sample(par.codec_id) > 16 && par.codec_tag != 0x0003);
+            || (av_get_bits_per_sample(par.codec_id) > 16 && par.codec_tag != 0x0003);
         if waveformatextensible {
             Self::write_u16(io, 0xfffe)?;
         } else {
@@ -128,7 +219,7 @@ impl WavMuxer {
         Self::write_u16(io, channels as u16)?;
         Self::write_u32(io, sample_rate as u32)?;
         // bps
-        let mut bps = bits_per_sample(par.codec_id);
+        let mut bps = av_get_bits_per_sample(par.codec_id);
         if matches!(
             par.codec_id,
             AV_CODEC_ID_ATRAC3 | AV_CODEC_ID_G723_1 | AV_CODEC_ID_G728 | AV_CODEC_ID_MP2 | AV_CODEC_ID_MP3 | AV_CODEC_ID_GSM_MS
@@ -143,7 +234,8 @@ impl WavMuxer {
         }
         // blkalign
         let blkalign: i32 = if par.codec_id == AV_CODEC_ID_MP2 {
-            ((144 * par.bit_rate - 1) / sample_rate.max(1) as i64 + 1) as i32
+            // sample_rate.max(1): C divides by the raw value (0 would crash).
+            ((144 * par.bit_rate - 1) / i64::from(sample_rate.max(1)) + 1) as i32
         } else if par.codec_id == AV_CODEC_ID_MP3 {
             576 * if sample_rate <= 28000 { 1 } else { 2 }
         } else if par.codec_id == AV_CODEC_ID_AC3 {
@@ -155,7 +247,7 @@ impl WavMuxer {
         } else if par.block_align != 0 {
             par.block_align
         } else {
-            bps * channels / av_gcd(8, bps as i64) as i32
+            bps * channels / av_gcd(8, i64::from(bps)) as i32
         };
         let bytespersec: i32 = if matches!(
             par.codec_id,
@@ -166,9 +258,17 @@ impl WavMuxer {
                 | AV_CODEC_ID_PCM_F64LE
                 | AV_CODEC_ID_PCM_S16LE
         ) {
-            sample_rate.saturating_mul(blkalign)
+            sample_rate.wrapping_mul(blkalign)
         } else if par.codec_id == AV_CODEC_ID_G723_1 {
             800
+        } else if par.codec_id == AV_CODEC_ID_ADPCM_MS
+            || par.codec_id == AV_CODEC_ID_ADPCM_IMA_WAV
+        {
+            if frame_size <= 0 {
+                // "Invalid block_align or bps for %s"
+                return Err(averror(22));
+            }
+            (i64::from(sample_rate) * i64::from(blkalign) / i64::from(frame_size)) as i32
         } else {
             (par.bit_rate / 8) as i32
         };
@@ -177,33 +277,73 @@ impl WavMuxer {
         Self::write_u16(io, bps as u16)?;
         let mut extra: Vec<u8> = Vec::new();
         if par.codec_id == AV_CODEC_ID_MP3 {
-            extra.extend_from_slice(&1u16.to_le_bytes());
-            extra.extend_from_slice(&2u32.to_le_bytes());
-            extra.extend_from_slice(&1152u16.to_le_bytes());
-            extra.extend_from_slice(&1u16.to_le_bytes());
-            extra.extend_from_slice(&1393u16.to_le_bytes());
+            extra.extend_from_slice(&1u16.to_le_bytes()); // wID
+            extra.extend_from_slice(&2u32.to_le_bytes()); // fdwFlags
+            extra.extend_from_slice(&1152u16.to_le_bytes()); // nBlockSize
+            extra.extend_from_slice(&1u16.to_le_bytes()); // nFramesPerBlock
+            extra.extend_from_slice(&1393u16.to_le_bytes()); // nCodecDelay
         } else if par.codec_id == AV_CODEC_ID_MP2 {
-            extra.extend_from_slice(&2u16.to_le_bytes());
-            extra.extend_from_slice(&(par.bit_rate as i32).to_le_bytes());
-            extra.extend_from_slice(&(if channels == 2 { 1 } else { 8 } as u16).to_le_bytes());
-            extra.extend_from_slice(&0u16.to_le_bytes());
-            extra.extend_from_slice(&1u16.to_le_bytes());
-            extra.extend_from_slice(&16u16.to_le_bytes());
-            extra.extend_from_slice(&0u32.to_le_bytes());
-            extra.extend_from_slice(&0u32.to_le_bytes());
+            extra.extend_from_slice(&2u16.to_le_bytes()); // fwHeadLayer
+            extra.extend_from_slice(&(par.bit_rate as i32).to_le_bytes()); // dwHeadBitrate
+            extra.extend_from_slice(&(if channels == 2 { 1u16 } else { 8 }).to_le_bytes()); // fwHeadMode
+            extra.extend_from_slice(&0u16.to_le_bytes()); // fwHeadModeExt
+            extra.extend_from_slice(&1u16.to_le_bytes()); // wHeadEmphasis
+            extra.extend_from_slice(&16u16.to_le_bytes()); // fwHeadFlags
+            extra.extend_from_slice(&0u32.to_le_bytes()); // dwPTSLow
+            extra.extend_from_slice(&0u32.to_le_bytes()); // dwPTSHigh
+        } else if par.codec_id == AV_CODEC_ID_G723_1 {
+            // Extradata needed for msacm g723.1 codec.
+            extra.extend_from_slice(&0x9ace_0002u32.to_le_bytes());
+            extra.extend_from_slice(&0xaea2_f732u32.to_le_bytes());
+            extra.extend_from_slice(&0xacdeu16.to_le_bytes());
+        } else if par.codec_id == AV_CODEC_ID_GSM_MS
+            || par.codec_id == AV_CODEC_ID_ADPCM_IMA_WAV
+        {
+            extra.extend_from_slice(&(frame_size as u16).to_le_bytes()); // wSamplesPerBlock
         } else if !par.extradata.is_empty() {
             extra = par.extradata.clone();
         }
+        // WAVEFORMATEXTENSIBLE extensions
         if waveformatextensible {
             Self::write_u16(io, (extra.len() + 22) as u16)?;
+            // ValidBitsPerSample || SamplesPerBlock || Reserved
             Self::write_u16(io, bps as u16)?;
-            Self::write_u32(io, par.ch_layout.mask as u32)?;
-            Self::write_u32(io, par.codec_tag)?;
-            Self::write_u32(io, 0x0010_0000)?;
-            Self::write_u32(io, 0xAA00_0080)?;
-            Self::write_u32(io, 0x719B_3800)?;
+            // dwChannelMask: strict compliance NORMAL writes it only < 0x40000
+            let write_channel_mask = par.ch_layout.mask < 0x40000;
+            Self::write_u32(
+                io,
+                if write_channel_mask {
+                    par.ch_layout.mask as u32
+                } else {
+                    0
+                },
+            )?;
+            if par.codec_id == AV_CODEC_ID_EAC3 || par.codec_id == AV_CODEC_ID_DFPWM {
+                let guid = crate::wav_tags::wav_codec_get_guid(par.codec_id)
+                    .unwrap_or([0u8; 16]);
+                io.avio_write(&guid)?;
+            } else {
+                Self::write_u32(io, par.codec_tag)?;
+                Self::write_u32(io, 0x0010_0000)?;
+                Self::write_u32(io, 0xAA00_0080)?;
+                Self::write_u32(io, 0x719B_3800)?;
+            }
         } else if par.codec_tag != 0x0001 || !extra.is_empty() {
-            Self::write_u16(io, extra.len() as u16)?;
+            if par.codec_tag == 0x1610 {
+                // HEAACWAVEFORMAT
+                Self::write_u16(io, (par.extradata.len() + 12) as u16)?; // cbSize
+                // wPayloadType: 0 = Raw, 1 = ADTS
+                Self::write_u16(io, u16::from(par.extradata.is_empty()))?;
+                Self::write_u16(io, 0xFE)?; // wAudioProfileLevelIndication
+                Self::write_u16(io, 0)?; // wStructType
+                Self::write_u16(io, 0)?; // wReserved1
+                Self::write_u32(io, 0)?; // dwReserved2
+            } else if par.codec_tag == 0xFF && par.extradata.is_empty() {
+                // "ADTS is only supported with codec tag 0x1610"
+                return Err(averror(22));
+            } else {
+                Self::write_u16(io, extra.len() as u16)?; // cbSize
+            }
         }
         io.avio_write(&extra)?;
         let mut hdrsize = io.avio_tell() - start;
@@ -212,6 +352,145 @@ impl WavMuxer {
             io.avio_write(&[0u8]).map(|_| ())?;
         }
         Ok(hdrsize)
+    }
+
+    /// `peak_init_writer()` (wavenc.c): validate the codec/options and size the
+    /// per-channel accumulators.
+    fn peak_init_writer(
+        &mut self,
+        par: &rustmpeg_codec_core::codec_par::AVCodecParameters,
+    ) -> Result<(), i32> {
+        if !matches!(
+            par.codec_id,
+            AV_CODEC_ID_PCM_S8
+                | AV_CODEC_ID_PCM_S16LE
+                | AV_CODEC_ID_PCM_U8
+                | AV_CODEC_ID_PCM_U16LE
+        ) {
+            return Err(-1);
+        }
+        self.state.peak_bps = av_get_bits_per_sample(par.codec_id) / 8;
+        if self.state.peak_bps == 1 && self.state.peak_format == PEAK_FORMAT_UINT16 {
+            // "Writing 16 bit peak for 8 bit audio does not make sense"
+            return Err(averror(22));
+        }
+        let channels = par.ch_layout.nb_channels;
+        let div = self.state.peak_bps.wrapping_mul(self.state.peak_ppv);
+        if channels <= 0 || div <= 0 || channels > i32::MAX / div {
+            return Err(averror(34)); // AVERROR(ERANGE)
+        }
+        self.state.size_increment = (channels * div) as u32;
+        self.state.peak_maxpos = vec![0i16; channels as usize];
+        self.state.peak_maxneg = vec![0i16; channels as usize];
+        Ok(())
+    }
+
+    /// `peak_write_frame()` (wavenc.c): append one serialized peak frame.
+    fn peak_write_frame(&mut self) -> Result<(), i32> {
+        let new_size = self.state.peak_outbuf.len() as u64 + u64::from(self.state.size_increment);
+        if new_size > i32::MAX as u64 {
+            self.state.write_peak = PEAK_OFF;
+            return Err(averror(34)); // AVERROR(ERANGE)
+        }
+        for c in 0..self.state.peak_maxpos.len() {
+            self.state.peak_maxneg[c] = self.state.peak_maxneg[c].wrapping_neg();
+            if self.state.peak_bps == 2 && self.state.peak_format == PEAK_FORMAT_UINT8 {
+                self.state.peak_maxpos[c] /= 256;
+                self.state.peak_maxneg[c] /= 256;
+            }
+            if self.state.peak_ppv == 1 {
+                self.state.peak_maxpos[c] =
+                    self.state.peak_maxpos[c].max(self.state.peak_maxneg[c]);
+            }
+            if self.state.peak_format == PEAK_FORMAT_UINT8 {
+                self.state.peak_outbuf.push(self.state.peak_maxpos[c] as u8);
+                if self.state.peak_ppv == 2 {
+                    self.state.peak_outbuf.push(self.state.peak_maxneg[c] as u8);
+                }
+            } else {
+                // AV_WL16
+                self.state
+                    .peak_outbuf
+                    .extend_from_slice(&self.state.peak_maxpos[c].to_le_bytes());
+                if self.state.peak_ppv == 2 {
+                    self.state
+                        .peak_outbuf
+                        .extend_from_slice(&self.state.peak_maxneg[c].to_le_bytes());
+                }
+            }
+            self.state.peak_maxpos[c] = 0;
+            self.state.peak_maxneg[c] = 0;
+        }
+        self.state.peak_num_frames = self.state.peak_num_frames.wrapping_add(1);
+        Ok(())
+    }
+
+    /// The peak half of `wav_write_packet()` (wavenc.c): fold the samples of
+    /// one packet into the per-channel accumulators.
+    fn peak_write_packet(&mut self, data: &[u8], channels: i32) -> Result<(), i32> {
+        let bps = self.state.peak_bps as usize;
+        if bps == 0 || channels <= 0 || self.state.peak_maxpos.len() != channels as usize {
+            return Ok(());
+        }
+        let mut c = self.state.peak_channel as usize;
+        let mut i = 0usize;
+        while i + bps <= data.len() {
+            let v: i16 = if bps == 1 {
+                i16::from(data[i] as i8)
+            } else {
+                i16::from_le_bytes([data[i], data[i + 1]])
+            };
+            if v > self.state.peak_maxpos[c] {
+                self.state.peak_maxpos[c] = v;
+            }
+            if v < self.state.peak_maxneg[c] {
+                self.state.peak_maxneg[c] = v;
+            }
+            i += bps;
+            c += 1;
+            if c as i32 == channels {
+                c = 0;
+                self.state.peak_block_pos += 1;
+                if self.state.peak_block_pos == self.state.peak_block_size {
+                    self.peak_write_frame()?;
+                    self.state.peak_block_pos = 0;
+                }
+            }
+        }
+        self.state.peak_channel = c as i32;
+        Ok(())
+    }
+
+    /// `peak_write_chunk()` (wavenc.c): serialize the `levl` chunk (header,
+    /// timestamp, collected peak frames) and copy it to the sink.
+    fn peak_write_chunk(&mut self, io: &mut dyn AvioWrite) -> Result<(), i32> {
+        // Peak frame of an incomplete block at the end.
+        if self.state.peak_block_pos != 0 {
+            self.peak_write_frame()?;
+        }
+        let timestamp = if self.state.bitexact {
+            [0u8; 28]
+        } else {
+            peak_timestamp()
+        };
+        let mut scratch = MemoryIo::new_writable();
+        scratch.avio_write(b"levl")?;
+        wl32(&mut scratch, u32::MAX)?;
+        let start = AvioWrite::avio_tell(&mut scratch);
+        wl32(&mut scratch, 1)?; // version
+        wl32(&mut scratch, self.state.peak_format as u32)?; // 8 or 16 bit
+        wl32(&mut scratch, self.state.peak_ppv as u32)?; // positive and negative
+        wl32(&mut scratch, self.state.peak_block_size as u32)?; // frames per value
+        wl32(&mut scratch, self.state.peak_maxpos.len() as u32)?; // channels
+        wl32(&mut scratch, self.state.peak_num_frames)?; // number of peak frames
+        wl32(&mut scratch, u32::MAX)?; // audio sample frame position (not implemented)
+        wl32(&mut scratch, 128)?; // equal to size of header
+        scratch.avio_write(&timestamp)?; // ASCII time stamp
+        scratch.avio_write(&[0u8; 60])?;
+        scratch.avio_write(&self.state.peak_outbuf)?;
+        end_tag(&mut scratch, start)?;
+        io.avio_write(scratch.as_bytes())?;
+        Ok(())
     }
 
     /// Seekable-output port of `wav_write_trailer()` (`wavenc.c`): patch the
@@ -227,17 +506,25 @@ impl WavMuxer {
     /// Propagates the scratch buffer's IO errors (never in practice) and
     /// [`WavMuxer::put_wav_header`]'s unsupported-codec error.
     pub fn patch_trailer(
-        &self,
+        &mut self,
         buf: &mut Vec<u8>,
         par: &rustmpeg_codec_core::codec_par::AVCodecParameters,
         time_base: AVRational,
     ) -> Result<(), i32> {
         let mut io = MemoryIo::new_writable();
         io.avio_write(buf)?;
+        // ff_put_wav_header's return is propagated only at the end, after the
+        // data size has been patched (wav_write_trailer).
+        let mut ret = Ok(());
         // data_size = avio_tell(pb) - wav->data;
         let data_size = AvioWrite::avio_tell(&mut io) - self.state.data_pos;
-        if data_size < i64::from(u32::MAX) {
+        if self.state.write_peak != PEAK_ONLY && data_size < i64::from(u32::MAX) {
             end_tag(&mut io, self.state.data_pos)?;
+        }
+        if self.state.write_peak != PEAK_OFF {
+            if let Err(e) = self.peak_write_chunk(&mut io) {
+                ret = Err(e);
+            }
         }
 
         // update file size
@@ -291,7 +578,7 @@ impl WavMuxer {
 
             // rewrite fmt in its RF64 position after ds64
             let pos = start_tag(&mut io, b"fmt ")?;
-            self.put_wav_header(&mut io, par)?;
+            ret = self.put_wav_header(&mut io, par).map(|_| ());
             end_tag(&mut io, pos)?;
 
             // write -1 in data chunk size
@@ -301,7 +588,7 @@ impl WavMuxer {
             io.avio_seek(file_size, 0)?;
         }
         *buf = io.into_bytes();
-        Ok(())
+        ret
     }
 }
 
@@ -326,6 +613,45 @@ fn end_tag(io: &mut MemoryIo, start: i64) -> Result<(), i32> {
     wl32(io, (pos - start) as u32)?;
     io.avio_seek((pos + 1) & !1, 0)?;
     Ok(())
+}
+
+/// Days since 1970-01-01 -> (year, month, day) (Howard Hinnant's civil
+/// algorithm, as used by `gmtime`).
+fn civil_from_days(z: i64) -> (i64, u32, u32) {
+    let z = z + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    (if m <= 2 { y + 1 } else { y }, m, d)
+}
+
+/// The 28-byte ASCII timestamp of the `levl` chunk. Upstream formats
+/// `localtime_r()`; the local model has no timezone data, so non-bitexact
+/// output uses UTC (bitexact output is all zeroes, exactly like upstream).
+fn peak_timestamp() -> [u8; 28] {
+    let mut out = [0u8; 28];
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default();
+    let secs = now.as_secs() as i64;
+    let millis = now.subsec_millis();
+    let (y, m, d) = civil_from_days(secs.div_euclid(86_400));
+    let sod = secs.rem_euclid(86_400);
+    let s = format!(
+        "{y:04}:{m:02}:{d:02}:{:02}:{:02}:{:02}:{millis:03}",
+        sod / 3600,
+        (sod / 60) % 60,
+        sod % 60
+    );
+    let b = s.as_bytes();
+    let n = b.len().min(out.len());
+    out[..n].copy_from_slice(&b[..n]);
+    out
 }
 
 /// `avio_wl32()`.
@@ -375,10 +701,25 @@ impl OutputFormat for WavMuxer {
         if ctx.streams.is_empty() {
             return Err(-22);
         }
+        // wav_init(): "Invalid number of channels"
+        if ctx.streams[0].codecpar.ch_layout.nb_channels <= 0 {
+            return Err(averror(22));
+        }
         // ensure codec_tag (fftools/CLI sets it from tag table; muxer fills if unset)
         if ctx.streams[0].codecpar.codec_tag == 0 {
             ctx.streams[0].codecpar.codec_tag = wav_codec_get_tag(ctx.streams[0].codecpar.codec_id);
         }
+        // wav_init(): peak-only is incompatible with an RF64 header, and
+        // RF64_AUTO degrades to NEVER for peak-only output.
+        if self.state.write_peak == PEAK_ONLY {
+            if self.state.rf64 == RF64_ALWAYS {
+                return Err(averror(22));
+            }
+            if self.state.rf64 == RF64_AUTO {
+                self.state.rf64 = RF64_NEVER;
+            }
+        }
+        self.state.bitexact = ctx.flags & rustmpeg_format_core::context::flags::BITEXACT != 0;
         if self.state.rf64 == RF64_ALWAYS {
             Self::write_fourcc(io, b"RF64")?;
             Self::write_u32(io, u32::MAX)?;
@@ -394,44 +735,83 @@ impl OutputFormat for WavMuxer {
             let zeros = [0u8; 28];
             io.avio_write(&zeros)?;
         }
-        // Canonical order: "fmt " + size + payload. We render the payload
-        // into a scratch buffer first so the size precedes it (identical
-        // bytes to upstream's seek-back patching).
-        let mut scratch = MemoryIo::new_writable();
+        // avpriv_set_pts_info(s->streams[0], 64, 1, sample_rate)
+        if ctx.streams[0].codecpar.sample_rate > 0 {
+            ctx.streams[0].time_base =
+                AVRational::new(1, ctx.streams[0].codecpar.sample_rate);
+        }
+        // wav->maxpts = wav->last_duration = 0; wav->minpts = INT64_MAX;
+        self.state.maxpts = 0;
+        self.state.last_duration = 0;
+        self.state.minpts = i64::MAX;
+
         let par_snapshot = ctx.streams[0].codecpar.clone();
-        let put_len = self.put_wav_header(&mut scratch, &par_snapshot)?;
-        Self::write_fourcc(io, b"fmt ")?;
-        let fmt_size = put_len as u32;
-        Self::write_u32(io, fmt_size)?;
-        io.avio_write(scratch.as_bytes())?;
-        if fmt_size & 1 != 0 {
-            io.avio_write(&[0u8])?;
+        if self.state.write_peak != PEAK_ONLY {
+            // Canonical order: "fmt " + size + payload. We render the payload
+            // into a scratch buffer first so the size precedes it (identical
+            // bytes to upstream's seek-back patching).
+            let mut scratch = MemoryIo::new_writable();
+            // wav_write_header maps a failed ff_put_wav_header to AVERROR(ENOSYS).
+            let put_len = match self.put_wav_header(&mut scratch, &par_snapshot) {
+                Ok(n) => n,
+                Err(-1) => return Err(averror(38)),
+                Err(e) => return Err(e),
+            };
+            Self::write_fourcc(io, b"fmt ")?;
+            let fmt_size = put_len as u32;
+            Self::write_u32(io, fmt_size)?;
+            let fmt_payload_pos = io.avio_tell();
+            io.avio_write(scratch.as_bytes())?;
+            if fmt_size & 1 != 0 {
+                io.avio_write(&[0u8])?;
+            }
+            if self.state.rf64 == RF64_AUTO {
+                // Reserve space for ds64: in RF64_AUTO mode fmt + JUNK are
+                // overwritten by ds64 + fmt in the trailer (wavenc.c).
+                Self::write_fourcc(io, b"JUNK")?;
+                Self::write_u32(io, 28)?;
+                io.avio_write(&[0u8; 28])?;
+                self.state.ds64_pos = fmt_payload_pos;
+            }
         }
         if ctx.streams[0].codecpar.codec_tag != 0x01 {
-            // fact chunk placeholder (non-PCM)
+            // fact chunk (non-PCM): ff_start_tag + 0 + ff_end_tag leaves a
+            // 4-byte sample count that the trailer patches.
             Self::write_fourcc(io, b"fact")?;
-            Self::write_u32(io, 0)?;
+            Self::write_u32(io, 4)?;
             // ff_start_tag(): the returned position is after the size field,
             // i.e. the sample-count field the trailer patches.
             self.state.fact_pos = io.avio_tell();
+            Self::write_u32(io, 0)?;
         }
         if self.state.write_bext {
             crate::bext::write_bext_chunk(io, ctx.metadata.as_ref())?;
         }
-        // ff_riff_write_info(s): LIST/INFO from the format metadata
-        // (generic names are converted to native RIFF tags in place).
-        crate::riff_info::riff_write_info(io, &mut ctx.metadata)?;
-        Self::write_fourcc(io, b"data")?;
-        Self::write_u32(io, 0)?; // patched at trailer
-        // ff_start_tag(): position after the size field (= upstream
-        // `wav->data`, the start of the payload).
-        self.state.data_pos = io.avio_tell();
+        if self.state.write_peak != PEAK_OFF {
+            self.peak_init_writer(&par_snapshot)?;
+        }
+        if self.state.write_peak != PEAK_ONLY {
+            // ff_riff_write_info(s): LIST/INFO from the format metadata
+            // (generic names are converted to native RIFF tags in place).
+            crate::riff_info::riff_write_info(io, &mut ctx.metadata)?;
+            Self::write_fourcc(io, b"data")?;
+            Self::write_u32(io, u32::MAX)?; // ff_start_tag: patched at trailer
+            // ff_start_tag(): position after the size field (= upstream
+            // `wav->data`, the start of the payload).
+            self.state.data_pos = io.avio_tell();
+        }
         self.state.done_header = true;
         Ok(())
     }
 
-    fn write_packet(&mut self, _ctx: &mut AVFormatContext, io: &mut dyn AvioWrite, pkt: &AVPacket) -> Result<(), i32> {
-        io.avio_write(pkt.data())?;
+    fn write_packet(&mut self, ctx: &mut AVFormatContext, io: &mut dyn AvioWrite, pkt: &AVPacket) -> Result<(), i32> {
+        if self.state.write_peak != PEAK_ONLY {
+            io.avio_write(pkt.data())?;
+        }
+        if self.state.write_peak != PEAK_OFF {
+            let channels = ctx.streams.first().map_or(0, |st| st.codecpar.ch_layout.nb_channels);
+            self.peak_write_packet(pkt.data(), channels)?;
+        }
         if pkt.pts != AV_NOPTS_VALUE {
             if pkt.pts < self.state.minpts {
                 self.state.minpts = pkt.pts;
@@ -561,6 +941,8 @@ mod tests {
         assert_eq!(wav_codec_get_tag(AV_CODEC_ID_PCM_S16LE), 0x0001);
         assert_eq!(crate::wav_tags::wav_codec_get_id(0x0001), AV_CODEC_ID_PCM_S16LE);
         assert_eq!(crate::wav_tags::wav_codec_get_id(0x0055), AV_CODEC_ID_MP3);
+        assert_eq!(wav_codec_get_tag(AV_CODEC_ID_ADPCM_SWF), 0x5346);
+        assert_eq!(wav_codec_get_tag(AV_CODEC_ID_VORBIS), 0x6F56);
     }
 
     #[test]
@@ -596,6 +978,157 @@ mod tests {
         assert_eq!(ctx.streams[0].codecpar.codec_id, AV_CODEC_ID_PCM_S16LE);
         let pkt = demux.read_packet(&mut ctx, &mut rio).unwrap();
         assert_eq!(pkt.data().len(), 4);
+    }
+
+    #[test]
+    fn put_header_heaac_waveformat() {
+        let mut io = MemoryIo::new_writable();
+        let mux = WavMuxer::new();
+        let mut par = AVCodecParameters::new(AVMEDIA_TYPE_AUDIO, AV_CODEC_ID_AAC);
+        par.codec_tag = 0x1610;
+        par.sample_rate = 48000;
+        par.ch_layout = ChannelLayout {
+            mask: 0x3,
+            nb_channels: 2,
+        };
+        par.extradata = vec![0x12, 0x10];
+        mux.put_wav_header(&mut io, &par).unwrap();
+        let b = io.as_bytes();
+        assert_eq!(&b[0..2], &0x1610u16.to_le_bytes());
+        assert_eq!(&b[16..18], &14u16.to_le_bytes()); // cbSize = extradata + 12
+        assert_eq!(&b[18..20], &0u16.to_le_bytes()); // wPayloadType raw
+        assert_eq!(&b[20..22], &0xFEu16.to_le_bytes()); // level indication
+        assert_eq!(&b[22..24], &0u16.to_le_bytes()); // wStructType
+        assert_eq!(&b[26..30], &0u32.to_le_bytes()); // dwReserved2
+        assert_eq!(&b[30..32], &[0x12, 0x10]);
+    }
+
+    #[test]
+    fn put_header_channel_mask_limited() {
+        let mut io = MemoryIo::new_writable();
+        let mux = WavMuxer::new();
+        let mut par = AVCodecParameters::new(AVMEDIA_TYPE_AUDIO, AV_CODEC_ID_PCM_S16LE);
+        par.codec_tag = 0x0001;
+        par.sample_rate = 8000;
+        par.block_align = 12;
+        par.ch_layout = ChannelLayout {
+            mask: 0x40000, // >= 0x40000: strict NORMAL compliance writes 0
+            nb_channels: 6,
+        };
+        mux.put_wav_header(&mut io, &par).unwrap();
+        let b = io.as_bytes();
+        assert_eq!(&b[0..2], &0xFFFEu16.to_le_bytes());
+        assert_eq!(&b[20..24], &0u32.to_le_bytes(), "channel mask suppressed");
+    }
+
+    #[test]
+    fn put_header_eac3_writes_codec_guid() {
+        let mut io = MemoryIo::new_writable();
+        let mux = WavMuxer::new();
+        let mut par = AVCodecParameters::new(AVMEDIA_TYPE_AUDIO, AV_CODEC_ID_EAC3);
+        par.codec_tag = 0x2000;
+        par.sample_rate = 48000;
+        par.ch_layout = ChannelLayout {
+            mask: 0x3,
+            nb_channels: 2,
+        };
+        mux.put_wav_header(&mut io, &par).unwrap();
+        let b = io.as_bytes();
+        assert_eq!(&b[0..2], &0xFFFEu16.to_le_bytes());
+        assert_eq!(
+            &b[24..40],
+            &crate::wav_tags::wav_codec_get_guid(AV_CODEC_ID_EAC3).unwrap()
+        );
+    }
+
+    #[test]
+    fn put_header_adpcm_swf_requires_block_align() {
+        let mut io = MemoryIo::new_writable();
+        let mux = WavMuxer::new();
+        let mut par = AVCodecParameters::new(AVMEDIA_TYPE_AUDIO, AV_CODEC_ID_ADPCM_SWF);
+        par.codec_tag = 0x5346; // 'SF'
+        par.sample_rate = 8000;
+        assert_eq!(
+            mux.put_wav_header(&mut io, &par).unwrap_err(),
+            rustmpeg_util::averror(22)
+        );
+    }
+
+    #[test]
+    fn write_header_rejects_zero_channels() {
+        let mut ctx = AVFormatContext::new("out.wav");
+        {
+            let st = ctx.new_stream();
+            st.codecpar = AVCodecParameters::new(AVMEDIA_TYPE_AUDIO, AV_CODEC_ID_PCM_S16LE);
+            st.codecpar.codec_tag = 0x0001;
+            st.codecpar.sample_rate = 8000;
+            st.codecpar.ch_layout = ChannelLayout {
+                mask: 0,
+                nb_channels: 0,
+            };
+        }
+        let mut io = MemoryIo::new_writable();
+        let mut mux = WavMuxer::new();
+        assert_eq!(
+            mux.write_header(&mut ctx, &mut io).unwrap_err(),
+            rustmpeg_util::averror(22)
+        );
+    }
+
+    #[test]
+    fn peak_only_rejects_rf64_always() {
+        let mut ctx = AVFormatContext::new("out.wav");
+        {
+            let st = ctx.new_stream();
+            st.codecpar = AVCodecParameters::new(AVMEDIA_TYPE_AUDIO, AV_CODEC_ID_PCM_S16LE);
+            st.codecpar.codec_tag = 0x0001;
+            st.codecpar.sample_rate = 8000;
+            st.codecpar.ch_layout = ChannelLayout {
+                mask: 0,
+                nb_channels: 1,
+            };
+            st.codecpar.block_align = 2;
+        }
+        let mut io = MemoryIo::new_writable();
+        let mut mux = WavMuxer::new();
+        mux.set_write_peak(PEAK_ONLY);
+        mux.set_rf64(RF64_ALWAYS);
+        assert_eq!(
+            mux.write_header(&mut ctx, &mut io).unwrap_err(),
+            rustmpeg_util::averror(22)
+        );
+    }
+
+    #[test]
+    fn peak_uint16_rejects_8bit_audio() {
+        let mut ctx = AVFormatContext::new("out.wav");
+        {
+            let st = ctx.new_stream();
+            st.codecpar = AVCodecParameters::new(AVMEDIA_TYPE_AUDIO, AV_CODEC_ID_PCM_U8);
+            st.codecpar.codec_tag = 0x0001;
+            st.codecpar.sample_rate = 8000;
+            st.codecpar.ch_layout = ChannelLayout {
+                mask: 0,
+                nb_channels: 1,
+            };
+            st.codecpar.block_align = 1;
+        }
+        let mut io = MemoryIo::new_writable();
+        let mut mux = WavMuxer::new();
+        mux.set_write_peak(PEAK_ON);
+        mux.set_peak_format(PEAK_FORMAT_UINT16);
+        assert_eq!(
+            mux.write_header(&mut ctx, &mut io).unwrap_err(),
+            rustmpeg_util::averror(22)
+        );
+    }
+
+    #[test]
+    fn peak_timestamp_civil_date() {
+        assert_eq!(civil_from_days(0), (1970, 1, 1));
+        assert_eq!(civil_from_days(10_957), (2000, 1, 1));
+        assert_eq!(civil_from_days(20_454), (2026, 1, 1));
+        assert_eq!(civil_from_days(-1), (1969, 12, 31));
     }
 
     #[test]

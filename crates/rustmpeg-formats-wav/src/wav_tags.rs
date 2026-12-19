@@ -1,5 +1,6 @@
-//! WAV codec-tag table (ff_codec_wav_tags) - verbatim from libavformat/riff.c @ 6f15ff6.
-//! Order matters: first match wins (ff_codec_get_id). Generated mechanically.
+//! WAV codec-tag table (`ff_codec_wav_tags`) - verbatim from
+//! `libavformat/riff.c` (release/9.1).
+//! Order matters: first match wins (`ff_codec_get_id`). Generated mechanically.
 
 pub const WAV_TAGS: &[(i32, u32)] = &[
     (278, 0x0001), // AV_CODEC_ID_PCM_S16LE
@@ -87,8 +88,75 @@ pub const WAV_TAGS: &[(i32, u32)] = &[
     (406, 0xF1AC), // AV_CODEC_ID_FLAC
     (454, 0x704F), // AV_CODEC_ID_OPUS
     (490, 0xFFFE), // AV_CODEC_ID_DFPWM
+    (330, 0x5346), // AV_CODEC_ID_ADPCM_SWF ('S' << 8) + 'F'
+    (399, 0x6F56), // AV_CODEC_ID_VORBIS ('V' << 8) + 'o'
     (0, 0), // AV_CODEC_ID_NONE
 ];
+
+/// `FF_MEDIASUBTYPE_BASE_GUID` (`riff.h`): the 12 bytes after the format tag
+/// in the standard `WAVE_FORMAT_*` subformat GUID.
+pub const MEDIASUBTYPE_BASE_GUID: [u8; 12] = [
+    0x00, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71,
+];
+/// `FF_AMBISONIC_BASE_GUID` (`riff.h`).
+pub const AMBISONIC_BASE_GUID: [u8; 12] = [
+    0x21, 0x07, 0xD3, 0x11, 0x86, 0x44, 0xC8, 0xC1, 0xCA, 0x00, 0x00, 0x00,
+];
+/// `FF_BROKEN_BASE_GUID` (`riff.h`).
+pub const BROKEN_BASE_GUID: [u8; 12] = [
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00, 0xAA,
+];
+
+/// `ff_codec_wav_guids[]` (`riff.c`) - verbatim, first match wins.
+pub const WAV_GUIDS: &[(i32, [u8; 16])] = &[
+    (
+        397, // AV_CODEC_ID_AC3
+        [0x2C, 0x80, 0x6D, 0xE0, 0x46, 0xDB, 0xCF, 0x11, 0xB4, 0xD1, 0x00, 0x80, 0x5F, 0x6C, 0xBB, 0xEA],
+    ),
+    (
+        433, // AV_CODEC_ID_ATRAC3P
+        [0xBF, 0xAA, 0x23, 0xE9, 0x58, 0xCB, 0x71, 0x44, 0xA1, 0x19, 0xFF, 0xFA, 0x01, 0xE4, 0xCE, 0x62],
+    ),
+    (
+        482, // AV_CODEC_ID_ATRAC9
+        [0xD2, 0x42, 0xE1, 0x47, 0xBA, 0x36, 0x8D, 0x4D, 0x88, 0xFC, 0x61, 0x65, 0x4F, 0x8C, 0x83, 0x6C],
+    ),
+    (
+        434, // AV_CODEC_ID_EAC3
+        [0xAF, 0x87, 0xFB, 0xA7, 0x02, 0x2D, 0xFB, 0x42, 0xA4, 0xD4, 0x05, 0xCD, 0x93, 0x84, 0x3B, 0xDD],
+    ),
+    (
+        394, // AV_CODEC_ID_MP2
+        [0x2B, 0x80, 0x6D, 0xE0, 0x46, 0xDB, 0xCF, 0x11, 0xB4, 0xD1, 0x00, 0x80, 0x5F, 0x6C, 0xBB, 0xEA],
+    ),
+    (
+        358, // AV_CODEC_ID_ADPCM_AGM
+        [0x82, 0xEC, 0x1F, 0x6A, 0xCA, 0xDB, 0x19, 0x45, 0xBD, 0xE7, 0x56, 0xD3, 0xB3, 0xEF, 0x98, 0x1D],
+    ),
+    (
+        490, // AV_CODEC_ID_DFPWM
+        [0x3A, 0xC1, 0xFA, 0x38, 0x81, 0x1D, 0x43, 0x61, 0xA4, 0x0D, 0xCE, 0x53, 0xCA, 0x60, 0x7C, 0xD1],
+    ),
+];
+
+/// `ff_codec_guid_get_id(ff_codec_wav_guids, guid)`: first matching GUID
+/// (`AV_CODEC_ID_NONE` = 0 when absent).
+pub fn wav_guid_get_codec_id(guid: &[u8; 16]) -> i32 {
+    WAV_GUIDS
+        .iter()
+        .find(|(_, g)| g == guid)
+        .map(|(id, _)| *id)
+        .unwrap_or(0)
+}
+
+/// `ff_get_codec_guid(id, ff_codec_wav_guids)`: `None` when the codec has no
+/// GUID entry.
+pub fn wav_codec_get_guid(codec_id: i32) -> Option<[u8; 16]> {
+    WAV_GUIDS
+        .iter()
+        .find(|(id, _)| *id == codec_id)
+        .map(|(_, g)| *g)
+}
 
 /// `ff_codec_get_id(tags, tag)` - first match (0/NONE when absent).
 pub fn wav_codec_get_id(tag: u32) -> i32 {

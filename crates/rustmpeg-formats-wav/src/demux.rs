@@ -5,46 +5,107 @@ use crate::wav_tags::wav_codec_get_id;
 use rustmpeg_codec_core::avcodec::{av_get_bits_per_sample, av_get_exact_bits_per_sample};
 use rustmpeg_codec_core::codec_id::*;
 use rustmpeg_codec_core::codec_par::ChannelLayout;
-use rustmpeg_format_core::avio::AvioRead;
+use rustmpeg_format_core::avio::{AvioRead, AVSEEK_FLAG_BACKWARD};
 use rustmpeg_format_core::context::{InputFormat, AVFormatContext};
 use rustmpeg_format_core::demux::RELATIVE_TS_BASE;
 use rustmpeg_util::intreadwrite::{av_rl16, av_rl32, av_rb16, av_rb32};
 use rustmpeg_util::{
-    averror, av_compare_ts, mktag, AVRational, AVERROR_EOF, AVERROR_INVALIDDATA, AVPacket,
-    AV_NOPTS_VALUE,
+    averror, av_compare_ts, av_rescale, av_rescale_rnd, mktag, AvRounding, AVRational,
+    AVERROR_EOF, AVERROR_INVALIDDATA, AVERROR_PATCHWELCOME, AVPacket, AV_NOPTS_VALUE,
 };
 
 /// `AVPROBE_SCORE_MAX` (avformat.h).
 pub const AVPROBE_SCORE_MAX: i32 = 100;
 
 
-/// `ff_pcm_default_packet_size` (libavformat/pcm.c): block_align * pow2(samples per ~0.1s).
+/// `ff_pcm_default_packet_size` (libavformat/pcm.c): block_align *
+/// pow2(samples per ~0.1 s); `AVERROR(EINVAL)` when `block_align <= 0`.
 pub fn default_packet_size(par: &rustmpeg_codec_core::codec_par::AVCodecParameters) -> i64 {
     if par.block_align <= 0 {
-        return 4096;
+        return -22; // AVERROR(EINVAL)
     }
-    let ba = par.block_align as i64;
-    let max_samples = i32::MAX as i64 / ba;
+    let ba = i64::from(par.block_align);
+    let max_samples = i64::from(i32::MAX) / ba;
+    let bits_per_sample = av_get_bits_per_sample(par.codec_id);
     let mut bitrate = par.bit_rate;
-    // bits_per_sample for PCM codecs: use bits_per_coded_sample as proxy when codec is PCM-family
-    let bps = par.bits_per_coded_sample;
-    if bps > 0 && par.sample_rate > 0 && par.ch_layout.nb_channels > 0 {
-        bitrate = (bps as i64) * par.sample_rate as i64 * par.ch_layout.nb_channels as i64;
+    // Don't trust the codecpar bitrate if we can calculate it ourselves.
+    if bits_per_sample > 0 && par.sample_rate > 0 && par.ch_layout.nb_channels > 0 {
+        if i64::from(par.sample_rate) * i64::from(par.ch_layout.nb_channels)
+            < i64::MAX / i64::from(bits_per_sample)
+        {
+            bitrate = i64::from(bits_per_sample)
+                * i64::from(par.sample_rate)
+                * i64::from(par.ch_layout.nb_channels);
+        }
     }
     let nb_samples = if bitrate > 0 {
-        let v = bitrate / 8 / 10 / ba;
-        let v = v.clamp(1, max_samples);
+        let v = (bitrate / 8 / 10 / ba).clamp(1, max_samples);
         1i64 << (63 - v.leading_zeros())
     } else {
+        // Fallback to a size based method for a non-pcm codec with unknown bitrate
         (4096 / ba).clamp(1, max_samples)
     };
     ba * nb_samples
 }
 
-/// Max packet bytes per read (upstream `set_max_size`/`ff_pcm_read_seek`
-/// chunking: `wav->max_size` defaults via ffio helpers; we use 64 KiB
-/// block-aligned reads like av_get_packet callers in fftools).
-const MAX_PACKET: i64 = 65536;
+/// `ff_pcm_read_seek()` (libavformat/pcm.c): seek to `timestamp` (stream time
+/// base) in a PCM stream, block-aligning the byte position. `data_offset` is
+/// `ffformatcontext(s)->data_offset`; the returned `i64` is the recomputed
+/// `ffstream(st)->cur_dts`. Returns `Err(-1)` where C returns `-1`.
+fn ff_pcm_read_seek(
+    ctx: &mut AVFormatContext,
+    io: &mut dyn AvioRead,
+    mut timestamp: i64,
+    flags: i32,
+    data_offset: i64,
+) -> Result<i64, i32> {
+    let Some(st) = ctx.streams.first() else {
+        return Err(-1);
+    };
+    let block_align: i32 = if st.codecpar.block_align != 0 {
+        st.codecpar.block_align
+    } else {
+        av_get_bits_per_sample(st.codecpar.codec_id)
+            .wrapping_mul(st.codecpar.ch_layout.nb_channels)
+            >> 3
+    };
+    let byte_rate: i64 = if st.codecpar.bit_rate != 0 {
+        st.codecpar.bit_rate >> 3
+    } else {
+        i64::from(block_align) * i64::from(st.codecpar.sample_rate)
+    };
+    let tb_num = i64::from(st.time_base.num);
+    let tb_den = i64::from(st.time_base.den);
+
+    if block_align <= 0 || byte_rate <= 0 || timestamp.max(tb_num) > i64::MAX / byte_rate {
+        return Err(-1);
+    }
+    if timestamp < 0 {
+        timestamp = 0;
+    }
+
+    // compute the position by aligning it to block_align
+    let rnd = if flags & AVSEEK_FLAG_BACKWARD != 0 {
+        AvRounding::Down
+    } else {
+        AvRounding::Up
+    };
+    let mut pos = av_rescale_rnd(
+        timestamp.wrapping_mul(byte_rate),
+        tb_num,
+        tb_den.wrapping_mul(i64::from(block_align)),
+        rnd,
+    );
+    if pos > (i64::MAX - data_offset.max(0)) / i64::from(block_align) {
+        return Err(-1);
+    }
+    pos = pos.wrapping_mul(i64::from(block_align));
+
+    // recompute exact position
+    let cur_dts = av_rescale(pos, tb_den, byte_rate.wrapping_mul(tb_num));
+    io.avio_seek(pos.wrapping_add(data_offset), 0)?;
+    Ok(cur_dts)
+}
 
 /// `WAVDemuxContext` subset.
 #[derive(Debug, Default)]
@@ -52,7 +113,10 @@ pub struct WavDemuxState {
     pub rifx: bool,
     pub data_end: i64,
     pub data_ofs: i64,
+    /// `wav->ignore_length` muxer option (`-ignore_length`).
     pub ignore_length: bool,
+    /// `wav->max_size` option (`-max_size`, 0 = ff_pcm_default_packet_size).
+    pub max_size: i32,
     /// `wav->unaligned`: parity of the stream start offset.
     pub unaligned: i64,
     /// `FormatContextInternal.chapter_ids_monotonic` for `avpriv_new_chapter`.
@@ -114,6 +178,18 @@ impl WavDemuxer {
         Self {
             state: WavDemuxState::new(),
         }
+    }
+
+    /// `-ignore_length` demuxer option: read to EOF regardless of the
+    /// `data` chunk size.
+    pub fn set_ignore_length(&mut self, ignore: bool) {
+        self.state.ignore_length = ignore;
+    }
+
+    /// `-max_size` demuxer option: maximum size of a single packet
+    /// (AVOption range 0..1<<22; 0 selects ff_pcm_default_packet_size).
+    pub fn set_max_size(&mut self, max_size: i32) {
+        self.state.max_size = max_size.clamp(0, 1 << 22);
     }
 
     /// `wav_probe`.
@@ -252,8 +328,8 @@ impl WavDemuxer {
         io.avio_seek(offset, 0)
     }
 
-    /// `ff_get_wav_header` (core WAVEFORMAT/WAVEFORMATEX; extensible GUID
-    /// channel-mask + subformat tag supported).
+    /// `ff_get_wav_header` (riffdec.c): WAVEFORMAT / PCMWAVEFORMAT /
+    /// WAVEFORMATEX / WAVEFORMATEXTENSIBLE / HEAACWAVEFORMAT / XMA1.
     fn parse_fmt(
         &self,
         io: &mut dyn AvioRead,
@@ -264,20 +340,19 @@ impl WavDemuxer {
         if size < 14 {
             return Err(AVERROR_INVALIDDATA);
         }
+        // av_channel_layout_uninit(&par->ch_layout);
+        par.ch_layout = ChannelLayout::default();
         par.codec_type = AVMEDIA_TYPE_AUDIO;
-        let (id, channels, sample_rate, bitrate, block_align);
+        let id: i32;
+        let mut channels: i32 = 0;
+        let mut bitrate: u64 = 0;
         if !big_endian {
             id = Self::read_u16_le(io)? as i32;
             if id != 0x0165 {
                 channels = Self::read_u16_le(io)? as i32;
-                sample_rate = Self::read_u32_le(io)? as i32;
-                bitrate = Self::read_u32_le(io)? as u64 * 8;
-                block_align = Self::read_u16_le(io)? as i32;
-            } else {
-                channels = 0;
-                sample_rate = 0;
-                bitrate = 0;
-                block_align = 0;
+                par.sample_rate = Self::read_u32_le(io)? as i32;
+                bitrate = u64::from(Self::read_u32_le(io)?) * 8;
+                par.block_align = Self::read_u16_le(io)? as i32;
             }
         } else {
             let mut b2 = [0u8; 2];
@@ -287,16 +362,14 @@ impl WavDemuxer {
             io.avio_read(&mut b2)?;
             channels = av_rb16(&b2) as i32;
             io.avio_read(&mut b4)?;
-            sample_rate = av_rb32(&b4) as i32;
+            par.sample_rate = av_rb32(&b4) as i32;
             io.avio_read(&mut b4)?;
-            bitrate = av_rb32(&b4) as u64 * 8;
+            bitrate = u64::from(av_rb32(&b4)) * 8;
             io.avio_read(&mut b2)?;
-            block_align = av_rb16(&b2) as i32;
+            par.block_align = av_rb16(&b2) as i32;
         }
-        par.sample_rate = sample_rate;
-        par.block_align = block_align;
-        par.bit_rate = bitrate as i64;
         if size == 14 {
+            // plain vanilla WAVEFORMAT
             par.bits_per_coded_sample = 8;
         } else if !big_endian {
             par.bits_per_coded_sample = Self::read_u16_le(io)? as i32;
@@ -312,60 +385,137 @@ impl WavDemuxer {
             par.codec_id = ff_wav_codec_get_id_full(par.codec_tag, par.bits_per_coded_sample);
         }
         if size >= 18 && id != 0x0165 {
-            let cb_size_raw = Self::read_u16_le(io)? as i64;
+            // We're obviously dealing with WAVEFORMATEX
+            let cb_size_raw = i64::from(Self::read_u16_le(io)?);
+            if big_endian {
+                // avpriv_report_missing_feature(s, "WAVEFORMATEX support for RIFX files");
+                return Err(AVERROR_PATCHWELCOME);
+            }
             size -= 18;
             let mut cb_size = cb_size_raw.min(size);
             if cb_size >= 22 && id == 0xFFFE {
-                // WAVEFORMATEXTENSIBLE: validBits(2) + mask(4) + GUID(16)
-                let _valid_bits = Self::read_u16_le(io)?;
-                let mask = Self::read_u32_le(io)?;
-                let mut guid = [0u8; 16];
-                io.avio_read(&mut guid)?;
-                let sub = u16::from_le_bytes([guid[0], guid[1]]);
-                par.codec_tag = sub as u32;
-                par.codec_id = ff_wav_codec_get_id_full(par.codec_tag, par.bits_per_coded_sample);
-                par.ch_layout = ChannelLayout {
-                    mask: mask as u64,
-                    nb_channels: channels,
-                };
+                // WAVEFORMATEXTENSIBLE
+                Self::parse_waveformatex(io, par)?;
                 cb_size -= 22;
                 size -= 22;
+            } else if cb_size >= 12 && id == 0x1610 {
+                // HEAACWAVEFORMAT
+                let payload_type = Self::read_u16_le(io)?;
+                if payload_type == 3 {
+                    par.codec_id = AV_CODEC_ID_AAC_LATM;
+                }
+                let _ = Self::read_u16_le(io)?; // wAudioProfileLevelIndication
+                let struct_type = Self::read_u16_le(io)?;
+                if struct_type != 0 {
+                    // avpriv_report_missing_feature(s, "HEAACWAVEINFO wStructType \"%d\"", struct_type);
+                    return Err(AVERROR_PATCHWELCOME);
+                }
+                let _ = Self::read_u16_le(io)?; // wReserved1
+                let _ = Self::read_u32_le(io)?; // dwReserved2
+                cb_size -= 12;
+                size -= 12;
             }
             if cb_size > 0 {
                 let mut extra = vec![0u8; cb_size as usize];
-                io.avio_read(&mut extra)?;
+                Self::read_size(io, &mut extra)?;
                 par.extradata = extra;
                 size -= cb_size;
             }
+            // It is possible for the chunk to contain garbage at the end.
             if size > 0 {
                 Self::skip(io, size)?;
             }
         } else if id == 0x0165 && size >= 32 {
-            // XMA1: whole rest is extradata
-            let n = (size - 4).max(0) as usize;
-            let mut extra = vec![0u8; n];
-            io.avio_read(&mut extra)?;
+            // XMA1
+            size -= 4;
+            let mut extra = vec![0u8; size as usize];
+            Self::read_size(io, &mut extra)?;
             par.extradata = extra;
-            par.codec_id = AV_CODEC_ID_XMA1;
+            // The XMA1 stream info lives in the extradata (riffdec.c).
+            let nb_streams = usize::from(u16::from_le_bytes([
+                par.extradata[4],
+                par.extradata[5],
+            ]));
+            par.sample_rate = i32::from_le_bytes([
+                par.extradata[12],
+                par.extradata[13],
+                par.extradata[14],
+                par.extradata[15],
+            ]);
+            channels = 0;
+            bitrate = 0;
+            if size < 8 + (nb_streams as i64) * 20 {
+                return Err(AVERROR_INVALIDDATA);
+            }
+            for i in 0..nb_streams {
+                channels += i32::from(par.extradata[8 + i * 20 + 17]);
+            }
         }
+        par.bit_rate = bitrate as i64;
         if par.sample_rate <= 0 {
             return Err(AVERROR_INVALIDDATA);
         }
+        if par.codec_id == AV_CODEC_ID_AAC_LATM {
+            // Channels and sample_rate values are those prior to applying SBR
+            // and/or PS.
+            channels = 0;
+            par.sample_rate = 0;
+        }
+        // override bits_per_coded_sample for G.726
         if par.codec_id == AV_CODEC_ID_ADPCM_G726 && par.sample_rate != 0 {
-            par.bits_per_coded_sample = (par.bit_rate / par.sample_rate as i64) as i32;
+            par.bits_per_coded_sample = (par.bit_rate / i64::from(par.sample_rate)) as i32;
         }
-        par.ch_layout.nb_channels = if par.ch_layout.mask != 0 {
-            par.ch_layout.nb_channels
-        } else {
-            channels
-        };
-        if par.ch_layout.mask != 0 && par.ch_layout.nb_channels == 0 {
-            par.ch_layout.nb_channels = par.ch_layout.mask.count_ones() as i32;
+        if par.codec_id == AV_CODEC_ID_ADPCM_RHETOREX && par.bits_per_coded_sample == 3 {
+            par.sample_rate = (i64::from(par.sample_rate) * 3 / 4) as i32;
         }
-        // Upstream ff_get_wav_header leaves the layout mask unset (0) for
-        // plain WAVEFORMATEX -- only WAVEFORMATEXTENSIBLE carries a mask.
-        // (Consumers that need a mask derive av_channel_layout_default.)
+        // ignore WAVEFORMATEXTENSIBLE layout if different from channel count
+        if channels != par.ch_layout.nb_channels {
+            par.ch_layout = ChannelLayout {
+                mask: 0,
+                nb_channels: channels,
+            };
+        }
+        let expected_bitrate = compute_bitrate(par);
+        if expected_bitrate != 0 && par.bit_rate / 8 != expected_bitrate / 8 {
+            // "nAvgBytesPerSec ... inconsistent with other fields (...), overriding."
+            par.bit_rate = expected_bitrate;
+        }
         par.format = pcm_format_for(par.codec_id);
+        Ok(())
+    }
+
+    /// `parse_waveformatex()` (riffdec.c): the WAVEFORMATEXTENSIBLE payload
+    /// after cbSize.
+    fn parse_waveformatex(
+        io: &mut dyn AvioRead,
+        par: &mut rustmpeg_codec_core::codec_par::AVCodecParameters,
+    ) -> Result<(), i32> {
+        let bps = Self::read_u16_le(io)? as i32;
+        if bps != 0 {
+            par.bits_per_coded_sample = bps;
+        }
+        let mask = u64::from(Self::read_u32_le(io)?); // dwChannelMask
+        if mask != 0 {
+            // av_channel_layout_from_mask(): order NATIVE, nb = popcount.
+            par.ch_layout = ChannelLayout::from_mask(mask);
+        }
+        // ff_get_guid(pb, &subformat): a short read zeroes the GUID and the
+        // caller ignores the error.
+        let mut subformat = [0u8; 16];
+        if io.avio_read(&mut subformat).unwrap_or(0) != 16 {
+            subformat = [0u8; 16];
+        }
+        let tail = &subformat[4..16];
+        if tail == crate::wav_tags::MEDIASUBTYPE_BASE_GUID
+            || tail == crate::wav_tags::AMBISONIC_BASE_GUID
+            || tail == crate::wav_tags::BROKEN_BASE_GUID
+        {
+            par.codec_tag = u32::from_le_bytes([subformat[0], subformat[1], subformat[2], subformat[3]]);
+            par.codec_id = ff_wav_codec_get_id_full(par.codec_tag, par.bits_per_coded_sample);
+        } else {
+            par.codec_id = crate::wav_tags::wav_guid_get_codec_id(&subformat);
+            // upstream warns "unknown subformat" when the GUID table misses
+        }
         Ok(())
     }
 
@@ -499,6 +649,48 @@ pub fn ff_wav_codec_get_id_full(tag: u32, bps: i32) -> i32 {
     id
 }
 
+/// `compute_bitrate()` (riffdec.c): expected bit rate for codecs with a
+/// deterministic block structure (0 when the codec is not handled or the
+/// parameters are not sufficient).
+fn compute_bitrate(par: &rustmpeg_codec_core::codec_par::AVCodecParameters) -> i64 {
+    if par.sample_rate <= 0 || par.block_align <= 0 || par.ch_layout.nb_channels <= 0 {
+        return 0;
+    }
+    match par.codec_id {
+        AV_CODEC_ID_PCM_S8
+        | AV_CODEC_ID_PCM_U8
+        | AV_CODEC_ID_PCM_S16LE
+        | AV_CODEC_ID_PCM_S16BE
+        | AV_CODEC_ID_PCM_U16LE
+        | AV_CODEC_ID_PCM_U16BE
+        | AV_CODEC_ID_PCM_S24LE
+        | AV_CODEC_ID_PCM_S24BE
+        | AV_CODEC_ID_PCM_S32LE
+        | AV_CODEC_ID_PCM_S32BE
+        | AV_CODEC_ID_PCM_S64LE
+        | AV_CODEC_ID_PCM_F32LE
+        | AV_CODEC_ID_PCM_F64LE
+        | AV_CODEC_ID_PCM_ALAW
+        | AV_CODEC_ID_PCM_MULAW => {
+            let block_align =
+                ((par.bits_per_coded_sample + 7) / 8) * par.ch_layout.nb_channels;
+            if par.block_align != block_align {
+                return 0;
+            }
+            i64::from(par.sample_rate) * i64::from(block_align) * 8
+        }
+        AV_CODEC_ID_ADPCM_MS | AV_CODEC_ID_ADPCM_IMA_WAV => {
+            let frame_size =
+                rustmpeg_codec_core::utils::av_get_audio_frame_duration2(par, par.block_align);
+            if frame_size <= 0 {
+                return 0;
+            }
+            8 * i64::from(par.sample_rate) * i64::from(par.block_align) / i64::from(frame_size)
+        }
+        _ => 0,
+    }
+}
+
 /// `ff_get_pcm_codec_id(bps, flt, be, sflags)` (libavformat/utils.c).
 pub fn ff_get_pcm_codec_id(bps_in: i32, flt: bool, be: bool, sflags: i32) -> i32 {
     if bps_in <= 0 || bps_in > 64 {
@@ -602,7 +794,8 @@ impl InputFormat for WavDemuxer {
             if data_size < 0 || sample_count < 0 {
                 return Err(AVERROR_INVALIDDATA);
             }
-            Self::skip(io, size - 24)?;
+            // avio_skip(pb, size - 24): the return value is ignored upstream.
+            let _ = Self::skip(io, size - 24);
         }
 
         let st_idx = ctx.streams.len();
@@ -820,9 +1013,13 @@ impl InputFormat for WavDemuxer {
             return Err(AVERROR_INVALIDDATA);
         }
         io.avio_seek(data_ofs, 0)?;
-        // time_base = 1/sample_rate (avpriv_set_pts_info 64-bit ts)
+        // time_base = 1/sample_rate (avpriv_set_pts_info 64-bit ts); an
+        // invalid time base (sample rate 0, e.g. AAC LATM) is ignored
+        // upstream ("Ignoring attempt to set invalid timebase 1/0").
         let sr = ctx.streams[st_idx].codecpar.sample_rate;
-        ctx.streams[st_idx].time_base = AVRational::new(1, sr);
+        if sr > 0 {
+            ctx.streams[st_idx].time_base = AVRational::new(1, sr);
+        }
         // wavdec.c: reject absurd data sizes before they are shifted.
         if data_size > (i64::MAX >> 3) {
             // "Data size ... is too large"
@@ -887,12 +1084,34 @@ impl InputFormat for WavDemuxer {
         if sample_count != 0 {
             ctx.streams[st_idx].duration = sample_count;
         }
+        // Generic demux layer: the first packet starts at 0 (wavdec.c itself
+        // does not set start_time).
         ctx.streams[st_idx].start_time = 0;
-        // XMA1/XMA2 packets are fixed 2048-byte blocks (wavdec.c).
-        if ctx.streams[st_idx].codecpar.codec_id == AV_CODEC_ID_XMA1
-            || ctx.streams[st_idx].codecpar.codec_id == AV_CODEC_ID_XMA2
+        // wavdec.c post-processing of the parsed format.
         {
-            ctx.streams[st_idx].codecpar.block_align = 2048;
+            let par = &mut ctx.streams[st_idx].codecpar;
+            let nb_channels = par.ch_layout.nb_channels;
+            if par.codec_id == AV_CODEC_ID_PCM_S32LE
+                && par.block_align == nb_channels.wrapping_mul(4)
+                && par.bits_per_coded_sample == 32
+                && par.extradata.len() == 2
+                && u16::from_le_bytes([par.extradata[0], par.extradata[1]]) == 1
+            {
+                par.codec_id = AV_CODEC_ID_PCM_F16LE;
+                par.bits_per_coded_sample = 16;
+            } else if par.codec_id == AV_CODEC_ID_PCM_S24LE
+                && par.block_align == nb_channels.wrapping_mul(4)
+                && par.bits_per_coded_sample == 24
+            {
+                par.codec_id = AV_CODEC_ID_PCM_F24LE;
+            } else if par.codec_id == AV_CODEC_ID_XMA1 || par.codec_id == AV_CODEC_ID_XMA2 {
+                par.block_align = 2048;
+            } else if par.codec_id == AV_CODEC_ID_ADPCM_MS
+                && nb_channels > 2
+                && par.block_align < i32::MAX / nb_channels
+            {
+                par.block_align *= nb_channels;
+            }
         }
         self.state.data_ofs = data_ofs;
         if self.state.data_end > filesize && filesize > 0 {
@@ -1002,16 +1221,22 @@ impl InputFormat for WavDemuxer {
             }
             let st = &ctx.streams[0];
             let ba = st.codecpar.block_align;
-            let max_size = default_packet_size(&st.codecpar);
-            let mut size = max_size.min(MAX_PACKET).min(left);
+            // set_max_size(): the -max_size option, else the PCM default.
+            let max_size = if self.state.max_size > 0 {
+                i64::from(self.state.max_size)
+            } else {
+                match default_packet_size(&st.codecpar) {
+                    m if m < 0 => 4096,
+                    m => m,
+                }
+            };
+            let mut size = max_size;
             if ba > 1 {
-                if size < ba as i64 {
-                    size = ba as i64;
+                let ba = i64::from(ba);
+                if size < ba {
+                    size = ba;
                 }
-                size = (size / ba as i64) * ba as i64;
-                if size == 0 {
-                    size = ba as i64;
-                }
+                size = (size / ba) * ba;
             }
             size = size.min(left);
             let mut pkt = Self::av_get_packet(io, size)?;
@@ -1022,7 +1247,18 @@ impl InputFormat for WavDemuxer {
             pkt.pts = self.state.pts_accum;
             pkt.dts = self.state.pts_accum;
             if ba > 0 {
-                pkt.duration = pkt.size() as i64 / i64::from(ba);
+                // ff_compute_frame_duration(): for audio the packet duration
+                // in stream time_base ticks is the codec's frame duration for
+                // this packet size when known, else a block-aligned fallback.
+                let frame_duration = rustmpeg_codec_core::utils::av_get_audio_frame_duration2(
+                    &st.codecpar,
+                    pkt.size() as i32,
+                );
+                pkt.duration = if frame_duration > 0 {
+                    i64::from(frame_duration)
+                } else {
+                    pkt.size() as i64 / i64::from(ba)
+                };
             }
             pkt.time_base = st.time_base;
             pkt.flags = rustmpeg_util::pkt_flag::KEY;
@@ -1061,21 +1297,27 @@ impl InputFormat for WavDemuxer {
             | AV_CODEC_ID_XMA2 => return Err(-1),
             _ => {}
         }
-        // ff_pcm_read_seek analogue: align to block boundary from data start.
-        let st = &ctx.streams[0];
-        let ba = st.codecpar.block_align.max(1) as i64;
-        let byte_pos = if by_bytes {
-            ts
-        } else {
-            ts.saturating_mul(ba)
-        };
-        let aligned = byte_pos / ba * ba;
-        let target = self.state.data_ofs + aligned;
-        if target < self.state.data_ofs || target > self.state.data_end {
-            return Err(-22);
+        if by_bytes {
+            // AVSEEK_FLAG_BYTE is handled by the generic seek code upstream;
+            // the local framework passes it through (see aiff's read_seek):
+            // seek relative to the data start, block-aligned.
+            let ba = i64::from(ctx.streams[0].codecpar.block_align.max(1));
+            let aligned = (ts.max(0) / ba) * ba;
+            let target = self.state.data_ofs.saturating_add(aligned);
+            if target > self.state.data_end {
+                return Err(-22);
+            }
+            io.avio_seek(target, 0)?;
+            self.state.pts_accum = aligned / ba;
+            self.state.audio_cur_dts = RELATIVE_TS_BASE.saturating_add(self.state.pts_accum);
+            return Ok(());
         }
-        io.avio_seek(target, 0)?;
-        self.state.pts_accum = aligned / ba;
+        // ff_pcm_read_seek(s, 0, timestamp, flags): the local callback has no
+        // AVSEEK_FLAG_* argument, so the seek runs with flags = 0 (round up).
+        let cur_dts = ff_pcm_read_seek(ctx, io, ts, 0, self.state.data_ofs)?;
+        self.state.pts_accum = cur_dts;
+        // The cur_dts model of read_packet keeps the RELATIVE_TS_BASE offset.
+        self.state.audio_cur_dts = RELATIVE_TS_BASE.saturating_add(cur_dts);
         Ok(())
     }
 }
@@ -1492,6 +1734,98 @@ mod tests {
         assert_eq!((p.stream_index, p.size(), p.pts, p.duration), (1, 12, 2, 2));
         assert_eq!(p.pos, 131);
         assert_eq!(demux.read_packet(&mut ctx, &mut io).unwrap_err(), AVERROR_EOF);
+    }
+
+    #[test]
+    fn default_packet_size_uses_codec_bits_not_64k_cap() {
+        // 8 channels, 24-bit, 192 kHz: ff_pcm_default_packet_size is
+        // block_align(24) * pow2(24*192000*8/8/10/24 = 19200 -> 16384)
+        // = 393216, well above the old 64 KiB read cap.
+        let mut par = rustmpeg_codec_core::codec_par::AVCodecParameters::new(
+            AVMEDIA_TYPE_AUDIO,
+            AV_CODEC_ID_PCM_S24LE,
+        );
+        par.block_align = 24;
+        par.sample_rate = 192_000;
+        par.ch_layout = rustmpeg_codec_core::codec_par::ChannelLayout {
+            mask: 0,
+            nb_channels: 8,
+        };
+        assert_eq!(default_packet_size(&par), 393_216);
+        // block_align <= 0: AVERROR(EINVAL) (set_max_size maps it to 4096).
+        par.block_align = 0;
+        assert_eq!(default_packet_size(&par), -22);
+    }
+
+    #[test]
+    fn max_size_and_ignore_length_options() {
+        let wav = test_wav_bytes(); // data size 16, block_align 2
+        let mut demux = WavDemuxer::new();
+        demux.set_max_size(6);
+        let mut ctx = AVFormatContext::new("t.wav");
+        let mut io = MemoryIo::from_slice(&wav);
+        demux.read_header(&mut ctx, &mut io).unwrap();
+        assert_eq!(demux.read_packet(&mut ctx, &mut io).unwrap().size(), 6);
+
+        // A data chunk that lies about its size: with ignore_length the read
+        // stops at the end of the file instead of at data_end.
+        let fmt = fmt_payload(1, 1, 16, 16000, 2);
+        let mut lying = riff_file(&[(b"fmt ", &fmt)]);
+        lying.extend_from_slice(b"data");
+        lying.extend_from_slice(&4u32.to_le_bytes());
+        lying.extend_from_slice(&[0u8; 12]);
+        let (mut ctx, mut demux, mut io) = header_of(&lying);
+        assert_eq!(demux.read_packet(&mut ctx, &mut io).unwrap().size(), 4);
+
+        let mut demux = WavDemuxer::new();
+        demux.set_ignore_length(true);
+        let mut ctx = AVFormatContext::new("t.wav");
+        let mut io = MemoryIo::from_slice(&lying);
+        demux.read_header(&mut ctx, &mut io).unwrap();
+        assert_eq!(demux.read_packet(&mut ctx, &mut io).unwrap().size(), 12);
+    }
+
+    #[test]
+    fn heaac_struct_type_is_patchwelcome() {
+        let mut fmt = Vec::new();
+        fmt.extend_from_slice(&0x1610u16.to_le_bytes());
+        fmt.extend_from_slice(&2u16.to_le_bytes()); // channels
+        fmt.extend_from_slice(&48000u32.to_le_bytes());
+        fmt.extend_from_slice(&0u32.to_le_bytes());
+        fmt.extend_from_slice(&0u16.to_le_bytes());
+        fmt.extend_from_slice(&16u16.to_le_bytes());
+        fmt.extend_from_slice(&12u16.to_le_bytes()); // cbSize
+        fmt.extend_from_slice(&3u16.to_le_bytes()); // payload type
+        fmt.extend_from_slice(&0xFEu16.to_le_bytes());
+        fmt.extend_from_slice(&1u16.to_le_bytes()); // wStructType != 0
+        fmt.extend_from_slice(&0u16.to_le_bytes());
+        fmt.extend_from_slice(&0u32.to_le_bytes());
+        let wav = riff_file(&[(b"fmt ", &fmt), (b"data", &[0u8; 8])]);
+        let mut demux = WavDemuxer::new();
+        let mut ctx = AVFormatContext::new("t.wav");
+        let mut io = MemoryIo::from_slice(&wav);
+        assert_eq!(
+            demux.read_header(&mut ctx, &mut io).unwrap_err(),
+            rustmpeg_util::AVERROR_PATCHWELCOME
+        );
+    }
+
+    #[test]
+    fn xma1_short_stream_table_is_invalid() {
+        let mut xa = vec![0u8; 28];
+        xa[4..6].copy_from_slice(&2u16.to_le_bytes()); // two streams need 48 bytes
+        let mut fmt = Vec::new();
+        fmt.extend_from_slice(&0x0165u16.to_le_bytes());
+        fmt.extend_from_slice(&16u16.to_le_bytes());
+        fmt.extend_from_slice(&xa);
+        let wav = riff_file(&[(b"fmt ", &fmt), (b"data", &[0u8; 8])]);
+        let mut demux = WavDemuxer::new();
+        let mut ctx = AVFormatContext::new("t.wav");
+        let mut io = MemoryIo::from_slice(&wav);
+        assert_eq!(
+            demux.read_header(&mut ctx, &mut io).unwrap_err(),
+            AVERROR_INVALIDDATA
+        );
     }
 
     #[test]
