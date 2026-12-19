@@ -22,6 +22,9 @@ fn demux_oracle_stereo_wav() {
     assert_eq!(par.sample_rate, 22050, "rate");
     assert_eq!(par.ch_layout.nb_channels, 2, "channels");
     assert_eq!(par.block_align, 4, "block align stereo s16");
+    // wavdec.c sample_count = data_size * 8 / (channels * bits) = 5513;
+    // ffprobe reports duration_ts=5513.
+    assert_eq!(ctx.streams[0].duration, 5513, "stream duration");
     let mut total_samples: i64 = 0;
     let mut npackets = 0;
     loop {

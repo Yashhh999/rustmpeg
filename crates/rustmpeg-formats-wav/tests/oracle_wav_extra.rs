@@ -43,8 +43,28 @@
 //! `duration_ts 960`, `channels 2`, `extradata_size 36` and a single 8-byte
 //! packet at pos 88.
 //!
+//! `smv/smv.wav` was assembled by hand (PCM s16 mono 8 kHz `fmt `, 16-byte
+//! `data`, then `SMV0` with the ASCII "0200" size, version 0, 320x240,
+//! block size 32, 25 fps, 100 frames, 2 frames/JPEG, two 32-byte video
+//! blocks); ffprobe 9.1 reports a second `smvjpeg` stream, 320x240,
+//! `time_base 1/25`, `duration_ts 100`, `extradata_size 4`.
+//!
+//! `sample_count/*.wav` were produced by ffmpeg 9.1 from a 0.05 s 8 kHz sine:
+//!
+//! ```text
+//! ffmpeg -f lavfi -i sine=frequency=440:sample_rate=8000:duration=0.05 \
+//!   -c:a adpcm_ms -ac 2 -fflags +bitexact adpcm_ms_stereo.wav
+//! ffmpeg ... -c:a adpcm_ima_wav -ac 1 -fflags +bitexact adpcm_ima_mono.wav
+//! ffmpeg ... -c:a pcm_u8 -ac 3 -fflags +bitexact pcm_u8_3ch.wav
+//! ```
+//!
+//! Their ffprobe `duration_ts` (1024 / 2048 / 400) is wavdec.c's
+//! `sample_count` (`fact` counts are rejected by the wrong-count check and
+//! recomputed from the data size).
+//!
 //! Expected metadata below is ffprobe 9.1's `format_tags` output; packet
 //! tuples `(size, pts, dts, duration, pos)` are ffprobe's packet fields.
+//! Stream durations are wavdec.c's `sample_count` (`ffprobe duration_ts`);
 //! `meta_generic.wav` is also the byte-exact mux oracle: our muxer + the
 //! seekable size patch must reproduce the file ffmpeg wrote.
 
@@ -65,6 +85,8 @@ struct Fixture {
     bytes: &'static [u8],
     /// Generic metadata after `ff_metadata_conv(..., ff_riff_info_conv)`.
     tags: &'static [(&'static str, &'static str)],
+    /// `st->duration` from wavdec.c's sample_count (ffprobe `duration_ts`).
+    duration: i64,
     packets: &'static [Pkt],
 }
 
@@ -87,18 +109,21 @@ const FIXTURES: &[Fixture] = &[
         name: "meta_generic.wav",
         bytes: include_bytes!("list_info/meta_generic.wav"),
         tags: GENERIC_TAGS,
+        duration: 64,
         packets: &[(128, 0, 0, 64, 226)],
     },
     Fixture {
         name: "meta_trailing.wav",
         bytes: include_bytes!("list_info/meta_trailing.wav"),
         tags: GENERIC_TAGS,
+        duration: 64,
         packets: &[(128, 0, 0, 64, 44)],
     },
     Fixture {
         name: "meta_utf8.wav",
         bytes: include_bytes!("list_info/meta_utf8.wav"),
         tags: &[("comment", "odd"), ("title", "Café ☃")],
+        duration: 64,
         packets: &[(128, 0, 0, 64, 86)],
     },
     Fixture {
@@ -107,6 +132,7 @@ const FIXTURES: &[Fixture] = &[
         // IKEY/ISBJ have no generic mapping and keep their native names;
         // the lowercase "inam" entry is never written (AV_DICT_MATCH_CASE).
         tags: &[("IKEY", "kw"), ("ISBJ", "Subject")],
+        duration: 64,
         packets: &[(128, 0, 0, 64, 84)],
     },
     Fixture {
@@ -114,6 +140,7 @@ const FIXTURES: &[Fixture] = &[
         bytes: include_bytes!("list_info/meta_rf64.wav"),
         tags: &[("artist", "World"), ("title", "Hello")],
         // ds64 data size = 128, on-disk data size is 0xFFFFFFFF.
+        duration: 64,
         packets: &[(128, 0, 0, 64, 120)],
     },
     Fixture {
@@ -121,6 +148,7 @@ const FIXTURES: &[Fixture] = &[
         bytes: include_bytes!("rf64/rf64_always.wav"),
         tags: &[],
         // ds64 data size = 128, on-disk data size is 0xFFFFFFFF.
+        duration: 64,
         packets: &[(128, 0, 0, 64, 80)],
     },
     Fixture {
@@ -139,6 +167,7 @@ const FIXTURES: &[Fixture] = &[
             ("umid", "0x0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF"),
             ("coding_history", "A=PCM,F=8000,W=16,M=mono"),
         ],
+        duration: 64,
         packets: &[(128, 0, 0, 64, 680)],
     },
 ];
@@ -193,6 +222,53 @@ fn demux_list_info_matches_ffprobe() {
         assert_eq!(par.sample_rate, 8000, "{}", f.name);
         assert_eq!(par.ch_layout.nb_channels, 1, "{}", f.name);
         assert_eq!(par.block_align, 2, "{}", f.name);
+        // wavdec.c sample_count -> st->duration; ffprobe reports duration_ts.
+        assert_eq!(ctx.streams[0].duration, f.duration, "{} duration", f.name);
+    }
+}
+
+/// `sample_count` oracle: real WAV files muxed by ffmpeg 9.1 (see module
+/// docs) whose ffprobe `duration_ts` is wavdec.c's sample_count.
+#[test]
+fn demux_sample_count_matches_ffprobe() {
+    let fixtures: &[(&str, &[u8], i32, i32, i64)] = &[
+        // fact 400 is rejected (8192 bits / 400 / 2 ch > 4 + 1), then the
+        // data-size path yields 1024.
+        (
+            "adpcm_ms_stereo.wav",
+            include_bytes!("sample_count/adpcm_ms_stereo.wav"),
+            AV_CODEC_ID_ADPCM_MS,
+            2,
+            1024,
+        ),
+        // fact 400 rejected, data-size path: 8192 / 4 = 2048.
+        (
+            "adpcm_ima_mono.wav",
+            include_bytes!("sample_count/adpcm_ima_mono.wav"),
+            AV_CODEC_ID_ADPCM_IMA_WAV,
+            1,
+            2048,
+        ),
+        // WAVE_FORMAT_EXTENSIBLE PCM u8 3ch: 1200 * 8 / (3 * 8) = 400.
+        (
+            "pcm_u8_3ch.wav",
+            include_bytes!("sample_count/pcm_u8_3ch.wav"),
+            AV_CODEC_ID_PCM_U8,
+            3,
+            400,
+        ),
+    ];
+    for (name, bytes, codec, channels, duration) in fixtures {
+        let (ctx, _, _) = demux(bytes);
+        assert_eq!(ctx.streams[0].codecpar.codec_id, *codec, "{name} codec");
+        assert_eq!(
+            ctx.streams[0].codecpar.ch_layout.nb_channels, *channels,
+            "{name} channels"
+        );
+        assert_eq!(
+            ctx.streams[0].duration, *duration,
+            "{name} duration (ffprobe duration_ts)"
+        );
     }
 }
 
@@ -437,6 +513,8 @@ fn demux_cue_adtl_chapters_matches_ffprobe() {
 
     let packets = read_packets(&mut demux, &mut ctx, &mut io);
     assert_eq!(packets, vec![(4, 0, 0, 2, 194)]);
+    // 4 bytes of s16 mono -> sample_count = 32 / 16 = 2 (ffprobe duration_ts).
+    assert_eq!(ctx.streams[0].duration, 2);
 }
 
 /// `cue ` chunk payload: per entry (dwName, dwPosition, 'data', dwChunkStart,
@@ -573,4 +651,43 @@ fn demux_xma2_matches_ffprobe() {
     // wav_read_packet sets neither; this port reports the accumulated sample
     // position 0 and a block-align duration of 0).
     assert_eq!(packets, vec![(8, 0, 0, 0, 88)]);
+}
+
+/// SMV0 oracle: hand-built SMV file (`tests/smv/smv.wav`: RIFF/WAVE,
+/// fmt (PCM s16 mono 8 kHz), 16-byte `data`, then an `SMV0` chunk whose size
+/// field is the ASCII "0200" (`MKTAG('0','2','0','0')`) and whose payload is
+/// version 0, 320x240, `size1` 13, block size 32, 25 fps, 100 frames,
+/// 2 frames/JPEG, followed by two 32-byte blocks (u24 size + fake JPEG).
+/// ffprobe 9.1 reports a second stream `smvjpeg` 320x240, `tbn 25`,
+/// `duration_ts 100`, `extradata_size 4`.
+///
+/// Packet-level note: ffprobe only surfaces the audio packet for this file.
+/// The SMVJPEG stream cannot be fully opened (the fake JPEG has no valid
+/// pixel format), so the packets consumed during `avformat_find_stream_info`
+/// are dropped by the generic layer. The wavdec-level packet sequence is
+/// asserted here instead.
+#[test]
+fn demux_smv0_matches_ffprobe() {
+    let bytes = include_bytes!("smv/smv.wav");
+    let (mut ctx, mut demux, mut io) = demux(bytes);
+    assert_eq!(ctx.streams.len(), 2, "audio + SMV video stream");
+    let vst = &ctx.streams[1];
+    assert_eq!(vst.codecpar.codec_type, AVMEDIA_TYPE_VIDEO);
+    assert_eq!(vst.codecpar.codec_id, AV_CODEC_ID_SMVJPEG);
+    assert_eq!((vst.codecpar.width, vst.codecpar.height), (320, 240));
+    assert_eq!(vst.time_base, AVRational::new(1, 25), "avpriv_set_pts_info(vst, 32, 1, 25)");
+    assert_eq!(vst.duration, 100, "video duration");
+    assert_eq!(vst.codecpar.extradata, 2u32.to_le_bytes(), "frames per jpeg");
+    // The audio stream's wavdec-level duration is 8 samples; ffprobe shows
+    // its duration_ts as 32000 instead because fill_all_stream_timings()
+    // overwrites it with the 4-second container duration (a generic-layer
+    // behavior, not wavdec.c).
+    assert_eq!(ctx.streams[0].duration, 8, "audio duration from the data size");
+
+    let packets = read_packets(&mut demux, &mut ctx, &mut io);
+    assert_eq!(
+        packets,
+        vec![(10, 0, 0, 2, 99), (16, 0, 0, 8, 44), (12, 2, 2, 2, 131)],
+        "video block 0, audio packet, video block 1 (wavdec interleaving)"
+    );
 }
