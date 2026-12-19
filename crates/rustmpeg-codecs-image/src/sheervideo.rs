@@ -1074,16 +1074,16 @@ fn decode_c82p(p: &mut Planes, gb: &mut GetBitContext, vlc: Vlc2) {
             let y2 = vlc[0].get_vlc2(gb, 2);
             let v = vlc[1].get_vlc2(gb, 2);
             pred[0] = (y1 + pred[0]) & 0xff;
-            pred[0] = (y2 + pred[0]) & 0xff;
-            pred[1] = (u + pred[1]) & 0xff;
-            pred[2] = (v + pred[2]) & 0xff;
-            pred[3] = (a1 + pred[3]) & 0xff;
-            pred[3] = (a2 + pred[3]) & 0xff;
             p.s8(0, x, 0, pred[0]);
+            pred[0] = (y2 + pred[0]) & 0xff;
             p.s8(0, x + 1, 0, pred[0]);
+            pred[1] = (u + pred[1]) & 0xff;
             p.s8(1, x / 2, 0, pred[1]);
+            pred[2] = (v + pred[2]) & 0xff;
             p.s8(2, x / 2, 0, pred[2]);
+            pred[3] = (a1 + pred[3]) & 0xff;
             p.s8(3, x, 0, pred[3]);
+            pred[3] = (a2 + pred[3]) & 0xff;
             p.s8(3, x + 1, 0, pred[3]);
         }
     }
@@ -1163,16 +1163,16 @@ fn decode_c82i(p: &mut Planes, gb: &mut GetBitContext, vlc: Vlc2) {
                 let y2 = vlc[0].get_vlc2(gb, 2);
                 let v = vlc[1].get_vlc2(gb, 2);
                 pred[0] = (y1 + pred[0]) & 0xff;
-                pred[0] = (y2 + pred[0]) & 0xff;
-                pred[1] = (u + pred[1]) & 0xff;
-                pred[2] = (v + pred[2]) & 0xff;
-                pred[3] = (a1 + pred[3]) & 0xff;
-                pred[3] = (a2 + pred[3]) & 0xff;
                 p.s8(0, x, y, pred[0]);
+                pred[0] = (y2 + pred[0]) & 0xff;
                 p.s8(0, x + 1, y, pred[0]);
+                pred[1] = (u + pred[1]) & 0xff;
                 p.s8(1, x / 2, y, pred[1]);
+                pred[2] = (v + pred[2]) & 0xff;
                 p.s8(2, x / 2, y, pred[2]);
+                pred[3] = (a1 + pred[3]) & 0xff;
                 p.s8(3, x, y, pred[3]);
+                pred[3] = (a2 + pred[3]) & 0xff;
                 p.s8(3, x + 1, y, pred[3]);
             }
         }
@@ -1381,12 +1381,12 @@ fn decode_yry10(p: &mut Planes, gb: &mut GetBitContext, vlc: Vlc2) {
             let y2 = vlc[0].get_vlc2(gb, 2);
             let v = vlc[1].get_vlc2(gb, 2);
             pred[0] = (y1 + pred[0]) & 0x3ff;
-            pred[1] = (u + pred[1]) & 0x3ff;
-            pred[0] = (y2 + pred[0]) & 0x3ff;
-            pred[2] = (v + pred[2]) & 0x3ff;
             p.s16(0, x, 0, pred[0]);
+            pred[1] = (u + pred[1]) & 0x3ff;
             p.s16(1, x / 2, 0, pred[1]);
+            pred[0] = (y2 + pred[0]) & 0x3ff;
             p.s16(0, x + 1, 0, pred[0]);
+            pred[2] = (v + pred[2]) & 0x3ff;
             p.s16(2, x / 2, 0, pred[2]);
         }
     }
@@ -1449,12 +1449,12 @@ fn decode_yry10i(p: &mut Planes, gb: &mut GetBitContext, vlc: Vlc2) {
                 let y2 = vlc[0].get_vlc2(gb, 2);
                 let v = vlc[1].get_vlc2(gb, 2);
                 pred[0] = (y1 + pred[0]) & 0x3ff;
-                pred[1] = (u + pred[1]) & 0x3ff;
-                pred[0] = (y2 + pred[0]) & 0x3ff;
-                pred[2] = (v + pred[2]) & 0x3ff;
                 p.s16(0, x, y, pred[0]);
+                pred[1] = (u + pred[1]) & 0x3ff;
                 p.s16(1, x / 2, y, pred[1]);
+                pred[0] = (y2 + pred[0]) & 0x3ff;
                 p.s16(0, x + 1, y, pred[0]);
+                pred[2] = (v + pred[2]) & 0x3ff;
                 p.s16(2, x / 2, y, pred[2]);
             }
         }
@@ -1482,16 +1482,16 @@ fn decode_ca2p(p: &mut Planes, gb: &mut GetBitContext, vlc: Vlc2) {
             let y2 = vlc[0].get_vlc2(gb, 2);
             let v = vlc[1].get_vlc2(gb, 2);
             pred[0] = (y1 + pred[0]) & 0x3ff;
-            pred[0] = (y2 + pred[0]) & 0x3ff;
-            pred[1] = (u + pred[1]) & 0x3ff;
-            pred[2] = (v + pred[2]) & 0x3ff;
-            pred[3] = (a1 + pred[3]) & 0x3ff;
-            pred[3] = (a2 + pred[3]) & 0x3ff;
             p.s16(0, x, 0, pred[0]);
+            pred[0] = (y2 + pred[0]) & 0x3ff;
             p.s16(0, x + 1, 0, pred[0]);
+            pred[1] = (u + pred[1]) & 0x3ff;
             p.s16(1, x / 2, 0, pred[1]);
+            pred[2] = (v + pred[2]) & 0x3ff;
             p.s16(2, x / 2, 0, pred[2]);
+            pred[3] = (a1 + pred[3]) & 0x3ff;
             p.s16(3, x, 0, pred[3]);
+            pred[3] = (a2 + pred[3]) & 0x3ff;
             p.s16(3, x + 1, 0, pred[3]);
         }
     }
@@ -1571,16 +1571,16 @@ fn decode_ca2i(p: &mut Planes, gb: &mut GetBitContext, vlc: Vlc2) {
                 let y2 = vlc[0].get_vlc2(gb, 2);
                 let v = vlc[1].get_vlc2(gb, 2);
                 pred[0] = (y1 + pred[0]) & 0x3ff;
-                pred[0] = (y2 + pred[0]) & 0x3ff;
-                pred[1] = (u + pred[1]) & 0x3ff;
-                pred[2] = (v + pred[2]) & 0x3ff;
-                pred[3] = (a1 + pred[3]) & 0x3ff;
-                pred[3] = (a2 + pred[3]) & 0x3ff;
                 p.s16(0, x, y, pred[0]);
+                pred[0] = (y2 + pred[0]) & 0x3ff;
                 p.s16(0, x + 1, y, pred[0]);
+                pred[1] = (u + pred[1]) & 0x3ff;
                 p.s16(1, x / 2, y, pred[1]);
+                pred[2] = (v + pred[2]) & 0x3ff;
                 p.s16(2, x / 2, y, pred[2]);
+                pred[3] = (a1 + pred[3]) & 0x3ff;
                 p.s16(3, x, y, pred[3]);
+                pred[3] = (a2 + pred[3]) & 0x3ff;
                 p.s16(3, x + 1, y, pred[3]);
             }
         }

@@ -1,13 +1,24 @@
-//! Batch 24 oracle tests: ProRes encoder (`prores_ks` / `proresenc_kostya.c`).
+﻿//! Batch 24 oracle tests.
 //!
-//! Fixtures under `tests/proresenc_kostya/` were produced with system
-//! ffmpeg 9.1:
-//! * the raw input frame is what `-f rawvideo` fed to FFmpeg's encoder,
-//! * the expected packet is the payload of `ffmpeg ... -c:v prores_ks
-//!   -f data` (byte-identical output requirement for encoders).
+//! Fixtures live under `tests/<codec>/` and were produced with system
+//! ffmpeg 9.1 (no ffmpeg binary is needed at test time):
 //!
-//! Every case asserts the exact packet bytes, size and key-frame flag; no
-//! ffmpeg binary is needed at test time.
+//! * `proresenc_kostya.c` + `proresenc_kostya_common.c` - the `prores_ks`
+//!   encoder. `tests/proresenc_kostya/*.hex` hold the raw input frame and the
+//!   exact packet bytes written by `ffmpeg -c:v prores_ks -f data`; the tests
+//!   assert BYTE-IDENTICAL packets for six pixel-format/profile/option
+//!   combinations.
+//! * `sheervideo.c` - the SheerVideo decoder. `tests/sheervideo/*.pkt` are
+//!   Bl16 packet payloads from the FATE-derived samples
+//!   `8bw_4_2_2_{p,i}.mov` (samples.ffmpeg.org ticket 5628); each test asserts
+//!   the PIXEL-EXACT MD5 of the decoded `yuv422p` frame against ffmpeg 9.1.
+//! * `sanm.c` - the SANM/Smush decoder. `tests/sanm/` holds the 16 video
+//!   packets of the FATE sample `smush/ronin_part.znm` (last one truncated
+//!   like the partial file) plus the MD5 of every frame ffmpeg 9.1 outputs;
+//!   the BL16 path must match every frame exactly and report
+//!   `AVERROR_INVALIDDATA` on the truncated packet, exactly like ffmpeg.
+//!
+//! All codecs are also fed truncated/garbage input to prove they never panic.
 
 use rustmpeg_codec_core::codec_id::{AV_CODEC_ID_PRORES, AVMEDIA_TYPE_VIDEO};
 use rustmpeg_codec_core::codec_par::AVCodecParameters;
@@ -351,7 +362,7 @@ fn check_sheer(c: &SheerCase) {
 fn sheer_ybyr_progressive_packet0() {
     check_sheer(&SheerCase {
         pkt: "p_00.pkt",
-        md5: "977b24cf6573838fbebdd05a6784146c",
+        md5: "47eeda6dada463d39ec6fdb09ccd82be",
     });
 }
 
@@ -359,7 +370,7 @@ fn sheer_ybyr_progressive_packet0() {
 fn sheer_ybyr_progressive_packet1() {
     check_sheer(&SheerCase {
         pkt: "p_01.pkt",
-        md5: "ac7b070e2a5a4468bfd978f846a2fade",
+        md5: "c5105c8504014cec18324ce1a79758be",
     });
 }
 
@@ -367,7 +378,7 @@ fn sheer_ybyr_progressive_packet1() {
 fn sheer_ybyr_interlaced_packet0() {
     check_sheer(&SheerCase {
         pkt: "i_00.pkt",
-        md5: "416f28a1cb1a47a63acd87e007ed07f3",
+        md5: "b6f00c8dcdf1983d4ff87c9cd0ab192d",
     });
 }
 
@@ -392,6 +403,98 @@ fn sheer_truncation_never_panics() {
     for seed in 0..16u64 {
         let raw = lcg_bytes(seed, (seed as usize * 13) % 4000);
         let mut p = AVPacket::new(&raw);
+        let _ = dec.send_packet(Some(&p));
+        let _ = dec.receive_frame();
+    }
+}
+
+
+// ---------------------------------------------------------------------------
+// SANM (libavcodec/sanm.c) - FATE sample smush/ronin_part.znm
+// ---------------------------------------------------------------------------
+
+use rustmpeg_codec_core::codec_id::AV_CODEC_ID_SANM;
+use rustmpeg_codecs_image::sanm::SanmDecoder;
+
+/// Packet sizes of `tests/sanm/packets.bin` (the Bl16 chunks of the sample,
+/// last one truncated like the partial FATE file) and the MD5 of every frame
+/// ffmpeg 9.1 outputs for them (rgb565le 640x480).
+#[test]
+fn sanm_bl16_matches_ffmpeg() {
+    let base = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/sanm/");
+    let all = std::fs::read(format!("{base}packets.bin")).unwrap();
+    let sizes: Vec<usize> = std::fs::read_to_string(format!("{base}packet_sizes.txt"))
+        .unwrap()
+        .lines()
+        .map(|l| l.trim().parse().unwrap())
+        .collect();
+    let expected: Vec<String> = std::fs::read_to_string(format!("{base}frame_md5.txt"))
+        .unwrap()
+        .lines()
+        .map(|l| l.trim().to_string())
+        .collect();
+
+    let mut dec = SanmDecoder::new();
+    let mut par = AVCodecParameters::new(AVMEDIA_TYPE_VIDEO, AV_CODEC_ID_SANM);
+    par.width = 640;
+    par.height = 480;
+    dec.open(&par).unwrap();
+
+    let mut off = 0usize;
+    let mut frames = Vec::new();
+    let mut last_err = None;
+    for (i, size) in sizes.iter().enumerate() {
+        let p = AVPacket::new(&all[off..off + size]);
+        off += size;
+        match dec.send_packet(Some(&p)) {
+            Ok(()) => match dec.receive_frame() {
+                Ok(frame) => {
+                    assert_eq!(frame.width, 640, "pkt {i}");
+                    assert_eq!(frame.height, 480, "pkt {i}");
+                    let mut raw = Vec::new();
+                    let stride = frame.linesize[0] as usize;
+                    let row = frame.width as usize * 2;
+                    let plane = frame.plane(0);
+                    for y in 0..frame.height as usize {
+                        raw.extend_from_slice(&plane[y * stride..y * stride + row]);
+                    }
+                    frames.push(md5_hex(&raw));
+                }
+                Err(e) => last_err = Some((i, e)),
+            },
+            Err(e) => last_err = Some((i, e)),
+        }
+    }
+    assert_eq!(frames, expected, "decoded frame MD5 list");
+    let (err_pkt, err) = last_err.expect("truncated packet must error");
+    assert_eq!(err_pkt, sizes.len() - 1);
+    assert_eq!(err, rustmpeg_util::AVERROR_INVALIDDATA);
+}
+
+/// Arbitrary bytes and prefixes never panic.
+#[test]
+fn sanm_never_panics_on_garbage() {
+    let mut dec = SanmDecoder::new();
+    let mut par = AVCodecParameters::new(AVMEDIA_TYPE_VIDEO, AV_CODEC_ID_SANM);
+    par.width = 64;
+    par.height = 48;
+    dec.open(&par).unwrap();
+    for seed in 0..24u64 {
+        let raw = lcg_bytes(seed, (seed as usize * 37) % 5000);
+        let p = AVPacket::new(&raw);
+        let _ = dec.send_packet(Some(&p));
+        let _ = dec.receive_frame();
+    }
+    // Version 0 path (extradata present) with garbage.
+    let mut par = AVCodecParameters::new(AVMEDIA_TYPE_VIDEO, AV_CODEC_ID_SANM);
+    par.width = 64;
+    par.height = 48;
+    par.extradata = vec![0u8; 1026];
+    let mut dec = SanmDecoder::new();
+    dec.open(&par).unwrap();
+    for seed in 0..8u64 {
+        let raw = lcg_bytes(seed + 100, (seed as usize * 53) % 3000);
+        let p = AVPacket::new(&raw);
         let _ = dec.send_packet(Some(&p));
         let _ = dec.receive_frame();
     }
