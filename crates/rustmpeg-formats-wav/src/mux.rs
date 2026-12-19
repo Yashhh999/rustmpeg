@@ -68,6 +68,13 @@ impl WavMuxer {
         io.avio_tell()
     }
 
+    /// Position of the `data` chunk payload (`wav->data` after
+    /// `ff_start_tag`); the size field sits at `data_pos - 4`.
+    #[must_use]
+    pub fn data_pos(&self) -> i64 {
+        self.state.data_pos
+    }
+
     /// `ff_put_wav_header` core (returns header bytes written; -1 on unsupported tag).
     pub fn put_wav_header(
         &self,
@@ -252,11 +259,18 @@ impl OutputFormat for WavMuxer {
             // fact chunk placeholder (non-PCM)
             Self::write_fourcc(io, b"fact")?;
             Self::write_u32(io, 0)?;
-            self.state.fact_pos = io.avio_tell() - 8;
+            // ff_start_tag(): the returned position is after the size field,
+            // i.e. the sample-count field the trailer patches.
+            self.state.fact_pos = io.avio_tell();
         }
+        // ff_riff_write_info(s): LIST/INFO from the format metadata
+        // (generic names are converted to native RIFF tags in place).
+        crate::riff_info::riff_write_info(io, &mut ctx.metadata)?;
         Self::write_fourcc(io, b"data")?;
-        self.state.data_pos = io.avio_tell();
         Self::write_u32(io, 0)?; // patched at trailer
+        // ff_start_tag(): position after the size field (= upstream
+        // `wav->data`, the start of the payload).
+        self.state.data_pos = io.avio_tell();
         self.state.done_header = true;
         Ok(())
     }
@@ -285,14 +299,16 @@ impl OutputFormat for WavMuxer {
     }
 }
 
-/// Seekable trailer patch (used by CLI/tests with backing store):
-/// writes final RIFF size at offset 4 and data size at `data_pos-4`.
+/// Seekable trailer patch (the `AvioWrite` sink cannot seek, so callers with
+/// a backing store apply upstream's `avio_wl32` patches here):
+/// final RIFF size at offset 4 and the data chunk size at `data_pos - 4`
+/// (`data_pos` is the payload start, as returned by `WavMuxState::data_pos`).
 pub fn patch_sizes(buf: &mut [u8], data_pos: i64) {
     let file_size = buf.len() as u32;
     if buf.len() >= 8 {
         buf[4..8].copy_from_slice(&(file_size - 8).to_le_bytes());
     }
-    let ds = (file_size as i64 - data_pos - 4).max(0) as u32;
+    let ds = (file_size as i64 - data_pos).max(0) as u32;
     let off = (data_pos - 4) as usize;
     if off + 4 <= buf.len() {
         buf[off..off + 4].copy_from_slice(&ds.to_le_bytes());

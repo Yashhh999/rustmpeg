@@ -48,6 +48,8 @@ pub struct WavDemuxState {
     pub data_end: i64,
     pub data_ofs: i64,
     pub ignore_length: bool,
+    /// `wav->unaligned`: parity of the stream start offset.
+    pub unaligned: i64,
     started: bool,
     pts_accum: i64,
 }
@@ -111,6 +113,16 @@ impl WavDemuxer {
             return Ok(());
         }
         io.avio_seek(n, 1).map(|_| ()).map_err(|_| AVERROR_INVALIDDATA)
+    }
+
+    /// `wav_seek_tag()`: RIFF chunks sit at even offsets relative to the
+    /// stream start (`wav->unaligned` compensates a leading odd offset).
+    fn wav_seek_tag(&self, io: &mut dyn AvioRead, offset: i64) -> Result<i64, i32> {
+        let mut offset = offset;
+        if offset < i64::MAX && ((offset + self.state.unaligned) & 1) != 0 {
+            offset += 1;
+        }
+        io.avio_seek(offset, 0)
     }
 
     /// `ff_get_wav_header` (core WAVEFORMAT/WAVEFORMATEX; extensible GUID
@@ -338,8 +350,10 @@ impl InputFormat for WavDemuxer {
     }
 
     fn read_header(&mut self, ctx: &mut AVFormatContext, io: &mut dyn AvioRead) -> Result<(), i32> {
+        self.state.unaligned = io.avio_tell() & 1;
         let tag = Self::read_u32_le(io)?;
-        let mut rf64_or_bw64 = false;
+        let mut rf64 = false;
+        let mut bw64 = false;
         let mut data_size_ds64: i64 = -1;
         let mut sample_count_ds64: i64 = 0;
         match tag {
@@ -348,10 +362,10 @@ impl InputFormat for WavDemuxer {
                 self.state.rifx = true;
             }
             x if x == mktag(b'R', b'F', b'6', b'4') as u32 => {
-                rf64_or_bw64 = true;
+                rf64 = true;
             }
             x if x == mktag(b'B', b'W', b'6', b'4') as u32 => {
-                rf64_or_bw64 = true;
+                bw64 = true;
             }
             _ => return Err(AVERROR_INVALIDDATA),
         }
@@ -360,7 +374,7 @@ impl InputFormat for WavDemuxer {
         if fmt_tag != mktag(b'W', b'A', b'V', b'E') as u32 {
             return Err(AVERROR_INVALIDDATA);
         }
-        if rf64_or_bw64 {
+        if rf64 || bw64 {
             let t = Self::read_u32_le(io)?;
             if t != mktag(b'd', b's', b'6', b'4') as u32 {
                 return Err(AVERROR_INVALIDDATA);
@@ -384,61 +398,66 @@ impl InputFormat for WavDemuxer {
 
         let mut got_fmt = false;
         let mut data_ofs: i64 = -1;
-        let mut data_size: i64 = -1;
         let filesize = io.avio_size();
         loop {
             let mut tagb = [0u8; 4];
-            let start = io.avio_tell();
             let n = io.avio_read(&mut tagb)?;
             if n < 4 {
                 break;
             }
-            let chunk_size_raw = Self::read_u32_le(io).unwrap_or(0) as i64;
-            let chunk_size = if self.state.rifx {
-                let s = chunk_size_raw.swap_bytes();
-                s as i64
+            let size_raw = match Self::read_u32_le(io) {
+                Ok(v) => v,
+                Err(_) => break,
+            };
+            // next_tag(): the chunk size is big-endian for RIFX.
+            let size = if self.state.rifx {
+                size_raw.swap_bytes() as i64
             } else {
-                chunk_size_raw
+                size_raw as i64
             };
             let data_pos = io.avio_tell();
+            let mut next_tag_ofs = data_pos + size + (size & 1);
             let tag4 = &tagb;
             if tag4 == b"fmt " {
+                // only the first 'fmt ' tag is parsed
                 if !got_fmt {
-                    self.parse_fmt(io, &mut ctx.streams[st_idx].codecpar, chunk_size, self.state.rifx)?;
-                    got_fmt = true;
-                } else {
-                    Self::skip(io, chunk_size)?;
+                    self.parse_fmt(io, &mut ctx.streams[st_idx].codecpar, size, self.state.rifx)?;
                 }
+                got_fmt = true;
             } else if tag4 == b"data" {
-                if !got_fmt {
-                    // non-seekable streams error here in C; seekable memory
-                    // sources can still proceed after a later fmt — but
-                    // upstream requires fmt first regardless when streaming.
-                    // Our MemoryIo is seekable; keep upstream order rule for
-                    // data-before-fmt only when file is a pipe (unknown here):
-                    // record position and continue scanning for fmt.
+                if rf64 || bw64 {
+                    self.state.data_end = data_pos.saturating_add(data_size_ds64);
+                    next_tag_ofs = self.state.data_end.saturating_add(data_size_ds64 & 1);
+                } else if size > 0 && size != 0xFFFF_FFFF {
+                    self.state.data_end = data_pos + size;
+                    next_tag_ofs = self.state.data_end + (size & 1);
+                } else {
+                    // Ignoring maximum wav data size, file may be invalid.
+                    self.state.data_end = i64::MAX;
+                    next_tag_ofs = i64::MAX;
                 }
                 data_ofs = data_pos;
-                data_size = if rf64_or_bw64 && chunk_size_raw as u32 == 0xFFFF_FFFF {
-                    data_size_ds64
-                } else {
-                    chunk_size
-                };
-                // scan continues after data in C only for trailing chunks;
-                // for audio playback we stop header scan at data (upstream
-                // continues loop but breaks via EOF/next_tag EOF checks).
-                io.avio_seek(data_pos, 0)?;
-                break;
-            } else {
-                // skip unknown chunk (+pad byte)
-                let skip_amt = chunk_size + (chunk_size & 1);
-                io.avio_seek(data_pos + skip_amt, 0)?;
-                if io.avio_eof() {
+                // Keep scanning for footer metadata when the source is
+                // seekable, except for an unknown-size plain RIFF data chunk
+                // (upstream: `!(rf64 && !bw64) && !size` -> break_loop).
+                if !(rf64 && !bw64) && size == 0 {
                     break;
                 }
-                let _ = start;
+            } else if tag4 == b"LIST" || tag4 == b"list" {
+                if size < 4 {
+                    return Err(AVERROR_INVALIDDATA);
+                }
+                let list_type = Self::read_u32_le(io)?;
+                if list_type == mktag(b'I', b'N', b'F', b'O') as u32 {
+                    // Upstream ignores ff_read_riff_info's return value.
+                    let _ = crate::riff_info::read_riff_info(io, &mut ctx.metadata, size - 4);
+                }
+                // 'adtl' cue labels and 'id3 '/'ID3 ' chunks are not modelled.
             }
-            if io.avio_tell() >= filesize && filesize > 0 {
+            // seek to next tag unless we know that we'll run into EOF
+            if (filesize > 0 && next_tag_ofs >= filesize)
+                || self.wav_seek_tag(io, next_tag_ofs).is_err()
+            {
                 break;
             }
         }
@@ -448,21 +467,19 @@ impl InputFormat for WavDemuxer {
         if data_ofs < 0 {
             return Err(AVERROR_INVALIDDATA);
         }
+        io.avio_seek(data_ofs, 0)?;
         // time_base = 1/sample_rate (avpriv_set_pts_info 64-bit ts)
         let sr = ctx.streams[st_idx].codecpar.sample_rate;
         ctx.streams[st_idx].time_base = AVRational::new(1, sr);
         ctx.streams[st_idx].duration = sample_count_ds64;
         ctx.streams[st_idx].start_time = 0;
         self.state.data_ofs = data_ofs;
-        self.state.data_end = if data_size < 0 {
-            filesize
-        } else {
-            data_ofs + data_size
-        };
         if self.state.data_end > filesize && filesize > 0 {
             self.state.data_end = filesize;
         }
-        io.avio_seek(data_ofs, 0)?;
+        // ff_metadata_conv_ctx(s, NULL, wav_metadata_conv): bext names only,
+        // and bext parsing is not modelled; then the RIFF INFO names.
+        crate::riff_info::metadata_to_generic(&mut ctx.metadata);
         self.state.started = true;
         ctx.format_name = "wav".to_string();
         ctx.format_long_name = "WAV / WAVE (Waveform Audio)".to_string();

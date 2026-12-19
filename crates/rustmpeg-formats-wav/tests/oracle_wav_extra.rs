@@ -1,0 +1,313 @@
+//! Differential oracle tests against `FFmpeg` 9.1 (Gyan full build) for the
+//! WAV `LIST`/`INFO` metadata feature (`ff_read_riff_info` + `ff_riff_write_info`).
+//!
+//! Fixture bytes live under `tests/list_info/` and were produced at dev time
+//! from a deterministic 64-sample S16LE mono 8 kHz payload (`payload.raw`,
+//! sample i = (i*37 - 1000) mod 30000) with:
+//!
+//! ```text
+//! ffmpeg -f s16le -ar 8000 -ac 1 -i payload.raw -c:a pcm_s16le -fflags +bitexact \
+//!   -metadata title=Hello -metadata artist=World -metadata comment="A comment" \
+//!   -metadata copyright="(c) 2026" -metadata date=2024-12-19 -metadata genre=Rock \
+//!   -metadata language=eng -metadata album="An Album" -metadata track=3 \
+//!   -metadata timecode=01:02:03:04 -metadata encoded_by=Me meta_generic.wav
+//! ffmpeg ... -metadata title="Café ☃" -metadata comment=odd meta_utf8.wav
+//! ffmpeg ... -rf64 always -metadata title=Hello -metadata artist=World meta_rf64.wav
+//! ffmpeg ... -metadata ISBJ=Subject -metadata inam=lower -metadata IKEY=kw meta_native.wav
+//! ```
+//!
+//! `meta_trailing.wav` is `meta_generic.wav` with the `LIST` chunk moved after
+//! `data` (same RIFF size); ffprobe 9.1 reports the identical tags for it,
+//! which exercises the post-`data` header scan.
+//!
+//! Expected metadata below is ffprobe 9.1's `format_tags` output; packet
+//! tuples `(size, pts, dts, duration, pos)` are ffprobe's packet fields.
+//! `meta_generic.wav` is also the byte-exact mux oracle: our muxer + the
+//! seekable size patch must reproduce the file ffmpeg wrote.
+
+use rustmpeg_codec_core::codec_id::*;
+use rustmpeg_codec_core::codec_par::{AVCodecParameters, ChannelLayout};
+use rustmpeg_format_core::avio::MemoryIo;
+use rustmpeg_format_core::context::{AVFormatContext, InputFormat, OutputFormat};
+use rustmpeg_formats_wav::mux::patch_sizes;
+use rustmpeg_formats_wav::{WavDemuxer, WavMuxer};
+use rustmpeg_util::opt::{av_dict_set, AVDictionary};
+use rustmpeg_util::{AVERROR_EOF, AVERROR_INVALIDDATA, AVPacket, AVRational, AV_SAMPLE_FMT_S16};
+
+/// (size, pts, dts, duration, pos)
+type Pkt = (usize, i64, i64, i64, i64);
+
+struct Fixture {
+    name: &'static str,
+    bytes: &'static [u8],
+    /// Generic metadata after `ff_metadata_conv(..., ff_riff_info_conv)`.
+    tags: &'static [(&'static str, &'static str)],
+    packets: &'static [Pkt],
+}
+
+const GENERIC_TAGS: &[(&str, &str)] = &[
+    ("artist", "World"),
+    ("comment", "A comment"),
+    ("copyright", "(c) 2026"),
+    ("date", "2024-12-19"),
+    ("genre", "Rock"),
+    ("language", "eng"),
+    ("title", "Hello"),
+    ("album", "An Album"),
+    ("track", "3"),
+    ("timecode", "01:02:03:04"),
+    ("encoded_by", "Me"),
+];
+
+const FIXTURES: &[Fixture] = &[
+    Fixture {
+        name: "meta_generic.wav",
+        bytes: include_bytes!("list_info/meta_generic.wav"),
+        tags: GENERIC_TAGS,
+        packets: &[(128, 0, 0, 64, 226)],
+    },
+    Fixture {
+        name: "meta_trailing.wav",
+        bytes: include_bytes!("list_info/meta_trailing.wav"),
+        tags: GENERIC_TAGS,
+        packets: &[(128, 0, 0, 64, 44)],
+    },
+    Fixture {
+        name: "meta_utf8.wav",
+        bytes: include_bytes!("list_info/meta_utf8.wav"),
+        tags: &[("comment", "odd"), ("title", "Café ☃")],
+        packets: &[(128, 0, 0, 64, 86)],
+    },
+    Fixture {
+        name: "meta_native.wav",
+        bytes: include_bytes!("list_info/meta_native.wav"),
+        // IKEY/ISBJ have no generic mapping and keep their native names;
+        // the lowercase "inam" entry is never written (AV_DICT_MATCH_CASE).
+        tags: &[("IKEY", "kw"), ("ISBJ", "Subject")],
+        packets: &[(128, 0, 0, 64, 84)],
+    },
+    Fixture {
+        name: "meta_rf64.wav",
+        bytes: include_bytes!("list_info/meta_rf64.wav"),
+        tags: &[("artist", "World"), ("title", "Hello")],
+        // ds64 data size = 128, on-disk data size is 0xFFFFFFFF.
+        packets: &[(128, 0, 0, 64, 120)],
+    },
+];
+
+fn tag_pairs(m: &Option<AVDictionary>) -> Vec<(String, String)> {
+    m.as_ref()
+        .map(|d| {
+            d.entries()
+                .iter()
+                .map(|e| (e.key.clone(), e.value.clone().unwrap_or_default()))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn demux(bytes: &[u8]) -> (AVFormatContext, WavDemuxer, MemoryIo) {
+    let mut demux = WavDemuxer::new();
+    let mut ctx = AVFormatContext::new("fixture.wav");
+    let mut io = MemoryIo::from_slice(bytes);
+    demux.read_header(&mut ctx, &mut io).expect("read_header");
+    (ctx, demux, io)
+}
+
+fn read_packets(demux: &mut WavDemuxer, ctx: &mut AVFormatContext, io: &mut MemoryIo) -> Vec<Pkt> {
+    let mut out = Vec::new();
+    loop {
+        match demux.read_packet(ctx, io) {
+            Ok(p) => out.push((p.size(), p.pts, p.dts, p.duration, p.pos)),
+            Err(e) => {
+                assert_eq!(e, AVERROR_EOF, "unexpected read error");
+                break;
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn demux_list_info_matches_ffprobe() {
+    for f in FIXTURES {
+        let (mut ctx, mut demux, mut io) = demux(f.bytes);
+        let expected: Vec<(String, String)> = f
+            .tags
+            .iter()
+            .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
+            .collect();
+        assert_eq!(tag_pairs(&ctx.metadata), expected, "{} metadata", f.name);
+        let packets = read_packets(&mut demux, &mut ctx, &mut io);
+        assert_eq!(&packets[..], f.packets, "{} packets", f.name);
+        let par = &ctx.streams[0].codecpar;
+        assert_eq!(par.codec_id, AV_CODEC_ID_PCM_S16LE, "{}", f.name);
+        assert_eq!(par.sample_rate, 8000, "{}", f.name);
+        assert_eq!(par.ch_layout.nb_channels, 1, "{}", f.name);
+        assert_eq!(par.block_align, 2, "{}", f.name);
+    }
+}
+
+/// Find `(payload_offset, size)` of the first top-level chunk with `tag`.
+fn find_chunk(b: &[u8], tag: &[u8; 4]) -> Option<(usize, usize)> {
+    let mut p = 12usize;
+    while p + 8 <= b.len() {
+        let id = &b[p..p + 4];
+        let size = u32::from_le_bytes([b[p + 4], b[p + 5], b[p + 6], b[p + 7]]) as usize;
+        if id == tag {
+            return Some((p + 8, size));
+        }
+        p += 8 + size + (size & 1);
+    }
+    None
+}
+
+#[test]
+fn mux_list_info_byte_identical_to_ffmpeg() {
+    let oracle = FIXTURES[0].bytes;
+    let (data_off, data_len) = find_chunk(oracle, b"data").expect("data chunk");
+
+    // Deliberately scrambled insertion order: the muxer writes in riff_tags
+    // table order, not dictionary order.
+    let mut meta: Option<AVDictionary> = None;
+    for (k, v) in [
+        ("title", "Hello"),
+        ("track", "3"),
+        ("artist", "World"),
+        ("encoded_by", "Me"),
+        ("comment", "A comment"),
+        ("timecode", "01:02:03:04"),
+        ("copyright", "(c) 2026"),
+        ("album", "An Album"),
+        ("date", "2024-12-19"),
+        ("language", "eng"),
+        ("genre", "Rock"),
+    ] {
+        av_dict_set(&mut meta, Some(k), Some(v), 0);
+    }
+
+    let mut ctx = AVFormatContext::new("out.wav");
+    {
+        let st = ctx.new_stream();
+        st.codecpar = AVCodecParameters::new(AVMEDIA_TYPE_AUDIO, AV_CODEC_ID_PCM_S16LE);
+        st.codecpar.codec_tag = 0x0001;
+        st.codecpar.sample_rate = 8000;
+        st.codecpar.ch_layout = ChannelLayout { mask: 0, nb_channels: 1 };
+        st.codecpar.block_align = 2;
+        st.codecpar.format = AV_SAMPLE_FMT_S16;
+        st.time_base = AVRational::new(1, 8000);
+    }
+    ctx.metadata = meta;
+
+    let mut io = MemoryIo::new_writable();
+    let mut mux = WavMuxer::new();
+    mux.write_header(&mut ctx, &mut io).expect("write_header");
+    let converted = tag_pairs(&ctx.metadata);
+    assert!(
+        converted.iter().all(|(k, _)| k.starts_with('I')),
+        "metadata converted in place: {converted:?}"
+    );
+    let data_pos = mux.data_pos();
+
+    let mut pkt = AVPacket::new(&oracle[data_off..data_off + data_len]);
+    pkt.pts = 0;
+    pkt.dts = 0;
+    pkt.duration = 64;
+    pkt.time_base = AVRational::new(1, 8000);
+    mux.write_packet(&mut ctx, &mut io, &pkt).expect("write_packet");
+    mux.write_trailer(&mut ctx, &mut io).expect("write_trailer");
+
+    let mut out = io.into_bytes();
+    patch_sizes(&mut out, data_pos);
+    assert_eq!(out, oracle, "muxed WAV is not byte-identical to ffmpeg 9.1");
+}
+
+#[test]
+fn mux_without_metadata_writes_no_list() {
+    let mut ctx = AVFormatContext::new("out.wav");
+    {
+        let st = ctx.new_stream();
+        st.codecpar = AVCodecParameters::new(AVMEDIA_TYPE_AUDIO, AV_CODEC_ID_PCM_S16LE);
+        st.codecpar.codec_tag = 0x0001;
+        st.codecpar.sample_rate = 8000;
+        st.codecpar.ch_layout = ChannelLayout { mask: 0, nb_channels: 1 };
+        st.codecpar.block_align = 2;
+    }
+    let mut io = MemoryIo::new_writable();
+    let mut mux = WavMuxer::new();
+    mux.write_header(&mut ctx, &mut io).unwrap();
+    let b = io.into_bytes();
+    assert!(!b.windows(4).any(|w| w == b"LIST"));
+    assert!(b.windows(4).any(|w| w == b"data"));
+}
+
+/// Assemble a minimal RIFF/WAVE file with the given chunks after `fmt `.
+fn build_wav(extra: &[(&[u8; 4], &[u8])]) -> Vec<u8> {
+    let mut fmt = Vec::new();
+    fmt.extend_from_slice(&1u16.to_le_bytes()); // PCM
+    fmt.extend_from_slice(&1u16.to_le_bytes()); // mono
+    fmt.extend_from_slice(&8000u32.to_le_bytes());
+    fmt.extend_from_slice(&16000u32.to_le_bytes());
+    fmt.extend_from_slice(&2u16.to_le_bytes());
+    fmt.extend_from_slice(&16u16.to_le_bytes());
+
+    let mut body = Vec::new();
+    body.extend_from_slice(b"WAVE");
+    body.extend_from_slice(b"fmt ");
+    body.extend_from_slice(&(fmt.len() as u32).to_le_bytes());
+    body.extend_from_slice(&fmt);
+    for (tag, payload) in extra {
+        body.extend_from_slice(*tag);
+        body.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+        body.extend_from_slice(payload);
+        if payload.len() & 1 != 0 {
+            body.push(0);
+        }
+    }
+    body.extend_from_slice(b"data");
+    body.extend_from_slice(&4u32.to_le_bytes());
+    body.extend_from_slice(&1i16.to_le_bytes());
+    body.extend_from_slice(&2i16.to_le_bytes());
+
+    let mut out = Vec::new();
+    out.extend_from_slice(b"RIFF");
+    out.extend_from_slice(&(body.len() as u32).to_le_bytes());
+    out.extend_from_slice(&body);
+    out
+}
+
+#[test]
+fn demux_list_with_non_info_type_is_skipped() {
+    let wav = build_wav(&[(b"LIST", b"adtl\x04\x00\x00\x00")]);
+    let (mut ctx, mut demux, mut io) = demux(&wav);
+    assert!(tag_pairs(&ctx.metadata).is_empty());
+    let packets = read_packets(&mut demux, &mut ctx, &mut io);
+    assert_eq!(packets.len(), 1);
+}
+
+#[test]
+fn demux_list_shorter_than_four_returns_invalid_data() {
+    let wav = build_wav(&[(b"LIST", b"IN")]);
+    let mut demux = WavDemuxer::new();
+    let mut ctx = AVFormatContext::new("short.wav");
+    let mut io = MemoryIo::from_slice(&wav);
+    assert_eq!(
+        demux.read_header(&mut ctx, &mut io).unwrap_err(),
+        AVERROR_INVALIDDATA
+    );
+}
+
+#[test]
+fn demux_truncated_info_subchunk_is_ignored_like_upstream() {
+    // LIST/INFO payload: "INAM" + a bogus 100-byte size. ff_read_riff_info
+    // fails (backstep recovery also fails) but wav_read_header ignores the
+    // return value, so the file still demuxes with no metadata.
+    let mut payload = Vec::new();
+    payload.extend_from_slice(b"INFO");
+    payload.extend_from_slice(b"INAM");
+    payload.extend_from_slice(&100u32.to_le_bytes());
+    let wav = build_wav(&[(b"LIST", &payload)]);
+    let (mut ctx, mut demux, mut io) = demux(&wav);
+    assert!(tag_pairs(&ctx.metadata).is_empty());
+    assert_eq!(read_packets(&mut demux, &mut ctx, &mut io).len(), 1);
+}
