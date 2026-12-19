@@ -3868,3 +3868,8 @@
 - ProRes KS packets are BYTE-IDENTICAL for 6 cases (422/444/444-alpha, alpha 16/8, mbs 8/2, odd 50x26). SheerVideo is pixel-exact on 3 packets (progressive x2, interlaced). SANM BL16 is pixel-exact on all 15 decodable FATE frames and rejects the truncated 16th exactly like ffmpeg.
 - Traps: ProRes esrc+elinesize*4 spans 8 pixel rows and the estimate path indexes blocks at a 2048-sample offset; SheerVideo interleaves stores with predictor updates (chained assignment order matters); SANM mixes checked/unchecked bytestream reads and truncates the 0xF5 index to int16 while some memcpy sizes are in u16 units.
 - Limits: SANM's ANM/SAN path lacks a differential oracle; only one SheerVideo format has a sample; alpha_mode is exposed on the parser struct.
+
+## wave-269 - GXF: pcm_rechunk BSF + non-seekable rejection (2026-12-20)
+- PcmRechunk (the filter gxf_write_header installs, n=32768) ported with the full AVBSF send/receive contract and its option surface (nb_out_samples/pad/frame_rate, per-codec silence), plus GxfMuxer::audio_rechunker; write_header rejects non-seekable output with PATCHWELCOME before writing.
+- Oracle: a ffmpeg 9.1 GXF made from a PCM ramp is a remux fixed point - feeding the source in odd packet sizes through PcmRechunk gives BYTE-IDENTICAL muxer output (pad=0 leaves a short tail), and `-f gxf pipe:` exits PATCHWELCOME like upstream. 42 + 12 tests.
+- Traps: av_bsf_send_packet(NULL) sets EOF even with a queued packet, so drain before sending EOF; (unsigned)INT64_MIN is 0 (why audio-only field numbers are 0); the rechunk fixture stays out of the interleave fixture list because dts units differ.
