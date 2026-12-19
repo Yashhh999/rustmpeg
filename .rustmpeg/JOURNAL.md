@@ -3862,3 +3862,9 @@
 - audio_frame_duration now delegates to the full av_get_audio_frame_duration2 port (ADPCM_YAMAHA = exact bits 4), frame_bytes truncates to i32.
 - Oracle: upstream FATE vector reproduced exactly (22611 bytes, MD5 643fadf7..., CRC 0x8dea1388) and 10 new fixtures remux byte-identically through both trailer paths; seek file/ANY/errors covered. 23 + 22 + 2 tests.
 - Traps: put_varlength always writes 2 bytes (16512 encodes like 128); ATR size spans Atsq+Awa; pipe output keeps Awa ffffffff/CORRUPT short packet.
+
+## wave-268 - image codecs batch 24: ProRes KS enc, SheerVideo, SANM (2026-12-20)
+- [DONE] proresenc_kostya.c (+common), sheervideo.c and sanm.c -> codecs-image. 13 oracle tests.
+- ProRes KS packets are BYTE-IDENTICAL for 6 cases (422/444/444-alpha, alpha 16/8, mbs 8/2, odd 50x26). SheerVideo is pixel-exact on 3 packets (progressive x2, interlaced). SANM BL16 is pixel-exact on all 15 decodable FATE frames and rejects the truncated 16th exactly like ffmpeg.
+- Traps: ProRes esrc+elinesize*4 spans 8 pixel rows and the estimate path indexes blocks at a 2048-sample offset; SheerVideo interleaves stores with predictor updates (chained assignment order matters); SANM mixes checked/unchecked bytestream reads and truncates the 0xF5 index to int16 while some memcpy sizes are in u16 units.
+- Limits: SANM's ANM/SAN path lacks a differential oracle; only one SheerVideo format has a sample; alpha_mode is exposed on the parser struct.
