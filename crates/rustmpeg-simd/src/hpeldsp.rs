@@ -19,6 +19,12 @@
 //! - `put_no_rnd_pixels_y2` / `avg_no_rnd_pixels_y2` ←
 //!   `ff_{put,avg}_no_rnd_pixels{8,16}_y2`: vertical half-pel without
 //!   rounding, `(a + b) >> 1`, optionally averaged into the destination.
+//! - `put_no_rnd_pixels_xy2` / `avg_no_rnd_pixels_xy2` ←
+//!   `ff_{put,avg}_no_rnd_pixels{8,16}_xy2`: 2-D half-pel without rounding,
+//!   `(a + b + c + d + 1) >> 2` (the asm subtracts `-1` from the
+//!   `pmaddubsw` row sum before `psrlw 2`; the 16-wide SSE2 variant uses
+//!   the same `psubw`-with-`pcmpeqw` bias), optionally averaged into the
+//!   destination.
 //!
 //! Upstream operates on strided blocks; these are the per-row kernels
 //! (the block loop is a plain stride walk in the caller). `src.len()`
@@ -69,6 +75,32 @@ pub fn avg_pixels_xy2_scalar(row0: &[u8], row1: &[u8], dst: &mut [u8]) {
     for (i, d) in dst.iter_mut().enumerate() {
         let sum = row0[i] as u32 + row0[i + 1] as u32 + row1[i] as u32 + row1[i + 1] as u32;
         *d = pavgb(((sum + 2) >> 2) as u8, *d);
+    }
+}
+
+/// `ff_put_no_rnd_pixels{8,16}_xy2`: 2-D half-pel without rounding,
+/// `dst[i] = (r0[i] + r0[i+1] + r1[i] + r1[i+1] + 1) >> 2`.
+///
+/// The C reference computes the same value with a per-byte
+/// carry/low-bit split (`(sum + 1) >> 2`); the asm subtracts `-1` (i.e.
+/// adds 1) from the row sum before shifting right by two.
+pub fn put_no_rnd_pixels_xy2_scalar(row0: &[u8], row1: &[u8], dst: &mut [u8]) {
+    debug_assert_eq!(row0.len(), dst.len() + 1);
+    debug_assert_eq!(row1.len(), dst.len() + 1);
+    for (i, d) in dst.iter_mut().enumerate() {
+        let sum = row0[i] as u32 + row0[i + 1] as u32 + row1[i] as u32 + row1[i + 1] as u32;
+        *d = ((sum + 1) >> 2) as u8;
+    }
+}
+
+/// `ff_avg_no_rnd_pixels16_xy2`: the no-rounding 2-D result
+/// rounded-averaged into the destination.
+pub fn avg_no_rnd_pixels_xy2_scalar(row0: &[u8], row1: &[u8], dst: &mut [u8]) {
+    debug_assert_eq!(row0.len(), dst.len() + 1);
+    debug_assert_eq!(row1.len(), dst.len() + 1);
+    for (i, d) in dst.iter_mut().enumerate() {
+        let sum = row0[i] as u32 + row0[i + 1] as u32 + row1[i] as u32 + row1[i + 1] as u32;
+        *d = pavgb(((sum + 1) >> 2) as u8, *d);
     }
 }
 
@@ -298,6 +330,42 @@ pub fn avg_no_rnd_pixels_y2(row0: &[u8], row1: &[u8], dst: &mut [u8]) {
         }
     }
     avg_no_rnd_pixels_y2_scalar(row0, row1, dst);
+}
+
+/// 2-D half-pel put without rounding: AVX2 when available, else scalar.
+/// `row0.len()` and `row1.len()` must be `dst.len() + 1`.
+pub fn put_no_rnd_pixels_xy2(row0: &[u8], row1: &[u8], dst: &mut [u8]) {
+    debug_assert_eq!(row0.len(), dst.len() + 1);
+    debug_assert_eq!(row1.len(), dst.len() + 1);
+    #[cfg(target_arch = "x86_64")]
+    {
+        if has_avx2() && std::is_x86_feature_detected!("avx2") && dst.len() >= 32 {
+            // SAFETY: has_avx2() honors the util force/mask overrides and
+            // is_x86_feature_detected!("avx2") confirms the CPUID bit; both
+            // source rows are dst.len() + 1 bytes, so the 32-byte loads at
+            // i and i + 1 stay in bounds for i + 32 <= dst.len().
+            unsafe { put_no_rnd_pixels_xy2_avx2(row0, row1, dst) };
+            return;
+        }
+    }
+    put_no_rnd_pixels_xy2_scalar(row0, row1, dst);
+}
+
+/// 2-D half-pel average without rounding: AVX2 when available, else
+/// scalar. `row0.len()` and `row1.len()` must be `dst.len() + 1`.
+pub fn avg_no_rnd_pixels_xy2(row0: &[u8], row1: &[u8], dst: &mut [u8]) {
+    debug_assert_eq!(row0.len(), dst.len() + 1);
+    debug_assert_eq!(row1.len(), dst.len() + 1);
+    #[cfg(target_arch = "x86_64")]
+    {
+        if has_avx2() && std::is_x86_feature_detected!("avx2") && dst.len() >= 32 {
+            // SAFETY: feature checks as in `put_no_rnd_pixels_xy2`; the
+            // destination load/store at `i` stays within dst.len().
+            unsafe { avg_no_rnd_pixels_xy2_avx2(row0, row1, dst) };
+            return;
+        }
+    }
+    avg_no_rnd_pixels_xy2_scalar(row0, row1, dst);
 }
 
 // ---------------------------------------------------------------- AVX2
@@ -633,4 +701,75 @@ unsafe fn avg_no_rnd_pixels_y2_avx2(row0: &[u8], row1: &[u8], dst: &mut [u8]) {
             i += 1;
         }
     }
+}
+
+/// `no_rnd` 2-D half-pel core: `(a + b + c + d + 1) >> 2`, optionally
+/// `pavgb`-averaged into the destination.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn no_rnd_xy2_avx2(row0: &[u8], row1: &[u8], dst: &mut [u8], avg: bool) {
+    use core::arch::x86_64::*;
+    // SAFETY: caller guarantees AVX2 and row0.len() == row1.len() ==
+    // dst.len() + 1. For i + 32 <= dst.len(), the 32-byte loads at i and
+    // i + 1 stay within both source rows, and the store stays within
+    // dst.len(); the tail indexes i < dst.len() with a read at i + 1.
+    unsafe {
+        let n = dst.len();
+        let zero = _mm256_setzero_si256();
+        let one = _mm256_set1_epi16(1);
+        let mut i = 0usize;
+        while i + 32 <= n {
+            let a = _mm256_loadu_si256(row0.as_ptr().add(i) as *const __m256i);
+            let b = _mm256_loadu_si256(row0.as_ptr().add(i + 1) as *const __m256i);
+            let c = _mm256_loadu_si256(row1.as_ptr().add(i) as *const __m256i);
+            let d = _mm256_loadu_si256(row1.as_ptr().add(i + 1) as *const __m256i);
+            // Same unpacking as the rounded kernel, but the asm's
+            // `psubw m, m3` with m3 = -1 adds 1 instead of 2.
+            let lo = _mm256_add_epi16(
+                _mm256_add_epi16(_mm256_unpacklo_epi8(a, zero), _mm256_unpacklo_epi8(b, zero)),
+                _mm256_add_epi16(_mm256_unpacklo_epi8(c, zero), _mm256_unpacklo_epi8(d, zero)),
+            );
+            let hi = _mm256_add_epi16(
+                _mm256_add_epi16(_mm256_unpackhi_epi8(a, zero), _mm256_unpackhi_epi8(b, zero)),
+                _mm256_add_epi16(_mm256_unpackhi_epi8(c, zero), _mm256_unpackhi_epi8(d, zero)),
+            );
+            let lo = _mm256_srli_epi16(_mm256_add_epi16(lo, one), 2);
+            let hi = _mm256_srli_epi16(_mm256_add_epi16(hi, one), 2);
+            let mut r = _mm256_packus_epi16(lo, hi);
+            if avg {
+                r = _mm256_avg_epu8(r, _mm256_loadu_si256(dst.as_ptr().add(i) as *const __m256i));
+            }
+            _mm256_storeu_si256(dst.as_mut_ptr().add(i) as *mut __m256i, r);
+            i += 32;
+        }
+        while i < n {
+            let sum = *row0.get_unchecked(i) as u32
+                + *row0.get_unchecked(i + 1) as u32
+                + *row1.get_unchecked(i) as u32
+                + *row1.get_unchecked(i + 1) as u32;
+            let v = ((sum + 1) >> 2) as u8;
+            *dst.get_unchecked_mut(i) = if avg {
+                pavgb(v, *dst.get_unchecked(i))
+            } else {
+                v
+            };
+            i += 1;
+        }
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn put_no_rnd_pixels_xy2_avx2(row0: &[u8], row1: &[u8], dst: &mut [u8]) {
+    // SAFETY: caller guarantees AVX2 and row0.len() == row1.len() ==
+    // dst.len() + 1; see `no_rnd_xy2_avx2`.
+    unsafe { no_rnd_xy2_avx2(row0, row1, dst, false) }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn avg_no_rnd_pixels_xy2_avx2(row0: &[u8], row1: &[u8], dst: &mut [u8]) {
+    // SAFETY: caller guarantees AVX2 and row0.len() == row1.len() ==
+    // dst.len() + 1; see `no_rnd_xy2_avx2`.
+    unsafe { no_rnd_xy2_avx2(row0, row1, dst, true) }
 }

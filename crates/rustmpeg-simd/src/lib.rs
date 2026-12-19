@@ -18,14 +18,16 @@ pub mod me_cmp;
 pub mod pixblockdsp;
 pub mod pixelops;
 pub mod pixelutils;
+pub mod range_convert;
 pub mod videodsp;
 
 pub use dispatch::{cpu_flags, has_avx2, has_sse41, supports};
 pub use hpeldsp::{
-    avg_no_rnd_pixels_x2, avg_no_rnd_pixels_x2_scalar, avg_no_rnd_pixels_y2,
-    avg_no_rnd_pixels_y2_scalar, avg_pixels_x2, avg_pixels_x2_scalar, avg_pixels_xy2,
-    avg_pixels_xy2_scalar, avg_pixels_y2, avg_pixels_y2_scalar, put_no_rnd_pixels_x2,
-    put_no_rnd_pixels_x2_scalar, put_no_rnd_pixels_y2, put_no_rnd_pixels_y2_scalar, put_pixels_x2,
+    avg_no_rnd_pixels_x2, avg_no_rnd_pixels_x2_scalar, avg_no_rnd_pixels_xy2,
+    avg_no_rnd_pixels_xy2_scalar, avg_no_rnd_pixels_y2, avg_no_rnd_pixels_y2_scalar, avg_pixels_x2,
+    avg_pixels_x2_scalar, avg_pixels_xy2, avg_pixels_xy2_scalar, avg_pixels_y2,
+    avg_pixels_y2_scalar, put_no_rnd_pixels_x2, put_no_rnd_pixels_x2_scalar, put_no_rnd_pixels_xy2,
+    put_no_rnd_pixels_xy2_scalar, put_no_rnd_pixels_y2, put_no_rnd_pixels_y2_scalar, put_pixels_x2,
     put_pixels_x2_scalar, put_pixels_xy2, put_pixels_xy2_scalar, put_pixels_y2,
     put_pixels_y2_scalar,
 };
@@ -38,5 +40,9 @@ pub use pixelops::{sad_u16, sad_u16_scalar, ssd_u8, ssd_u8_scalar, sum_u8, sum_u
 pub use pixelutils::{
     sad_8x8, sad_8x8_scalar, sad_16x16, sad_16x16_scalar, sad_32x32, sad_32x32_scalar,
     sad_block_scalar,
+};
+pub use range_convert::{
+    lum_range_from_jpeg8, lum_range_from_jpeg8_scalar, lum_range_to_jpeg8,
+    lum_range_to_jpeg8_scalar,
 };
 pub use videodsp::{emulated_edge_mc, emulated_edge_mc_scalar};
