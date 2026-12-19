@@ -395,3 +395,22 @@ pub use fixed_dsp::{
     avpriv_alloc_fixed_dsp, butterflies_fixed, fixed_sqrt, scalarproduct_fixed,
     vector_fmul_window_scaled, AVFixedDSPContext,
 };
+
+pub mod half2float;
+pub mod hmac;
+pub mod integer;
+pub mod lls;
+
+pub use half2float::{ff_init_half2float_tables, half2float, Half2FloatTables};
+pub use hmac::{
+    av_hmac_alloc, av_hmac_calc, av_hmac_final, av_hmac_free, av_hmac_init, av_hmac_update,
+    AVHMACType, AVHMAC,
+};
+pub use integer::{
+    av_add_i, av_cmp_i, av_div_i, av_i2int, av_int2i, av_log2_i, av_mod_i, av_mul_i, av_shr_i,
+    av_sub_i, AVInteger, AV_INTEGER_SIZE,
+};
+pub use lls::{
+    avpriv_init_lls, avpriv_solve_lls, evaluate_lls, update_lls, LLSModel, MAX_VARS,
+    MAX_VARS_ALIGN,
+};
