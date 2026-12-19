@@ -12,8 +12,15 @@
 //!   `av_force_cpu_flags` / `av_set_cpu_flags_mask` test behavior.
 
 pub mod dispatch;
+pub mod hpeldsp;
 pub mod kernels;
+pub mod me_cmp;
 pub mod pixelops;
 
 pub use dispatch::{cpu_flags, has_avx2, has_sse41, supports};
+pub use hpeldsp::{
+    avg_pixels_x2, avg_pixels_x2_scalar, avg_pixels_xy2, avg_pixels_xy2_scalar, put_pixels_x2,
+    put_pixels_x2_scalar, put_pixels_xy2, put_pixels_xy2_scalar,
+};
+pub use me_cmp::{sad_x2, sad_x2_scalar};
 pub use pixelops::{sad_u16, sad_u16_scalar, ssd_u8, ssd_u8_scalar, sum_u8, sum_u8_scalar};
