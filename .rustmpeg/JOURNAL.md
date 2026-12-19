@@ -3791,3 +3791,9 @@
 - [DONE] libavformat/xwma.c -> formats-asf/src/xwma.rs (XwmaDemuxer): WMAv2 bitrate normalization (all 6 cases), fake extradata, dpds index -> duration + seek, block reads capped by data_end, read_seek (backward index / byte clamp). AsfReader::skip(0) is now a no-op like avio_seek. 23 + 14 + 2 + 10 tests green.
 - Oracle: 4 real WMAv2/WMAPro payloads re-wrapped in XWMA are recognized by ffprobe; stream durations/bitrates/extradata/timebases match, packet MD5 equals ffmpeg -f md5, and a 0.5 s seek reproduces ffmpeg -ss -c copy exactly.
 - Traps: 22 WMA packets decode to 21 frames because the last two dpds timestamps coincide and av_add_index_entry OVERWRITES the previous entry (a Vec::push port gets this wrong); skipping 0 must not clear sticky EOF; bitrate normalization truncates i64 to int first.
+
+## wave-255 - CLI: ffprobe flat text formatter (2026-12-19)
+- textformat.rs (avtextformat.c + tf_flat.c) ported: level stack, numbering, int/str printers, value_string (SI/binary/sexagesimal/dB), rational/time/ts/data/hash printers, flat option parsing and escaping. ffprobe_fmt drives it with the section-tree subset and -show_entries selection.
+- Oracle: 6 end-to-end tests - flat output is BYTE-IDENTICAL to ffprobe 9.1 for streams/format, packets, frames, mixed packets_and_frames, combined ordering, 11 show_entries specs, error sections, packet side data and invalid options. Whole cli suite green (125+126+19 lib tests and all oracle files).
+- Traps: value escaping iterates chars (keys stay byte-wise); prefix and unit concatenate without a separator (1.500000 Kbit/s); xxd padding gives two trailing spaces; packets and frames number independently; -of flat=sep_char=: fails upstream too (AVOption pair separator).
+- Limits: only flat exists (ini/compact/json/xml/mermaid textformat files remain PENDING); -show_data_hash is a no-op; program/chapter/stream-group sections not modelled.
