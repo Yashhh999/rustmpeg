@@ -46,6 +46,27 @@ the real file size, exercising the concatenated-file detection in
 `mp3_parse_info_tag` (frame count dropped, duration estimated from the
 bitrate).
 
+## seek_cbr.mp3 / seek_vbr.mp3
+
+0.5 s stereo sine, used for the `mp3_seek`/`mp3_sync` oracle:
+
+```
+ffmpeg -f lavfi -i "sine=frequency=440:sample_rate=44100:duration=0.5" -ac 2 \
+       -c:a libmp3lame -b:a 128k seek_cbr.mp3
+ffmpeg -f lavfi -i "sine=frequency=440:sample_rate=44100:duration=0.5" -ac 2 \
+       -c:a libmp3lame -q:a 4 seek_vbr.mp3
+```
+
+`seek_cbr.mp3` is a CBR file whose first frame carries an `Info` tag (with a
+100-byte TOC), `seek_vbr.mp3` a VBR one with a `Xing` tag. The expected first
+packet timestamps in `oracle_mp3_extra.rs` (`SEEK_CASES`) are the
+`demuxer -> ist_index` `pkt_pts` of the reference build:
+
+```
+ffmpeg -v debug -debug_ts [-usetoc 1 | -fflags +fastseek] -ss <ss> \
+       -i <file> -f null -
+```
+
 ## Expected output
 
 `*.ffprobe.txt` is verbatim selected output of:

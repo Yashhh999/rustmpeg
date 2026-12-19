@@ -6,30 +6,55 @@
 //! gapless padding (`initial_padding`); VBRI tags and Apple iTunSMPB comments
 //! supply the same information when no LAME extension is present.
 //!
-//! Documented limits (all from `mp3dec.c`): the Xing TOC is skipped but not
-//! turned into index entries and `read_seek`/`mp3_sync` is not implemented
-//! (the local `InputFormat` has no index plumbing into `AVStream`); ReplayGain
-//! from the LAME extension is not exported; ID3v1 tags at the end of the file
-//! are not read (ID3v2 metadata is parsed for iTunSMPB only).
+//! Also ported from `mp3dec.c`: the Xing TOC (`read_xing_toc` builds the
+//! demuxer's index entries), `mp3_sync`, `mp3_seek` (TOC and fast-seek
+//! scaling paths, exposed as [`Mp3Demuxer::mp3_seek`]) and the ID3v1 tail read
+//! (`ff_id3v1_read` when no ID3v2 metadata exists, filling
+//! `AVFormatContext::metadata`).
+//!
+//! Documented limits (all from `mp3dec.c`): `MP3DecContext.usetoc` has no
+//! AVOption plumbing through the local `InputFormat` trait (it is a public
+//! field, default off like upstream); the TOC index lives on the demuxer
+//! because the local `AVStream` has no `index_entries`; ReplayGain from the
+//! LAME extension is not exported (the local `AVCodecParameters` has no
+//! `coded_side_data`); `mp3_read_packet`'s 1024-byte chunking and its filesize
+//! clamp are modelled by whole-frame packets; when `mp3_seek` returns `-1`
+//! (no TOC option and no fast seek) `demux.c`'s `seek_frame_generic` fallback
+//! is outside the local `InputFormat` trait, so `read_seek` returns the error.
 
 #![forbid(unsafe_code)]
 
 use rustmpeg_codec_core::codec_id::*;
-use rustmpeg_format_core::avio::{AvioRead, AvioWrite};
-use rustmpeg_format_core::context::{InputFormat, OutputFormat, AVFormatContext};
-use rustmpeg_util::{pkt_flag, AVPacket, AVERROR_EOF, AVERROR_INVALIDDATA};
+use rustmpeg_format_core::avio::{AVSEEK_FLAG_BACKWARD, AvioRead, AvioWrite};
+use rustmpeg_format_core::context::{
+    AVFormatContext, InputFormat, OutputFormat, flags as fmt_flags,
+};
+use rustmpeg_format_core::seek::{
+    AVINDEX_KEYFRAME, AVIndexEntry, ff_add_index_entry, ff_index_search_timestamp,
+};
+use rustmpeg_util::{
+    AVERROR_EOF, AVERROR_INVALIDDATA, AVPacket, AVRational, av_rescale, av_rescale_q, pkt_flag,
+};
 
 pub mod id3v2;
 pub mod id3v2enc;
 
 const BITRATE_TAB: [[[u16; 15]; 3]; 2] = [
     [
-        [0, 32, 64, 96, 128, 160, 192, 224, 256, 288, 320, 352, 384, 416, 448],
-        [0, 32, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384],
-        [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320],
+        [
+            0, 32, 64, 96, 128, 160, 192, 224, 256, 288, 320, 352, 384, 416, 448,
+        ],
+        [
+            0, 32, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384,
+        ],
+        [
+            0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320,
+        ],
     ],
     [
-        [0, 32, 48, 56, 64, 80, 96, 112, 128, 144, 160, 176, 192, 224, 256],
+        [
+            0, 32, 48, 56, 64, 80, 96, 112, 128, 144, 160, 176, 192, 224, 256,
+        ],
         [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160],
         [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160],
     ],
@@ -40,6 +65,16 @@ const FREQ_TAB: [i32; 3] = [44100, 48000, 32000];
 const TB_DEN: i64 = 14112000;
 const MP3_MASK: u32 = 0xFFFE_0CCF;
 const MP3_DECODER_DELAY: i64 = 529;
+
+/// `SEEK_WINDOW` (mp3dec.c).
+const SEEK_WINDOW: i32 = 4096;
+/// `MIN_VALID` (mp3dec.c).
+const MIN_VALID: i32 = 3;
+/// `enum CheckRet`: `CHECK_WRONG_HEADER` / `CHECK_SEEK_FAILED`.
+const CHECK_WRONG_HEADER: i32 = -1;
+const CHECK_SEEK_FAILED: i32 = -2;
+/// `XING_TOC_COUNT`.
+const XING_TOC_COUNT: usize = 100;
 
 #[derive(Debug, Clone, Copy)]
 struct Hdr {
@@ -188,11 +223,7 @@ pub fn probe_bytes(data: &[u8]) -> i32 {
     } else if max_frames >= 4 && buf_size < 2 * max_framesizes as i64 {
         EXT / 2
     } else if id3v2_len(&data[buf0..]) > 0 && 2 * id3v2_len(&data[buf0..]) as i64 >= buf_size {
-        if buf_size < 4096 {
-            EXT / 4
-        } else {
-            EXT - 2
-        }
+        if buf_size < 4096 { EXT / 4 } else { EXT - 2 }
     } else if first_frames > 1 && whole_used {
         5
     } else if max_frames >= 1 && buf_size < 10 * max_framesizes as i64 {
@@ -216,10 +247,66 @@ struct VbrTag {
     /// The 9-byte encoder string starts with LAME/Lavf/Lavc, so the delay
     /// fields are meaningful (`sti->start_skip_samples` was set upstream).
     lame: bool,
+    /// `mp3->xing_toc`: [`read_xing_toc`] filled index entries.
+    xing_toc: bool,
 }
 
-/// Xing/Info tag on the first frame.
-fn parse_info_tag(data: &[u8], frame_off: usize, h: &Hdr) -> VbrTag {
+/// `read_xing_toc`: turn the 100-byte Xing TOC into index entries.
+///
+/// The C `s->streams[0]` index array lives on the demuxer (the local
+/// `AVStream` has no `index_entries`); `av_add_index_entry` is ported as
+/// [`ff_add_index_entry`] on a fresh array whose `pts_wrap_behavior` is
+/// `AV_PTS_WRAP_IGNORE`, so `ff_wrap_timestamp` is the identity.
+/// `fill_index_option` is `usetoc || fast_seek`; `duration > 0` is checked
+/// here like the C `fill_index` expression.
+fn read_xing_toc(
+    data: &[u8],
+    toc_off: usize,
+    filesize: u64,
+    duration: i64,
+    fill_index_option: bool,
+) -> Vec<AVIndexEntry> {
+    let mut entries = Vec::new();
+    let mut filesize = filesize;
+    let fill_index = fill_index_option && duration > 0;
+    if filesize == 0 {
+        // (filesize = avio_size(s->pb)) <= 0: an in-memory file always has a
+        // size, so the C "Cannot determine file size" path does not trigger.
+        filesize = data.len() as u64;
+    }
+    let mut nb_entries = 0i32;
+    let mut allocated_size = 0u32;
+    for i in 0..XING_TOC_COUNT {
+        // avio_r8 past EOF yields 0.
+        let b = data.get(toc_off + i).copied().unwrap_or(0) as i64;
+        if fill_index {
+            ff_add_index_entry(
+                &mut entries,
+                &mut nb_entries,
+                &mut allocated_size,
+                av_rescale(b, filesize as i64, 256),
+                av_rescale(i as i64, duration, XING_TOC_COUNT as i64),
+                0,
+                0,
+                AVINDEX_KEYFRAME,
+            );
+        }
+    }
+    // ff_add_index_entry grows the C allocation with slack
+    // (av_fast_realloc); AVStream only exposes nb_index_entries entries.
+    entries.truncate(nb_entries.max(0) as usize);
+    entries
+}
+
+/// Xing/Info tag on the first frame. `fill_index` is the option half of
+/// `fill_index = (usetoc || fast_seek) && duration > 0`; upstream fills the
+/// TOC index only when one of those options is set at open time.
+fn parse_info_tag(
+    data: &[u8],
+    frame_off: usize,
+    h: &Hdr,
+    fill_index: bool,
+) -> (VbrTag, Vec<AVIndexEntry>) {
     // xing_offtbl[lsf==1][mono]
     let off = match (h.lsf == 1, h.channels == 1) {
         (false, false) => 32,
@@ -229,7 +316,7 @@ fn parse_info_tag(data: &[u8], frame_off: usize, h: &Hdr) -> VbrTag {
     };
     let p = frame_off + 4 + off;
     if p + 4 > data.len() || (&data[p..p + 4] != b"Xing" && &data[p..p + 4] != b"Info") {
-        return VbrTag::default();
+        return (VbrTag::default(), Vec::new());
     }
     let mut t = VbrTag {
         found: true,
@@ -255,12 +342,40 @@ fn parse_info_tag(data: &[u8], frame_off: usize, h: &Hdr) -> VbrTag {
         t.header_filesize = rb(q) as u64;
         q += 4;
     }
-    if flags & 0x04 != 0 {
-        // TOC: 100 bytes (read_xing_toc fills the index; no index here)
+    // Invalid concatenated file detection (mp3_parse_info_tag): a file
+    // larger than the Xing-declared size by >1/16 drops the frame count and
+    // falls back to the bitrate estimate.
+    // uint64_t fsize = avio_size(pb); int64_t pos = avio_tell(pb);
+    // fsize = fsize >= pos ? fsize - pos : 0;
+    let fsize = (data.len() as u64).saturating_sub(frame_off as u64);
+    if fsize != 0 && t.header_filesize != 0 {
+        let min = fsize.min(t.header_filesize);
+        let delta = fsize.max(t.header_filesize) - min;
+        if fsize > t.header_filesize && delta > min >> 4 {
+            t.frames = 0;
+        }
+        // else if delta > min >> 4: "filesize and duration do not match
+        // (growing file?)" - log only.
+    }
+    let toc_off = q;
+    let has_toc = flags & 0x04 != 0;
+    if has_toc {
         q += 100;
     }
     if flags & 0x08 != 0 {
         q += 4;
+    }
+    let mut toc_entries = Vec::new();
+    if has_toc {
+        // read_xing_toc(s, mp3->header_filesize,
+        //               av_rescale_q(mp3->frames, {spf, sample_rate}, tb))
+        let duration = av_rescale_q(
+            t.frames as i64,
+            AVRational::new(h.spf, h.sample_rate),
+            AVRational::new(1, TB_DEN as i32),
+        );
+        toc_entries = read_xing_toc(data, toc_off, t.header_filesize, duration, fill_index);
+        t.xing_toc = !toc_entries.is_empty();
     }
     // LAME extension: 9-byte version, rev, lowpass, peak(4), rgain(2+2),
     // flags, abr, delays(3: start_pad<<12 | end_pad), misc, gain, preset(2),
@@ -279,7 +394,7 @@ fn parse_info_tag(data: &[u8], frame_off: usize, h: &Hdr) -> VbrTag {
             }
         }
     }
-    t
+    (t, toc_entries)
 }
 
 /// `mp3_parse_vbri_tag`: VBRI header 32 bytes after the MPEG header.
@@ -327,7 +442,9 @@ fn scan_hex16(b: &[u8], mut i: usize) -> Option<(u64, usize)> {
     let mut v: u64 = 0;
     let mut n = 0usize;
     while i < b.len() && n < 16 && b[i].is_ascii_hexdigit() {
-        v = v.wrapping_mul(16).wrapping_add(u64::from((b[i] as char).to_digit(16).unwrap()));
+        v = v
+            .wrapping_mul(16)
+            .wrapping_add(u64::from((b[i] as char).to_digit(16).unwrap()));
         i += 1;
         n += 1;
     }
@@ -404,7 +521,10 @@ fn xing_encoder_tag(data: &[u8], frame_off: usize, h: &Hdr) -> Option<String> {
         return None;
     }
     let version = &data[q..q + 9];
-    if !(version.starts_with(b"LAME") || version.starts_with(b"Lavf") || version.starts_with(b"Lavc")) {
+    if !(version.starts_with(b"LAME")
+        || version.starts_with(b"Lavf")
+        || version.starts_with(b"Lavc"))
+    {
         return None;
     }
     let stored = u16::from_be_bytes([data[crc_pos], data[crc_pos + 1]]) as u32;
@@ -413,7 +533,10 @@ fn xing_encoder_tag(data: &[u8], frame_off: usize, h: &Hdr) -> Option<String> {
     if computed != stored {
         return None;
     }
-    let end = version.iter().position(|&b| b == 0).unwrap_or(version.len());
+    let end = version
+        .iter()
+        .position(|&b| b == 0)
+        .unwrap_or(version.len());
     Some(String::from_utf8_lossy(&version[..end]).into_owned())
 }
 
@@ -424,12 +547,46 @@ pub struct Mp3Demuxer {
     next_pts: i64,
     started: bool,
     sample_rate: i32,
+
+    // ---- MP3DecContext (mp3dec.c) ----
+    /// `usetoc` demuxer option (public: the local `InputFormat` trait has no
+    /// AVOption plumbing; read at header time like upstream).
+    pub usetoc: bool,
+    /// `mp3->xing_toc`: the TOC index was filled.
+    xing_toc: bool,
+    /// `sti->index_entries` (the local `AVStream` has no index).
+    index_entries: Vec<AVIndexEntry>,
+    /// `mp3->frames`.
+    frames: u64,
+    /// `mp3->header_filesize`.
+    header_filesize: u64,
+    /// `mp3->frame_duration`.
+    frame_duration: i64,
+    /// `mp3->is_cbr`.
+    is_cbr: bool,
+    /// `st->duration` at seek time.
+    stream_duration: i64,
+    /// `si->data_offset`: the audio start (position after the header).
+    data_offset: i64,
 }
 
 impl Mp3Demuxer {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// `sti->index_entries` filled by [`read_xing_toc`] (positions are
+    /// absolute, shifted by the audio start like `mp3_read_header`).
+    #[must_use]
+    pub fn index_entries(&self) -> &[AVIndexEntry] {
+        &self.index_entries
+    }
+
+    /// `mp3->xing_toc`.
+    #[must_use]
+    pub fn xing_toc(&self) -> bool {
+        self.xing_toc
     }
 
     fn load_all(&mut self, io: &mut dyn AvioRead) -> Result<(), i32> {
@@ -480,6 +637,174 @@ impl Mp3Demuxer {
         }
         first
     }
+
+    /// The `check()` helper of `mp3_sync`/`mp3_read_header`: seek to `pos`,
+    /// read four header bytes and decode them. Returns the frame size, or
+    /// `CHECK_WRONG_HEADER` / `CHECK_SEEK_FAILED` like the C enum.
+    fn check(&self, pos: i64) -> i32 {
+        // avio_seek() to a negative offset fails; reads past EOF return less
+        // than four bytes (both are CHECK_SEEK_FAILED).
+        let Ok(pos) = usize::try_from(pos) else {
+            return CHECK_SEEK_FAILED;
+        };
+        match pos.checked_add(4) {
+            Some(end) if end <= self.data.len() => {}
+            _ => return CHECK_SEEK_FAILED,
+        }
+        let header = rb32(&self.data, pos);
+        if !check_header(header) {
+            return CHECK_WRONG_HEADER;
+        }
+        match parse_header(header) {
+            Some(h) => h.frame_size as i32,
+            // ff_mpa_check_header passed but decode_header2 failed (free
+            // format is the documented non-portable subset).
+            None => CHECK_WRONG_HEADER,
+        }
+    }
+
+    /// The sync loop of `mp3_read_header`: find two consecutive frames
+    /// (same `MP3_MASK` fields) within 64 KiB, else stay at `off`. Returns
+    /// the new position, or `AVERROR_INVALIDDATA` on a failed seek.
+    fn sync_scan(&self, off: usize) -> Result<usize, i32> {
+        let mut i = 0usize;
+        while i < 64 * 1024 {
+            let frame_size = self.check(off.wrapping_add(i) as i64);
+            if frame_size > 0 {
+                let next = off.wrapping_add(i).wrapping_add(frame_size as usize);
+                let ret = self.check(next as i64);
+                if ret >= 0
+                    && next + 4 <= self.data.len()
+                    && rb32(&self.data, off + i) & MP3_MASK == rb32(&self.data, next) & MP3_MASK
+                {
+                    break;
+                }
+            } else if frame_size == CHECK_SEEK_FAILED {
+                return Err(AVERROR_INVALIDDATA);
+            }
+            i += 1;
+        }
+        if i == 64 * 1024 { Ok(off) } else { Ok(off + i) }
+    }
+
+    /// `mp3_sync()`: find the best frame boundary near `target_pos`.
+    ///
+    /// The C code seeks `s->pb`; an in-memory input only fails for negative
+    /// positions, and the returned position is the final seek target.
+    pub fn mp3_sync(&self, target_pos: i64, flags: i32) -> Result<i64, i32> {
+        let dir: i64 = if flags & AVSEEK_FLAG_BACKWARD != 0 {
+            -1
+        } else {
+            1
+        };
+        if target_pos < 0 {
+            // avio_seek(target_pos, SEEK_SET) < 0
+            return Err(-22);
+        }
+
+        let mut best_pos = target_pos;
+        let mut best_score = 999i32;
+        for i in 0..SEEK_WINDOW {
+            let mut pos = target_pos.wrapping_add(if dir > 0 {
+                i64::from(i) - i64::from(SEEK_WINDOW / 4)
+            } else {
+                -i64::from(i)
+            });
+            let mut candidate: i64 = -1;
+            let mut score = 999i32;
+
+            if pos < 0 {
+                continue;
+            }
+
+            let mut j = 0i32;
+            while j < MIN_VALID {
+                let ret = self.check(pos);
+                if ret < 0 {
+                    if ret == CHECK_WRONG_HEADER {
+                        break;
+                    } else if ret == CHECK_SEEK_FAILED {
+                        // av_log(s, AV_LOG_ERROR, "Could not seek to %"PRId64".\n", pos);
+                        return Err(-22); // AVERROR(EINVAL)
+                    }
+                }
+                if target_pos.wrapping_sub(pos).wrapping_mul(dir) <= 0
+                    && (MIN_VALID / 2 - j).abs() < score
+                {
+                    candidate = pos;
+                    score = (MIN_VALID / 2 - j).abs();
+                }
+                pos = pos.wrapping_add(i64::from(ret));
+                j += 1;
+            }
+            if best_score > score && j == MIN_VALID {
+                best_pos = candidate;
+                best_score = score;
+                if score == 0 {
+                    break;
+                }
+            }
+        }
+        Ok(best_pos)
+    }
+
+    /// `mp3_seek()`: TOC index path, fast-seek scaling path, else `-1` (the
+    /// C caller then falls back to the generic index seek).
+    ///
+    /// On success `next_pts` takes the role of `avpriv_update_cur_dts` and
+    /// `pos` the final `avio_seek(best_pos)`.
+    pub fn mp3_seek(&mut self, timestamp: i64, flags: i32, fast_seek: bool) -> Result<(), i32> {
+        let mut filesize = self.header_filesize as i64;
+        if filesize <= 0 {
+            let size = self.data.len() as i64; // avio_size(s->pb)
+            if size > 0 && size > self.data_offset {
+                filesize = size - self.data_offset;
+            }
+        }
+
+        let mut ie_timestamp;
+        let ie_pos;
+        let mut scaled = false;
+        if self.xing_toc && (self.usetoc || (fast_seek && !self.is_cbr)) {
+            let ret = ff_index_search_timestamp(
+                &self.index_entries,
+                self.index_entries.len() as i32,
+                timestamp,
+                flags,
+            );
+            // NOTE: The MP3 TOC is not a precise lookup table. Accuracy is
+            // worse for bigger files.
+            if ret < 0 {
+                return Err(ret);
+            }
+            let ie = self.index_entries[ret as usize];
+            ie_timestamp = ie.timestamp;
+            ie_pos = ie.pos;
+        } else if fast_seek && self.stream_duration > 0 && filesize > 0 {
+            scaled = true;
+            let ts = timestamp.clamp(0, self.stream_duration);
+            ie_timestamp = ts;
+            // ie->pos = av_rescale(timestamp, filesize, st->duration) + data_offset
+            ie_pos = av_rescale(ts, filesize, self.stream_duration) + self.data_offset;
+        } else {
+            return Err(-1); // generic index code
+        }
+
+        let best_pos = self.mp3_sync(ie_pos, flags)?;
+
+        if self.is_cbr && scaled && self.frames > 0 && self.header_filesize > 0 {
+            ie_timestamp = self.frame_duration.wrapping_mul(av_rescale(
+                best_pos.wrapping_sub(self.data_offset),
+                self.frames as i64,
+                self.header_filesize as i64,
+            ));
+        }
+
+        // avpriv_update_cur_dts(s, st, ie->timestamp)
+        self.next_pts = ie_timestamp;
+        self.pos = usize::try_from(best_pos).map_err(|_| -22)?;
+        Ok(())
+    }
 }
 
 impl InputFormat for Mp3Demuxer {
@@ -501,6 +826,28 @@ impl InputFormat for Mp3Demuxer {
             return Err(AVERROR_INVALIDDATA);
         }
         let start0 = id3v2_len(&self.data);
+
+        // mp3_read_header: s->metadata = si->id3v2_meta;
+        // if (!av_dict_count(s->metadata)) ff_id3v1_read(s);
+        // The framework strips ID3v2 before read_header upstream; this port
+        // parses the leading tag here and falls back to the ID3v1 tail.
+        let mut md = if start0 > 0 && start0 <= self.data.len() {
+            leading_id3v2_metadata(&self.data[..start0])
+        } else {
+            Vec::new()
+        };
+        if md.is_empty() {
+            let mut mio = rustmpeg_format_core::avio::MemoryIo::from_slice(&self.data);
+            crate::id3v2::id3v1_read(&mut mio, &mut md);
+        }
+        if !md.is_empty() {
+            let mut dict = None;
+            for (k, v) in &md {
+                rustmpeg_util::opt::av_dict_set(&mut dict, Some(k.as_str()), Some(v.as_str()), 0);
+            }
+            ctx.metadata = dict;
+        }
+
         let (off, h) = self.find_frame(start0).ok_or(AVERROR_INVALIDDATA)?;
         self.pos = off;
         self.sample_rate = h.sample_rate;
@@ -515,23 +862,19 @@ impl InputFormat for Mp3Demuxer {
         // first frame right after the ID3v2 tag (the demuxer may resync over
         // junk later, but the tag parse uses that first header).
         let mut vbr = VbrTag::default();
+        let mut toc_entries: Vec<AVIndexEntry> = Vec::new();
         let mut xing_enc = None;
         let mut itunes: Option<(i64, i64, i64)> = None;
         if h.layer == 3 {
             if let Some(h0) = self.frame_at(start0) {
-                vbr = parse_info_tag(&self.data, start0, &h0);
+                // usetoc/fast_seek are open-time options upstream; the local
+                // demuxer exposes usetoc as a field and fastseek via
+                // AVFormatContext.flags.
+                let fill_index = self.usetoc || (ctx.flags & fmt_flags::FAST_SEEK != 0);
+                let (tag, entries) = parse_info_tag(&self.data, start0, &h0, fill_index);
+                vbr = tag;
+                toc_entries = entries;
                 if vbr.found {
-                    // invalid concatenated file detection: a file larger
-                    // than the Xing-declared size by >1/16 drops the frame
-                    // count and falls back to the bitrate estimate.
-                    let fsize = (self.data.len() - start0) as u64;
-                    if fsize != 0 && vbr.header_filesize != 0 {
-                        let min = fsize.min(vbr.header_filesize);
-                        let delta = fsize.max(vbr.header_filesize) - min;
-                        if fsize > vbr.header_filesize && delta > min >> 4 {
-                            vbr.frames = 0;
-                        }
-                    }
                     xing_enc = xing_encoder_tag(&self.data, start0, &h0);
                 }
                 if let Some((filesize, frames)) = parse_vbri_tag(&self.data, start0) {
@@ -540,8 +883,7 @@ impl InputFormat for Mp3Demuxer {
                 }
                 // A LAME extension already described the padding, else the
                 // Apple comment (iTunSMPB) carries priming/remainder/samples.
-                if !vbr.lame && start0 > 0 {
-                    let md = leading_id3v2_metadata(&self.data[..start0]);
+                if !vbr.lame {
                     if let Some(value) = find_itunes_smpb(&md) {
                         if let Some((priming, remainder, samples)) = itunes_parse_smpb(value) {
                             if priming <= 16384
@@ -561,6 +903,31 @@ impl InputFormat for Mp3Demuxer {
                 }
             }
         }
+
+        // mp3_read_header: resync from the current position over up to
+        // 64 KiB of junk; the seek index is relative to the end of the xing
+        // vbr headers, so shift it by the final audio start.
+        let audio_start = self.sync_scan(self.pos)?;
+        self.pos = audio_start;
+        self.data_offset = audio_start as i64;
+        for e in &mut toc_entries {
+            e.pos = e.pos.wrapping_add(audio_start as i64);
+        }
+        self.index_entries = toc_entries;
+        self.xing_toc = vbr.xing_toc;
+        self.frames = vbr.frames;
+        self.header_filesize = vbr.header_filesize;
+        self.is_cbr = vbr.is_cbr;
+        self.frame_duration = if h.layer == 3 {
+            av_rescale_q(
+                h.spf as i64,
+                AVRational::new(1, h.sample_rate),
+                AVRational::new(1, TB_DEN as i32),
+            )
+        } else {
+            0
+        };
+
         let initial_padding = if let Some((priming, _, _)) = itunes {
             // Contrary to the LAME tag, the priming count covers the
             // decoder delay.
@@ -651,7 +1018,8 @@ impl InputFormat for Mp3Demuxer {
         let sr = h.sample_rate.max(1) as i128;
         ctx.start_time = ((initial_padding as i128 * 1_000_000 + sr / 2) / sr) as i64;
         if dur_tb_est > 0 {
-            ctx.duration = ((dur_tb_est as i128 * 1_000_000 + TB_DEN as i128 / 2) / TB_DEN as i128) as i64;
+            ctx.duration =
+                ((dur_tb_est as i128 * 1_000_000 + TB_DEN as i128 / 2) / TB_DEN as i128) as i64;
         } else if dur_samples > 0 {
             ctx.duration = ((dur_samples as i128 * 1_000_000 + sr / 2) / sr) as i64;
         }
@@ -660,11 +1028,48 @@ impl InputFormat for Mp3Demuxer {
         if ctx.duration > 0 {
             ctx.bit_rate = (self.data.len() as i128 * 8 * 1_000_000 / ctx.duration as i128) as i64;
         }
+        self.stream_duration = ctx
+            .streams
+            .first()
+            .map_or(rustmpeg_util::AV_NOPTS_VALUE, |st| st.duration);
         self.started = true;
         Ok(())
     }
 
-    fn read_packet(&mut self, ctx: &mut AVFormatContext, _io: &mut dyn AvioRead) -> Result<AVPacket, i32> {
+    /// `read_seek` glue over [`Mp3Demuxer::mp3_seek`].
+    ///
+    /// `by_bytes` is the trait's only flag: it maps to `AVSEEK_FLAG_BYTE`,
+    /// which upstream handles in `seek_frame_byte()` before ever calling
+    /// `mp3_seek` (clamp to `[data_offset, size - 1]` and reposition).
+    /// Timestamp seeks pass `AVSEEK_FLAG_BACKWARD`, the direction
+    /// `avformat_seek_file(..., INT64_MIN, ts, ts, 0)` resolves to for
+    /// positive timestamps in the reference build, and `fast_seek` from
+    /// `AVFormatContext.flags`; `usetoc` is the demuxer field.
+    fn read_seek(
+        &mut self,
+        ctx: &mut AVFormatContext,
+        _io: &mut dyn AvioRead,
+        ts: i64,
+        by_bytes: bool,
+    ) -> Result<(), i32> {
+        if by_bytes {
+            if self.data.is_empty() {
+                return Err(-22);
+            }
+            let pos_max = (self.data.len() as i64 - 1).max(self.data_offset);
+            let pos = ts.clamp(self.data_offset, pos_max);
+            self.pos = pos as usize;
+            return Ok(());
+        }
+        let fast_seek = ctx.flags & fmt_flags::FAST_SEEK != 0;
+        self.mp3_seek(ts, AVSEEK_FLAG_BACKWARD, fast_seek)
+    }
+
+    fn read_packet(
+        &mut self,
+        ctx: &mut AVFormatContext,
+        _io: &mut dyn AvioRead,
+    ) -> Result<AVPacket, i32> {
         if !self.started {
             return Err(AVERROR_INVALIDDATA);
         }
@@ -725,7 +1130,11 @@ impl OutputFormat for Mp3Muxer {
         "MP2/3 (MPEG audio layer 2/3)"
     }
 
-    fn write_header(&mut self, ctx: &mut AVFormatContext, _io: &mut dyn AvioWrite) -> Result<(), i32> {
+    fn write_header(
+        &mut self,
+        ctx: &mut AVFormatContext,
+        _io: &mut dyn AvioWrite,
+    ) -> Result<(), i32> {
         let st = ctx.streams.first().ok_or(-22)?;
         if st.codecpar.codec_id != AV_CODEC_ID_MP3 && st.codecpar.codec_id != AV_CODEC_ID_MP2 {
             return Err(-22);
@@ -735,7 +1144,12 @@ impl OutputFormat for Mp3Muxer {
         Ok(())
     }
 
-    fn write_packet(&mut self, _ctx: &mut AVFormatContext, io: &mut dyn AvioWrite, pkt: &AVPacket) -> Result<(), i32> {
+    fn write_packet(
+        &mut self,
+        _ctx: &mut AVFormatContext,
+        io: &mut dyn AvioWrite,
+        pkt: &AVPacket,
+    ) -> Result<(), i32> {
         if !self.started {
             return Err(-22);
         }
@@ -743,7 +1157,11 @@ impl OutputFormat for Mp3Muxer {
         Ok(())
     }
 
-    fn write_trailer(&mut self, _ctx: &mut AVFormatContext, _io: &mut dyn AvioWrite) -> Result<(), i32> {
+    fn write_trailer(
+        &mut self,
+        _ctx: &mut AVFormatContext,
+        _io: &mut dyn AvioWrite,
+    ) -> Result<(), i32> {
         Ok(())
     }
 }

@@ -23,8 +23,8 @@
 //! already covered by `oracle_id3v2.rs`.
 
 use rustmpeg_format_core::InputFormat;
-use rustmpeg_format_core::avio::MemoryIo;
-use rustmpeg_format_core::context::AVFormatContext;
+use rustmpeg_format_core::avio::{AVSEEK_FLAG_BACKWARD, MemoryIo};
+use rustmpeg_format_core::context::{AV_TIME_BASE_Q, AVFormatContext, flags as fmt_flags};
 use rustmpeg_formats_mp3::Mp3Demuxer;
 use rustmpeg_formats_mp3::id3v2::{
     ID3V2_DEFAULT_MAGIC, ID3V2_HEADER_SIZE, Id3v2Chapter, Metadata, id3v2_parse_chapters,
@@ -34,6 +34,7 @@ use rustmpeg_formats_mp3::id3v2enc::{
     Id3v2ChapterInput, Id3v2EncContext, Id3v2Writer, id3v2_finish, id3v2_start,
 };
 use rustmpeg_util::{AVERROR_EOF, AVRational};
+use rustmpeg_util::{av_rescale, av_rescale_q};
 
 fn load(name: &str) -> Vec<u8> {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -228,6 +229,402 @@ fn concatenated_file_drops_xing_frame_count() {
     // AV_TIME_BASE duration, rounded like av_rescale_q: 0.130563 s (the exact
     // stream value is 1842498/14112000 = 0.1305619...).
     assert_eq!(ctx.duration, 130_563);
+}
+
+// ---------------------------------------------------------------------------
+// mp3_seek / mp3_sync / read_xing_toc
+// ---------------------------------------------------------------------------
+
+/// Expected first demuxed packet pts after
+/// `ffmpeg -ss <ss> [-usetoc 1 | -fflags +fastseek] -i <file>`, captured from
+/// the reference build (`ffmpeg version 9.1-full_build-www.gyan.dev`,
+/// libavformat 63.16.100) with `-debug_ts` (`demuxer -> ist_index` lines).
+/// `None` means the reference run logged "Could not seek to ...", i.e.
+/// mp3_sync hit EOF (`CHECK_SEEK_FAILED` -> `AVERROR(EINVAL)`).
+///
+/// The target timestamp is the one fftools computes:
+/// `av_rescale_q(ss + ctx.start_time, AV_TIME_BASE_Q, st.time_base)` and
+/// `avformat_seek_file(..., INT64_MIN, ts, ts, 0)` ends up passing
+/// `AVSEEK_FLAG_BACKWARD` for positive timestamps (the C overflow check
+/// wraps; the reference build behaves backward). `usetoc`/`fastseek` are
+/// open-time options, so they are set before `read_header`.
+struct SeekCase {
+    file: &'static str,
+    usetoc: bool,
+    fast_seek: bool,
+    /// `-ss` in microseconds.
+    ss_us: i64,
+    expect_pts: Option<i64>,
+}
+
+const SEEK_CASES: &[SeekCase] = &[
+    // xing_info.mp3 (CBR "Info" tag, 5 frames)
+    SeekCase {
+        file: "xing_info.mp3",
+        usetoc: true,
+        fast_seek: false,
+        ss_us: 1_000,
+        expect_pts: Some(350_208),
+    },
+    SeekCase {
+        file: "xing_info.mp3",
+        usetoc: true,
+        fast_seek: false,
+        ss_us: 5_000,
+        expect_pts: Some(423_936),
+    },
+    SeekCase {
+        file: "xing_info.mp3",
+        usetoc: true,
+        fast_seek: false,
+        ss_us: 10_000,
+        expect_pts: Some(479_232),
+    },
+    SeekCase {
+        file: "xing_info.mp3",
+        usetoc: true,
+        fast_seek: false,
+        ss_us: 20_000,
+        expect_pts: Some(626_688),
+    },
+    SeekCase {
+        file: "xing_info.mp3",
+        usetoc: true,
+        fast_seek: false,
+        ss_us: 30_000,
+        expect_pts: None,
+    },
+    SeekCase {
+        file: "xing_info.mp3",
+        usetoc: false,
+        fast_seek: true,
+        ss_us: 1_000,
+        expect_pts: Some(368_640),
+    },
+    SeekCase {
+        file: "xing_info.mp3",
+        usetoc: false,
+        fast_seek: true,
+        ss_us: 5_000,
+        expect_pts: Some(368_640),
+    },
+    SeekCase {
+        file: "xing_info.mp3",
+        usetoc: false,
+        fast_seek: true,
+        ss_us: 10_000,
+        expect_pts: Some(737_280),
+    },
+    SeekCase {
+        file: "xing_info.mp3",
+        usetoc: false,
+        fast_seek: true,
+        ss_us: 20_000,
+        expect_pts: Some(737_280),
+    },
+    SeekCase {
+        file: "xing_info.mp3",
+        usetoc: false,
+        fast_seek: true,
+        ss_us: 30_000,
+        expect_pts: None,
+    },
+    // seek_cbr.mp3 (0.5 s CBR "Info", 21 frames): TOC path and scaling path.
+    SeekCase {
+        file: "seek_cbr.mp3",
+        usetoc: true,
+        fast_seek: false,
+        ss_us: 50_000,
+        expect_pts: Some(1_006_387),
+    },
+    SeekCase {
+        file: "seek_cbr.mp3",
+        usetoc: true,
+        fast_seek: false,
+        ss_us: 100_000,
+        expect_pts: Some(1_703_117),
+    },
+    SeekCase {
+        file: "seek_cbr.mp3",
+        usetoc: true,
+        fast_seek: false,
+        ss_us: 250_000,
+        expect_pts: Some(3_870_720),
+    },
+    SeekCase {
+        file: "seek_cbr.mp3",
+        usetoc: true,
+        fast_seek: false,
+        ss_us: 400_000,
+        expect_pts: Some(5_960_909),
+    },
+    SeekCase {
+        file: "seek_cbr.mp3",
+        usetoc: false,
+        fast_seek: true,
+        ss_us: 50_000,
+        expect_pts: Some(1_105_920),
+    },
+    SeekCase {
+        file: "seek_cbr.mp3",
+        usetoc: false,
+        fast_seek: true,
+        ss_us: 100_000,
+        expect_pts: Some(1_843_200),
+    },
+    SeekCase {
+        file: "seek_cbr.mp3",
+        usetoc: false,
+        fast_seek: true,
+        ss_us: 250_000,
+        expect_pts: Some(4_055_040),
+    },
+    SeekCase {
+        file: "seek_cbr.mp3",
+        usetoc: false,
+        fast_seek: true,
+        ss_us: 400_000,
+        expect_pts: Some(6_266_880),
+    },
+    // seek_vbr.mp3 (0.5 s VBR Xing, 21 frames): fastseek also takes the TOC
+    // path because the file is not CBR.
+    SeekCase {
+        file: "seek_vbr.mp3",
+        usetoc: true,
+        fast_seek: false,
+        ss_us: 50_000,
+        expect_pts: Some(1_006_387),
+    },
+    SeekCase {
+        file: "seek_vbr.mp3",
+        usetoc: true,
+        fast_seek: false,
+        ss_us: 200_000,
+        expect_pts: Some(3_173_990),
+    },
+    SeekCase {
+        file: "seek_vbr.mp3",
+        usetoc: false,
+        fast_seek: true,
+        ss_us: 50_000,
+        expect_pts: Some(1_006_387),
+    },
+    SeekCase {
+        file: "seek_vbr.mp3",
+        usetoc: false,
+        fast_seek: true,
+        ss_us: 200_000,
+        expect_pts: Some(3_173_990),
+    },
+];
+
+#[test]
+fn seek_fixtures_header_fields() {
+    check_fixture("seek_cbr.mp3", true);
+    check_fixture("seek_vbr.mp3", true);
+}
+
+#[test]
+fn seek_matches_reference() {
+    for c in SEEK_CASES {
+        let data = load(c.file);
+        let mut io = MemoryIo::from_slice(&data);
+        let mut ctx = AVFormatContext::new(c.file);
+        if c.fast_seek {
+            ctx.flags |= fmt_flags::FAST_SEEK;
+        }
+        let mut d = Mp3Demuxer::new();
+        d.usetoc = c.usetoc;
+        d.read_header(&mut ctx, &mut io).unwrap();
+        assert_eq!(
+            d.xing_toc(),
+            !d.index_entries().is_empty(),
+            "{}: xing_toc flag",
+            c.file
+        );
+        let tb = ctx.streams[0].time_base;
+        let ts = av_rescale_q(c.ss_us + ctx.start_time, AV_TIME_BASE_Q, tb);
+        match d.mp3_seek(ts, AVSEEK_FLAG_BACKWARD, c.fast_seek) {
+            Ok(()) => {
+                let pkt = d.read_packet(&mut ctx, &mut io).unwrap();
+                assert_eq!(
+                    Some(pkt.pts),
+                    c.expect_pts,
+                    "{} usetoc={} fastseek={} ss={}us: first packet pts",
+                    c.file,
+                    c.usetoc,
+                    c.fast_seek,
+                    c.ss_us
+                );
+            }
+            Err(e) => {
+                assert_eq!(
+                    c.expect_pts, None,
+                    "{} usetoc={} fastseek={} ss={}us: seek failed with {e}",
+                    c.file, c.usetoc, c.fast_seek, c.ss_us
+                );
+                assert_eq!(e, -22, "{}: mp3_sync EOF is AVERROR(EINVAL)", c.file);
+            }
+        }
+    }
+}
+
+/// The `InputFormat::read_seek` glue forwards timestamp seeks to `mp3_seek`
+/// with `AVSEEK_FLAG_BACKWARD` (the direction avformat_seek_file resolves to)
+/// and clamps byte seeks to the payload.
+#[test]
+fn read_seek_glue() {
+    let data = load("seek_cbr.mp3");
+    let mut io = MemoryIo::from_slice(&data);
+    let mut ctx = AVFormatContext::new("seek_cbr.mp3");
+    let mut d = Mp3Demuxer::new();
+    d.usetoc = true;
+    d.read_header(&mut ctx, &mut io).unwrap();
+    let tb = ctx.streams[0].time_base;
+    let ts = av_rescale_q(100_000 + ctx.start_time, AV_TIME_BASE_Q, tb);
+    d.read_seek(&mut ctx, &mut io, ts, false).unwrap();
+    assert_eq!(d.read_packet(&mut ctx, &mut io).unwrap().pts, 1_703_117);
+    // AVSEEK_FLAG_BYTE: reposition without touching the frame index.
+    d.read_seek(&mut ctx, &mut io, 1000, true).unwrap();
+    let pkt = d.read_packet(&mut ctx, &mut io).unwrap();
+    assert!(pkt.pos >= 1000, "resynced after the byte position");
+}
+
+/// The TOC is only turned into index entries when `usetoc`/`fastseek` was set
+/// at open time (`fill_index`), and every entry is shifted by the audio start
+/// (`mp3_read_header`). 21 frames of 1152 samples at 44100 Hz give a TOC
+/// timestamp step of `av_rescale(i, 21*1152*14112000/44100, 100)`.
+#[test]
+fn xing_toc_index_entries() {
+    let data = load("seek_cbr.mp3");
+    let mut io = MemoryIo::from_slice(&data);
+    let mut ctx = AVFormatContext::new("seek_cbr.mp3");
+    let mut d = Mp3Demuxer::new();
+    d.read_header(&mut ctx, &mut io).unwrap();
+    // Without the usetoc/fastseek option upstream leaves the index empty.
+    assert!(!d.xing_toc());
+    assert!(d.index_entries().is_empty());
+
+    let mut io = MemoryIo::from_slice(&data);
+    let mut ctx = AVFormatContext::new("seek_cbr.mp3");
+    let mut d = Mp3Demuxer::new();
+    d.usetoc = true;
+    d.read_header(&mut ctx, &mut io).unwrap();
+    assert!(d.xing_toc());
+    assert_eq!(d.index_entries().len(), 100);
+    let audio_start = 462; // ID3v2 tag (45) + the 417-byte Xing frame
+    let xing_size = u32::from_be_bytes(data[93..97].try_into().unwrap()) as i64;
+    assert_eq!(xing_size, 9194);
+    let duration = av_rescale_q(
+        21i64 * 1152,
+        rustmpeg_util::AVRational::new(1, 44_100),
+        rustmpeg_util::AVRational::new(1, 14_112_000),
+    );
+    let toc: &[u8] = &data[97..197];
+    for (i, e) in d.index_entries().iter().enumerate() {
+        assert_eq!(
+            e.pos,
+            av_rescale(toc[i] as i64, xing_size, 256) + audio_start
+        );
+        assert_eq!(e.timestamp, av_rescale(i as i64, duration, 100));
+        assert_eq!(e.flags & 1, 1, "AVINDEX_KEYFRAME");
+    }
+}
+
+// ---------------------------------------------------------------------------
+// ID3v1 tail (ff_id3v1_read in mp3_read_header)
+// ---------------------------------------------------------------------------
+
+fn demux_named(dir: &str, name: &str) -> (AVFormatContext, Vec<rustmpeg_util::AVPacket>) {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join(dir)
+        .join(name);
+    let data = std::fs::read(&path).unwrap();
+    demux_data(&data, name)
+}
+
+fn metadata_pairs(ctx: &AVFormatContext) -> Vec<(String, String)> {
+    ctx.metadata
+        .as_ref()
+        .map(|d| {
+            d.entries()
+                .iter()
+                .map(|e| (e.key.clone(), e.value.clone().unwrap_or_default()))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+#[test]
+fn id3v1_tail_metadata_oracle() {
+    // Reference ffprobe 9.1 format tags of c_v1_only.mp3 (stored in
+    // c_v1_only.mp3.ffprobe.txt): the demuxer reads the trailing ID3v1 tag
+    // because there is no ID3v2 metadata.
+    let (ctx, _) = demux_named("id3v2", "c_v1_only.mp3");
+    assert_eq!(
+        metadata_pairs(&ctx),
+        [
+            ("title".to_string(), "Title One".to_string()),
+            ("artist".to_string(), "Artist One".to_string()),
+            ("album".to_string(), "Album One".to_string()),
+            ("date".to_string(), "1999".to_string()),
+            ("comment".to_string(), "Comment One".to_string()),
+            ("track".to_string(), "7".to_string()),
+            ("genre".to_string(), "Rock".to_string()),
+        ]
+    );
+}
+
+#[test]
+fn id3v2_metadata_wins_over_id3v1() {
+    // Prepending an ID3v2 tag to a file with an ID3v1 tail must keep the
+    // ID3v2 dictionary (av_dict_count > 0 skips ff_id3v1_read). Reference
+    // ffprobe 9.1 on this crafted file prints exactly the ID3v2 tags:
+    // genre=Rock title=Hello World artist=Alice album=Album X date=...
+    // comment=... track=7 (never the ID3v1 "Title One" set).
+    let v2 = std::fs::read(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/id3v2/ff_v24_all_bx.mp3"),
+    )
+    .unwrap();
+    let v1 = std::fs::read(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/id3v2/c_v1_only.mp3"),
+    )
+    .unwrap();
+    let tag_len = id3v2_tag_len(&v2) as usize;
+    let mut data = v2[..tag_len].to_vec();
+    data.extend_from_slice(&v1);
+    let (ctx, _) = demux_data(&data, "v24_then_v1.mp3");
+    assert_eq!(
+        metadata_pairs(&ctx),
+        [
+            ("genre".to_string(), "Rock".to_string()),
+            ("title".to_string(), "Hello World".to_string()),
+            ("artist".to_string(), "Alice".to_string()),
+            ("album".to_string(), "Album X".to_string()),
+            ("date".to_string(), "2004-05-06".to_string()),
+            ("comment".to_string(), "Nice track".to_string()),
+            ("track".to_string(), "7".to_string()),
+        ]
+    );
+}
+
+#[test]
+fn empty_id3v2_falls_back_to_id3v1() {
+    // A 10-byte empty ID3v2 header leaves the dictionary empty, so
+    // ff_id3v1_read still runs (av_dict_count == 0). Reference ffprobe 9.1:
+    // the ID3v1 tags are shown.
+    let v1 = std::fs::read(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/id3v2/c_v1_only.mp3"),
+    )
+    .unwrap();
+    let mut data = b"ID3\x04\x00\x00\x00\x00\x00\x00".to_vec();
+    data.extend_from_slice(&v1);
+    let (ctx, _) = demux_data(&data, "empty_v2_then_v1.mp3");
+    let md = metadata_pairs(&ctx);
+    assert_eq!(md.len(), 7, "{md:?}");
+    assert_eq!(md[0], ("title".to_string(), "Title One".to_string()));
+    assert_eq!(md[6], ("genre".to_string(), "Rock".to_string()));
 }
 
 // ---------------------------------------------------------------------------

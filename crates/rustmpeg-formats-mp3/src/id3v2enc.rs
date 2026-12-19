@@ -16,12 +16,12 @@
     clippy::cast_sign_loss
 )]
 
-use rustmpeg_util::{av_clip, av_rescale_q, AVRational};
+use rustmpeg_util::{AVRational, av_clip, av_rescale_q};
 
 use crate::id3v2::{
-    dict_get, dict_set, is_iso639_2_lang, metadata_conv, Id3v2Encoding, Metadata,
-    ID3V2_34_METADATA_CONV, ID3V2_3_TAGS, ID3V2_4_METADATA_CONV, ID3V2_4_TAGS, ID3V2_HEADER_SIZE,
-    ID3V2_MIME_TAGS, ID3V2_PICTURE_TYPES, ID3V2_PRIV_METADATA_PREFIX, ID3V2_TAGS,
+    ID3V2_3_TAGS, ID3V2_4_METADATA_CONV, ID3V2_4_TAGS, ID3V2_34_METADATA_CONV, ID3V2_HEADER_SIZE,
+    ID3V2_MIME_TAGS, ID3V2_PICTURE_TYPES, ID3V2_PRIV_METADATA_PREFIX, ID3V2_TAGS, Id3v2Encoding,
+    Metadata, dict_get, dict_set, is_iso639_2_lang, metadata_conv,
 };
 
 /// `ID3v2EncContext`.
@@ -120,11 +120,7 @@ fn parse_num(b: &[u8], i: &mut usize, max_digits: usize, max_val: i64) -> Option
             return None;
         }
     }
-    if *i == start {
-        None
-    } else {
-        Some(v)
-    }
+    if *i == start { None } else { Some(v) }
 }
 
 /// Literal part of `av_small_strptime`: whitespace in the format matches any
@@ -153,8 +149,7 @@ fn av_timegm(y: i32, mon0: i32, mday: i32, hour: i32, min: i32, sec: i32) -> i64
         m += 12;
         y -= 1;
     }
-    let mut t = 86400
-        * (d + (153 * m - 457) / 5 + 365 * y + y / 4 - y / 100 + y / 400 - 719_469);
+    let mut t = 86400 * (d + (153 * m - 457) / 5 + 365 * y + y / 4 - y / 100 + y / 400 - 719_469);
     t += 3600 * i64::from(hour) + 60 * i64::from(min) + i64::from(sec);
     t
 }
@@ -279,8 +274,14 @@ fn parse_time(timestr: &str) -> Option<i64> {
         return None;
     }
 
-    let t = av_timegm(year as i32, mon as i32 - 1, day as i32, hour as i32, min as i32, sec as i32)
-        + tzoffset;
+    let t = av_timegm(
+        year as i32,
+        mon as i32 - 1,
+        day as i32,
+        hour as i32,
+        min as i32,
+        sec as i32,
+    ) + tzoffset;
     Some(t * 1_000_000 + microseconds)
 }
 
@@ -507,9 +508,7 @@ fn id3v2_check_write_lang_descr_tag(
         }
 
         // Generic key (e.g. "comment"): require exact match or '-' separator.
-        if !tkey.starts_with(key)
-            || (tkey.len() > key_len && tkey.as_bytes()[key_len] != b'-')
-        {
+        if !tkey.starts_with(key) || (tkey.len() > key_len && tkey.as_bytes()[key_len] != b'-') {
             continue;
         }
 
@@ -723,12 +722,7 @@ fn write_chapter(
 /// `ff_id3v2_start`: write the 10-byte tag header and reset the running
 /// length (the C function always sets `id3->len = 0`, even on a reused
 /// context).
-pub fn id3v2_start(
-    id3: &mut Id3v2EncContext,
-    out: &mut Vec<u8>,
-    id3v2_version: i32,
-    magic: &[u8],
-) {
+pub fn id3v2_start(id3: &mut Id3v2EncContext, out: &mut Vec<u8>, id3v2_version: i32, magic: &[u8]) {
     id3.version = id3v2_version;
     id3.len = 0;
 
@@ -934,7 +928,10 @@ mod tests {
     fn finish_pads_at_least_ten_bytes_and_patches_size() {
         let mut w = Id3v2Writer::start(4, b"ID3");
         w.finish(-1);
-        assert_eq!(w.as_bytes(), b"ID3\x04\x00\x00\x00\x00\x00\x0a\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00");
+        assert_eq!(
+            w.as_bytes(),
+            b"ID3\x04\x00\x00\x00\x00\x00\x0a\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
+        );
         // explicit padding below 10 is clipped to 10
         let mut w = Id3v2Writer::start(4, b"ID3");
         w.finish(5);
@@ -988,7 +985,11 @@ mod tests {
         let mut w = Id3v2Writer::start(4, b"ID3");
         assert_eq!(w.write_apic(999_999, &Metadata::new(), b"x"), Err(-22));
         assert_eq!(
-            w.write_apic(rustmpeg_codec_core::codec_id::AV_CODEC_ID_PNG, &Metadata::new(), b"x"),
+            w.write_apic(
+                rustmpeg_codec_core::codec_id::AV_CODEC_ID_PNG,
+                &Metadata::new(),
+                b"x"
+            ),
             Ok(())
         );
         let bytes = w.into_bytes();
@@ -1001,10 +1002,38 @@ mod tests {
     fn frame_tag_checks() {
         let mut w = Id3v2Writer::start(4, b"ID3");
         let mut out = Vec::new();
-        assert!(id3v2_check_write_tag(&mut w.id3, &mut out, "TIT2", "x", ID3V2_TAGS, Id3v2Encoding::Utf8));
-        assert!(!id3v2_check_write_tag(&mut w.id3, &mut out, "tit2", "x", ID3V2_TAGS, Id3v2Encoding::Utf8));
-        assert!(!id3v2_check_write_tag(&mut w.id3, &mut out, "TXYZ", "x", ID3V2_TAGS, Id3v2Encoding::Utf8));
-        assert!(id3v2_check_write_tag(&mut w.id3, &mut out, "TYER", "x", ID3V2_3_TAGS, Id3v2Encoding::Utf8));
+        assert!(id3v2_check_write_tag(
+            &mut w.id3,
+            &mut out,
+            "TIT2",
+            "x",
+            ID3V2_TAGS,
+            Id3v2Encoding::Utf8
+        ));
+        assert!(!id3v2_check_write_tag(
+            &mut w.id3,
+            &mut out,
+            "tit2",
+            "x",
+            ID3V2_TAGS,
+            Id3v2Encoding::Utf8
+        ));
+        assert!(!id3v2_check_write_tag(
+            &mut w.id3,
+            &mut out,
+            "TXYZ",
+            "x",
+            ID3V2_TAGS,
+            Id3v2Encoding::Utf8
+        ));
+        assert!(id3v2_check_write_tag(
+            &mut w.id3,
+            &mut out,
+            "TYER",
+            "x",
+            ID3V2_3_TAGS,
+            Id3v2Encoding::Utf8
+        ));
     }
 
     #[test]
@@ -1107,5 +1136,4 @@ mod tests {
         );
         assert_eq!(parsed[0].time_base, AVRational { num: 1, den: 1000 });
     }
-
 }

@@ -164,7 +164,11 @@ fn check_fixture(name: &str) {
     let exp_pics: Vec<&PStream> = exp.streams.iter().filter(|s| s.attached_pic == 1).collect();
     assert_eq!(pics.len(), exp_pics.len(), "{name}: picture count");
     for (p, e) in pics.iter().zip(exp_pics) {
-        assert_eq!(codec_name(p.codec_id), e.codec_name, "{name}: picture codec");
+        assert_eq!(
+            codec_name(p.codec_id),
+            e.codec_name,
+            "{name}: picture codec"
+        );
         let mut tags = Vec::new();
         if !p.description.is_empty() {
             tags.push(("title".to_string(), p.description.clone()));
@@ -298,8 +302,15 @@ fn apic_payload_matches_embedded_cover() {
     let res = read_id3v2("ff_v24_pic.mp3");
     let pics = id3v2_parse_apic(&res.extra_meta);
     assert_eq!(pics.len(), 1);
-    assert_eq!(pics[0].codec_id, rustmpeg_codec_core::codec_id::AV_CODEC_ID_PNG);
-    assert_eq!(pics[0].data, load("cover.png"), "APIC payload must be the PNG verbatim");
+    assert_eq!(
+        pics[0].codec_id,
+        rustmpeg_codec_core::codec_id::AV_CODEC_ID_PNG
+    );
+    assert_eq!(
+        pics[0].data,
+        load("cover.png"),
+        "APIC payload must be the PNG verbatim"
+    );
     assert_eq!(png_dims(&pics[0].data), Some((16, 16)));
 }
 
@@ -332,9 +343,10 @@ fn compressed_frame_is_skipped_without_zlib() {
         vec![("artist".to_string(), "After Comp".to_string())]
     );
     // The oracle (zlib enabled) additionally sees the decompressed title.
-    assert!(exp
-        .format_tags
-        .contains(&("title".to_string(), "Compressed Title".to_string())));
+    assert!(
+        exp.format_tags
+            .contains(&("title".to_string(), "Compressed Title".to_string()))
+    );
     // The following frame is still reachable: the compressed frame is skipped
     // by its on-disk length.
     assert_eq!(exp.format_tags[1], res.metadata[0]);
@@ -358,7 +370,10 @@ fn probe_and_syncsafe_helpers() {
     assert!(!id3v2_match(&bad, ID3V2_DEFAULT_MAGIC));
     assert!(!id3v2_match(b"ID", ID3V2_DEFAULT_MAGIC));
     // size 0x0FFFFFFF round trip through the syncsafe encoders
-    assert_eq!(id3v2_tag_len(b"ID3\x03\x00\x00\x7f\x7f\x7f\x7f"), 10 + 0x0FFFFFFF);
+    assert_eq!(
+        id3v2_tag_len(b"ID3\x03\x00\x00\x7f\x7f\x7f\x7f"),
+        10 + 0x0FFFFFFF
+    );
 }
 
 #[test]
@@ -386,7 +401,10 @@ fn dict_set_semantics() {
     dict_set(&mut m, "a", Some("9"), 0);
     assert_eq!(
         m,
-        vec![("b".to_string(), "2".to_string()), ("a".to_string(), "9".to_string())]
+        vec![
+            ("b".to_string(), "2".to_string()),
+            ("a".to_string(), "9".to_string())
+        ]
     );
     // dont-overwrite keeps the existing entry
     dict_set(&mut m, "A", Some("x"), AV_DICT_DONT_OVERWRITE);
@@ -465,11 +483,29 @@ fn check_writer(fixture: &str, refname: &str, version: i32, padding: i32, apic: 
 
 #[test]
 fn writer_v24_matches_reference() {
-    check_writer("ff_v24_all_bx.mp3", "v24_all_bx_v4.mp3.ref.mp3", 4, -1, false);
+    check_writer(
+        "ff_v24_all_bx.mp3",
+        "v24_all_bx_v4.mp3.ref.mp3",
+        4,
+        -1,
+        false,
+    );
     check_writer("ff_v24_utf8.mp3", "v24_utf8_v4.mp3.ref.mp3", 4, -1, false);
     check_writer("ff_v24_lang.mp3", "v24_lang_v4.mp3.ref.mp3", 4, -1, false);
-    check_writer("ff_v24_priv_txxx.mp3", "v24_priv_txxx_v4.mp3.ref.mp3", 4, -1, false);
-    check_writer("ff_v24_genre_num.mp3", "v24_genre_num_v4.mp3.ref.mp3", 4, -1, false);
+    check_writer(
+        "ff_v24_priv_txxx.mp3",
+        "v24_priv_txxx_v4.mp3.ref.mp3",
+        4,
+        -1,
+        false,
+    );
+    check_writer(
+        "ff_v24_genre_num.mp3",
+        "v24_genre_num_v4.mp3.ref.mp3",
+        4,
+        -1,
+        false,
+    );
     check_writer("ff_v23_all.mp3", "v23_all_v4.mp3.ref.mp3", 4, -1, false);
 }
 
@@ -543,7 +579,10 @@ fn writer_utf16_bom_and_ascii_downgrade() {
     assert_eq!(v3b[20], 1);
     assert_eq!(&v3b[21..23], &[0xff, 0xfe]);
     // UTF-16LE bytes of Ünï
-    assert_eq!(&v3b[23..31], &[0xdc, 0x00, 0x6e, 0x00, 0xef, 0x00, 0x00, 0x00]);
+    assert_eq!(
+        &v3b[23..31],
+        &[0xdc, 0x00, 0x6e, 0x00, 0xef, 0x00, 0x00, 0x00]
+    );
 }
 
 #[test]
@@ -565,10 +604,7 @@ fn writer_priv_escaping_and_error() {
 #[test]
 fn writer_creation_time_is_standardized() {
     // ff_standardize_creation_time + ff_dict_set_timestamp
-    let mut md: Metadata = vec![(
-        "creation_time".into(),
-        "2004-05-06T07:08:09Z".into(),
-    )];
+    let mut md: Metadata = vec![("creation_time".into(), "2004-05-06T07:08:09Z".into())];
     let tag = id3v2_write_simple(&mut md, 4, ID3V2_DEFAULT_MAGIC, -1).unwrap();
     // TDEN frame with "2004-05-06T07:08:09.000000Z"
     let needle = b"2004-05-06T07:08:09.000000Z";

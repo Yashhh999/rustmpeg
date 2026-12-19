@@ -1,0 +1,17 @@
+[STREAM]
+codec_name=mp3
+sample_rate=44100
+channels=2
+time_base=1/14112000
+start_pts=353600
+start_time=0.025057
+duration_ts=7056000
+duration=0.500000
+bit_rate=128000
+[FORMAT]
+format_name=mp3
+start_time=0.025057
+duration=0.500000
+size=9239
+bit_rate=147824
+probe_score=52
