@@ -42,7 +42,10 @@ pub use pixelutils::{
     sad_block_scalar,
 };
 pub use range_convert::{
-    lum_range_from_jpeg8, lum_range_from_jpeg8_scalar, lum_range_to_jpeg8,
-    lum_range_to_jpeg8_scalar,
+    chr_range_from_jpeg8, chr_range_from_jpeg8_scalar, chr_range_from_jpeg16,
+    chr_range_from_jpeg16_scalar, chr_range_to_jpeg8, chr_range_to_jpeg8_scalar,
+    chr_range_to_jpeg16, chr_range_to_jpeg16_scalar, lum_range_from_jpeg8,
+    lum_range_from_jpeg8_scalar, lum_range_from_jpeg16, lum_range_from_jpeg16_scalar,
+    lum_range_to_jpeg8, lum_range_to_jpeg8_scalar, lum_range_to_jpeg16, lum_range_to_jpeg16_scalar,
 };
 pub use videodsp::{emulated_edge_mc, emulated_edge_mc_scalar};
