@@ -1769,10 +1769,10 @@
    "c_file": "libavcodec/aom_film_grain.c",
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-codecs-image/src/aom_film_grain.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-307: aom_film_grain.rs - AV1 film grain. Oracle: 7 pixel-exact cases (420/422/444/gray 8-bit, 420 10-bit, overlap on/off, AR lag 2/3) from libaom film-grain-test streams decoded by ffmpeg 9.1; upstream C compiled with gcc matched dav1d byte-for-byte on all non-gray cases, and the LUT/scaling tables are pinned to C. Traps: the 16-bit LFSR makes arithmetic vs logical shift equivalent after masking; the C chroma-padding write needs one sample past the last row (kept literal stride + spare sample). Limits: gray has no C reference (C dereferences NULL), unsupported formats are PATCHWELCOME."
   },
   {
    "c_file": "libavcodec/aom_film_grain_template.c",
@@ -4928,10 +4928,10 @@
    "c_file": "libavcodec/elsdec.c",
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-codecs-image/src/elsdec.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-307: elsdec.rs - ELS entropy decoder. Oracle: upstream C over 80 random streams - every return value, x/j/t/diff/err, position, rung bytes, prefix rungs, allocation counters and a remainder-tree hash match exactly. Traps: j may legitimately leave [0,36] (clamped only where C reads out of bounds so valid streams stay bit-exact). Limit: no CLI oracle (this build decodes JPEG XS only through libsvtjpegxs)."
   },
   {
    "c_file": "libavcodec/encode.c",
@@ -6125,10 +6125,10 @@
    "c_file": "libavcodec/h274.c",
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-codecs-image/src/h274.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-307: h274.rs - H.274 film-grain synthesis/side-data parsing and MD5/CRC/checksum verification. Oracle: a hand-written film-grain SEI injected into an x265 HEVC stream - the clean and grained 64x48 frames (seeds 0/1) reproduce ffmpeg 9.1 pixel-exactly with independently computed hashes. Traps: the RBSP stop bit is stripped before SEI parsing (the payload needs a real 0x80 byte excluded from payload_size and the SEI NAL its own start code); av_crc tables are byte-swapped upstream; the grain slice is indexed at (y_offset, x_offset), not the slice origin. Limits: YUV420P model 0 only, 8-bit path."
   },
   {
    "c_file": "libavcodec/half2float.c",
@@ -24134,19 +24134,19 @@
    "c_file": "libavformat/mccdec.c",
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-formats-subs/src/mcc.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-308: MCC demuxer (formats-subs/src/mcc.rs) with the SMPTE 436M/291M subset and CTA-708 extraction. Oracle: 3 fixtures with eia608_extract 1 and 0 - every packet size/pts/dts/duration/pos and CRC32 payload hash matches ffprobe, stream id/type, final time base and data_type metadata match. Covers merged time codes, .field,line, 24h wrap and a mid-file Time Code Rate re-init. Traps: cc_pad literals carry NULs so alias lengths cut across them; convert() wraps uint8; PutByteContext has a sticky eof cleared by seek_p(-1); a trailing malformed line returns the last parse error after valid events; any start decrease is a 24h wrap; merge takes the newest line's pos/pts/duration while ANC entries accumulate."
   },
   {
    "c_file": "libavformat/mccenc.c",
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-formats-subs/src/mcc.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-308: MCC muxer (mcc.rs, incl. the inline eia608_to_smpte436m). Oracle: mux output BYTE-IDENTICAL to ffmpeg 9.1 for EIA-608 roundtrip, ANC roundtrip, MCC v1, 30DF (30000/1001), field/merge remux and v1 field discard. Traps: the trailing ANC checksum is stripped before padding; hex alias matching is greedy with 0x00 -> Z; MCC v1 lists only 60 and rejects 60DF at init. Whole crate 164 tests, CARGO_EXIT=0."
   },
   {
    "c_file": "libavformat/md5proto.c",
