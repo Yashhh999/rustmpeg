@@ -3,9 +3,13 @@
 //! 22-byte header (magic, format, channels, bps, sample rate, sample
 //! count, header CRC32), then a seek table of per-frame byte sizes
 //! followed by its CRC32, then the frame payloads. Packets are whole
-//! frames; time_base is 1/sample_rate. APEv2 trailing tags are not
-//! parsed (documented deviation; upstream also parses them only when
-//! the input is seekable), and the muxer writes no APEv2 tag.
+//! frames; time_base is 1/sample_rate. The trailing APEv2 tag is parsed
+//! into `AVFormatContext::metadata` ([`apetag::ape_parse_tag`], upstream
+//! only when the input is seekable) and the muxer writes the format
+//! metadata back as an APEv2 tag in `write_trailer`
+//! ([`apetag::ape_write_tag`]). ID3v1 tags at EOF (`ff_id3v1_read` at the
+//! start of `tta_read_header`) are still not read (remaining deviation), and
+//! binary APE items do not become attachment streams (see [`apetag`]).
 //!
 //! Seeking (`tta_read_seek`) is implemented from the seek table: the
 //! frame index is searched with `ff_index_search_timestamp` semantics
@@ -20,6 +24,8 @@
 //! callback; the same convention is used by the APE demuxer port).
 
 #![forbid(unsafe_code)]
+
+pub mod apetag;
 
 use rustmpeg_codec_core::codec_id::*;
 use rustmpeg_format_core::avio::{AvioRead, AvioWrite};
@@ -249,6 +255,10 @@ impl InputFormat for TtaDemuxer {
         if ctx.duration > 0 {
             ctx.bit_rate = (d.len() as i128 * 8 * 1_000_000 / dur_us) as i64;
         }
+        // tta_read_header: if seekable, ff_ape_parse_tag(s) then seek back to
+        // the audio position.  The whole file is already loaded here, so the
+        // parse never disturbs the packet cursor.
+        apetag::ape_parse_tag(d, ctx);
         self.started = true;
         Ok(())
     }
@@ -303,9 +313,9 @@ impl InputFormat for TtaDemuxer {
 /// table and finally the queued frames.  The muxer never seeks, so it maps
 /// 1:1 onto the write-only `AvioWrite` interface.
 ///
-/// `ff_ape_write_tag` is a no-op here: this port's `AVFormatContext` has no
-/// format-level metadata dictionary, and the demuxer does not parse APEv2
-/// tags (documented deviation), so no tag is carried through a remux.
+/// Like `tta_write_trailer`, `write_trailer` ends with `ff_ape_write_tag`:
+/// `AVFormatContext::metadata` is serialised as an APEv2 tag after the audio
+/// data (see [`apetag::ape_write_tag`]).
 #[derive(Debug, Default)]
 pub struct TtaMuxer {
     frame_size: i32,
@@ -401,7 +411,7 @@ impl OutputFormat for TtaMuxer {
         Ok(())
     }
 
-    fn write_trailer(&mut self, _ctx: &mut AVFormatContext, io: &mut dyn AvioWrite) -> Result<(), i32> {
+    fn write_trailer(&mut self, ctx: &mut AVFormatContext, io: &mut dyn AvioWrite) -> Result<(), i32> {
         if !self.started {
             return Err(-22);
         }
@@ -422,6 +432,7 @@ impl OutputFormat for TtaMuxer {
         for frame in &self.queue {
             io.avio_write(frame)?;
         }
+        apetag::ape_write_tag(ctx, io)?;
         io.avio_flush()?;
         Ok(())
     }
