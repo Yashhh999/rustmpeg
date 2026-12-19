@@ -15,8 +15,9 @@
 //!   [`FlacMuxer::patch_streaminfo`] for finished buffers. The plain
 //!   `OutputFormat::write_trailer` performs the queue flush and then the
 //!   non-seekable branch (upstream logs a warning and keeps the old header).
-//! * `AVStream` has no `priv_data`/`attached_pic` packet, so queued pictures
-//!   are kept in the muxer keyed by stream index.
+//! * `AVStream` has no `priv_data`, so queued pictures are kept in the
+//!   muxer keyed by stream index (upstream stores the cloned packet in
+//!   `st->priv_data`).
 //! * `ff_flac_write_header` is literal (extradata < 34 is
 //!   `AVERROR_INVALIDDATA`); `write_header` first derives a 34-byte
 //!   STREAMINFO from codecpar/extradata via [`streaminfo_body`] so a context
@@ -167,7 +168,11 @@ pub fn write_streaminfo(io: &mut dyn AvioWrite, extradata: &[u8], last_block: bo
     Ok(())
 }
 
-/// `ff_flac_is_native_layout`.
+/// `ff_flac_is_native_layout`: the eight FLAC channel orders
+/// (MONO, STEREO, SURROUND, QUAD, 5POINT0, 5POINT1, 6POINT1, 7POINT1).
+/// `AV_CH_LAYOUT_5POINT0`/`5POINT1` are the *side* layouts (0x607/0x60F) and
+/// `6POINT1` is 0x70F; 5.0(back)=0x37 is deliberately not native (the
+/// reference muxer then writes a WAVEFORMATEXTENSIBLE_CHANNEL_MASK tag).
 pub fn flac_is_native_layout(channel_layout: u64) -> bool {
     matches!(
         channel_layout,
@@ -175,9 +180,9 @@ pub fn flac_is_native_layout(channel_layout: u64) -> bool {
         0x3   | // stereo
         0x7   | // surround
         0x33  | // quad
-        0x37  | // 5.0
-        0x3f  | // 5.1
-        0x13f | // 6.1
+        0x607 | // 5.0(side)
+        0x60f | // 5.1(side)
+        0x70f | // 6.1
         0x63f   // 7.1
     )
 }
@@ -735,7 +740,7 @@ mod tests {
     #[test]
     fn channel_mask_tag_not_added_for_native_layout() {
         let mut ctx = audio_ctx();
-        ctx.streams[0].codecpar.ch_layout.mask = 0x37; // 5.0
+        ctx.streams[0].codecpar.ch_layout.mask = 0x607; // 5.0(side)
         let mut mux = FlacMuxer::new();
         mux.write_header(&mut ctx, &mut MemoryIo::new_writable()).unwrap();
         assert!(mux.metadata.is_empty());
@@ -746,6 +751,21 @@ mod tests {
         let mut mux = FlacMuxer::new();
         mux.write_header(&mut ctx, &mut MemoryIo::new_writable()).unwrap();
         assert!(mux.metadata.is_empty());
+    }
+
+    #[test]
+    fn channel_mask_tag_added_for_5_0_back() {
+        // 0x37 is 5.0(back), not AV_CH_LAYOUT_5POINT0: the oracle file
+        // generated from `anullsrc=cl=5.0` carries this tag.
+        let mut ctx = audio_ctx();
+        ctx.streams[0].codecpar.ch_layout.mask = 0x37;
+        let mut mux = FlacMuxer::new();
+        mux.write_header(&mut ctx, &mut MemoryIo::new_writable()).unwrap();
+        assert_eq!(
+            dict::get(&mux.metadata, "WAVEFORMATEXTENSIBLE_CHANNEL_MASK", None, false)
+                .map(|i| mux.metadata[i].1.as_str()),
+            Some("0x37")
+        );
     }
 
     #[test]

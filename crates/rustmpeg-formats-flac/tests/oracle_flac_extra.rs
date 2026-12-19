@@ -12,8 +12,8 @@
 use rustmpeg_codec_core::codec_id::*;
 use rustmpeg_format_core::avio::MemoryIo;
 use rustmpeg_format_core::avformat::AVChapter;
-use rustmpeg_format_core::context::{disposition, flags, InputFormat, AVFormatContext};
-use rustmpeg_formats_flac::FlacDemuxer;
+use rustmpeg_format_core::context::{disposition, flags, InputFormat, OutputFormat, AVFormatContext};
+use rustmpeg_formats_flac::{FlacDemuxer, FlacMuxer};
 use rustmpeg_util::{
     av_rescale_q, AVChannelLayout, AVRational, AVERROR_EOF, AV_NOPTS_VALUE,
 };
@@ -28,6 +28,16 @@ const SEEKTABLE: &[u8] = include_bytes!("metadata/seektable.flac");
 const SEEKTABLE_FFPROBE: &str = include_str!("metadata/seektable.ffprobe.txt");
 const PIC_COMMENT: &[u8] = include_bytes!("metadata/pic_comment.flac");
 const PIC_COMMENT_FFPROBE: &str = include_str!("metadata/pic_comment.ffprobe.txt");
+const LAYOUT5: &[u8] = include_bytes!("metadata/layout5.flac");
+const LAYOUT5_FFPROBE: &str = include_str!("metadata/layout5.ffprobe.txt");
+const LAYOUT6: &[u8] = include_bytes!("metadata/layout6.flac");
+const LAYOUT6_FFPROBE: &str = include_str!("metadata/layout6.ffprobe.txt");
+const LAYOUT7: &[u8] = include_bytes!("metadata/layout7.flac");
+const LAYOUT7_FFPROBE: &str = include_str!("metadata/layout7.ffprobe.txt");
+const MASK50BACK: &[u8] = include_bytes!("metadata/mask50back.flac");
+const MASK50BACK_FFPROBE: &str = include_str!("metadata/mask50back.ffprobe.txt");
+const TRUNC_APP: &[u8] = include_bytes!("metadata/trunc_app.flac");
+const TRUNC_APP_FFPROBE: &str = include_str!("metadata/trunc_app.ffprobe.txt");
 
 /// One `[NAME] ... [/NAME]` record of the ffprobe default writer.
 struct Section {
@@ -326,4 +336,88 @@ fn seektable_without_fast_seek_has_no_index() {
     let mut d = d;
     let mut io = MemoryIo::from_slice(SEEKTABLE);
     assert_eq!(d.demux.read_seek(&mut d.ctx, &mut io, 0, false), Err(-1));
+}
+
+/// `flac_channel_layouts[]` (libavcodec/flac.c): without a channel mask tag the
+/// decoder installs the FLAC default layout for the channel count.
+#[test]
+fn default_channel_layouts_match_ffprobe() {
+    for (data, text) in [
+        (LAYOUT5, LAYOUT5_FFPROBE),
+        (LAYOUT6, LAYOUT6_FFPROBE),
+        (LAYOUT7, LAYOUT7_FFPROBE),
+    ] {
+        let sections = parse_sections(text);
+        let stream = &named(&sections, "STREAM")[0];
+        let d = demux(data);
+        let par = &d.ctx.streams[0].codecpar;
+        assert_eq!(par.ch_layout.nb_channels.to_string(), stream.get("channels"));
+        assert_eq!(
+            AVChannelLayout::from_mask(par.ch_layout.mask)
+                .expect("known layout")
+                .describe(),
+            stream.get("channel_layout")
+        );
+    }
+}
+
+/// `WAVEFORMATEXTENSIBLE_CHANNEL_MASK` round trip: the demuxer consumes the
+/// tag into the stream layout, the muxer writes it back for non-native orders.
+#[test]
+fn channel_mask_tag_roundtrips_through_muxer() {
+    let sections = parse_sections(MASK50BACK_FFPROBE);
+    let stream = &named(&sections, "STREAM")[0];
+    let d = demux(MASK50BACK);
+    let par = &d.ctx.streams[0].codecpar;
+    assert_eq!(par.ch_layout.mask, 0x37); // 5.0(back)
+    assert_eq!(
+        AVChannelLayout::from_mask(par.ch_layout.mask)
+            .expect("known layout")
+            .describe(),
+        stream.get("channel_layout")
+    );
+    // flac_read_header removed the consumed tag.
+    assert!(
+        d.ctx
+            .metadata
+            .as_ref()
+            .unwrap()
+            .get("WAVEFORMATEXTENSIBLE_CHANNEL_MASK", None, 0)
+            .is_none()
+    );
+
+    // 5.0(back) is not a native FLAC order, so the reference muxer wrote the
+    // tag; ours must re-add it from the stream layout.
+    let entries: Vec<(String, String)> = d
+        .ctx
+        .metadata
+        .as_ref()
+        .unwrap()
+        .entries()
+        .iter()
+        .map(|e| (e.key.clone(), e.value.clone().unwrap_or_default()))
+        .collect();
+    let mut ctx = AVFormatContext::new("remux.flac");
+    ctx.streams.clone_from(&d.ctx.streams);
+    let mut mux = FlacMuxer::new();
+    mux.metadata = entries;
+    let mut io = MemoryIo::new_writable();
+    mux.write_header(&mut ctx, &mut io).unwrap();
+    let tag = mux
+        .metadata
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case("WAVEFORMATEXTENSIBLE_CHANNEL_MASK"))
+        .map(|(_, v)| v.as_str());
+    assert_eq!(tag, Some("0x37"));
+}
+
+/// A non-last unsupported metadata block cut short: `avio_skip()` seeks past
+/// EOF and the next header read fails. ffprobe 9.1 prints exactly this error.
+#[test]
+fn truncated_unsupported_block_matches_ffprobe_eof() {
+    assert_eq!(TRUNC_APP_FFPROBE.trim(), "trunc_app.flac: End of file");
+    let mut io = MemoryIo::from_slice(TRUNC_APP);
+    let mut demux = FlacDemuxer::new();
+    let mut ctx = AVFormatContext::new("trunc_app.flac");
+    assert_eq!(demux.read_header(&mut ctx, &mut io), Err(AVERROR_EOF));
 }

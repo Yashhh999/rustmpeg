@@ -26,6 +26,10 @@ ffmpeg -f lavfi -i "sine=frequency=440:sample_rate=44100:duration=0.5" \
 ffmpeg -f lavfi -i "sine=frequency=440:sample_rate=44100:duration=1" -c:a flac seekbase.flac
 ffmpeg -i tone.wav -i cover16.png -map 0:a -map 1:v -c:v copy \
     -disposition:v attached_pic -c:a flac pic.flac
+ffmpeg -f lavfi -i "anullsrc=r=44100:cl=5.0(side)" -t 0.02 -c:a flac layout5.flac
+ffmpeg -f lavfi -i "anullsrc=r=44100:cl=5.1(side)" -t 0.02 -c:a flac layout6.flac
+ffmpeg -f lavfi -i "anullsrc=r=44100:cl=6.1"      -t 0.02 -c:a flac layout7.flac
+ffmpeg -f lavfi -i "anullsrc=r=44100:cl=5.0"      -t 0.02 -c:a flac mask50back.flac
 ```
 
 ## Fixture matrix
@@ -37,6 +41,9 @@ ffmpeg -i tone.wav -i cover16.png -map 0:a -map 1:v -c:v copy \
 | `cuesheet.flac` | `base.flac` with a CUESHEET block (tracks 1/2, ISRCs, one index each) inserted after STREAMINFO |
 | `seektable.flac` | `seekbase.flac` with a SEEKTABLE block (one point per real frame from ffprobe packet `pos`/`pts`/`duration`, offsets relative to the first frame, plus a `u64::MAX` placeholder) |
 | `pic_comment.flac` | `base.flac` with `METADATA_BLOCK_PICTURE=<base64 PNG>` appended to the VorbisComment (no PICTURE block) |
+| `layout5.flac`, `layout6.flac`, `layout7.flac` | untagged 5/6/7-channel FLACs: `flac_channel_layouts[]` gives 5.0(side)/5.1(side)/6.1 |
+| `mask50back.flac` | 5-channel FLAC whose 5.0(back) layout is not native, so the muxer wrote `WAVEFORMATEXTENSIBLE_CHANNEL_MASK=0x37` |
+| `trunc_app.flac` | `fLaC` + STREAMINFO + a non-last APPLICATION header claiming 100 bytes with 2 present |
 
 The block surgery is `generate.rs` (not a cargo test target):
 
@@ -53,6 +60,11 @@ ffprobe -v error -show_format -show_streams chmask.flac     > chmask.ffprobe.txt
 ffprobe -v error -show_chapters -show_format -show_streams cuesheet.flac > cuesheet.ffprobe.txt
 ffprobe -v error -show_packets -show_format seektable.flac  > seektable.ffprobe.txt
 ffprobe -v error -show_streams -show_format pic_comment.flac > pic_comment.ffprobe.txt
+ffprobe -v error -show_format -show_streams -show_packets layout5.flac > layout5.ffprobe.txt
+ffprobe -v error -show_format -show_streams -show_packets layout6.flac > layout6.ffprobe.txt
+ffprobe -v error -show_format -show_streams -show_packets layout7.flac > layout7.ffprobe.txt
+ffprobe -v error -show_format -show_streams -show_packets mask50back.flac > mask50back.ffprobe.txt
+ffprobe -v error -show_streams trunc_app.flac > trunc_app.ffprobe.txt 2>&1   # exit status 1
 ```
 
 Notable oracle details:
@@ -73,3 +85,14 @@ Notable oracle details:
   results with them.
 * `pic_comment.ffprobe.txt`: stream 1 is the attached PNG created by
   `ff_vorbis_comment(..., parse_picture=1)`.
+* `layout5/6/7.ffprobe.txt`: `channel_layout` is what
+  `ff_flac_set_channel_layout()` installs from `flac_channel_layouts[]` when
+  no `WAVEFORMATEXTENSIBLE_CHANNEL_MASK` tag is present - note
+  `AV_CHANNEL_LAYOUT_5POINT0` is the *side* layout (0x607), not 5.0(back)
+  (0x37).
+* `mask50back.ffprobe.txt`: the tag 0x37 was consumed by `flac_read_header`
+  (so it is not listed) and set the stream layout to 5.0; the muxer writes the
+  tag back because 5.0(back) is not a native FLAC order.
+* `trunc_app.ffprobe.txt`: ffprobe's stderr line for a truncated non-last
+  APPLICATION block (`avio_skip()` past EOF, then the header read fails with
+  `AVERROR_EOF`); exit status 1.

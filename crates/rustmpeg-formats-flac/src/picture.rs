@@ -3,11 +3,13 @@
 //! tables it consults (`ff_id3v2_mime_tags`, `ff_id3v2_picture_types`).
 //!
 //! Upstream stores the decoded image in the new stream's `attached_pic`
-//! packet. `AVStream` in `rustmpeg-format-core` has no such packet, so the
-//! image bytes are put in `codecpar.extradata` (length = picture data
-//! length); every other stream field (codec type/id, width/height,
-//! `AV_DISPOSITION_ATTACHED_PIC`, `comment`/`title` metadata) mirrors
-//! `ff_add_attached_pic` + `ff_flac_parse_picture` exactly.
+//! packet; that packet is reproduced exactly (payload, `stream_index`,
+//! `AV_PKT_FLAG_KEY`). The image bytes are additionally mirrored into
+//! `codecpar.extradata` for compatibility with this crate's earlier API
+//! (which predated `AVStream::attached_pic`). Every other stream field
+//! (codec type/id, width/height, `AV_DISPOSITION_ATTACHED_PIC`,
+//! `comment`/`title` metadata) mirrors `ff_add_attached_pic` +
+//! `ff_flac_parse_picture` exactly.
 //!
 //! `buf` must hold the `buf_size` picture payload bytes; anything after
 //! `buf_size` models the bytes that follow the metadata block in the file
@@ -17,6 +19,7 @@
 
 use rustmpeg_codec_core::codec_id::*;
 use rustmpeg_format_core::context::{disposition, AVFormatContext};
+use rustmpeg_util::{pkt_flag, AVPacket};
 
 /// `AV_EF_CRCCHECK` (libavcodec/defs.h).
 pub const AV_EF_CRCCHECK: i32 = 1 << 0;
@@ -339,14 +342,20 @@ pub fn parse_picture_with_options(
     };
 
     let st = ctx.new_stream();
-    // ff_add_attached_pic
+    // ff_add_attached_pic(s, NULL, NULL, &data, 0): the picture becomes the
+    // stream's inline attached_pic packet (data, stream index, key flag).
     st.disposition |= disposition::ATTACHED_PIC;
     st.codecpar.codec_type = AVMEDIA_TYPE_VIDEO;
+    let mut pkt = AVPacket::new(&pic.data);
+    pkt.stream_index = st.index;
+    pkt.flags |= pkt_flag::KEY;
+    st.attached_pic = Some(pkt);
+    // Compatibility mirror of the attached-pic payload: the crate has always
+    // exposed the image bytes in codecpar.extradata (see module docs).
+    st.codecpar.extradata = pic.data.clone();
     st.codecpar.codec_id = pic.codec_id;
     st.codecpar.width = pic.width;
     st.codecpar.height = pic.height;
-    // Attached-pic packet analogue (see module docs).
-    st.codecpar.extradata = pic.data.clone();
     // av_dict_set(&st->metadata, "comment", ff_id3v2_picture_types[type], 0)
     crate::dict::set(
         &mut st.metadata,
@@ -570,6 +579,11 @@ mod tests {
         assert_eq!(st.codecpar.codec_id, AV_CODEC_ID_PNG);
         assert_eq!((st.codecpar.width, st.codecpar.height), (640, 480));
         assert_eq!(st.codecpar.extradata.len(), 9);
+        // ff_add_attached_pic: inline packet with stream index and key flag.
+        let pic = st.attached_pic.as_ref().expect("attached picture");
+        assert_eq!(pic.data(), &[3; 9]);
+        assert_eq!(pic.stream_index, st.index);
+        assert_ne!(pic.flags & pkt_flag::KEY, 0);
         assert_eq!(crate::dict::get(&st.metadata, "comment", None, false), Some(0));
         assert_eq!(st.metadata[0].1, "Cover (front)");
         assert_eq!(crate::dict::get(&st.metadata, "title", None, false), Some(1));

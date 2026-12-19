@@ -19,9 +19,15 @@
 //!
 //! # Adaptations
 //!
-//! * The local `AVStream` has no `index_entries`/`attached_pic`, so the
-//!   SEEKTABLE index lives on [`FlacDemuxer`] and picture payloads go to
-//!   `codecpar.extradata` (see [`crate::picture`]).
+//! * The local `AVStream` has no `index_entries`, so the SEEKTABLE index
+//!   lives on [`FlacDemuxer`] and is exposed through [`FlacDemuxer::seek_points`].
+//!   Picture payloads go to `AVStream.attached_pic` like upstream, and are
+//!   mirrored into `codecpar.extradata` for compatibility (see
+//!   [`crate::picture`]). `avformat_queue_attached_pictures()` runs above the
+//!   demuxer; the core port is `rustmpeg_format_core::seek`. Raw audio packets
+//!   are walked by the demuxer itself instead of
+//!   `ff_raw_read_partial_packet` + the FLAC parser, so packet pts/duration
+//!   come from the frame walker.
 //! * ReplayGain is exposed as [`FlacDemuxer::replaygain`] instead of
 //!   `AV_PKT_DATA_REPLAYGAIN` coded side data.
 //! * `AVFormatContext.event_flags` (`AVFMT_EVENT_FLAG_METADATA_UPDATED`) is
@@ -189,9 +195,9 @@ pub struct FlacDemuxer {
     data: Vec<u8>,
     pos: usize,
     info: Option<FlacStreamInfo>,
-    /// STREAMINFO 34-byte body (codecpar extradata convention of our decoder:
-    /// upstream stores "fLaC"+blockhdr+body (42B); our decoder's `open`
-    /// expects the bare body, so we expose the bare body here).
+    /// STREAMINFO 34-byte body, copied verbatim to `codecpar.extradata`
+    /// exactly like `flac_read_header` (upstream stores the bare metadata
+    /// block body, not the "fLaC"+header form the encoder produces).
     streaminfo_body: Vec<u8>,
     next_pts: i64,
     started: bool,
@@ -312,14 +318,20 @@ impl FlacDemuxer {
                     | FLAC_METADATA_TYPE_PICTURE
             );
             if body + size > d.len() {
-                // Buffered types fail ffio_read_size with INVALIDDATA; the
-                // others are skipped with avio_skip, whose partial success is
-                // tolerated (the next loop sees EOF) - but the STREAMINFO
-                // check still runs in the same C iteration.
+                // Buffered types fail ffio_read_size with INVALIDDATA. The
+                // others go through avio_skip() = avio_seek(SEEK_CUR), which
+                // on a seekable input happily moves past EOF: if the block is
+                // the last one the loop ends and read_header succeeds, else
+                // the next 4-byte header read returns AVERROR_EOF (verified:
+                // ffprobe 9.1 prints "End of file" for a FLAC whose
+                // APPLICATION block is cut short).
                 if buffered || !found_streaminfo {
                     return Err(AVERROR_INVALIDDATA);
                 }
-                return Ok(d.len());
+                if last {
+                    return Ok(body + size);
+                }
+                return Err(AVERROR_EOF);
             }
             let block = &d[body..body + size];
 
@@ -612,15 +624,20 @@ impl InputFormat for FlacDemuxer {
     }
 }
 
+/// `flac_channel_layouts[]` of `libavcodec/flac.c` (`ff_flac_set_channel_layout`),
+/// the layout the FLAC decoder installs when the stream carries no channel
+/// mask tag: MONO, STEREO, SURROUND, QUAD, 5POINT0, 5POINT1, 6POINT1, 7POINT1.
+/// Note `AV_CHANNEL_LAYOUT_5POINT0` is the *side* layout (0x607), not
+/// `5POINT0_BACK` (0x37) - verified against ffprobe 9.1 on multichannel FLAC.
 fn default_mask(ch: i32) -> u64 {
     match ch {
         1 => 0x4,
         2 => 0x3,
         3 => 0x7,
         4 => 0x33,
-        5 => 0x37,
-        6 => 0x3F,
-        7 => 0x13F,
+        5 => 0x607,
+        6 => 0x60F,
+        7 => 0x70F,
         8 => 0x63F,
         _ => 0,
     }
@@ -1012,13 +1029,28 @@ mod tests {
 
     #[test]
     fn truncated_unsupported_block_is_tolerated() {
-        // avio_skip() partial success, then EOF: flac_read_header returns 0.
+        // Last metadata block: avio_skip() seeks past EOF, metadata_last ends
+        // the loop and flac_read_header returns 0 (avio_tell is past EOF).
         let si = streaminfo_body();
         let mut data = flac_with(&[(0, si), (2, vec![0; 2])]);
         let n = data.len();
         data.truncate(n - 2); // APPLICATION body short
         let ctx = open(&data).unwrap();
         assert_eq!(ctx.streams.len(), 1);
+    }
+
+    #[test]
+    fn truncated_unsupported_block_not_last_is_eof() {
+        // Same truncated APPLICATION block, but not the last one: the seek
+        // succeeds past EOF and the next 4-byte header read fails with
+        // AVERROR_EOF (oracle: ffprobe 9.1 reports "End of file").
+        let si = streaminfo_body();
+        let mut data = b"fLaC".to_vec();
+        data.extend_from_slice(&[0x00, 0x00, 0x00, 0x22]); // STREAMINFO, not last
+        data.extend_from_slice(&si);
+        data.extend_from_slice(&[0x02, 0x00, 0x00, 0x64]); // APPLICATION, not last
+        data.extend_from_slice(&[0xAA, 0xBB]);
+        assert_eq!(open(&data).err(), Some(AVERROR_EOF));
     }
 
     fn syncsafe(n: usize) -> [u8; 4] {

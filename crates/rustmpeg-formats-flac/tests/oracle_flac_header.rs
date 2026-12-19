@@ -23,7 +23,7 @@ use rustmpeg_formats_flac::{
     parse_picture, parse_picture_payload, FlacDemuxer, FlacMuxer, PictureParseOptions,
     LIBAVFORMAT_IDENT,
 };
-use rustmpeg_util::{AVERROR_EOF, AVERROR_INVALIDDATA, AVPacket};
+use rustmpeg_util::{pkt_flag, AVERROR_EOF, AVERROR_INVALIDDATA, AVPacket};
 
 const ORACLE_BITEXACT: &[u8] = include_bytes!("fixtures/oracle_bitexact.flac");
 const ORACLE_TAGS: &[u8] = include_bytes!("fixtures/oracle_tags.flac");
@@ -33,6 +33,8 @@ const ORACLE_PIC: &[u8] = include_bytes!("fixtures/oracle_pic.flac");
 const ORACLE_PIC_FRONT: &[u8] = include_bytes!("fixtures/oracle_pic_front.flac");
 const FFPROBE_PIC: &str = include_str!("fixtures/oracle_pic.ffprobe.txt");
 const FFPROBE_PIC_FRONT: &str = include_str!("fixtures/oracle_pic_front.ffprobe.txt");
+const LAYOUT5: &[u8] = include_bytes!("metadata/layout5.flac");
+const MASK50BACK: &[u8] = include_bytes!("metadata/mask50back.flac");
 
 const FLAC_METADATA_TYPE_PADDING: u8 = 1;
 const FLAC_METADATA_TYPE_VORBIS_COMMENT: u8 = 4;
@@ -236,6 +238,17 @@ fn oracle_picture_front_roundtrip() {
     roundtrip(ORACLE_PIC_FRONT, true);
 }
 
+/// Multichannel round trips: the channel-mask decision must reproduce the
+/// reference muxer byte for byte.
+#[test]
+fn oracle_multichannel_roundtrip() {
+    // 5.0(side): a native FLAC order, so no channel mask tag is written.
+    roundtrip(LAYOUT5, false);
+    // 5.0(back): the demuxer consumes the mask tag and the muxer re-adds it
+    // at the same dictionary position.
+    roundtrip(MASK50BACK, false);
+}
+
 /// ffprobe `-show_streams` text -> key/value map of one stream section.
 fn ffprobe_stream<'a>(text: &'a str, index: u32) -> Vec<(&'a str, &'a str)> {
     let mut out = Vec::new();
@@ -365,6 +378,11 @@ fn demuxer_exposes_attached_pic_stream() {
     assert_eq!((st.codecpar.width, st.codecpar.height), (16, 16));
     assert_eq!(st.metadata[0], ("comment".to_string(), "Cover (front)".to_string()));
     assert_eq!(st.metadata[1], ("title".to_string(), "Front cover".to_string()));
+    // ff_add_attached_pic: inline packet with the image, stream index, key.
+    let pic = st.attached_pic.as_ref().expect("attached picture");
+    assert_eq!(pic.data(), st.codecpar.extradata.as_slice());
+    assert_eq!(pic.stream_index, st.index);
+    assert_ne!(pic.flags & pkt_flag::KEY, 0);
     // No picture packets are returned by read_packet (attached_pic).
     assert!(d.packets.iter().all(|p| p.stream_index == 0));
 }

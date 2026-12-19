@@ -310,21 +310,24 @@ fn is_c_space(c: u8) -> bool {
 }
 
 /// One `%<width>d` conversion of `sscanf` (leading whitespace, optional sign,
-/// at most `width` digits). Returns `None` when no digit was consumed.
+/// at most `width` characters of the conversion - the sign counts toward the
+/// field width, as in C). Returns `None` when no digit was consumed.
 fn scan_int(s: &[u8], pos: &mut usize, width: usize) -> Option<i32> {
     while *pos < s.len() && is_c_space(s[*pos]) {
         *pos += 1;
     }
+    let mut remaining = width;
     let mut sign = 1i64;
     if *pos < s.len() && (s[*pos] == b'-' || s[*pos] == b'+') {
         if s[*pos] == b'-' {
             sign = -1;
         }
         *pos += 1;
+        remaining = remaining.saturating_sub(1);
     }
     let start = *pos;
     let mut v: i64 = 0;
-    while *pos < s.len() && s[*pos].is_ascii_digit() && *pos - start < width {
+    while *pos < s.len() && s[*pos].is_ascii_digit() && *pos - start < remaining {
         v = v.wrapping_mul(10).wrapping_add(i64::from(s[*pos] - b'0'));
         *pos += 1;
     }
@@ -633,6 +636,25 @@ mod tests {
             ),
             Ok(0)
         );
+    }
+
+    #[test]
+    fn sscanf_width_counts_the_sign() {
+        // C sscanf("%2d", "-59") reads "-5" (the sign is one field byte).
+        let mut p = 0;
+        assert_eq!(scan_int(b"-59", &mut p, 2), Some(-5));
+        assert_eq!(p, 2);
+        // "%03d" on "-123" reads "-12".
+        let mut p = 0;
+        assert_eq!(scan_int(b"-123", &mut p, 3), Some(-12));
+        assert_eq!(p, 3);
+        // Leading whitespace does not count toward the width.
+        let mut p = 0;
+        assert_eq!(scan_int(b" 12", &mut p, 2), Some(12));
+        assert_eq!(p, 3);
+        // A sign without a digit is not a successful conversion.
+        let mut p = 0;
+        assert_eq!(scan_int(b"-", &mut p, 2), None);
     }
 
     #[test]
