@@ -29,17 +29,22 @@
 //! bytes are identical to what upstream produces from the same side data.
 //!
 //! Deliberate limits (things the surrounding `rustmpeg-format-core` /
-//! `rustmpeg-codec-core` types cannot carry, or infrastructure not ported):
+//! `rustmpeg-codec-core` types cannot carry, or infrastructure not ported);
+//! the full function-by-function audit is in `AUDIT.md`:
 //! - `need_parsing` / parser stages are not represented: packets are the raw
 //!   demuxer output, exactly as `mxf_read_packet` produces them.
-//! - Audio service-type side data and MCA custom channel maps have no field;
-//!   the MCA parser only fills the native-mask approximation. The stream
-//!   display aspect ratio (`AVStream.display_aspect_ratio`) is exposed as
-//!   [`mxfdec::MxfDemuxer::stream_display_aspect_ratio`].
+//! - `AVCodecParameters` has no `coded_side_data` and only a reduced
+//!   `ch_layout` (mask + count). The values upstream keeps there are exposed
+//!   as typed per-stream demuxer fields:
+//!   [`mxfdec::MxfDemuxer::stream_mastering_display`],
+//!   [`mxfdec::MxfDemuxer::stream_content_light`],
+//!   [`mxfdec::MxfDemuxer::stream_display_aspect_ratio`],
+//!   [`mxfdec::MxfDemuxer::stream_audio_service_type`] and the full
+//!   [`mxfdec::MxfDemuxer::stream_channel_layout`] (the MCA custom map).
 //! - `AVFormatContext` has no metadata dictionary: context metadata is
 //!   exposed through [`mxfdec::MxfDemuxer::metadata`] and taken by the muxer
-//!   from [`mxfenc::MxfMuxer::metadata`]. Language conversion uses the
-//!   ISO 639-2/B pass-through (the avlanguage table is not ported).
+//!   from [`mxfenc::MxfMuxer::metadata`]. Language tags are converted to
+//!   ISO 639-2/B through the ported avlanguage table.
 //! - `AVFormatContext.key`/`keylen` have no local field: the AES key for
 //!   encrypted triplets is supplied with
 //!   [`mxfdec::MxfDemuxer::set_decryption_key`]; without it the upstream
@@ -60,6 +65,7 @@
     clippy::cast_sign_loss
 )]
 
+mod avlanguage;
 pub mod hdr;
 pub mod mxf;
 pub mod mxfdec;

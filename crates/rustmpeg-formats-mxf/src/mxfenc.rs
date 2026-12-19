@@ -162,7 +162,9 @@ pub fn ff_mxf_get_content_package_rate(time_base: AVRational) -> i32 {
         ),
     ];
     for &(rate, tb) in RATES {
-        if time_base.num == tb.num && time_base.den == tb.den {
+        // C compares with av_cmp_q, so an unreduced but equal time base
+        // (e.g. 2/50 for 1/25) still matches.
+        if rustmpeg_util::av_cmp_q(time_base, tb) == 0 {
             return rate;
         }
     }
@@ -2243,7 +2245,9 @@ impl MxfStreamContext {
     fn new() -> Self {
         Self {
             index: -1,
-            aspect_ratio: AVRational::new(0, 1),
+            // av_mallocz leaves {0, 0} (C writes 0/0 when the stream has no
+            // sample aspect ratio).
+            aspect_ratio: AVRational::new(0, 0),
             seq_closed_gop: 0,
             ..Self::default()
         }
@@ -4514,7 +4518,8 @@ impl MxfMuxer {
             let start = w.tell();
             self.write_primer_pack(ctx, w);
             self.write_klv_fill(w);
-            self.write_header_metadata_sets(ctx, w)?;
+            // C ignores the return value of mxf_write_header_metadata_sets.
+            let _ = self.write_header_metadata_sets(ctx, w);
             let pos = w.tell();
             let header_byte_count = (pos - start + i64::from(klv_fill_size(pos as u64))) as u64;
 
@@ -4627,7 +4632,7 @@ pub struct H264Sps {
     pub frame_mbs_only_flag: u8,
 }
 
-const H264_HIGH_PROFILES: &[u32] = &[100, 110, 122, 244, 44, 83, 86, 118, 128, 138, 139, 134, 135];
+const H264_HIGH_PROFILES: &[u32] = &[100, 110, 122, 244, 44, 83, 86, 118, 128, 138, 139, 134];
 const H264_SAR_TABLE: [(u16, u16); 17] = [
     (0, 1),
     (1, 1),
@@ -4648,12 +4653,31 @@ const H264_SAR_TABLE: [(u16, u16); 17] = [
     (2, 1),
 ];
 
-/// Minimal `ff_avc_decode_sps` for the fields mxfenc uses.
-fn parse_h264_sps(nal: &[u8]) -> Option<H264Sps> {
-    if nal.is_empty() {
-        return None;
+/// `ff_nal_unit_extract_rbsp`: drop emulation-prevention bytes
+/// (`00 00 03` -> `00 00`).
+fn nal_extract_rbsp(src: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(src.len());
+    let mut zeros = 0u32;
+    for &b in src {
+        if zeros >= 2 && b == 3 {
+            zeros = 0;
+            continue;
+        }
+        out.push(b);
+        if b == 0 {
+            zeros += 1;
+        } else {
+            zeros = 0;
+        }
     }
-    let mut gb = BitReader::new(&nal[1..]);
+    out
+}
+
+/// Minimal `ff_avc_decode_sps` for the fields mxfenc uses. `nal` is the NAL
+/// payload (the caller's start-code search already skipped the NAL header).
+fn parse_h264_sps(nal: &[u8]) -> Option<H264Sps> {
+    let rbsp = nal_extract_rbsp(nal);
+    let mut gb = BitReader::new(&rbsp);
     let mut sps = H264Sps {
         profile_idc: gb.u(8) as u8,
         constraint_set_flags: gb.u(8) as u8,
@@ -4726,53 +4750,61 @@ fn parse_h264_sps(nal: &[u8]) -> Option<H264Sps> {
             }
         }
     }
+    if sps.sar.den == 0 {
+        sps.sar = AVRational::new(1, 1);
+    }
     Some(sps)
 }
 
 /// `ff_nal_find_startcode` (libavformat/nal.c): first 00 00 01 at or after
-/// `pos`.
+/// `pos` (there must be at least one byte after it), including a leading zero
+/// when the start code is 00 00 00 01.
 fn nal_find_startcode(buf: &[u8], mut pos: usize) -> usize {
-    while pos + 3 <= buf.len() {
+    while pos + 3 < buf.len() {
         if buf[pos] == 0 && buf[pos + 1] == 0 && buf[pos + 2] == 1 {
-            return pos;
+            return if pos > 0 && buf[pos - 1] == 0 {
+                pos - 1
+            } else {
+                pos
+            };
         }
         pos += 1;
     }
     buf.len()
 }
 
-/// `avpriv_find_start_code` (libavcodec/startcode.c): returns the offset just
-/// past the start code and updates `state` with the code.
+/// `avpriv_find_start_code` (libavcodec/utils.c): returns the offset just
+/// past the NAL header and updates `state` with the 4-byte window ending in
+/// that NAL header (`state & 0x1f` is the NAL type for the first call).
 fn avpriv_find_start_code(buf: &[u8], start: usize, state: &mut u32) -> usize {
-    let mut i = start;
-    if i >= buf.len() {
-        return buf.len();
-    }
-    if buf.len() - i < 4 {
-        while i < buf.len() {
-            *state = (*state << 8) | u32::from(buf[i]);
-            i += 1;
-            if *state == 1 {
-                return i;
-            }
-        }
-        return buf.len();
+    let end = buf.len();
+    let mut p = start;
+    if p >= end {
+        return end;
     }
     for _ in 0..3 {
-        *state = (*state << 8) | u32::from(buf[i]);
-        i += 1;
-        if *state == 1 {
-            return i;
+        let tmp = state.wrapping_shl(8);
+        *state = tmp.wrapping_add(u32::from(buf[p]));
+        p += 1;
+        if tmp == 0x100 || p == end {
+            return p;
         }
     }
-    while i < buf.len() {
-        *state = (*state << 8) | u32::from(buf[i]);
-        i += 1;
-        if *state == 1 {
+    while p < end {
+        if buf[p - 1] > 1 {
+            p += 3;
+        } else if buf[p - 2] != 0 {
+            p += 2;
+        } else if buf[p - 3] != 0 || buf[p - 1] != 1 {
+            p += 1;
+        } else {
+            p += 1;
             break;
         }
     }
-    i
+    p = p.min(end) - 4;
+    *state = u32::from_be_bytes([buf[p], buf[p + 1], buf[p + 2], buf[p + 3]]);
+    p + 4
 }
 
 // ---------------------------------------------------------------------------
@@ -5055,11 +5087,18 @@ impl MxfMuxer {
             return false;
         }
         let si = st.index as usize;
-        let cid = u32::from_be_bytes([data[0x28], data[0x29], data[0x2a], data[0x2b]]) as u16;
-        self.streams[si].cid = i32::from(cid);
+        // C reads AV_RB32 at 0x28 into an int; a 43-byte packet reads one
+        // byte from the zero padding.
+        let cid = u32::from_be_bytes([
+            data[0x28],
+            data[0x29],
+            data[0x2a],
+            data.get(0x2b).copied().unwrap_or(0),
+        ]);
+        self.streams[si].cid = cid as i32;
         let mut found = None;
         for (i, &(entry_cid, interlaced, ref codec_ul)) in MXF_DNXHD_CODEC_ULS.iter().enumerate() {
-            if cid == entry_cid {
+            if cid == u32::from(entry_cid) {
                 found = Some((i, interlaced, *codec_ul));
                 break;
             }
@@ -5147,6 +5186,14 @@ impl MxfMuxer {
                     has_sps = true;
                     intra_only = (sps.constraint_set_flags >> 3) & 1 != 0;
                     self.streams[si].interlaced = i32::from(sps.frame_mbs_only_flag == 0);
+                    // C: aspect_ratio = {width*sar.num, height*sar.den}
+                    // reduced with max 1024*1024.
+                    let (num, den, _) = av_reduce(
+                        i64::from(st.codecpar.width) * i64::from(sps.sar.num),
+                        i64::from(st.codecpar.height) * i64::from(sps.sar.den),
+                        1024 * 1024,
+                    );
+                    self.streams[si].aspect_ratio = AVRational::new(num, den);
                     pos = nal_end;
                 }
                 8 => {
@@ -5269,18 +5316,17 @@ impl MxfMuxer {
 
         if st.codecpar.field_order > field_order::PROGRESSIVE {
             self.streams[si].interlaced = 1;
-            self.streams[si].field_dominance = if st.codecpar.field_order
-                == (if st.codecpar.field_order == field_order::TT
-                    || st.codecpar.field_order == field_order::TB
-                {
-                    field_order::TT
+            // Literal C: field_order == (field_order == TT || field_order == TB)
+            // ? 1 : 2 - the parenthesized boolean is 0/1, so this is 2 for
+            // every interlaced order (upstream quirk kept for parity).
+            let tt_or_tb = st.codecpar.field_order == field_order::TT
+                || st.codecpar.field_order == field_order::TB;
+            self.streams[si].field_dominance =
+                if st.codecpar.field_order == i32::from(tt_or_tb) {
+                    1
                 } else {
-                    field_order::BB
-                }) {
-                1
-            } else {
-                2
-            };
+                    2
+                };
         }
         let (num, den, _) = av_reduce(
             i64::from(st.codecpar.width) * i64::from(st.codecpar.sample_aspect_ratio.num),
@@ -6313,10 +6359,16 @@ fn av_timecode_init_from_components(
     ff: i32,
 ) -> Result<AVTimecode, i32> {
     let tc = crate::timecode::av_timecode_init(rate, flags, 0)?;
-    let fps = tc.fps as i64;
+    let fps = i64::from(tc.fps);
     let s = i64::from(hh) * 3600 + i64::from(mm) * 60 + i64::from(ss);
-    let s = s.checked_mul(fps).ok_or(-22)?;
-    let s = s.checked_add(i64::from(ff)).ok_or(-22)?;
+    // C: if (s != (int32_t)s) return AVERROR(EINVAL);
+    if s != i64::from(s as i32) {
+        return Err(-22);
+    }
+    let s = s.wrapping_mul(fps).wrapping_add(i64::from(ff));
+    if s != i64::from(s as i32) {
+        return Err(-22);
+    }
     let mut start = s as i32;
     if flags & AV_TIMECODE_FLAG_DROPFRAME != 0 {
         let tmins = 60 * hh + mm;
@@ -6333,8 +6385,10 @@ fn av_timecode_get_smpte_from_framenum(tc: &AVTimecode, framenum: i32) -> u32 {
     if drop != 0 {
         framenum = av_timecode_adjust_ntsc_framenum2(framenum, fps as i32);
     }
-    let ff = framenum % fps as i32;
-    let ss = framenum / fps as i32 % 60;
+    // C: fps is unsigned, so only ff/ss use unsigned division; mm/hh are
+    // computed in int64_t and stay signed.
+    let ff = (framenum as u32 % fps) as i32;
+    let ss = (framenum as u32 / fps % 60) as i32;
     let mm = (i64::from(framenum) / (i64::from(fps) * 60)) % 60;
     let hh = (i64::from(framenum) / (i64::from(fps) * 3600)) % 24;
     av_timecode_get_smpte(tc.rate, drop, hh as i32, mm as i32, ss, ff)
@@ -6467,7 +6521,10 @@ fn parse_iso8601_time(s: &str) -> Option<i64> {
 /// `mxf_parse_timestamp`: year(16),month(8),day(8),hour(8),minutes(8),
 /// msec/4(8) in a big-endian 64-bit word.
 fn mxf_parse_timestamp(timestamp64: i64) -> u64 {
-    let seconds = timestamp64.div_euclid(1_000_000);
+    // C: timestamp = timestamp64 / 1000000 (truncating) and
+    // (timestamp64 % 1000000) / 4000 (also truncating, then converted to
+    // uint64_t by the OR).
+    let seconds = timestamp64 / 1_000_000;
     let days = seconds.div_euclid(86_400);
     let secs_of_day = seconds.rem_euclid(86_400);
     let (year, month, day) = days_to_civil(days);
@@ -6480,7 +6537,7 @@ fn mxf_parse_timestamp(timestamp64: i64) -> u64 {
         | ((hour as u64) << 24)
         | ((min as u64) << 16)
         | ((sec as u64) << 8)
-        | ((timestamp64.rem_euclid(1_000_000) / 4000) as u64)
+        | (((timestamp64 % 1_000_000) / 4000) as u64)
 }
 
 /// `days_from_civil` inverse (proleptic Gregorian), as in libavutil/time_internal
@@ -6630,5 +6687,37 @@ mod tests {
         il.init(2);
         il.add(mk(1, 0), &orders).unwrap();
         assert_eq!(il.get(2, true).unwrap().stream_index, 1);
+    }
+
+    #[test]
+    fn content_package_rate_compares_rationals() {
+        // av_cmp_q: unreduced but equal time bases still match.
+        assert_eq!(ff_mxf_get_content_package_rate(AVRational::new(1, 25)), 4);
+        assert_eq!(ff_mxf_get_content_package_rate(AVRational::new(2, 50)), 4);
+        assert_eq!(
+            ff_mxf_get_content_package_rate(AVRational::new(1001, 30000)),
+            7
+        );
+        assert_eq!(ff_mxf_get_content_package_rate(AVRational::new(1, 13)), 0);
+    }
+
+    #[test]
+    fn find_start_code_state_is_nal_type() {
+        // 00 00 00 01 67 ...: `state` ends in the NAL header (SPS = 7) and
+        // the returned position points just past it.
+        let data = [0u8, 0, 0, 1, 0x67, 0x42, 0x00, 0x1e];
+        let mut state = u32::MAX;
+        let pos = avpriv_find_start_code(&data, 0, &mut state);
+        assert_eq!(state & 0x1f, 7);
+        assert_eq!(pos, 5);
+    }
+
+    #[test]
+    fn dnxhd_short_packet_does_not_panic() {
+        let mut mux = MxfMuxer::new();
+        mux.streams = vec![MxfStreamContext::new()];
+        let st = AVStream::new(0);
+        // 43 bytes: C reads one byte from the packet padding for the CID.
+        assert!(!mux.parse_dnxhd_frame(&st, &AVPacket::new(&[0u8; 43])));
     }
 }

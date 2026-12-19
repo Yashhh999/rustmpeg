@@ -6,14 +6,16 @@
 //! payload/size/timestamps/position/flags, seek landing) follows the C
 //! control flow and integer math.
 //!
-//! Not representable through this repo's `AVStream`/`AVCodecParameters` and
-//! therefore not exposed (see the crate docs for the full list): `need_parsing`,
-//! MCA custom channel order and audio service type side data. Values that the
-//! shared stream types cannot carry are exposed as typed per-stream values
-//! instead: [`MxfDemuxer::stream_mastering_display`] /
-//! [`MxfDemuxer::stream_content_light`] (upstream `coded_side_data`) and
+//! Not representable through this repo's `AVStream`/`AVCodecParameters`:
+//! `need_parsing` and `AVStream.cur_dts` (see the crate docs for the full
+//! list). Values that the shared stream types cannot carry are exposed as
+//! typed per-stream values instead: [`MxfDemuxer::stream_mastering_display`] /
+//! [`MxfDemuxer::stream_content_light`] (upstream `coded_side_data`),
 //! [`MxfDemuxer::stream_display_aspect_ratio`] (upstream
-//! `AVStream.display_aspect_ratio`). `AVFormatContext.error_recognition` is
+//! `AVStream.display_aspect_ratio`), [`MxfDemuxer::stream_audio_service_type`]
+//! (upstream `AV_PKT_DATA_AUDIO_SERVICE_TYPE`) and
+//! [`MxfDemuxer::stream_channel_layout`] (the full `AVChannelLayout`,
+//! including the MCA custom map). `AVFormatContext.error_recognition` is
 //! mirrored by [`MxfDemuxer::error_recognition`] (used by the OPAtom
 //! no-index check) and `AVFormatContext.key` is not a context field; the AES
 //! key for encrypted triplets is passed with
@@ -710,6 +712,14 @@ pub struct MxfDemuxer {
     /// Per-stream `AVStream.display_aspect_ratio` (the local `AVStream` has
     /// no such field). `{0, 0}` when the descriptor carries none.
     pub stream_display_aspect_ratio: Vec<AVRational>,
+    /// Per-stream full `AVChannelLayout` produced by `parse_mca_labels`
+    /// (upstream `AVCodecParameters.ch_layout`). The local codec-parameter
+    /// layout only carries a native mask + count, so the custom channel map
+    /// (MCA labels) is preserved here.
+    pub stream_channel_layout: Vec<rustmpeg_util::AVChannelLayout>,
+    /// Per-stream `AV_PKT_DATA_AUDIO_SERVICE_TYPE` side data from the MCA
+    /// labels (upstream `coded_side_data`, which has no local field).
+    pub stream_audio_service_type: Vec<Option<i32>>,
     /// `AVFormatContext.error_recognition` (default `AV_EF_CRCCHECK`). Only
     /// [`AV_EF_EXPLODE`] changes demuxer behaviour: an OPAtom file without an
     /// index fails in `read_header` instead of being demuxed best-effort.
@@ -749,6 +759,8 @@ impl MxfDemuxer {
             stream_mastering_display: Vec::new(),
             stream_content_light: Vec::new(),
             stream_display_aspect_ratio: Vec::new(),
+            stream_channel_layout: Vec::new(),
+            stream_audio_service_type: Vec::new(),
             error_recognition: AV_EF_CRCCHECK,
         }
     }
@@ -1219,7 +1231,8 @@ impl MxfDemuxer {
         self.local_tags
             .resize(item_num as usize * item_len as usize, 0);
         self.local_tags_count = item_num as usize;
-        avio_read(io, &mut self.local_tags)?;
+        // C ignores the avio_read return (the buffer is zero-filled).
+        let _ = avio_read(io, &mut self.local_tags);
         Ok(())
     }
 
@@ -1246,9 +1259,13 @@ impl MxfDemuxer {
             self.current_partition = Some(self.partitions.len() - 1);
         }
         let pidx = self.current_partition.unwrap();
+        // C writes each field into the array entry as it reads it, so a
+        // failed partition pack keeps the fields parsed so far; the backward
+        // parse path later observes them.
         self.partitions[pidx] = MxfPartition::default();
-        let pack_length = (avio_tell(io) - klv.offset + klv.length as i64) as i32;
-        let pack_ofs = klv.offset;
+        self.partitions[pidx].pack_length =
+            (avio_tell(io) - klv.offset + klv.length as i64) as i32;
+        self.partitions[pidx].pack_ofs = klv.offset;
 
         // The key was copied into klv.key; uid[13] is the partition kind.
         let uid = klv.key;
@@ -1258,23 +1275,25 @@ impl MxfDemuxer {
             4 => PartitionType::Footer,
             _ => return Err(AVERROR_INVALIDDATA),
         };
+        self.partitions[pidx].r#type = type_;
         // consider both footers to be closed (there is only Footer and CompleteFooter)
-        let closed = type_ == PartitionType::Footer || (uid[14] & 1) == 0;
-        let complete = uid[14] > 2;
+        self.partitions[pidx].closed = type_ == PartitionType::Footer || (uid[14] & 1) == 0;
+        self.partitions[pidx].complete = uid[14] > 2;
         avio_skip(io, 4);
-        let kag_size = avio_rb32(io) as i32;
+        self.partitions[pidx].kag_size = avio_rb32(io) as i32;
         let this_partition = avio_rb64(io);
         if this_partition != (klv.offset - self.run_in) as u64 {
             return Err(AVERROR_INVALIDDATA);
         }
         let mut previous_partition = avio_rb64(io);
+        self.partitions[pidx].previous_partition = previous_partition;
         let footer_partition = avio_rb64(io);
-        let header_byte_count = avio_rb64(io) as i64;
-        let index_byte_count = avio_rb64(io) as i64;
-        let index_sid = avio_rb32(io) as i32;
-        let body_offset = avio_rb64(io) as i64;
-        let body_sid = avio_rb32(io) as i32;
-        if body_offset < 0 {
+        self.partitions[pidx].header_byte_count = avio_rb64(io) as i64;
+        self.partitions[pidx].index_byte_count = avio_rb64(io) as i64;
+        self.partitions[pidx].index_sid = avio_rb32(io) as i32;
+        self.partitions[pidx].body_offset = avio_rb64(io) as i64;
+        self.partitions[pidx].body_sid = avio_rb32(io) as i32;
+        if self.partitions[pidx].body_offset < 0 {
             return Err(AVERROR_INVALIDDATA);
         }
 
@@ -1303,6 +1322,7 @@ impl MxfDemuxer {
             if previous_partition == this_partition {
                 previous_partition = 0;
             }
+            self.partitions[pidx].previous_partition = previous_partition;
         }
 
         // some files don't have FooterPartition set in every partition
@@ -1347,24 +1367,9 @@ impl MxfDemuxer {
             _ => MxfOp::Op1a, // unknown operational pattern: guess OP1a
         };
 
-        let mut kag_size = kag_size;
-        if kag_size <= 0 || kag_size > (1 << 20) {
-            kag_size = if self.op == MxfOp::SonyOpt { 512 } else { 1 };
+        if self.partitions[pidx].kag_size <= 0 || self.partitions[pidx].kag_size > (1 << 20) {
+            self.partitions[pidx].kag_size = if self.op == MxfOp::SonyOpt { 512 } else { 1 };
         }
-
-        let partition = &mut self.partitions[pidx];
-        partition.pack_length = pack_length;
-        partition.pack_ofs = pack_ofs;
-        partition.r#type = type_;
-        partition.closed = closed;
-        partition.complete = complete;
-        partition.kag_size = kag_size;
-        partition.previous_partition = previous_partition;
-        partition.header_byte_count = header_byte_count;
-        partition.index_byte_count = index_byte_count;
-        partition.index_sid = index_sid;
-        partition.body_offset = body_offset;
-        partition.body_sid = body_sid;
         Ok(())
     }
 
@@ -1395,17 +1400,23 @@ impl MxfDemuxer {
         avio_skip(io, 4); // useless size of objects, always 16 according to specs
         // Rust cannot recover from an allocator abort, so a failed
         // reservation maps to AVERROR(ENOMEM) like av_malloc_array.
-        let mut refs = Vec::new();
-        refs.try_reserve_exact(count).map_err(|_| -12)?;
-        let mut buf = [0u8; 16];
-        for _ in 0..count {
-            let n = avio_read(io, &mut buf).unwrap_or(0);
-            if n != 16 {
-                return Err(AVERROR_INVALIDDATA);
-            }
-            refs.push(buf);
+        let mut raw: Vec<u8> = Vec::new();
+        raw.try_reserve_exact(count * 16).map_err(|_| -12)?;
+        raw.resize(count * 16, 0);
+        // C reads the whole array with one avio_read and returns its raw
+        // error; a short read is AVERROR_INVALIDDATA.
+        let n = avio_read(io, &mut raw)?;
+        if n != count * 16 {
+            return Err(AVERROR_INVALIDDATA);
         }
-        Ok(refs)
+        Ok(raw
+            .chunks_exact(16)
+            .map(|chunk| {
+                let mut uid = [0u8; 16];
+                uid.copy_from_slice(chunk);
+                uid
+            })
+            .collect())
     }
 
     /// `mxf_read_content_storage`.
@@ -1475,8 +1486,7 @@ impl MxfDemuxer {
             0x3C05 => {
                 let mut v = [0u8; 16];
                 read_uid(io, &mut v);
-                // Upstream unparses its zero-initialized local `uid`, not `v`.
-                let s = av_uuid_unparse(&[0u8; 16]);
+                let s = av_uuid_unparse(&v);
                 dict_set(&mut self.metadata, "product_uid", &s);
             }
             0x3C06 => {
@@ -1497,13 +1507,13 @@ impl MxfDemuxer {
             0x3C09 => {
                 let mut v = [0u8; 16];
                 read_uid(io, &mut v);
-                let s = av_uuid_unparse(&[0u8; 16]);
+                let s = av_uuid_unparse(&v);
                 dict_set(&mut self.metadata, "generation_uid", &s);
             }
             0x3C0A => {
                 let mut v = [0u8; 16];
                 read_uid(io, &mut v);
-                let s = av_uuid_unparse(&[0u8; 16]);
+                let s = av_uuid_unparse(&v);
                 dict_set(&mut self.metadata, "uid", &s);
             }
             _ => {}
@@ -1580,7 +1590,8 @@ impl TimecodeComponent {
         _uid: &Uid,
     ) -> Result<(), i32> {
         match tag {
-            0x1501 => self.start_frame = avio_rb64(io) as i64,
+            // C stores the uint64 into `int start_frame` (truncating).
+            0x1501 => self.start_frame = avio_rb64(io) as i32 as i64,
             0x1502 => self.rate = AVRational::new(i32::from(avio_rb16(io)), 1),
             0x1503 => self.drop_frame = i32::from(avio_r8(io)),
             _ => {}
@@ -1706,7 +1717,9 @@ impl IndexTableSegment {
             return Err(AVERROR_INVALIDDATA);
         }
         self.nb_index_entries = nb_index_entries as i32;
-        let length = avio_rb32(io);
+        // C: int length = avio_rb32(pb); values >= 0x80000000 are negative
+        // and rejected by the `< 11` check.
+        let length = avio_rb32(io) as i32;
         if self.nb_index_entries != 0 && length < 11 {
             return Err(AVERROR_INVALIDDATA);
         }
@@ -1879,7 +1892,12 @@ impl Descriptor {
                 break; // SMPTE 377M E.2.46
             }
         }
-        descriptor.pix_fmt = ff_mxf_decode_pixel_layout(&layout);
+        // C writes pix_fmt only on a match (ff_mxf_decode_pixel_layout), so
+        // an unknown layout must not reset a previously parsed format.
+        let pix_fmt = ff_mxf_decode_pixel_layout(&layout);
+        if pix_fmt != -1 {
+            descriptor.pix_fmt = pix_fmt;
+        }
     }
 
     fn parse_tag(
@@ -1900,8 +1918,9 @@ impl Descriptor {
             0x3202 => self.height = avio_rb32(io) as i32,
             0x320C => self.frame_layout = i32::from(avio_r8(io)),
             0x320D => {
-                let entry_count = avio_rb32(io);
-                let entry_size = avio_rb32(io);
+                // C stores both in `int`: a value with bit 31 set is negative.
+                let entry_count = avio_rb32(io) as i32;
+                let entry_size = avio_rb32(io) as i32;
                 if entry_size == 4 {
                     self.video_line_map[0] = if entry_count > 0 {
                         avio_rb32(io) as i32
@@ -2366,39 +2385,44 @@ impl MxfDemuxer {
         let mut sorted: Vec<usize> = Vec::new();
         let mut last_body_sid: i32 = -1;
         let mut last_index_sid: i32 = -1;
-        let mut last_index_start: i64 = -1;
+        let mut last_index_start: i32 = -1;
 
         for i in 0..unsorted.len() {
             let mut best: i32 = -1;
             let mut best_body_sid: i32 = -1;
             let mut best_index_sid: i32 = -1;
-            let mut best_index_start: i64 = -1;
+            let mut best_index_start: i32 = -1;
             let mut best_index_duration: u64 = 0;
 
             for &j in &unsorted {
                 let s = &mg[j];
-                let start = s.index_start_position as i64;
+                // C stores the uint64_t IndexStartPosition in `int`
+                // (truncating) and compares uint64_t against int, so the int
+                // is converted back to uint64_t (sign-extended).
+                let start = s.index_start_position;
+                let last_start = last_index_start as i64 as u64;
+                let best_start = best_index_start as i64 as u64;
                 if (i == 0
                     || s.body_sid > last_body_sid
                     || (s.body_sid == last_body_sid && s.index_sid > last_index_sid)
                     || (s.body_sid == last_body_sid
                         && s.index_sid == last_index_sid
-                        && start > last_index_start))
+                        && start > last_start))
                     && (best == -1
                         || s.body_sid < best_body_sid
                         || (s.body_sid == best_body_sid && s.index_sid < best_index_sid)
                         || (s.body_sid == best_body_sid
                             && s.index_sid == best_index_sid
-                            && start < best_index_start)
+                            && start < best_start)
                         || (s.body_sid == best_body_sid
                             && s.index_sid == best_index_sid
-                            && start == best_index_start
+                            && start == best_start
                             && s.index_duration > best_index_duration))
                 {
                     best = j as i32;
                     best_body_sid = s.body_sid;
                     best_index_sid = s.index_sid;
-                    best_index_start = start;
+                    best_index_start = s.index_start_position as i32;
                     best_index_duration = s.index_duration;
                 }
             }
@@ -2502,10 +2526,12 @@ impl MxfDemuxer {
 
         while i >= 0 && i < it.nb_segments {
             let s = &self.groups.index_table_segments[it.segments[i as usize]];
-            if (s.index_start_position as i64) <= edit_unit
-                && edit_unit < (s.index_start_position as i64).wrapping_add(s.index_duration as i64)
-            {
-                let mut index = edit_unit - s.index_start_position as i64;
+            // IndexStartPosition is uint64_t in C, so these comparisons are
+            // unsigned (edit_unit is converted, and the end wraps).
+            let eu = edit_unit as u64;
+            let start = s.index_start_position;
+            if start <= eu && eu < start.wrapping_add(s.index_duration) {
+                let mut index = eu.wrapping_sub(start) as i64;
                 let offset_temp: i64;
                 if s.edit_unit_byte_count != 0 {
                     let eubc = i64::from(s.edit_unit_byte_count);
@@ -2527,9 +2553,12 @@ impl MxfDemuxer {
 
                 let (offset, partition) =
                     self.mxf_absolute_bodysid_offset(it.body_sid, offset_temp)?;
-                return Ok((edit_unit, offset, partition));
+                // C writes the EditUnit back rescaled to the segment's
+                // IndexEditRate; mxf_read_seek uses it as the new PTS.
+                let edit_unit_out = av_rescale_q(edit_unit, edit_rate, s.index_edit_rate);
+                return Ok((edit_unit_out, offset, partition));
             } else if dir == 0 {
-                if edit_unit < s.index_start_position as i64 {
+                if eu < start {
                     dir = -1;
                 } else {
                     dir = 1;
@@ -2706,14 +2735,18 @@ impl MxfDemuxer {
                 }
                 self.groups.index_table_segments[seg_idx].offset = offset_temp;
 
-                let eubc = i64::from(self.groups.index_table_segments[seg_idx].edit_unit_byte_count);
-                let dur = self.groups.index_table_segments[seg_idx].index_duration as i64;
+                // C: unsigned int * uint64_t and int64_t += uint64_t are
+                // unsigned; the limits are converted to uint64_t.
+                let eubc = u64::from(self.groups.index_table_segments[seg_idx].edit_unit_byte_count);
+                let dur = self.groups.index_table_segments[seg_idx].index_duration;
                 if eubc != 0
-                    && (dur > i64::MAX / eubc || eubc * dur > i64::MAX - offset_temp)
+                    && (dur > (i64::MAX / eubc as i64) as u64
+                        || eubc.wrapping_mul(dur) > (i64::MAX - offset_temp) as u64)
                 {
                     return Err(AVERROR_INVALIDDATA);
                 }
-                offset_temp = offset_temp.wrapping_add(eubc.wrapping_mul(dur));
+                offset_temp = (offset_temp as u64)
+                    .wrapping_add(eubc.wrapping_mul(dur)) as i64;
 
                 if dur != 0 {
                     continue;
@@ -2821,17 +2854,19 @@ impl MxfDemuxer {
         }
     }
 
-    /// `parse_mca_labels`: fills the native mask approximation of the channel
-    /// layout, returns the (possibly) unambiguous language.
+    /// `parse_mca_labels`: builds the channel layout from the MCA labels
+    /// (custom map, then `av_channel_layout_retype(..., CANONICAL)`),
+    /// returning the (possibly) unambiguous language and the audio service
+    /// type that upstream attaches as `AV_PKT_DATA_AUDIO_SERVICE_TYPE`.
     fn parse_mca_labels(
         &self,
         descriptor: &Descriptor,
-    ) -> Result<(u64, Option<String>), i32> {
+        ch_layout: &mut rustmpeg_util::AVChannelLayout,
+    ) -> Result<(Option<String>, Option<i32>), i32> {
         let mut language: Option<String> = None;
         let mut ambiguous_language = false;
         let mut service_type: i32 = audio_service_type::NB;
         let mut ambiguous_service_type = false;
-        let mut mask: u64 = 0;
 
         for r in &descriptor.sub_descriptors_refs {
             let Some(idx) =
@@ -2840,6 +2875,14 @@ impl MxfDemuxer {
                 continue;
             };
             let label = &self.groups.audio_channel_label_sub_descriptors[idx];
+
+            if ch_layout.order == rustmpeg_util::AV_CHANNEL_ORDER_UNSPEC {
+                ch_layout.uninit();
+                let ret = ch_layout.custom_init(descriptor.channels);
+                if ret < 0 {
+                    return Err(ret);
+                }
+            }
 
             for ordering in CHANNEL_ORDERING {
                 if is_klv_key(&label.mca_label_dictionary_id, &ordering.uid) {
@@ -2850,7 +2893,7 @@ impl MxfDemuxer {
                     if target_channel <= 0 || target_channel > descriptor.channels {
                         return Err(AVERROR_INVALIDDATA);
                     }
-                    mask |= av_channel_mask(ordering.channel);
+                    ch_layout.map[(target_channel - 1) as usize].id = ordering.channel;
                     if service_type == audio_service_type::NB {
                         service_type = ordering.service_type;
                     } else if service_type != ordering.service_type {
@@ -2893,26 +2936,49 @@ impl MxfDemuxer {
             }
         }
 
-        let _ = (service_type, ambiguous_service_type);
         let language = if ambiguous_language { None } else { language };
-        Ok((mask, language))
+
+        // Upstream attaches the service type as coded side data; the local
+        // codec parameters have no side-data field, so it is returned for
+        // MxfDemuxer::stream_audio_service_type.
+        let service = if service_type != audio_service_type::NB
+            && service_type != audio_service_type::MAIN
+            && !ambiguous_service_type
+        {
+            Some(service_type)
+        } else {
+            None
+        };
+
+        let ret = ch_layout.retype(
+            0,
+            rustmpeg_util::AV_CHANNEL_LAYOUT_RETYPE_FLAG_CANONICAL,
+        );
+        if ret < 0 {
+            return Err(ret);
+        }
+        Ok((language, service))
     }
 
-    /// `set_language` (reduced to ISO 639-2/B pass-through; see crate docs).
+    /// `set_language`: the primary tag (first bytes up to '-') is converted
+    /// to ISO 639-2/B through the avlanguage table.
     fn set_language(dict: &mut Vec<(String, String)>, rfc5646: &str) {
         if rfc5646.len() > 1 {
             let bytes = rfc5646.as_bytes();
             let mut primary = [0u8; 3];
             primary[0] = bytes[0];
             primary[1] = bytes[1];
-            if bytes.len() > 2 && bytes[2] != b'-' {
-                primary[2] = bytes[2];
+            if bytes.get(2).copied().unwrap_or(0) != b'-' {
+                primary[2] = bytes.get(2).copied().unwrap_or(0);
             }
-            // The ISO639-2/B conversion table (avlanguage.c) is not ported;
-            // a three-letter primary tag is already ISO 639-2/B.
-            if primary.iter().all(u8::is_ascii_alphabetic) && primary[2] != 0 {
-                let s = String::from_utf8_lossy(&primary).into_owned();
-                dict_set(dict, "language", &s);
+            let len = primary.iter().position(|&b| b == 0).unwrap_or(3);
+            if let Ok(tag) = std::str::from_utf8(&primary[..len]) {
+                if let Some(iso) = crate::avlanguage::convert_lang_to(
+                    tag,
+                    crate::avlanguage::ISO639_2_BIBL,
+                ) {
+                    dict_set(dict, "language", iso);
+                }
             }
         }
     }
@@ -3027,6 +3093,9 @@ impl MxfDemuxer {
         self.stream_mastering_display.push(None);
         self.stream_content_light.push(None);
         self.stream_display_aspect_ratio.push(AVRational::new(0, 0));
+        self.stream_channel_layout
+            .push(rustmpeg_util::AVChannelLayout::default());
+        self.stream_audio_service_type.push(None);
         let track_id = self.groups.tracks[track_idx].track_id;
         let track_name = self.groups.tracks[track_idx].name.clone();
         let data_def = self.groups.sequences[seq_idx].data_definition_ul;
@@ -3098,7 +3167,10 @@ impl MxfDemuxer {
             };
             let seq_ref = self.groups.tracks[mat_track_idx].sequence_ref;
 
-            if let Some(tc) = self.mxf_resolve_timecode_component(&seq_ref) {
+            // C resolves sequence_ref only against TimecodeComponent here
+            // (no PulldownComponent indirection).
+            if let Some(tc_idx) = self.resolve_timecode_component_set(&seq_ref) {
+                let tc = self.groups.timecode_components[tc_idx];
                 let flags = if tc.drop_frame == 1 {
                     AV_TIMECODE_FLAG_DROPFRAME
                 } else {
@@ -3153,8 +3225,9 @@ impl MxfDemuxer {
 
                 let sp_tracks = self.groups.source_packages[sp].tracks_refs.clone();
                 for tr in sp_tracks {
+                    // C: an unresolvable strong ref here is fatal.
                     let Some(ti) = self.resolve_track(&tr) else {
-                        continue;
+                        return Err(AVERROR_INVALIDDATA);
                     };
                     if self.groups.tracks[ti].track_id == comp.source_track_id {
                         source_track = Some(ti);
@@ -3213,6 +3286,9 @@ impl MxfDemuxer {
             self.stream_mastering_display.push(None);
             self.stream_content_light.push(None);
             self.stream_display_aspect_ratio.push(AVRational::new(0, 0));
+            self.stream_channel_layout
+                .push(rustmpeg_util::AVChannelLayout::default());
+            self.stream_audio_service_type.push(None);
             ctx.streams[st_idx].id = self.groups.tracks[mat_track_idx].track_id;
 
             let descriptor = self.mxf_resolve_descriptor(
@@ -3293,7 +3369,8 @@ impl MxfDemuxer {
                 }
             }
 
-            self.mxf_parse_physical_source_package(src_idx, &mut ctx.streams[st_idx])?;
+            // C ignores the return value of mxf_parse_physical_source_package.
+            let _ = self.mxf_parse_physical_source_package(src_idx, &mut ctx.streams[st_idx]);
 
             if ctx.streams[st_idx].codecpar.codec_type == AVMEDIA_TYPE_VIDEO {
                 self.groups.tracks[src_idx].intra_only =
@@ -3322,19 +3399,32 @@ impl MxfDemuxer {
                             if (descriptor.video_line_map[0] + descriptor.video_line_map[1]) % 2
                                 != 0
                             {
-                                ctx.streams[st_idx].codecpar.field_order =
-                                    match descriptor.field_dominance {
-                                        0 | 1 => field_order::TT,
-                                        2 => field_order::TB,
-                                        _ => field_order::UNKNOWN,
-                                    };
+                                // Unknown dominance only requests a sample
+                                // upstream and keeps the current value (e.g.
+                                // PROGRESSIVE set for SegmentedFrame).
+                                match descriptor.field_dominance {
+                                    0 | 1 => {
+                                        ctx.streams[st_idx].codecpar.field_order =
+                                            field_order::TT;
+                                    }
+                                    2 => {
+                                        ctx.streams[st_idx].codecpar.field_order =
+                                            field_order::TB;
+                                    }
+                                    _ => {}
+                                }
                             } else {
-                                ctx.streams[st_idx].codecpar.field_order =
-                                    match descriptor.field_dominance {
-                                        0 | 1 => field_order::BB,
-                                        2 => field_order::BT,
-                                        _ => field_order::UNKNOWN,
-                                    };
+                                match descriptor.field_dominance {
+                                    0 | 1 => {
+                                        ctx.streams[st_idx].codecpar.field_order =
+                                            field_order::BB;
+                                    }
+                                    2 => {
+                                        ctx.streams[st_idx].codecpar.field_order =
+                                            field_order::BT;
+                                    }
+                                    _ => {}
+                                }
                             }
                         }
                         // Turn field height into frame height.
@@ -3483,10 +3573,25 @@ impl MxfDemuxer {
                     return Err(AVERROR_INVALIDDATA);
                 }
 
-                let (mask, language) = self.parse_mca_labels(&descriptor)?;
-                if mask != 0 {
-                    ctx.streams[st_idx].codecpar.ch_layout.mask = mask;
+                // Upstream works on the full AVChannelLayout. The local
+                // codec parameters only keep mask+count, so the full layout
+                // (custom MCA map) is exposed on the demuxer and the reduced
+                // struct receives its representable part.
+                let mut ch_layout = rustmpeg_util::AVChannelLayout::default();
+                ch_layout.nb_channels = descriptor.channels;
+                let (language, service) =
+                    self.parse_mca_labels(&descriptor, &mut ch_layout)?;
+                if ch_layout.order == rustmpeg_util::AV_CHANNEL_ORDER_NATIVE
+                    || ch_layout.order == rustmpeg_util::AV_CHANNEL_ORDER_AMBISONIC
+                {
+                    ctx.streams[st_idx].codecpar.ch_layout.mask = ch_layout.mask;
+                    ctx.streams[st_idx].codecpar.ch_layout.nb_channels = ch_layout.nb_channels;
+                } else {
+                    ctx.streams[st_idx].codecpar.ch_layout.mask = ch_layout.subset(u64::MAX);
+                    ctx.streams[st_idx].codecpar.ch_layout.nb_channels = ch_layout.nb_channels;
                 }
+                self.stream_channel_layout[st_idx] = ch_layout;
+                self.stream_audio_service_type[st_idx] = service;
                 if let Some(language) = language {
                     Self::set_language(&mut ctx.streams[st_idx].metadata, &language);
                 }
@@ -4134,7 +4239,9 @@ impl MxfDemuxer {
             // upstream: "probably incorrect decryption key"
         }
         size -= 32;
-        // av_get_packet takes an int in C.
+        // av_get_packet takes an int in C and sets pkt->pos to the current
+        // position before reading.
+        let pkt_pos = avio_tell(io);
         let mut data = av_get_packet(io, i64::from(size as i32))?;
         if (data.len() as u64) < plaintext_size {
             return Err(AVERROR_INVALIDDATA);
@@ -4153,6 +4260,7 @@ impl MxfDemuxer {
         av_shrink_packet(&mut data, orig_size as i32);
         let mut pkt = AVPacket::new(&data);
         pkt.stream_index = index;
+        pkt.pos = pkt_pos;
         let skip = end - avio_tell(io);
         avio_skip(io, skip);
         Ok(pkt)
@@ -4245,14 +4353,32 @@ impl MxfDemuxer {
                     && read_klv.key[13] == 0x01
                     && read_klv.key[14] == 0x10
                 {
-                    pkt = self.mxf_get_d10_aes3_packet(ctx, io, st_idx, read_klv.length as i64)?;
+                    match self.mxf_get_d10_aes3_packet(ctx, io, st_idx, read_klv.length as i64) {
+                        Ok(p) => pkt = p,
+                        Err(e) => {
+                            self.current_klv_data = None;
+                            return Err(e);
+                        }
+                    }
                 } else if self.eia608_extract
                     && ctx.streams[st_idx].codecpar.codec_id == AV_CODEC_ID_EIA_608
                 {
-                    pkt = self.mxf_get_eia608_packet(io, read_klv.length as i64)?;
+                    match self.mxf_get_eia608_packet(io, read_klv.length as i64) {
+                        Ok(p) => pkt = p,
+                        Err(e) => {
+                            self.current_klv_data = None;
+                            return Err(e);
+                        }
+                    }
                 } else {
-                    let data = av_get_packet(io, read_klv.length as i64)?;
-                    pkt = AVPacket::new(&data);
+                    // av_get_packet takes an int: C truncates the length.
+                    match av_get_packet(io, i64::from(read_klv.length as i32)) {
+                        Ok(data) => pkt = AVPacket::new(&data),
+                        Err(e) => {
+                            self.current_klv_data = None;
+                            return Err(e);
+                        }
+                    }
                 }
                 pkt.stream_index = index;
                 pkt.pos = read_klv.offset;
@@ -4454,10 +4580,8 @@ impl MxfDemuxer {
             } else {
                 self.current_klv_data = None;
             }
-            let r = avio_seek(io, seekpos, SEEK_SET);
-            if r.is_err() {
-                return Err(r.unwrap_err());
-            }
+            // C ignores the avio_seek return in the indexed branch.
+            let _ = avio_seek(io, seekpos, SEEK_SET);
         }
 
         // Update all tracks sample count
@@ -4681,6 +4805,18 @@ mod tests {
         assert_eq!(mxf_get_wrapping_kind(&ul), WrappingScheme::Clip);
         ul[14] = 0x04;
         assert_eq!(mxf_get_wrapping_kind(&ul), WrappingScheme::Frame);
+        // SMPTE 436M data essence: the wrapping indicator is UL byte 11
+        // (0x01 -> frame wrapped), for both VBI and VANC.
+        let vbi: Uid = [
+            0x06, 0x0e, 0x2b, 0x34, 0x04, 0x01, 0x01, 0x09, 0x0d, 0x01, 0x03, 0x01, 0x02, 0x0d,
+            0x00, 0x00,
+        ];
+        assert_eq!(mxf_get_wrapping_kind(&vbi), WrappingScheme::Frame);
+        let vanc: Uid = [
+            0x06, 0x0e, 0x2b, 0x34, 0x04, 0x01, 0x01, 0x09, 0x0d, 0x01, 0x03, 0x01, 0x02, 0x0e,
+            0x00, 0x00,
+        ];
+        assert_eq!(mxf_get_wrapping_kind(&vanc), WrappingScheme::Frame);
         // unknown UL
         assert_eq!(
             mxf_get_wrapping_kind(&[0u8; 16]),
@@ -4753,6 +4889,95 @@ mod tests {
         // seconds = av_rescale(100, 1, 25) = 4; seekpos = (100000 * 4) >> 3
         assert_eq!(io.avio_tell(), 50_000);
         assert_eq!(d.groups.tracks[0].sample_count, 100);
+    }
+
+    /// The MCA parser builds upstream's full AVChannelLayout (custom map) and
+    /// reports the audio service type; both have no AVCodecParameters slot.
+    #[test]
+    fn mca_labels_fill_full_channel_layout() {
+        let mut d = MxfDemuxer::new();
+        let uid: Uid = [0x11; 16];
+        // Center: AV_CHAN_FRONT_CENTER, service type MAIN.
+        let center = &CHANNEL_ORDERING[2];
+        d.groups
+            .audio_channel_label_sub_descriptors
+            .push(McaSubDescriptor {
+                meta: MetaSet {
+                    uid,
+                    partition_score: 0,
+                },
+                mca_label_dictionary_id: center.uid,
+                mca_channel_id: 1,
+                language: Some("en-US".to_string()),
+                ..McaSubDescriptor::default()
+            });
+        let descriptor = Descriptor {
+            channels: 1,
+            sub_descriptors_refs: vec![uid],
+            ..Descriptor::default()
+        };
+        let mut layout = rustmpeg_util::AVChannelLayout::default();
+        layout.nb_channels = 1;
+        let (language, service) = d.parse_mca_labels(&descriptor, &mut layout).unwrap();
+        assert_eq!(language.as_deref(), Some("en-US"));
+        assert_eq!(service, None); // MAIN is never attached
+        // retype(CANONICAL) turns the single known channel into NATIVE.
+        assert_eq!(layout.order, rustmpeg_util::AV_CHANNEL_ORDER_NATIVE);
+        assert_eq!(layout.mask, 1 << center.channel);
+        assert_eq!(layout.nb_channels, 1);
+    }
+
+    #[test]
+    fn mca_labels_keep_custom_map_and_service_type() {
+        let mut d = MxfDemuxer::new();
+        let uid: Uid = [0x22; 16];
+        let hi = CHANNEL_ORDERING
+            .iter()
+            .find(|o| o.service_type == audio_service_type::HEARING_IMPAIRED)
+            .expect("hearing impaired row");
+        d.groups
+            .audio_channel_label_sub_descriptors
+            .push(McaSubDescriptor {
+                meta: MetaSet {
+                    uid,
+                    partition_score: 0,
+                },
+                mca_label_dictionary_id: hi.uid,
+                mca_channel_id: 1,
+                ..McaSubDescriptor::default()
+            });
+        let descriptor = Descriptor {
+            channels: 2,
+            sub_descriptors_refs: vec![uid],
+            ..Descriptor::default()
+        };
+        let mut layout = rustmpeg_util::AVChannelLayout::default();
+        layout.nb_channels = 2;
+        let (language, service) = d.parse_mca_labels(&descriptor, &mut layout).unwrap();
+        assert_eq!(language, None);
+        assert_eq!(service, Some(audio_service_type::HEARING_IMPAIRED));
+        // One known + one unknown channel cannot become a native layout.
+        assert_eq!(layout.order, rustmpeg_util::AV_CHANNEL_ORDER_CUSTOM);
+        assert_eq!(layout.map[0].id, hi.channel);
+        assert_eq!(layout.map[1].id, rustmpeg_util::AV_CHAN_UNKNOWN);
+    }
+
+    #[test]
+    fn set_language_converts_to_iso639_2_b() {
+        let lang = |dict: &[(String, String)]| {
+            dict.iter()
+                .find(|(k, _)| k == "language")
+                .map(|(_, v)| v.clone())
+        };
+        let mut d = Vec::new();
+        MxfDemuxer::set_language(&mut d, "en-US");
+        assert_eq!(lang(&d).as_deref(), Some("eng"));
+        let mut d = Vec::new();
+        MxfDemuxer::set_language(&mut d, "deu"); // ISO 639-2/T -> 639-2/B
+        assert_eq!(lang(&d).as_deref(), Some("ger"));
+        let mut d = Vec::new();
+        MxfDemuxer::set_language(&mut d, "qaa"); // not in the table
+        assert_eq!(lang(&d), None);
     }
 }
 

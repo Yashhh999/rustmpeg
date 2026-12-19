@@ -89,13 +89,21 @@ impl MxfCodecUl {
         }
     }
 
-    const fn desc(uid: Uid, matching_len: u32, id: i32, desc: &'static str) -> Self {
+    /// Table entry with both a description and a wrapping indicator
+    /// (`mxf_data_essence_container_uls` sets position 11 for the 436M rows).
+    const fn desc_wrap(
+        uid: Uid,
+        matching_len: u32,
+        id: i32,
+        desc: &'static str,
+        pos: u32,
+    ) -> Self {
         Self {
             uid,
             matching_len,
             id,
             desc: Some(desc),
-            wrapping_indicator_pos: 0,
+            wrapping_indicator_pos: pos,
             wrapping_indicator_type: WrappingIndicatorType::Normal,
         }
     }
@@ -696,7 +704,7 @@ pub static COLOR_TRC_ULS: &[MxfCodecUl] = &[
             0x00, 0x00,
         ],
         14,
-        10, // AVCOL_TRC_SMPTE428
+        17, // AVCOL_TRC_SMPTE428
     ),
     MxfCodecUl::new(
         [
@@ -871,6 +879,21 @@ pub fn ff_mxf_decode_pixel_layout(pixel_layout: &[u8; 16]) -> i32 {
     -1
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn color_trc_smpte428_ul_maps_to_17() {
+        // SMPTE-DC28 DCDM transfer characteristic.
+        let ul: Uid = [
+            0x06, 0x0E, 0x2B, 0x34, 0x04, 0x01, 0x01, 0x08, 0x04, 0x01, 0x01, 0x01, 0x01, 0x07,
+            0x00, 0x00,
+        ];
+        assert_eq!(mxf_get_codec_ul(COLOR_TRC_ULS, &ul).id, 17);
+    }
+}
+
 // ---------------------------------------------------------------------------
 // mxfdec.c UL tables
 // ---------------------------------------------------------------------------
@@ -992,8 +1015,8 @@ pub mod audio_service_type {
     pub const EFFECTS: i32 = 1;
     pub const VISUALLY_IMPAIRED: i32 = 2;
     pub const HEARING_IMPAIRED: i32 = 3;
-    pub const COMMENTARY: i32 = 4;
-    pub const DIALOG: i32 = 5;
+    pub const DIALOGUE: i32 = 4;
+    pub const COMMENTARY: i32 = 5;
     pub const EMERGENCY: i32 = 6;
     pub const VOICE_OVER: i32 = 7;
     pub const KARAOKE: i32 = 8;
@@ -1054,16 +1077,6 @@ pub static CHANNEL_ORDERING: &[MxfChannelOrderingUl] = &[
     chan([0x06,0x0e,0x2b,0x34,0x04,0x01,0x01,0x0d,0x03,0x02,0x01,0x30,0x01,0x12,0x00,0x00], 40, 0), // Right Below
     chan([0x06,0x0e,0x2b,0x34,0x04,0x01,0x01,0x0d,0x03,0x02,0x01,0x30,0x01,0x13,0x00,0x00], 38, 0), // Center Below
 ];
-
-/// `AV_CH_*` mask bit for a native `AVChannel` id (id < 64).
-#[must_use]
-pub fn av_channel_mask(channel: i32) -> u64 {
-    if (0..64).contains(&channel) {
-        1u64 << channel
-    } else {
-        0
-    }
-}
 
 // ---------------------------------------------------------------------------
 // Essence-container UL tables (mxfdec.c)
@@ -1254,13 +1267,13 @@ pub static SOUND_ESSENCE_CONTAINER_ULS: &[MxfCodecUl] = &[
 
 /// `mxf_data_essence_container_uls`.
 pub static DATA_ESSENCE_CONTAINER_ULS: &[MxfCodecUl] = &[
-    MxfCodecUl::desc(
+    MxfCodecUl::desc_wrap(
         [0x06,0x0e,0x2b,0x34,0x04,0x01,0x01,0x09,0x0d,0x01,0x03,0x01,0x02,0x0d,0x00,0x00],
-        16, 0, "vbi_smpte_436M",
+        16, 0, "vbi_smpte_436M", 11,
     ),
-    MxfCodecUl::desc(
+    MxfCodecUl::desc_wrap(
         [0x06,0x0e,0x2b,0x34,0x04,0x01,0x01,0x09,0x0d,0x01,0x03,0x01,0x02,0x0e,0x00,0x00],
-        16, 546, "vbi_vanc_smpte_436M",
+        16, 546, "vbi_vanc_smpte_436M", 11,
     ),
     MxfCodecUl::new(
         [0x06,0x0e,0x2b,0x34,0x04,0x01,0x01,0x09,0x0d,0x01,0x03,0x01,0x02,0x13,0x01,0x01],

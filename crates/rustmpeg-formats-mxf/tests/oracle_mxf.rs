@@ -323,6 +323,49 @@ fn display_aspect_ratio_matches_descriptor() {
 }
 
 // ---------------------------------------------------------------------------
+// Format metadata vs ffprobe -show_format
+// ---------------------------------------------------------------------------
+
+/// The Identification-set metadata ffprobe 9.1 prints for these fixtures:
+/// the instance/generation/product UIDs (hyphenated like
+/// `av_uuid_unparse`) and the ISO-8601 modification date.
+#[test]
+fn identification_metadata_matches_ffprobe() {
+    let cases: &[(&str, &[(&str, &str)])] = &[
+        (
+            "C0023S01",
+            &[
+                ("uid", "89721e00-1139-05c1-00f1-080046020222"),
+                ("generation_uid", "89721e00-1139-05c2-00f1-080046020222"),
+                ("product_uid", "060e2b34-0401-0103-0e06-012002010200"),
+                ("modification_date", "2006-06-25T23:09:48.000000Z"),
+            ],
+        ),
+        (
+            "Meridian-Apple_ProResProxy-HDR10",
+            &[
+                ("uid", "0002475a-49e3-430b-85d9-3b35d180e3b5"),
+                ("generation_uid", "240f15ec-50ee-4285-83bf-7c17122fac0c"),
+                ("product_uid", "00000000-0000-0000-0000-000000000000"),
+                ("modification_date", "2020-09-08T16:18:57.036000Z"),
+            ],
+        ),
+    ];
+    for (name, tags) in cases {
+        let fx = FIXTURES.iter().find(|f| f.name == *name).unwrap();
+        let (_, d, _) = demux_all(fx.data);
+        for (key, want) in *tags {
+            let got = d
+                .metadata
+                .iter()
+                .find(|(k, _)| k == key)
+                .map(|(_, v)| v.as_str());
+            assert_eq!(got, Some(*want), "{name}: {key}");
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Probe
 // ---------------------------------------------------------------------------
 

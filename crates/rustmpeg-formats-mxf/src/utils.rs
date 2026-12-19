@@ -53,16 +53,16 @@ pub fn avio_rb64(io: &mut dyn AvioRead) -> u64 {
 }
 
 /// `avio_read`: fill `buf` as far as possible; returns the number of bytes
-/// read (short at EOF, never negative in this port since AvioRead reports
-/// EOF as 0 bytes).
+/// read (short at EOF). Like C, an I/O error after some bytes returns the
+/// partial count instead of the error.
 pub fn avio_read(io: &mut dyn AvioRead, buf: &mut [u8]) -> Result<usize, i32> {
     let mut total = 0usize;
     while total < buf.len() {
-        let n = io.avio_read(&mut buf[total..])?;
-        if n == 0 {
-            break;
+        match io.avio_read(&mut buf[total..]) {
+            Ok(0) => break,
+            Ok(n) => total += n,
+            Err(e) => return if total > 0 { Ok(total) } else { Err(e) },
         }
-        total += n;
     }
     Ok(total)
 }
@@ -76,22 +76,10 @@ pub fn ffio_read_size(io: &mut dyn AvioRead, buf: &mut [u8]) -> Result<(), i32> 
     Ok(())
 }
 
-/// `avio_skip`: relative seek (all MXF call sites are forward).
+/// `avio_skip`: `avio_seek(s, offset, SEEK_CUR)`. Negative offsets seek
+/// backwards exactly like upstream (used by the S436M and triplet paths).
 pub fn avio_skip(io: &mut dyn AvioRead, offset: i64) -> i64 {
-    if offset >= 0 {
-        io.avio_seek(offset, SEEK_CUR).unwrap_or(-1)
-    } else {
-        let mut left = (-offset) as u64;
-        let mut buf = [0u8; 1024];
-        while left > 0 {
-            let n = buf.len().min(left as usize);
-            match avio_read(io, &mut buf[..n]) {
-                Ok(got) if got > 0 => left -= got as u64,
-                _ => return -1,
-            }
-        }
-        0
-    }
+    io.avio_seek(offset, SEEK_CUR).unwrap_or(-1)
 }
 
 /// `avio_seek`.
@@ -133,28 +121,43 @@ pub fn avio_get_str(io: &mut dyn AvioRead, maxlen: i32) -> (Vec<u8>, usize) {
     (out, buflen)
 }
 
-/// `avio_get_str16`: UTF-16 (BE or LE) to UTF-8. Stops at a NUL code unit.
-/// Mirrors the C byte-wise encoder (no surrogate-pair handling, exactly like
-/// aviobuf.c).
+/// `avio_get_str16`: UTF-16 (BE or LE) to UTF-8 (`avio_get_str16_n` in
+/// aviobuf.c). Stops at a NUL code unit; surrogate pairs are combined with
+/// `GET_UTF16` semantics (an invalid pair aborts the conversion).
 pub fn avio_get_str16(io: &mut dyn AvioRead, maxlen: i32, be: bool) -> Vec<u8> {
+    let read16 = |io: &mut dyn AvioRead| -> u16 {
+        if be {
+            avio_rb16(io)
+        } else {
+            avio_rl16(io)
+        }
+    };
+    let push_utf8 = |out: &mut Vec<u8>, ch: u32| {
+        if let Some(c) = char::from_u32(ch) {
+            let mut buf = [0u8; 4];
+            out.extend_from_slice(c.encode_utf8(&mut buf).as_bytes());
+        }
+    };
     let mut out: Vec<u8> = Vec::new();
-    let mut maxlen = maxlen;
-    while maxlen >= 2 {
-        maxlen -= 2;
-        let v = if be { avio_rb16(io) } else { avio_rl16(io) };
-        if v == 0 {
+    let mut ret: i32 = 0;
+    while ret + 1 < maxlen {
+        // GET_UTF16(val, (ret += 2) <= maxlen ? read(pb) : 0, break;)
+        ret += 2;
+        let mut val = u32::from(if ret <= maxlen { read16(io) } else { 0 });
+        let hi = val.wrapping_sub(0xD800);
+        if hi < 0x800 {
+            ret += 2;
+            let second = u32::from(if ret <= maxlen { read16(io) } else { 0 });
+            val = second.wrapping_sub(0xDC00);
+            if val > 0x3FF || hi > 0x3FF {
+                break;
+            }
+            val += (hi << 10) + 0x10000;
+        }
+        if val == 0 {
             break;
         }
-        if v < 0x80 {
-            out.push(v as u8);
-        } else if v < 0x800 {
-            out.push(0xC0 | ((v >> 6) as u8));
-            out.push(0x80 | ((v & 0x3F) as u8));
-        } else {
-            out.push(0xE0 | ((v >> 12) as u8));
-            out.push(0x80 | (((v >> 6) & 0x3F) as u8));
-            out.push(0x80 | ((v & 0x3F) as u8));
-        }
+        push_utf8(&mut out, val);
     }
     out
 }
@@ -164,7 +167,11 @@ pub fn avio_get_str16(io: &mut dyn AvioRead, maxlen: i32, be: bool) -> Vec<u8> {
 /// Reads incrementally like `av_append_packet`, so a bogus huge KLV length
 /// cannot force a huge allocation.
 pub fn av_get_packet(io: &mut dyn AvioRead, size: i64) -> Result<Vec<u8>, i32> {
-    if size <= 0 {
+    if size < 0 {
+        // av_grow_packet rejects a negative size with AVERROR(EINVAL).
+        return Err(-22);
+    }
+    if size == 0 {
         return Ok(Vec::new());
     }
     let mut out = Vec::new();
@@ -186,9 +193,13 @@ pub fn av_get_packet(io: &mut dyn AvioRead, size: i64) -> Result<Vec<u8>, i32> {
 }
 
 /// `av_shrink_packet`: keep only the first `size` payload bytes. Upstream
-/// ignores non-positive sizes and sizes past the end.
+/// returns when the packet is already short enough (size 0 truncates).
 pub fn av_shrink_packet(data: &mut Vec<u8>, size: i32) {
-    if size <= 0 || size as usize > data.len() {
+    if size < 0 {
+        // C would write at a negative offset (UB); keep the packet.
+        return;
+    }
+    if data.len() <= size as usize {
         return;
     }
     data.truncate(size as usize);
@@ -237,20 +248,20 @@ pub fn av_timegm(year_since_1900: i32, mon0: i32, mday: i32, hour: i32, min: i32
     days * 86_400 + i64::from(hour) * 3600 + i64::from(min) * 60 + i64::from(sec)
 }
 
-/// Format a microsecond timestamp as `YYYY-MM-DD HH:MM:SS` (UTC).
-///
-/// Upstream `ff_dict_set_timestamp` uses `localtime_r`; Rust's std has no
-/// local time zone, so this renders UTC (documented limit).
+/// `ff_dict_set_timestamp` (libavformat/utils.c): ISO-8601
+/// `%Y-%m-%dT%H:%M:%S.%06dZ` in UTC (`gmtime_r` upstream).
 #[must_use]
 pub fn format_timestamp(timestamp_us: i64) -> String {
-    let seconds = timestamp_us.div_euclid(1_000_000);
+    let microsecs = timestamp_us % 1_000_000;
+    let seconds = timestamp_us / 1_000_000 - i64::from(microsecs < 0);
     let days = seconds.div_euclid(86_400);
     let secs_of_day = seconds.rem_euclid(86_400);
     let (year, month, day) = days_to_civil(days);
     let hh = secs_of_day / 3600;
     let mm = secs_of_day / 60 % 60;
     let ss = secs_of_day % 60;
-    format!("{year:04}-{month:02}-{day:02} {hh:02}:{mm:02}:{ss:02}")
+    let us = microsecs + i64::from(microsecs < 0) * 1_000_000;
+    format!("{year:04}-{month:02}-{day:02}T{hh:02}:{mm:02}:{ss:02}.{us:06}Z")
 }
 
 fn days_to_civil(z_in: i64) -> (i64, i64, i64) {
@@ -311,4 +322,31 @@ pub fn av_get_media_type_string(media_type: i32) -> &'static str {
 #[must_use]
 pub fn is_pcm(codec_id: i32) -> bool {
     codec_id >= AV_CODEC_ID_PCM_S16LE && codec_id < AV_CODEC_ID_PCM_S24DAUD
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rustmpeg_format_core::avio::MemoryIo;
+
+    #[test]
+    fn avio_get_str16_combines_surrogate_pairs() {
+        // U+1F600 = D83D DE00 (BE), then the terminator.
+        let mut io = MemoryIo::from_slice(&[0xD8, 0x3D, 0xDE, 0x00, 0x00, 0x00]);
+        assert_eq!(avio_get_str16(&mut io, 6, true), vec![0xF0, 0x9F, 0x98, 0x80]);
+        // GET_UTF16 rejects an invalid pair and aborts the conversion.
+        let mut io = MemoryIo::from_slice(&[0xD8, 0x3D, 0x00, 0x41]);
+        assert!(avio_get_str16(&mut io, 4, true).is_empty());
+    }
+
+    #[test]
+    fn format_timestamp_matches_ff_dict_set_timestamp() {
+        assert_eq!(format_timestamp(0), "1970-01-01T00:00:00.000000Z");
+        assert_eq!(
+            format_timestamp(1_234_567_890),
+            "1970-01-01T00:20:34.567890Z"
+        );
+        // Truncating division plus the microsecond carry for pre-1970.
+        assert_eq!(format_timestamp(-1), "1969-12-31T23:59:59.999999Z");
+    }
 }
