@@ -4042,3 +4042,8 @@
 - [DONE] af_asoftclip.c (asoftclip) and af_asupercut.c (asupercut/asubcut/asuperpass/asuperstop) -> filters64.rs. 8 unit + 15 byte-exact oracle tests.
 - Traps: asoftclip computes gain in double then narrows (factor is a float division), FLTP coefficients narrow per lowpass, two 2*MAX_OVERSAMPLE state frames with pointer offset 2*(oversample-1), in-place only when writable and oversample 1 (then nb_samples /= oversample); asupercut's level multiply mixes float*double and biquads narrow to f32 in FLTP; cutoff 20000 is both default and minimum; bypass at w0 >= 0.5; av_clipf maps NaN to amin.
 - Limit: type=erf is implemented but not oracle-tested (UCRT erff is not reproducible); everything else is byte-exact.
+
+## wave-303 - IVF audit complete (2026-12-20)
+- Audit table recorded in the crate docs. Fixes: avpriv_set_pts_info (av_reduce to INT_MAX + pts_wrap_bits 64, was raw num/den with wrap 33), avio_skip(4) mirrors avio_seek (buffer consume when not seekable), AV1 parser emulation closer to CBS (reduced_still_picture_header => KEY, spatial_id > 0 ignored, reserved bit aborts, presentation time skipped before display_frame_id).
+- Oracle: existing VP8/VP9/AV1 and lowercase fixtures unchanged with byte-identical remux; a new still-picture AV1 fixture matches ffprobe (one KEY packet, byte-identical mux) and a patched VP8 time base 2/50 is reduced to 1/25 like ffprobe. 21 + 6 + 3 tests.
+- Traps: the IVF header stores time_base.den first; read_header validates nothing (only probe does); frame count is patched at offset 24; frame size is u32 as int (>= 2^31 is EINVAL); pkt.pos is the frame-header position; the fourcc goes through the full BMP tag table; AV1 sequence state persists across packets.
