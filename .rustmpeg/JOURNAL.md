@@ -3797,3 +3797,9 @@
 - Oracle: 6 end-to-end tests - flat output is BYTE-IDENTICAL to ffprobe 9.1 for streams/format, packets, frames, mixed packets_and_frames, combined ordering, 11 show_entries specs, error sections, packet side data and invalid options. Whole cli suite green (125+126+19 lib tests and all oracle files).
 - Traps: value escaping iterates chars (keys stay byte-wise); prefix and unit concatenate without a separator (1.500000 Kbit/s); xxd padding gives two trailing spaces; packets and frames number independently; -of flat=sep_char=: fails upstream too (AVOption pair separator).
 - Limits: only flat exists (ini/compact/json/xml/mermaid textformat files remain PENDING); -show_data_hash is a no-op; program/chapter/stream-group sections not modelled.
+
+## wave-256 - AAC/LOAS: audioMuxVersion 1 + PCE layouts (2026-12-19)
+- read_stream_mux_config/latm_decode_audio_specific_config ported (taraFullness, ascLen via latmGetValue, bounded ASC parse, esize = ceil(ascLen/8), audioMuxVersionA/programs rejected like upstream) and decode_audio_specific_config_gb/decode_pce/ff_aac_output_configure (PCE layouts incl. the 0xAC height extension, sniff order, 22.2 reorder).
+- Oracle: pce21.latm (real encoder output) matches ffprobe exactly (2.1, 22-byte extradata, all packets); a 10-channel height-extension ASC yields mask 0x2d03f; v1 SMC files (ascLen 16/24, PCE at bit 47) reproduce ffprobe rates/layouts/extradata. 16 + 14 + 23 tests green.
+- Traps: latmGetValue returns a value, not a length (ascLen 24 = 2-bit 0 + 8-bit 24); esize rounds ascLen up even if fewer bits were consumed; extradata refreshes only on rate/channel change; PCE alignment is relative to the ASC start (not byte-aligned in v1).
+- Limit: SBR output-rate timing still not modeled (core rate reported).
