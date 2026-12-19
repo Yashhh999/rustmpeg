@@ -28157,10 +28157,10 @@
    "c_file": "libavutil/pca.c",
    "library": "libavutil",
    "target_crate": "rustmpeg-util",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-util/src/pca.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-216: oracle_util_batch15 - upstream tests/9.1 C built fresh in scratch with MSYS2 gcc (asm disabled). pca.rs - the complete 17-line upstream pca test dump (9M LFG observations) matches byte-for-byte. Limit: allocation failure via av_max_alloc (Rust Vec OOM aborts); a short v panics instead of overreading."
   },
   {
    "c_file": "libavutil/pixdesc.c",
@@ -28175,10 +28175,10 @@
    "c_file": "libavutil/pixelutils.c",
    "library": "libavutil",
    "target_crate": "rustmpeg-util",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-util/src/pixelutils.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-216: oracle_util_batch15 - upstream tests/9.1 C built fresh in scratch with MSYS2 gcc (asm disabled). pixelutils.rs - the SAD half of upstream tests/pixelutils.c replayed with identical buffers/strides/shifts; all 60 lines match. Limit: strides are usize (no negative strides); aligned is accepted but ignored (only C kernels exist here; SIMD init files are separate entries)."
   },
   {
    "c_file": "libavutil/ppc/cpu.c",
@@ -28220,10 +28220,10 @@
    "c_file": "libavutil/random_seed.c",
    "library": "libavutil",
    "target_crate": "rustmpeg-util",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-util/src/random_seed.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-216: oracle_util_batch15 - upstream tests/9.1 C built fresh in scratch with MSYS2 gcc (asm disabled). random_seed.rs - unmodified random_seed.c built with TEST 1 and a scripted clock matched 4 seeds exactly. Limits: av_random_bytes only tries /dev/urandom (BCryptGenRandom/arc4random/gcrypt need FFI or external libs); clock() is monotonic ms (Windows CLOCKS_PER_SEC=1000), AV_READ_TIME entropy not mixed; statics behind a Mutex; get_generic_seed_replay is the deterministic hook."
   },
   {
    "c_file": "libavutil/rational.c",
@@ -28238,10 +28238,10 @@
    "c_file": "libavutil/raw_color_params.c",
    "library": "libavutil",
    "target_crate": "rustmpeg-util",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-util/src/raw_color_params.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-216: oracle_util_batch15 - upstream tests/9.1 C built fresh in scratch with MSYS2 gcc (asm disabled). raw_color_params.rs - a C harness dumping sizeof/offsetof/enums and alloc/create_side_data behavior mirrored exactly (SIZE 120, offsets 0/4/12/20/24). The C union is modelled as the larger prores_raw member plus rw2()/set_rw2() accessors over the shared prefix; create_side_data returns AVFrameSideData; from_bytes/write_to added; *size untouched on failure like C."
   },
   {
    "c_file": "libavutil/rc4.c",

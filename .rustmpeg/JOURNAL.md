@@ -3629,3 +3629,7 @@
 ## wave-215 - filter batch 60: silenceremove/speechnorm/hdcd/abitscope/a3dscope (2026-12-19)
 - [DONE] af_silenceremove.c, af_speechnorm.c, af_hdcd.c, af_abitscope.c, af_a3dscope.c -> filters60.rs. 11 oracle tests byte-exact.
 - Traps: silenceremove reads the ring with the pre-call position and its FLT path rounds after every op; speechnorm output depends on input frame size; hdcd's mono scan strides 1 over interleaved data; abitscope consumes a partial EOF block.
+
+## wave-216 - util batch 15: pca/pixelutils/random_seed/raw_color_params (2026-12-19)
+- [DONE] 4 entries -> rustmpeg-util. 4 oracle tests against fresh release/9.1 libavutil.a output (exact dumps; 4 seeds for random_seed with a scripted clock).
+- Limits: random_seed only reads /dev/urandom (platform RNGs need FFI) and mixes no rdtsc entropy; pixelutils has C kernels only (SIMD init files are separate entries); pca models OOM via av_max_alloc.

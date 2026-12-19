@@ -414,3 +414,18 @@ pub use lls::{
     avpriv_init_lls, avpriv_solve_lls, evaluate_lls, update_lls, LLSModel, MAX_VARS,
     MAX_VARS_ALIGN,
 };
+
+pub mod pca;
+pub mod pixelutils;
+pub mod random_seed;
+pub mod raw_color_params;
+
+pub use pca::{ff_pca, ff_pca_add, ff_pca_free, ff_pca_init, PCA};
+pub use pixelutils::{av_pixelutils_get_sad_fn, AvPixelutilsSadFn};
+pub use random_seed::{
+    av_get_random_seed, av_random_bytes, get_generic_seed, CLOCKS_PER_SEC as RANDOM_SEED_CLOCKS_PER_SEC,
+};
+pub use raw_color_params::{
+    av_raw_color_params_alloc, av_raw_color_params_create_side_data, raw_color_params_type,
+    AVRawColorParams, AVRawColorParamsCodec, AVProResRawColorParams, AVRW2RawColorParams,
+};
