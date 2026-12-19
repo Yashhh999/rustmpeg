@@ -3,8 +3,12 @@
 use rustmpeg_codec_core::codec_id::{
     AVMEDIA_TYPE_AUDIO, AVMEDIA_TYPE_DATA, AVMEDIA_TYPE_SUBTITLE, AVMEDIA_TYPE_VIDEO,
 };
-use rustmpeg_format_core::avio::AvioRead;
+use rustmpeg_format_core::avio::{
+    AVSEEK_FLAG_ANY, AVSEEK_FLAG_BACKWARD, AVSEEK_FLAG_BYTE, AvioRead,
+};
 use rustmpeg_format_core::context::AVFormatContext;
+use rustmpeg_format_core::context::discard;
+use rustmpeg_format_core::demux::{RELATIVE_TS_BASE, is_relative};
 use rustmpeg_util::intreadwrite::{av_rb32, av_rb64, av_rl16, av_rl32};
 use rustmpeg_util::{
     AV_NOPTS_VALUE, AVERROR_EOF, AVERROR_INVALIDDATA, AVPacket, AVRational, AvCrcId, av_crc_with,
@@ -12,17 +16,14 @@ use rustmpeg_util::{
 };
 
 use crate::nut::{
-    AVINDEX_DISCARD_FRAME, AVINDEX_KEYFRAME, INDEX_STARTCODE, INFO_STARTCODE, IndexEntry,
-    MAIN_STARTCODE, NUT_DATA_TAGS, NUT_METADATA_CONV, NUT_PIPE, NUT_SUBTITLE_TAGS, NutContext,
-    STREAM_STARTCODE, SYNCPOINT_STARTCODE, StreamContext, Syncpoint, codec_get_id, dict_set, flag,
-    metadata_conv, nut_audio_get_id, nut_video_get_id,
+    AVINDEX_DISCARD_FRAME, AVINDEX_KEYFRAME, AVSTREAM_EVENT_FLAG_METADATA_UPDATED, INDEX_STARTCODE,
+    INFO_STARTCODE, IndexEntry, MAIN_STARTCODE, NUT_DATA_TAGS, NUT_METADATA_CONV, NUT_PIPE,
+    NUT_SUBTITLE_TAGS, NutContext, STREAM_STARTCODE, SYNCPOINT_STARTCODE, StreamContext, Syncpoint,
+    codec_get_id, dict_set, flag, metadata_conv, nut_audio_get_id, nut_video_get_id,
 };
 
 /// `AVFormatContext.max_streams` default (`options_table.h`).
 const MAX_STREAMS: u64 = 1000;
-
-/// `RELATIVE_TS_BASE` (libavformat/internal.h), used by `ff_wrap_timestamp`.
-const RELATIVE_TS_BASE: i64 = i64::MAX - 999;
 
 /// `AV_TIME_BASE`.
 const AV_TIME_BASE: f64 = 1_000_000.0;
@@ -333,22 +334,15 @@ fn find_startcode(r: &mut NutReader, code: u64, pos: i64) -> i64 {
 // ff_wrap_timestamp / ff_add_index_entry / ff_index_search_timestamp
 // ---------------------------------------------------------------------------
 
-/// `ff_wrap_timestamp` (internal.h).
-fn wrap_timestamp(pts_wrap_bits: i32, timestamp: i64) -> i64 {
-    if timestamp < 0 {
-        if timestamp.wrapping_add(RELATIVE_TS_BASE) < 0 {
-            return timestamp;
-        }
-        return timestamp.wrapping_add(RELATIVE_TS_BASE);
-    }
-    // The C code shifts a 64-bit value by pts_wrap_bits (64 in the muxer,
-    // where avpriv_set_pts_info is called with 64). x86 masks the shift
-    // count to 6 bits (1 << 0 == 1), which is reproduced here; it keeps
-    // the same "timestamp - 1" behaviour as the oracle build.
-    let shift = pts_wrap_bits & 63;
-    if timestamp >= (1i64 << shift) {
-        return timestamp.wrapping_sub(1i64 << shift);
-    }
+/// `ff_wrap_timestamp` (libavformat/demux.c).
+///
+/// The C function first applies the `pts_wrap_behavior` offset correction,
+/// which needs `AVStream.pts_wrap_behavior` / `pts_wrap_reference` - fields
+/// this workspace's `AVStream` does not model, so upstream's default
+/// `AV_PTS_WRAP_IGNORE` behaviour (identity) is what remains. Relative
+/// timestamps (`RELATIVE_TS_BASE ..`) are shifted in `ff_add_index_entry`,
+/// not here.
+fn wrap_timestamp(_pts_wrap_bits: i32, timestamp: i64) -> i64 {
     timestamp
 }
 
@@ -396,14 +390,14 @@ pub(crate) fn index_search_timestamp(
             a = m;
         }
     }
-    let mut m = if flags & rustmpeg_format_core::avio::AVSEEK_FLAG_BACKWARD != 0 {
+    let mut m = if flags & AVSEEK_FLAG_BACKWARD != 0 {
         a
     } else {
         b
     };
-    if flags & rustmpeg_format_core::avio::AVSEEK_FLAG_ANY == 0 {
+    if flags & AVSEEK_FLAG_ANY == 0 {
         while m >= 0 && m < nb_entries && entries[m as usize].flags & AVINDEX_KEYFRAME == 0 {
-            m += if flags & rustmpeg_format_core::avio::AVSEEK_FLAG_BACKWARD != 0 {
+            m += if flags & AVSEEK_FLAG_BACKWARD != 0 {
                 -1
             } else {
                 1
@@ -414,12 +408,13 @@ pub(crate) fn index_search_timestamp(
 }
 
 /// `ff_add_index_entry` (index_entries vector form).
+#[allow(clippy::too_many_lines)]
 pub(crate) fn add_index_entry(
     entries: &mut Vec<IndexEntry>,
     pos: i64,
-    timestamp: i64,
+    mut timestamp: i64,
     size: i32,
-    distance: i32,
+    mut distance: i32,
     flags: i32,
 ) -> i32 {
     if timestamp == AV_NOPTS_VALUE {
@@ -428,11 +423,12 @@ pub(crate) fn add_index_entry(
     if size < 0 || size > 0x3FFF_FFFF {
         return AVERROR_EINVAL;
     }
-    let index = index_search_timestamp(
-        entries,
-        timestamp,
-        rustmpeg_format_core::avio::AVSEEK_FLAG_ANY,
-    );
+    // FIXME this maintains previous behavior but we should shift by the
+    // correct offset once known
+    if is_relative(timestamp) {
+        timestamp = timestamp.wrapping_sub(RELATIVE_TS_BASE);
+    }
+    let index = index_search_timestamp(entries, timestamp, AVSEEK_FLAG_ANY);
     let index = if index < 0 {
         let idx = entries.len() as i32;
         entries.push(IndexEntry::default());
@@ -448,7 +444,8 @@ pub(crate) fn add_index_entry(
             index
         } else {
             if ie.pos == pos && distance < ie.min_distance {
-                entries[index as usize].min_distance = distance;
+                // do not reduce the distance
+                distance = ie.min_distance;
             }
             index
         }
@@ -457,8 +454,9 @@ pub(crate) fn add_index_entry(
     ie.pos = pos;
     ie.timestamp = timestamp;
     ie.min_distance = distance;
-    ie.size = size;
-    ie.flags = flags;
+    // C bitfields `int size:30` / `int flags:2`: truncate and sign-extend.
+    ie.size = (size.wrapping_shl(2)) >> 2;
+    ie.flags = (flags.wrapping_shl(30)) >> 30;
     index
 }
 
@@ -496,14 +494,8 @@ pub struct NutChapter {
     pub metadata: Vec<(String, String)>,
 }
 
-/// `AVStream.discard` default (`AVDISCARD_DEFAULT`); the workspace's
-/// `AVStream` has no discard field.
-const AVDISCARD_DEFAULT: i32 = 0;
-
-/// `AVDiscard` values used by `nutdec`'s discard checks.
-const AVDISCARD_NONKEY: i32 = 32;
-const AVDISCARD_BIDIR: i32 = 16;
-const AVDISCARD_ALL: i32 = 48;
+/// AVDiscard default (`AVDISCARD_DEFAULT`) for streams outside the context.
+const AVDISCARD_DEFAULT: i32 = discard::DEFAULT;
 
 /// NUT demuxer (`ff_nut_demuxer`).
 #[derive(Debug)]
@@ -893,7 +885,8 @@ impl NutDemuxer {
         let chapter_id = r.s();
         let chapter_start = r.v();
         let chapter_len = r.v();
-        let count = r.v();
+        // C: `unsigned int count = ffio_read_varlen(bc);`
+        let count = r.v() as u32;
 
         let mut chapter_idx: Option<usize> = None;
         let mut stream_idx: Option<usize> = None;
@@ -1008,8 +1001,10 @@ impl NutDemuxer {
                     if let Some(ci) = chapter_idx {
                         dict_set(&mut self.chapters[ci].metadata, &name, &str_value);
                     } else if let Some(si) = stream_idx {
+                        ctx.streams[si].event_flags |= AVSTREAM_EVENT_FLAG_METADATA_UPDATED;
                         dict_set(&mut ctx.streams[si].metadata, &name, &str_value);
                     } else if target_global {
+                        // AVFormatContext.event_flags has no field here.
                         dict_set(&mut self.metadata, &name, &str_value);
                     }
                 }
@@ -1062,7 +1057,15 @@ impl NutDemuxer {
             return Err(AVERROR_INVALIDDATA);
         }
 
-        *ts = ((tmp / count) as f64 * tb.q2d() * AV_TIME_BASE) as i64;
+        // Upstream: `*ts = tmp / count * av_q2d(time_base[tmp % count]) *
+        // AV_TIME_BASE` with the (possibly overwritten) `tmp`, i.e. the
+        // wallclock's own time-base index in the broadcast case.
+        let ts_tb = *self
+            .nut
+            .time_base
+            .get((tmp % count) as usize)
+            .ok_or(AVERROR_INVALIDDATA)?;
+        *ts = ((tmp / count) as f64 * ts_tb.q2d() * AV_TIME_BASE) as i64;
 
         self.nut.add_sp(
             self.nut.last_syncpoint_pos as u64,
@@ -1112,12 +1115,12 @@ impl NutDemuxer {
     ) -> i32 {
         let mut step: i64 = 1024;
         let filesize = r.size();
-        let mut pos_max = filesize - 1;
+        let mut pos_max = filesize.wrapping_sub(1);
         let mut ts_max;
         let mut limit;
         loop {
             limit = pos_max;
-            pos_max = (pos_max - step).max(0);
+            pos_max = pos_max.wrapping_sub(step).max(0);
             ts_max = self.read_timestamp(r, stream_index, &mut pos_max, limit);
             step = step.wrapping_add(step);
             if !(ts_max == AV_NOPTS_VALUE && limit.wrapping_mul(2) > step) {
@@ -1128,7 +1131,7 @@ impl NutDemuxer {
             return -1;
         }
         loop {
-            let mut tmp_pos = pos_max + 1;
+            let mut tmp_pos = pos_max.wrapping_add(1);
             let tmp_ts = self.read_timestamp(r, stream_index, &mut tmp_pos, i64::MAX);
             if tmp_ts == AV_NOPTS_VALUE {
                 break;
@@ -1227,7 +1230,7 @@ impl NutDemuxer {
                 ts_min = ts;
             }
         }
-        let (pos, ts) = if flags & rustmpeg_format_core::avio::AVSEEK_FLAG_BACKWARD != 0 {
+        let (pos, ts) = if flags & AVSEEK_FLAG_BACKWARD != 0 {
             (pos_min, ts_min)
         } else {
             (pos_max, ts_max)
@@ -1428,7 +1431,7 @@ impl NutDemuxer {
         if size > 4096 {
             header_idx = 0;
         }
-        size -= i32::from(self.nut.header_len[header_idx as usize]);
+        size = size.wrapping_sub(i32::from(self.nut.header_len[header_idx as usize]));
 
         let stc = &self.nut.stream[stream_id as usize];
         if flags & flag::CHECKSUM != 0 {
@@ -1461,12 +1464,18 @@ impl NutDemuxer {
             stc.skip_until_key_frame = false;
         }
 
-        let discard: i32 = AVDISCARD_DEFAULT;
+        let discard = ctx
+            .streams
+            .get(stream_id as usize)
+            .map_or(AVDISCARD_DEFAULT, |st| st.discard);
+        // `FFStream.last_IP_pts` is maintained by compute_pkt_fields, which
+        // this workspace does not model; the B-frame check therefore sees
+        // AV_NOPTS_VALUE (it can never trigger).
         let last_ip_pts: i64 = AV_NOPTS_VALUE;
         let is_key = stc.last_flags & flag::KEY as i32 != 0;
-        if (discard >= AVDISCARD_NONKEY && !is_key)
-            || (discard >= AVDISCARD_BIDIR && last_ip_pts != AV_NOPTS_VALUE && last_ip_pts > pts)
-            || discard >= AVDISCARD_ALL
+        if (discard >= discard::NONKEY && !is_key)
+            || (discard >= discard::BIDIR && last_ip_pts != AV_NOPTS_VALUE && last_ip_pts > pts)
+            || discard >= discard::ALL
             || stc.skip_until_key_frame
         {
             let _ = r.skip(i64::from(size));
@@ -1612,15 +1621,15 @@ impl NutDemuxer {
     }
 
     /// `read_seek`. `ts` is a timestamp in stream 0's time base (workspace
-    /// convention, see the AVI demuxer); `by_bytes` = `AVSEEK_FLAG_BYTE`.
+    /// convention, see the AVI demuxer); `flags` is the `AVSEEK_FLAG_*` word.
     fn read_seek_impl(
         &mut self,
         ctx: &mut AVFormatContext,
         r: &mut NutReader,
         ts: i64,
-        by_bytes: bool,
+        flags: i32,
     ) -> Result<(), i32> {
-        if by_bytes {
+        if flags & AVSEEK_FLAG_BYTE != 0 {
             // avformat's seek_frame_byte: clamp to [data_offset, size - 1].
             let pos_max = r.size() - 1;
             let pos = ts.clamp(self.data_offset, pos_max.max(self.data_offset));
@@ -1643,13 +1652,9 @@ impl NutDemuxer {
         let stream0 = self.nut.stream.first().ok_or(AVERROR_EINVAL)?;
         if !stream0.index_entries.is_empty() {
             let entries = &stream0.index_entries;
-            let mut index = index_search_timestamp(entries, ts, 0);
+            let mut index = index_search_timestamp(entries, ts, flags);
             if index < 0 {
-                index = index_search_timestamp(
-                    entries,
-                    ts,
-                    rustmpeg_format_core::avio::AVSEEK_FLAG_BACKWARD,
-                );
+                index = index_search_timestamp(entries, ts, flags ^ AVSEEK_FLAG_BACKWARD);
             }
             if index < 0 {
                 return Err(-1);
@@ -1668,29 +1673,31 @@ impl NutDemuxer {
                 upper.pos as i64,
                 lower.ts,
                 upper.ts,
-                rustmpeg_format_core::avio::AVSEEK_FLAG_BACKWARD,
+                AVSEEK_FLAG_BACKWARD,
             )?;
 
-            // No AVSEEK_FLAG_BACKWARD requested: refine by back_ptr.
+            // Refine by back_ptr unless AVSEEK_FLAG_BACKWARD was requested.
             let mut dummy = Syncpoint {
                 pos: (pos + 16) as u64,
                 ..Syncpoint::default()
             };
-            let (lower_p, upper_p) = self.nut.sp_neighbors_pos(dummy.pos);
-            let lower = lower_p.unwrap_or(nopts_sp);
-            let upper = upper_p.unwrap_or(nopts_sp);
-            if let Ok((p2, _)) = self.gen_search(
-                r,
-                -2,
-                dummy.pos as i64,
-                lower.pos as i64,
-                upper.pos as i64,
-                upper.pos as i64,
-                lower.back_ptr as i64,
-                upper.back_ptr as i64,
-                0,
-            ) {
-                pos = p2;
+            if flags & AVSEEK_FLAG_BACKWARD == 0 {
+                let (lower_p, upper_p) = self.nut.sp_neighbors_pos(dummy.pos);
+                let lower = lower_p.unwrap_or(nopts_sp);
+                let upper = upper_p.unwrap_or(nopts_sp);
+                if let Ok((p2, _)) = self.gen_search(
+                    r,
+                    -2,
+                    dummy.pos as i64,
+                    lower.pos as i64,
+                    upper.pos as i64,
+                    upper.pos as i64,
+                    lower.back_ptr as i64,
+                    upper.back_ptr as i64,
+                    0,
+                ) {
+                    pos = p2;
+                }
             }
             dummy.pos = pos as u64;
             let sp = self.nut.find_sp_pos(dummy.pos).ok_or(AVERROR_INVALIDDATA)?;
@@ -1708,6 +1715,21 @@ impl NutDemuxer {
         }
         self.nut.last_resync_pos = 0;
         Ok(())
+    }
+
+    /// `read_seek` with the full `AVSEEK_FLAG_*` word (`AVSEEK_FLAG_BACKWARD`,
+    /// `AVSEEK_FLAG_ANY`, `AVSEEK_FLAG_BYTE`). `InputFormat::read_seek` passes
+    /// only 0 / `AVSEEK_FLAG_BYTE` because the workspace trait has no flags
+    /// argument.
+    pub fn read_seek_flags(
+        &mut self,
+        ctx: &mut AVFormatContext,
+        io: &mut dyn AvioRead,
+        ts: i64,
+        flags: i32,
+    ) -> Result<(), i32> {
+        let mut r = NutReader::new(io);
+        self.read_seek_impl(ctx, &mut r, ts, flags)
     }
 
     fn read_header_impl(
@@ -1833,8 +1855,43 @@ fn sscanf_two_ints(s: &str) -> (Option<i32>, Option<i32>) {
     (num, den)
 }
 
+/// Leading decimal integer of `s`, like `sscanf(s, "%" SCNd64 "", &v) == 1`:
+/// optional whitespace, sign and digits; trailing bytes are ignored.
+/// Overflow saturates (C `sscanf` overflow is undefined).
+fn parse_decimal_prefix(s: &str) -> Option<i64> {
+    let b = s.as_bytes();
+    let mut i = 0usize;
+    while i < b.len() && (b[i] == b' ' || (9..=13).contains(&b[i])) {
+        i += 1;
+    }
+    let neg = match b.get(i) {
+        Some(b'-') => {
+            i += 1;
+            true
+        }
+        Some(b'+') => {
+            i += 1;
+            false
+        }
+        _ => false,
+    };
+    let start = i;
+    let mut val: i64 = 0;
+    while i < b.len() && b[i].is_ascii_digit() {
+        val = val
+            .saturating_mul(10)
+            .saturating_add(i64::from(b[i] - b'0'));
+        i += 1;
+    }
+    if i == start {
+        return None;
+    }
+    Some(if neg { -val } else { val })
+}
+
 /// `read_sm_data` - side/metadata stored in the frame header (NUT v4).
 /// `is_meta` is unused upstream (the C parameter is kept for the call sites).
+#[allow(unused_assignments)] // `value` is reassigned in the -3/-4 branches like C
 fn read_sm_data(
     ctx: &mut AVFormatContext,
     r: &mut NutReader,
@@ -1842,7 +1899,8 @@ fn read_sm_data(
     _is_meta: bool,
     maxpos: i64,
 ) -> i32 {
-    let count = r.v();
+    // C: `int count = ffio_read_varlen(bc);` - truncating conversion.
+    let count = r.v() as i32;
     let mut skip_start: i32 = 0;
     let mut skip_end: i32 = 0;
     let mut sample_rate: i32 = 0;
@@ -1857,7 +1915,8 @@ fn read_sm_data(
         if ret < 0 {
             return ret;
         }
-        let mut value = r.s();
+        // C: `int value = get_s(bc);` - truncating conversion.
+        let mut value = r.s() as i32;
         if value == -1 {
             let (_sv, ret) = get_str(r, 256);
             if ret < 0 {
@@ -1877,12 +1936,12 @@ fn read_sm_data(
                 Some(crate::nut::side_data::PALETTE)
             } else if name == "Extradata" {
                 Some(crate::nut::side_data::NEW_EXTRADATA)
-            } else if let Some(rest) = name.strip_prefix("CodecSpecificSide") {
-                if rest.parse::<i64>().is_ok() {
-                    Some(crate::nut::side_data::MATROSKA_BLOCKADDITIONAL)
-                } else {
-                    None
-                }
+            } else if name
+                .strip_prefix("CodecSpecificSide")
+                .and_then(parse_decimal_prefix)
+                .is_some()
+            {
+                Some(crate::nut::side_data::MATROSKA_BLOCKADDITIONAL)
             } else if name == "ChannelLayout" && value_len == 8 {
                 continue;
             } else {
@@ -1905,29 +1964,30 @@ fn read_sm_data(
             }
             sd.resize(value_len + extra, 0);
             if extra > 0 {
-                let v64: i64 = name["CodecSpecificSide".len()..].parse().unwrap_or(0);
+                // sscanf(name, "CodecSpecificSide%"SCNd64"", &v64)
+                let v64 = parse_decimal_prefix(&name["CodecSpecificSide".len()..]).unwrap_or(0);
                 sd[..8].copy_from_slice(&(v64 as u64).to_be_bytes());
             }
             let _ = r.read(&mut sd[extra..]);
             pkt.side_data.push((side_type, sd));
         } else if value == -3 {
-            value = r.s();
+            value = r.s() as i32;
         } else if value == -4 {
-            value = r.v() as i64;
+            value = r.v() as i32;
         } else if value < -4 {
             r.s();
         } else if name == "SkipStart" {
-            skip_start = value as i32;
+            skip_start = value;
         } else if name == "SkipEnd" {
-            skip_end = value as i32;
+            skip_end = value;
         } else if name == "Channels" {
             // ignored
         } else if name == "SampleRate" {
-            sample_rate = value as i32;
+            sample_rate = value;
         } else if name == "Width" {
-            width = value as i32;
+            width = value;
         } else if name == "Height" {
-            height = value as i32;
+            height = value;
         }
         let _ = ctx;
     }
@@ -2009,7 +2069,100 @@ impl rustmpeg_format_core::context::InputFormat for NutDemuxer {
         ts: i64,
         by_bytes: bool,
     ) -> Result<(), i32> {
+        let flags = if by_bytes { AVSEEK_FLAG_BYTE } else { 0 };
         let mut r = NutReader::new(io);
-        self.read_seek_impl(ctx, &mut r, ts, by_bytes)
+        self.read_seek_impl(ctx, &mut r, ts, flags)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::nut::{SYNCPOINT_STARTCODE, put_v};
+    use rustmpeg_format_core::avio::MemoryIo;
+    use rustmpeg_util::{AvCrcId, av_crc_with};
+
+    #[test]
+    fn add_index_entry_relative_timestamp_and_min_distance() {
+        let mut entries = Vec::new();
+        let relative = RELATIVE_TS_BASE + 5;
+        assert_eq!(
+            add_index_entry(&mut entries, 100, relative, 0, 10, AVINDEX_KEYFRAME),
+            0
+        );
+        assert_eq!(entries.len(), 1);
+        // ff_add_index_entry shifts relative timestamps by RELATIVE_TS_BASE.
+        assert_eq!(entries[0].timestamp, 5);
+        assert_eq!(entries[0].min_distance, 10);
+
+        // Same timestamp and position: upstream never reduces the distance.
+        assert_eq!(
+            add_index_entry(&mut entries, 100, relative, 0, 3, AVINDEX_KEYFRAME),
+            0
+        );
+        assert_eq!(entries[0].min_distance, 10);
+        assert_eq!(
+            add_index_entry(&mut entries, 100, relative, 0, 20, AVINDEX_KEYFRAME),
+            0
+        );
+        assert_eq!(entries[0].min_distance, 20);
+        assert_eq!(entries.len(), 1);
+    }
+
+    #[test]
+    fn add_index_entry_bitfield_truncation() {
+        let mut entries = Vec::new();
+        // 0x3FFFFFFF is accepted by the range check but the `int size:30`
+        // bitfield reads back as -1.
+        assert_eq!(
+            add_index_entry(&mut entries, 0, 1, 0x3FFF_FFFF, 0, AVINDEX_KEYFRAME),
+            0
+        );
+        assert_eq!(entries[0].size, -1);
+        // `int flags:2` keeps only the low two bits, sign-extended.
+        let mut entries = Vec::new();
+        assert_eq!(add_index_entry(&mut entries, 0, 1, 0, 0, -1), 0);
+        assert_eq!(entries[0].flags, -1);
+    }
+
+    /// Build one SYNCPOINT packet (start code, size, payload, CRC32).
+    fn syncpoint_packet(dts: u64, back: u64, wallclock: Option<u64>) -> Vec<u8> {
+        let mut payload = Vec::new();
+        put_v(&mut payload, dts);
+        put_v(&mut payload, back);
+        if let Some(w) = wallclock {
+            put_v(&mut payload, w);
+        }
+        let mut out = SYNCPOINT_STARTCODE.to_be_bytes().to_vec();
+        put_v(&mut out, payload.len() as u64 + 4);
+        let crc = av_crc_with(AvCrcId::Crc32Ieee, 0, &payload);
+        out.extend_from_slice(&payload);
+        out.extend_from_slice(&crc.to_le_bytes());
+        out
+    }
+
+    #[test]
+    fn decode_syncpoint_uses_the_wallclock_time_base() {
+        let mut d = NutDemuxer::new();
+        d.nut.time_base_count = 2;
+        d.nut.time_base = vec![AVRational::new(1, 1000), AVRational::new(1, 50)];
+        d.nut.flags = crate::nut::NUT_BROADCAST;
+        d.nut.stream = vec![StreamContext::new()];
+        // The dts value uses time base 0, the wallclock value time base 1
+        // (`tmp % time_base_count`). Upstream computes `ts` from the
+        // overwritten `tmp`, i.e. with the wallclock's time base.
+        let data = syncpoint_packet(40, 0, Some(101));
+        let mut io = MemoryIo::from_slice(&data);
+        let mut r = NutReader::new(&mut io);
+        // decode_syncpoint is called after the start code has been consumed.
+        r.skip(8);
+        let mut ts = 0i64;
+        let mut back_ptr = 0i64;
+        d.decode_syncpoint(&mut r, &mut ts, &mut back_ptr).unwrap();
+        assert_eq!(back_ptr, 0);
+        // tmp = 101, count = 2: ts = (101 / 2) * (1/50) * 1e6 = 1000000.
+        assert_eq!(ts, 1_000_000);
+        assert_eq!(d.nut.syncpoints[0].wallclock, Some(50));
+        assert_eq!(d.nut.sp_count, 1);
     }
 }

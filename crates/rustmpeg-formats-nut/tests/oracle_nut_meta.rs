@@ -151,6 +151,12 @@ fn chapters_and_stream_metadata_demuxed() {
             ("language".to_string(), "eng".to_string())
         ]
     );
+    // nutdec sets AVSTREAM_EVENT_FLAG_METADATA_UPDATED alongside stream metadata.
+    assert_ne!(
+        ctx.streams[1].event_flags
+            & rustmpeg_formats_nut::nut::AVSTREAM_EVENT_FLAG_METADATA_UPDATED,
+        0
+    );
 
     // Global metadata went through ff_nut_metadata_conv twice (mux
     // generic->native "artist"->"Author", demux native->generic).

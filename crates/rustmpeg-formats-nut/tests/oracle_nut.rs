@@ -826,6 +826,86 @@ fn muxer_roundtrip_through_demuxer() {
 }
 
 #[test]
+fn seek_flags_backward_stays_at_or_before_target() {
+    // nutdec read_seek honours AVSEEK_FLAG_BACKWARD in the index search;
+    // InputFormat::read_seek has no flags argument, so the full word goes
+    // through NutDemuxer::read_seek_flags.
+    let mut d = NutDemuxer::new();
+    let mut ctx = AVFormatContext::new("a.nut");
+    let mut io = MemoryIo::from_slice(A_NUT);
+    d.read_header(&mut ctx, &mut io).unwrap();
+    let target = 5 * 1024; // packet 5's pts
+    d.read_seek_flags(
+        &mut ctx,
+        &mut io,
+        target,
+        rustmpeg_format_core::avio::AVSEEK_FLAG_BACKWARD,
+    )
+    .unwrap();
+    let p = d.read_packet(&mut ctx, &mut io).unwrap();
+    assert!(
+        p.pts <= target,
+        "backward seek returned pts {} > {target}",
+        p.pts
+    );
+    assert!(A_PACKETS.iter().any(|e| e.1 == p.pts));
+}
+
+#[test]
+fn pts_wrap_bits_match_avpriv_set_pts_info() {
+    // nutdec: avpriv_set_pts_info(st, 63, tb.num, tb.den).
+    let (ctx, _, _) = demux_all(AV_NUT);
+    assert!(ctx.streams.iter().all(|st| st.pts_wrap_bits == 63));
+
+    // nutenc: avpriv_set_pts_info(st, 64, tb.num, tb.den).
+    let mut ctx = AVFormatContext::new("o.nut");
+    {
+        let st = ctx.new_stream();
+        st.codecpar.codec_type = 1;
+        st.codecpar.codec_id = 278; // pcm_s16le
+        st.codecpar.codec_tag = u32::from_le_bytes([b'P', b'S', b'D', 16]);
+        st.codecpar.sample_rate = 44100;
+        st.codecpar.ch_layout.nb_channels = 1;
+        st.time_base = AVRational::new(1, 44100);
+    }
+    let mut mux = NutMuxer::new();
+    let mut out = MemoryIo::new_writable();
+    mux.write_header(&mut ctx, &mut out).unwrap();
+    assert_eq!(ctx.streams[0].pts_wrap_bits, 64);
+}
+
+#[test]
+fn demuxer_honours_stream_discard() {
+    let mut d = NutDemuxer::new();
+    let mut ctx = AVFormatContext::new("av.nut");
+    let mut io = MemoryIo::from_slice(AV_NUT);
+    d.read_header(&mut ctx, &mut io).unwrap();
+    // nutdec decode_frame reads AVStream.discard: drop every audio packet
+    // and every non-key video packet.
+    ctx.streams[0].discard = rustmpeg_format_core::context::discard::NONKEY;
+    ctx.streams[1].discard = rustmpeg_format_core::context::discard::ALL;
+
+    let mut per_stream = [0usize; 2];
+    loop {
+        match d.read_packet(&mut ctx, &mut io) {
+            Ok(p) => {
+                if p.stream_index == 0 {
+                    assert_ne!(p.flags & 1, 0, "non-key video packet was not discarded");
+                }
+                per_stream[p.stream_index as usize] += 1;
+            }
+            Err(e) if e == AVERROR_EOF => break,
+            Err(e) => panic!("read_packet error {e}"),
+        }
+    }
+    assert_eq!(per_stream[1], 0, "discarded stream must deliver nothing");
+    assert_eq!(
+        per_stream[0],
+        AV_PACKETS.iter().filter(|e| e.0 == 0 && e.4 == 1).count()
+    );
+}
+
+#[test]
 fn shared_helpers() {
     // varint round trip
     for v in [

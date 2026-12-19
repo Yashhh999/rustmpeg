@@ -86,7 +86,9 @@ pub struct Syncpoint {
     /// in by `put_tt`). `None` when the syncpoint has none. Upstream only
     /// reads it for the verbose log; keeping it lets a demuxed broadcast
     /// stream be re-muxed byte-identically (see
-    /// `NutMuxerOptions::broadcast_wallclock`).
+    /// `NutMuxerOptions::broadcast_wallclock`). The time-base index is not
+    /// kept: FFmpeg writes the wallclock with the same stream time base as
+    /// the syncpoint timestamp, which is what the muxer replays.
     pub wallclock: Option<i64>,
 }
 
@@ -934,6 +936,9 @@ pub const NUT_METADATA_CONV: &[(&str, &str)] = &[
     ("X-UsesFont", "usesfont"),
 ];
 
+/// `AVSTREAM_EVENT_FLAG_METADATA_UPDATED` (libavformat/avformat.h).
+pub const AVSTREAM_EVENT_FLAG_METADATA_UPDATED: i32 = 0x0001;
+
 /// `ff_nut_dispositions`.
 pub const NUT_DISPOSITIONS: &[(&str, i32)] = &[
     (
@@ -956,9 +961,9 @@ pub const NUT_DISPOSITIONS: &[(&str, i32)] = &[
     ),
 ];
 
-/// `avpriv_set_pts_info` time-base assignment (shared by demuxer and muxer;
-/// the C function also rescales live-stream timestamps, which has no
-/// counterpart here).
+/// `avpriv_set_pts_info` (shared by demuxer and muxer): reduce and assign the
+/// time base and store `pts_wrap_bits`. The C function also resets live
+/// timestamp fields, which this workspace's `AVStream` does not carry.
 pub fn set_pts_info(
     st: &mut rustmpeg_format_core::context::AVStream,
     pts_wrap_bits: i32,
@@ -971,7 +976,7 @@ pub fn set_pts_info(
         return;
     }
     st.time_base = new_tb;
-    let _ = pts_wrap_bits;
+    st.pts_wrap_bits = pts_wrap_bits;
 }
 
 /// `av_dict_set` semantics for the in-memory dictionary analogue

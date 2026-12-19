@@ -520,21 +520,23 @@ impl NutMuxer {
                     par.block_align
                 } else if par.sample_rate != 0 {
                     let fs = av_get_audio_frame_duration2(par, 0);
-                    ((fs as i64) * par.bit_rate / (8 * i64::from(par.sample_rate))) as i32
+                    (i64::from(fs)
+                        .wrapping_mul(par.bit_rate)
+                        .wrapping_div(8 * i64::from(par.sample_rate))) as i32
                 } else {
                     // C divides by zero here; there is no defined value.
                     0
                 };
 
-                for pts in 0..2 {
+                for pts in 0..2i32 {
                     for pred in 0..2 {
                         let hidx = self.find_header_idx(par, frame_bytes + pred, key_frame != 0);
                         let ft = &mut self.nut.frame_code[start2];
                         ft.flags = (flag::KEY * key_frame as u32) as u16;
                         ft.stream_id = stream_id as i32;
-                        ft.size_mul = (frame_bytes + 2) as u16;
-                        ft.size_lsb = (frame_bytes + pred) as u16;
-                        ft.pts_delta = (pts * frame_size) as i16;
+                        ft.size_mul = frame_bytes.wrapping_add(2) as u16;
+                        ft.size_lsb = frame_bytes.wrapping_add(pred) as u16;
+                        ft.pts_delta = (pts.wrapping_mul(frame_size)) as i16;
                         ft.header_idx = hidx;
                         start2 += 1;
                     }
@@ -569,7 +571,7 @@ impl NutMuxer {
             for pred in 0..pred_count {
                 let start3 = start2 + (end2 - start2) * pred / pred_count;
                 let end3 = start2 + (end2 - start2) * (pred + 1) / pred_count;
-                pred_table[pred] *= frame_size;
+                pred_table[pred] = pred_table[pred].wrapping_mul(frame_size);
                 let hidx = if is_audio {
                     self.find_header_idx(par, -1, key_frame != 0)
                 } else {
@@ -887,7 +889,7 @@ impl NutMuxer {
                     n += 1;
                     j += 1;
                 }
-                put_v(out, (1 + 2 * flag + 4 * n) as i64 as u64);
+                put_v(out, (1 + 2 * i64::from(flag) + 4 * i64::from(n)) as u64);
                 let mut k = (j as i64 - i64::from(n)).max(0) as usize;
                 while k <= j && k < sp_count {
                     if self.kp(i, k) == AV_NOPTS_VALUE {
@@ -1427,7 +1429,7 @@ impl NutMuxer {
                 sp_pos = sp_pos.min(entries[index as usize].pos);
                 // Without a trailer index the entries before the current
                 // syncpoint are dead weight: upstream drops them.
-                if !write_index && 2 * index > entries.len() as i32 {
+                if !write_index && 2 * i64::from(index) > entries.len() as i64 {
                     entries.drain(..index as usize);
                 }
             }
