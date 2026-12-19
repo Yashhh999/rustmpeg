@@ -402,6 +402,87 @@ fn raw_pes_chunks_match_oracle_mpeg1_mp2() {
     );
 }
 
+#[test]
+fn raw_pes_chunks_match_oracle_vcd() {
+    raw_matches_oracle(
+        "oracle_mux_vcd.mpg",
+        &[
+            (
+                "mpeg1video",
+                AVMEDIA_TYPE_VIDEO,
+                AV_CODEC_ID_MPEG1VIDEO,
+                0x1e0,
+            ),
+            ("mp2", AVMEDIA_TYPE_AUDIO, AV_CODEC_ID_MP2, 0x1c0),
+        ],
+    );
+}
+
+#[test]
+fn raw_pes_chunks_match_oracle_vob_lpcm() {
+    raw_matches_oracle(
+        "oracle_mux_vob_lpcm.vob",
+        &[
+            (
+                "mpeg2video",
+                AVMEDIA_TYPE_VIDEO,
+                AV_CODEC_ID_MPEG2VIDEO,
+                0x1e0,
+            ),
+            ("pcm_dvd", AVMEDIA_TYPE_AUDIO, AV_CODEC_ID_PCM_DVD, 0xa0),
+        ],
+    );
+}
+
+#[test]
+fn raw_pes_chunks_match_oracle_vob_pcm_dvd() {
+    raw_matches_oracle(
+        "oracle_mux_vob_pcm_dvd.vob",
+        &[
+            (
+                "mpeg2video",
+                AVMEDIA_TYPE_VIDEO,
+                AV_CODEC_ID_MPEG2VIDEO,
+                0x1e0,
+            ),
+            ("pcm_dvd", AVMEDIA_TYPE_AUDIO, AV_CODEC_ID_PCM_DVD, 0xa0),
+        ],
+    );
+}
+
+#[test]
+fn raw_pes_chunks_match_oracle_vob_dts() {
+    raw_matches_oracle(
+        "oracle_mpeg2_dts.vob",
+        &[
+            (
+                "mpeg2video",
+                AVMEDIA_TYPE_VIDEO,
+                AV_CODEC_ID_MPEG2VIDEO,
+                0x1e0,
+            ),
+            ("dts", AVMEDIA_TYPE_AUDIO, AV_CODEC_ID_DTS, 0x88),
+        ],
+    );
+}
+
+#[test]
+fn parsed_packets_match_oracle_vcd() {
+    parsed_matches_oracle(
+        "oracle_mux_vcd.mpg",
+        &[
+            (
+                "mpeg1video",
+                AVMEDIA_TYPE_VIDEO,
+                AV_CODEC_ID_MPEG1VIDEO,
+                0x1e0,
+            ),
+            ("mp2", AVMEDIA_TYPE_AUDIO, AV_CODEC_ID_MP2, 0x1c0),
+        ],
+        true,
+    );
+}
+
 fn parsed_matches_oracle(name: &str, expected: &[(&str, i32, i32, i32)], per_stream: bool) {
     let data = fixture(name);
     let (_demux, ctx, pkts) = our_packets(&data, true);
@@ -470,6 +551,9 @@ fn read_dts_matches_oracle() {
         "oracle_mpeg2_mp2.mpg",
         "oracle_mpeg2_ac3.vob",
         "oracle_mpeg1_mp2.mpg",
+        "oracle_mux_vcd.mpg",
+        "oracle_mux_vob_lpcm.vob",
+        "oracle_mpeg2_dts.vob",
     ] {
         let data = fixture(name);
         let (_demux, ctx, _pkts) = our_packets(&data, false);

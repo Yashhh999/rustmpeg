@@ -27,7 +27,7 @@ use std::collections::VecDeque;
 use rustmpeg_codec_core::codec_id::*;
 use rustmpeg_codec_core::codec_par::ChannelLayout;
 use rustmpeg_format_core::avio::AvioRead;
-use rustmpeg_format_core::context::{AVFormatContext, InputFormat};
+use rustmpeg_format_core::context::{AVFormatContext, InputFormat, discard};
 use rustmpeg_util::{AV_NOPTS_VALUE, AVERROR_EOF, AVERROR_INVALIDDATA, AVPacket};
 
 use crate::elementary;
@@ -897,6 +897,12 @@ impl MpegPsDemuxer {
                 continue;
             };
 
+            // found: `if (st->discard >= AVDISCARD_ALL) goto skip;`
+            if ctx.streams[si].discard >= discard::ALL {
+                let _ = Self::skip(io, i64::from(len));
+                continue;
+            }
+
             if (0xa0..=0xaf).contains(&startcode) && self.m.raw_ac3 == 0 {
                 let mut header_len = 0i32;
                 // Skip the substream headers of codecs whose decoders do not
@@ -972,12 +978,11 @@ impl MpegPsDemuxer {
         ppos: &mut i64,
     ) -> i64 {
         let mut pos = *ppos;
-        let mut dts = AV_NOPTS_VALUE;
         if Self::seek(io, pos) < 0 {
             return AV_NOPTS_VALUE;
         }
 
-        loop {
+        let dts = loop {
             let h = match self.read_pes_header(io) {
                 Ok(h) => h,
                 Err(_) => return AV_NOPTS_VALUE,
@@ -985,11 +990,10 @@ impl MpegPsDemuxer {
             pos = h.pos;
             let id = ctx.streams.get(stream_index).map_or(0, |s| s.id);
             if h.startcode == id && h.dts != AV_NOPTS_VALUE {
-                dts = h.dts;
-                break;
+                break h.dts;
             }
             let _ = Self::skip(io, i64::from(h.len));
-        }
+        };
         *ppos = pos;
         dts
     }
@@ -1068,6 +1072,7 @@ impl InputFormat for MpegPsDemuxer {
         self.m.header_state = 0xff;
         self.queue.clear();
         self.splitters.clear();
+        self.io_eof = false;
         self.eof = false;
 
         // avio_get_str(pb, 6, buffer, 7): read up to 6 bytes, stop at NUL.
@@ -1502,6 +1507,31 @@ mod tests {
     fn demuxer_is_send_for_registry() {
         fn assert_send<T: Send>() {}
         assert_send::<MpegPsDemuxer>();
+    }
+
+    #[test]
+    fn discard_all_stream_skipped() {
+        // mpegps_read_packet: `if (st->discard >= AVDISCARD_ALL) goto skip;`
+        let mp2: Vec<u8> = [0xffu8, 0xfd, 0x84, 0x00]
+            .into_iter()
+            .chain(std::iter::repeat_n(0u8, 380))
+            .collect();
+        let mut data = pack_mpeg1();
+        data.extend_from_slice(&pes(0xc0, false, Some(100), None, &mp2));
+        data.extend_from_slice(&pes(0xc0, false, Some(200), None, &mp2));
+
+        let mut d = MpegPsDemuxer::new();
+        d.set_parsing(false);
+        let mut ctx = AVFormatContext::new("t.mpg");
+        let mut io = MemoryIo::from_slice(&data);
+        d.read_header(&mut ctx, &mut io).unwrap();
+        let first = d.read_packet(&mut ctx, &mut io).unwrap();
+        assert_eq!(first.pts, 100);
+        ctx.streams[0].discard = discard::ALL;
+        assert_eq!(
+            d.read_packet(&mut ctx, &mut io).unwrap_err(),
+            AVERROR_EOF
+        );
     }
 
     #[test]

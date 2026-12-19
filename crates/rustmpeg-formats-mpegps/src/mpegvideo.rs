@@ -23,6 +23,11 @@
 //!   no index hook.
 //! * `framerate` and `raw_packet_size` are plain fields/setters instead of
 //!   AVOptions.
+//! * `ff_raw_read_partial_packet` uses `avio_read_partial()`, which returns a
+//!   short read instead of retrying; the local `AvioRead` trait only offers
+//!   `avio_read()`. For the file/memory IO used here both return the same
+//!   bytes (the buffered reader always satisfies a 1024-byte request until
+//!   EOF).
 
 use std::collections::VecDeque;
 
@@ -129,6 +134,9 @@ pub fn mpegvideo_probe(data: &[u8]) -> i32 {
                             j += 64;
                         }
                         if j >= end as i64 - ptr as i64 {
+                            // C `break` leaves the switch, then `last = code`
+                            // still runs; the slice/PES checks can't match a
+                            // sequence start code.
                             last = code;
                             continue;
                         }
@@ -263,6 +271,7 @@ impl InputFormat for MpegVideoDemuxer {
         st.avg_frame_rate = framerate;
         // avpriv_set_pts_info(st, 64, 1, 1200000)
         st.time_base = AVRational::new(1, 1_200_000);
+        st.pts_wrap_bits = 64;
         self.splitter = ElementarySplitter::for_codec(
             AV_CODEC_ID_MPEG1VIDEO,
             rustmpeg_format_core::format::media_type::VIDEO,
@@ -335,5 +344,31 @@ mod tests {
         let score = mpegvideo_probe(&data);
         assert!(score > 0, "probe score {score}");
         assert_eq!(mpegvideo_probe(&[0u8; 64]), 0);
+    }
+
+    #[test]
+    fn probe_switch_break_updates_last() {
+        // C: a `break` in the SEQ_START_CODE switch arm still falls through to
+        // `last = code`. The last (invalid) sequence header must leave
+        // last = 0x1b3, so the following non-0x101 slice is "out of order"
+        // (sicle) and the probe rejects the stream.
+        let mut data = Vec::new();
+        data.extend_from_slice(&[0, 0, 1, 0xb3]); // good sequence header
+        let mut seq = [0u8; 11];
+        seq[6] = 0x20;
+        data.extend_from_slice(&seq);
+
+        data.extend_from_slice(&[0, 0, 1, 0x00]); // picture
+        data.extend_from_slice(&[0, 0, 1, 0x01]); // slice 0x101 -> slice++
+
+        data.extend_from_slice(&[0, 0, 1, 0xb3]); // bad sequence header
+        let mut bad = [0u8; 11];
+        bad[6] = 0x20; // ptr[6] & 0x20
+        bad[8] = 0x01; // AV_RB24(ptr + 8) & 0xFFFFFE != 0 -> switch break
+        data.extend_from_slice(&bad);
+
+        data.extend_from_slice(&[0, 0, 1, 0x05]); // slice 0x105 -> sicle++
+
+        assert_eq!(mpegvideo_probe(&data), 0);
     }
 }

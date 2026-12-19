@@ -561,7 +561,9 @@ impl MpegPsMuxer {
         self.streams.clear();
         for i in 0..ctx.streams.len() {
             let mut stream = StreamInfo::new();
+            // avpriv_set_pts_info(st, 64, 1, 90000)
             ctx.streams[i].time_base = rustmpeg_util::AVRational::new(1, 90000);
+            ctx.streams[i].pts_wrap_bits = 64;
 
             let codecpar = ctx.streams[i].codecpar.clone();
             match codecpar.codec_type {
@@ -1473,8 +1475,10 @@ impl MpegPsMuxer {
                 stream.premux_index = stream.packets.len();
             }
             stream.packets.push_back(desc);
-            stream.fifo.extend(buf.iter().copied());
 
+            // mpeg_mux_write_packet() computes the VOBU boundary from the
+            // FIFO occupancy *before* the current packet is appended
+            // (`av_fifo_can_read()` precedes `av_fifo_write()` upstream).
             if self.is_dvd {
                 // min VOBU length 0.4 seconds (mpucoder)
                 if is_iframe
@@ -1487,6 +1491,8 @@ impl MpegPsMuxer {
                     stream.vobu_start_pts = pts;
                 }
             }
+
+            stream.fifo.extend(buf.iter().copied());
         }
 
         loop {
@@ -1755,5 +1761,123 @@ mod tests {
         let mut io = MemoryIo::new_writable();
         MpegPsMuxer::put_timestamp(&mut io, 0x01, 53018).unwrap();
         assert_eq!(io.into_bytes(), [0x11, 0x00, 0x03, 0x9e, 0x35]);
+    }
+
+    fn audio_stream(ctx: &mut AVFormatContext, codec_id: i32, channels: i32, bits: i32) {
+        let st = ctx.new_stream();
+        st.codecpar.codec_type = rustmpeg_format_core::format::media_type::AUDIO;
+        st.codecpar.codec_id = codec_id;
+        st.codecpar.sample_rate = 48000;
+        st.codecpar.ch_layout =
+            rustmpeg_codec_core::codec_par::ChannelLayout::from_mask((1u64 << channels) - 1);
+        st.codecpar.bits_per_coded_sample = bits;
+    }
+
+    #[test]
+    fn stream_ids_follow_upstream_assignment() {
+        // mpeg_mux_init: mpa 0xc0+, ac3 0x80+, dts 0x88+, lpcm 0xa0+,
+        // video 0xe0+, h264 0xe2+, subtitles 0x20+.
+        let mut m = MpegPsMuxer::new_vob();
+        m.set_mux_rate(1_000_000);
+        let mut ctx = AVFormatContext::new("out.vob");
+
+        audio_stream(&mut ctx, AV_CODEC_ID_AC3, 2, 16);
+        audio_stream(&mut ctx, AV_CODEC_ID_DTS, 2, 16);
+        audio_stream(&mut ctx, AV_CODEC_ID_PCM_S16BE, 2, 16);
+        audio_stream(&mut ctx, AV_CODEC_ID_PCM_DVD, 2, 16);
+        audio_stream(&mut ctx, AV_CODEC_ID_MP2, 2, 16);
+        {
+            let st = ctx.new_stream();
+            st.codecpar.codec_type = rustmpeg_format_core::format::media_type::VIDEO;
+            st.codecpar.codec_id = AV_CODEC_ID_MPEG2VIDEO;
+        }
+        {
+            let st = ctx.new_stream();
+            st.codecpar.codec_type = rustmpeg_format_core::format::media_type::VIDEO;
+            st.codecpar.codec_id = AV_CODEC_ID_H264;
+        }
+        {
+            let st = ctx.new_stream();
+            st.codecpar.codec_type = rustmpeg_format_core::format::media_type::SUBTITLE;
+            st.codecpar.codec_id = AV_CODEC_ID_DVD_SUBTITLE;
+        }
+
+        m.mpeg_mux_init(&mut ctx).expect("mpeg_mux_init");
+        let ids: Vec<u8> = m.streams.iter().map(|s| s.id).collect();
+        assert_eq!(ids, [0x80, 0x88, 0xa0, 0xa1, 0xc0, 0xe0, 0xe2, 0x20]);
+        // avpriv_set_pts_info(st, 64, 1, 90000) sets both fields.
+        for st in &ctx.streams {
+            assert_eq!(st.time_base, rustmpeg_util::AVRational::new(1, 90000));
+            assert_eq!(st.pts_wrap_bits, 64);
+        }
+    }
+
+    #[test]
+    fn dvd_vobu_bytes_to_iframe_excludes_current_packet() {
+        // mpeg_mux_write_packet(): bytes_to_iframe = av_fifo_can_read()
+        // *before* the packet is appended to the FIFO.
+        let mut m = MpegPsMuxer::new_dvd();
+        m.set_mux_rate(1_000_000);
+        m.set_preload(0);
+        m.set_max_delay(0);
+        m.set_avoid_negative_ts(false);
+        let mut ctx = AVFormatContext::new("out.vob");
+        {
+            let st = ctx.new_stream();
+            st.codecpar.codec_type = rustmpeg_format_core::format::media_type::VIDEO;
+            st.codecpar.codec_id = AV_CODEC_ID_MPEG2VIDEO;
+        }
+        m.mpeg_mux_init(&mut ctx).expect("mpeg_mux_init");
+
+        let mut pkt = AVPacket::new(&[0u8; 100]);
+        pkt.pts = 0;
+        pkt.dts = 0;
+        pkt.flags = rustmpeg_util::pkt_flag::KEY;
+        pkt.stream_index = 0;
+
+        let mut io = MemoryIo::new_writable();
+        m.mpeg_mux_write_packet(&ctx, &mut io, &pkt).expect("write");
+        // First pack: the FIFO was empty before this packet.
+        assert_eq!(m.streams[0].bytes_to_iframe, 0);
+        assert_eq!(m.streams[0].align_iframe, 1);
+
+        // A second keyframe after another packet sees the queued bytes of the
+        // previous packet only.
+        let mut pkt2 = AVPacket::new(&[1u8; 100]);
+        pkt2.pts = 36000;
+        pkt2.dts = 36000;
+        pkt2.flags = rustmpeg_util::pkt_flag::KEY;
+        pkt2.stream_index = 0;
+        m.mpeg_mux_write_packet(&ctx, &mut io, &pkt2).expect("write");
+        assert_eq!(m.streams[0].bytes_to_iframe, 100);
+    }
+
+    #[test]
+    fn mlp_and_truehd_muxing_rejected() {
+        // mpeg_mux_init: "Support for muxing audio codec %s not implemented."
+        for codec_id in [AV_CODEC_ID_MLP, AV_CODEC_ID_TRUEHD] {
+            let mut m = MpegPsMuxer::new_vob();
+            let mut ctx = AVFormatContext::new("out.vob");
+            audio_stream(&mut ctx, codec_id, 2, 24);
+            assert_eq!(
+                m.mpeg_mux_init(&mut ctx).unwrap_err(),
+                AVERROR_PATCHWELCOME,
+                "codec {codec_id}"
+            );
+        }
+    }
+
+    #[test]
+    fn unsupported_audio_codec_rejected() {
+        // mpeg_mux_init: "Unsupported audio codec." -> EINVAL.
+        let mut m = MpegPsMuxer::new_vob();
+        let mut ctx = AVFormatContext::new("out.vob");
+        audio_stream(
+            &mut ctx,
+            rustmpeg_codec_core::codec_id::AV_CODEC_ID_AAC,
+            2,
+            16,
+        );
+        assert_eq!(m.mpeg_mux_init(&mut ctx).unwrap_err(), AVERROR_EINVAL);
     }
 }

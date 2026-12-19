@@ -29,15 +29,26 @@ use rustmpeg_formats_mpegps::{
 };
 use rustmpeg_util::{AV_NOPTS_VALUE, AVERROR_EOF, AVPacket};
 
-/// (raw format name, ffmpeg codec name, fixture file)
+/// (raw format name, ffmpeg codec name, fixture file) — every `PCMDEF` entry.
 const FORMATS: &[(&str, &str, &str)] = &[
     ("s16le", "pcm_s16le", "pcm_sine_s16le.raw"),
     ("s16be", "pcm_s16be", "pcm_sine_s16be.raw"),
     ("s24le", "pcm_s24le", "pcm_sine_s24le.raw"),
     ("s24be", "pcm_s24be", "pcm_sine_s24be.raw"),
+    ("s32le", "pcm_s32le", "pcm_sine_s32le.raw"),
+    ("s32be", "pcm_s32be", "pcm_sine_s32be.raw"),
     ("f32le", "pcm_f32le", "pcm_sine_f32le.raw"),
+    ("f32be", "pcm_f32be", "pcm_sine_f32be.raw"),
     ("f64be", "pcm_f64be", "pcm_sine_f64be.raw"),
+    ("f64le", "pcm_f64le", "pcm_sine_f64le.raw"),
+    ("s8", "pcm_s8", "pcm_sine_s8.raw"),
     ("u8", "pcm_u8", "pcm_sine_u8.raw"),
+    ("u16be", "pcm_u16be", "pcm_sine_u16be.raw"),
+    ("u16le", "pcm_u16le", "pcm_sine_u16le.raw"),
+    ("u24be", "pcm_u24be", "pcm_sine_u24be.raw"),
+    ("u24le", "pcm_u24le", "pcm_sine_u24le.raw"),
+    ("u32be", "pcm_u32be", "pcm_sine_u32be.raw"),
+    ("u32le", "pcm_u32le", "pcm_sine_u32le.raw"),
     ("alaw", "pcm_alaw", "pcm_sine_alaw.raw"),
     ("mulaw", "pcm_mulaw", "pcm_sine_mulaw.raw"),
     ("vidc", "pcm_vidc", "pcm_sine_vidc.raw"),

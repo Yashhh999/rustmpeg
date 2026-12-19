@@ -100,7 +100,9 @@ pub fn av_log2(v: u32) -> u32 {
 pub fn av_get_exact_bits_per_sample(codec_id: i32) -> i32 {
     match codec_id {
         AV_CODEC_ID_DFPWM => 1,
-        AV_CODEC_ID_ADPCM_ARGO
+        AV_CODEC_ID_8SVX_EXP
+        | AV_CODEC_ID_8SVX_FIB
+        | AV_CODEC_ID_ADPCM_ARGO
         | AV_CODEC_ID_ADPCM_CT
         | AV_CODEC_ID_ADPCM_IMA_ALP
         | AV_CODEC_ID_ADPCM_IMA_AMV
@@ -122,6 +124,14 @@ pub fn av_get_exact_bits_per_sample(codec_id: i32) -> i32 {
         | AV_CODEC_ID_PCM_S8_PLANAR
         | AV_CODEC_ID_PCM_SGA
         | AV_CODEC_ID_PCM_U8
+        | AV_CODEC_ID_DSD_LSBF
+        | AV_CODEC_ID_DSD_MSBF
+        | AV_CODEC_ID_DSD_LSBF_PLANAR
+        | AV_CODEC_ID_DSD_MSBF_PLANAR
+        | AV_CODEC_ID_SDX2_DPCM
+        | AV_CODEC_ID_CBD2_DPCM
+        | AV_CODEC_ID_DERF_DPCM
+        | AV_CODEC_ID_WADY_DPCM
         | AV_CODEC_ID_ADPCM_CIRCUS => 8,
         AV_CODEC_ID_PCM_S16BE
         | AV_CODEC_ID_PCM_S16BE_PLANAR
@@ -157,7 +167,7 @@ pub fn av_get_exact_bits_per_sample(codec_id: i32) -> i32 {
 pub fn av_get_bits_per_sample(codec_id: i32) -> i32 {
     match codec_id {
         AV_CODEC_ID_DFPWM => 1,
-        AV_CODEC_ID_ADPCM_IMA_CITRIX | AV_CODEC_ID_ADPCM_SBPRO_2 => 2,
+        AV_CODEC_ID_ADPCM_IMA_CITRIX | AV_CODEC_ID_ADPCM_SBPRO_2 | AV_CODEC_ID_G728 => 2,
         AV_CODEC_ID_ADPCM_SBPRO_3 => 3,
         AV_CODEC_ID_ADPCM_SBPRO_4
         | AV_CODEC_ID_ADPCM_IMA_WAV
@@ -1034,7 +1044,7 @@ mod tests {
     use super::*;
     use rustmpeg_format_core::avio::MemoryIo;
     use rustmpeg_format_core::context::InputFormat;
-    use rustmpeg_util::{AV_NOPTS_VALUE, AVERROR_EOF};
+    use rustmpeg_util::AVERROR_EOF;
 
     fn codec_par(
         codec_id: i32,
@@ -1062,6 +1072,18 @@ mod tests {
         assert_eq!(av_get_bits_per_sample(AV_CODEC_ID_PCM_U8), 8);
         assert_eq!(av_get_bits_per_sample(AV_CODEC_ID_PCM_ALAW), 8);
         assert_eq!(av_get_bits_per_sample(AV_CODEC_ID_PCM_VIDC), 8);
+        // 4-bit and 8-bit families from av_get_exact_bits_per_sample.
+        assert_eq!(av_get_bits_per_sample(AV_CODEC_ID_8SVX_EXP), 4);
+        assert_eq!(av_get_bits_per_sample(AV_CODEC_ID_8SVX_FIB), 4);
+        assert_eq!(av_get_bits_per_sample(AV_CODEC_ID_DSD_MSBF), 8);
+        assert_eq!(av_get_bits_per_sample(AV_CODEC_ID_DSD_LSBF_PLANAR), 8);
+        assert_eq!(av_get_bits_per_sample(AV_CODEC_ID_SDX2_DPCM), 8);
+        assert_eq!(av_get_bits_per_sample(AV_CODEC_ID_CBD2_DPCM), 8);
+        assert_eq!(av_get_bits_per_sample(AV_CODEC_ID_DERF_DPCM), 8);
+        assert_eq!(av_get_bits_per_sample(AV_CODEC_ID_WADY_DPCM), 8);
+        // Only av_get_bits_per_sample knows G728 (2 bits).
+        assert_eq!(av_get_bits_per_sample(AV_CODEC_ID_G728), 2);
+        assert_eq!(av_get_exact_bits_per_sample(AV_CODEC_ID_G728), 0);
         // PCM_DVD is not in upstream's switch.
         assert_eq!(av_get_bits_per_sample(AV_CODEC_ID_PCM_DVD), 0);
         assert_eq!(av_get_bits_per_sample(AV_CODEC_ID_MP2), 0);

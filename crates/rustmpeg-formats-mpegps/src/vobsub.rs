@@ -19,9 +19,6 @@
 //!
 //! # Documented limits
 //!
-//! * `ff_copy_whiteblacklists()` is not modelled: the local core's
-//!   `AVFormatContext` has whitelist fields but the nested context here is
-//!   internal, so there is nothing to copy.
 //! * `AVOption sub_name` is [`VobSubDemuxer::sub_name`]; `avio_get_str` /
 //!   `AVBPrint` map to `String`.
 //! * `av_assert0()` aborts in C; Rust uses `debug_assert!` plus a defensive
@@ -146,6 +143,8 @@ impl SubtitleQueue {
             sub.flags |= pkt_flag::KEY;
             sub.pts = 0;
             sub.dts = 0;
+            // av_packet_alloc() leaves pos = -1; vobsub assigns the filepos.
+            sub.pos = -1;
             self.subs.push(sub);
             Some(self.subs.len() - 1)
         }
@@ -466,6 +465,15 @@ impl VobSubDemuxer {
         // av_find_input_format("mpeg") always succeeds in this crate.
         self.sub_ctx = Some(AVFormatContext::new(&sub_name));
 
+        // ff_copy_whiteblacklists(vobsub->sub_ctx, s)
+        {
+            let sub_ctx = self.sub_ctx.as_mut().unwrap();
+            sub_ctx.codec_whitelist = ctx.codec_whitelist.clone();
+            sub_ctx.format_whitelist = ctx.format_whitelist.clone();
+            sub_ctx.protocol_whitelist = ctx.protocol_whitelist.clone();
+            sub_ctx.protocol_blacklist = ctx.protocol_blacklist.clone();
+        }
+
         // avformat_open_input(&sub_ctx, sub_name, iformat, NULL)
         let mut sub_io = FileIo::open(&sub_name).map_err(|_| AVERROR_ENOENT)?;
         {
@@ -504,6 +512,11 @@ impl VobSubDemuxer {
                 let Some(sid) = stream_id else {
                     return Err(AVERROR_INVALIDDATA);
                 };
+                // Upstream tests `stream_id == -1` (the "no id parsed yet"
+                // sentinel, also reachable through `index: -1`).
+                if sid == -1 {
+                    return Err(AVERROR_INVALIDDATA);
+                }
                 // find or create the stream for this id
                 if st_index
                     .map(|i| ctx.streams[i].id as i64 != sid)
@@ -673,6 +686,7 @@ impl VobSubDemuxer {
         out.pos = pkt.pos;
         out.stream_index = pkt.stream_index;
         out.flags = pkt.flags;
+        out.duration = pkt.duration;
         out.time_base = pkt.time_base;
         pkt = out;
         Ok(pkt)
@@ -690,7 +704,11 @@ impl VobSubDemuxer {
     ) -> Result<(), i32> {
         // Rescale requested timestamps based on the first stream (timebase is
         // the same for all subtitle streams within an .idx/.sub).
-        if stream_index == -1 && ctx.streams.len() != 1 && !ctx.streams.is_empty() {
+        if stream_index == -1 && ctx.streams.len() != 1 {
+            // C: with zero streams the loop body never runs and ret stays 0.
+            if ctx.streams.is_empty() {
+                return Ok(());
+            }
             let mut ret = Ok(());
             let time_base = ctx.streams[0].time_base;
             let ts = av_rescale_q(ts, AV_TIME_BASE_Q, time_base);
@@ -792,43 +810,69 @@ fn parse_id_line(rest: &str) -> Option<(String, i32)> {
     Some((id, v as i32))
 }
 
-/// `sscanf(p, "%02d:%02d:%02d:%03d, filepos: %"SCNx64, ...) == 5`.
+/// `sscanf` conversion helper: skips leading ASCII whitespace (`%d` does).
+fn skip_ws(s: &str) -> &str {
+    s.trim_start_matches(|c: char| c.is_ascii_whitespace())
+}
+
+/// `%02d:%02d:%02d:%03d, filepos: %"SCNx64` (5 conversions required).
 fn parse_timestamp_line(s: &str) -> Option<(i32, i32, i32, i32, u64)> {
     // sscanf conversions skip leading whitespace.
-    let mut rest = s.trim_start_matches(|c: char| c.is_ascii_whitespace());
+    let mut rest = skip_ws(s);
     let (hh, r) = scan_field(rest, 2)?;
     rest = r.strip_prefix(':')?;
-    let (mm, r) = scan_field(rest, 2)?;
+    let (mm, r) = scan_field(skip_ws(rest), 2)?;
     rest = r.strip_prefix(':')?;
-    let (ss, r) = scan_field(rest, 2)?;
+    let (ss, r) = scan_field(skip_ws(rest), 2)?;
     rest = r.strip_prefix(':')?;
-    let (ms, r) = scan_field(rest, 3)?;
+    let (ms, r) = scan_field(skip_ws(rest), 3)?;
     // `, filepos: ` - sscanf literal spaces match any amount of whitespace.
     let rest = r.strip_prefix(',')?;
-    let rest = rest.trim_start_matches(|c: char| c.is_ascii_whitespace());
+    let rest = skip_ws(rest);
     let rest = rest.strip_prefix("filepos:")?;
-    let rest = rest.trim_start_matches(|c: char| c.is_ascii_whitespace());
-    let hex: String = rest.chars().take_while(|c| c.is_ascii_hexdigit()).collect();
-    if hex.is_empty() {
-        return None;
-    }
-    let pos = u64::from_str_radix(&hex, 16).ok()?;
+    let rest = skip_ws(rest);
+    let pos = scan_hex_u64(rest)?;
     Some((hh, mm, ss, ms, pos))
 }
 
-/// `%0Nd`: optional sign + at most `width` digits.
-fn scan_field(s: &str, width: usize) -> Option<(i32, &str)> {
+/// `%x` / `%llx`: optional sign, optional `0x` prefix, then hex digits
+/// (`strtoul` semantics, saturating on overflow).
+fn scan_hex_u64(s: &str) -> Option<u64> {
     let bytes = s.as_bytes();
     let mut i = 0usize;
-    let mut digits = 0usize;
+    let mut neg = false;
     if i < bytes.len() && (bytes[i] == b'-' || bytes[i] == b'+') {
+        neg = bytes[i] == b'-';
         i += 1;
     }
-    while i < bytes.len() && digits < width && bytes[i].is_ascii_digit() {
-        i += 1;
-        digits += 1;
+    if i + 1 < bytes.len() && bytes[i] == b'0' && (bytes[i + 1] | 0x20) == b'x' {
+        i += 2;
     }
-    if digits == 0 {
+    let start = i;
+    while i < bytes.len() && bytes[i].is_ascii_hexdigit() {
+        i += 1;
+    }
+    if i == start {
+        return None;
+    }
+    let mag = u64::from_str_radix(&s[start..i], 16).unwrap_or(u64::MAX);
+    Some(if neg { mag.wrapping_neg() } else { mag })
+}
+
+/// `%Nd`: optional sign + at most `width` field characters (the field width
+/// includes the sign, like scanf).
+fn scan_field(s: &str, width: usize) -> Option<(i32, &str)> {
+    let bytes = s.as_bytes();
+    let limit = width.min(bytes.len());
+    let mut i = 0usize;
+    if i < limit && (bytes[i] == b'-' || bytes[i] == b'+') {
+        i += 1;
+    }
+    let digits = i;
+    while i < limit && bytes[i].is_ascii_digit() {
+        i += 1;
+    }
+    if i == digits {
         return None;
     }
     let v = s[..i].parse::<i32>().ok()?;
@@ -846,7 +890,7 @@ fn parse_delay_line(s: &str) -> i64 {
     let mut vals = [0i64; 4];
     let mut rest = s;
     for (i, v) in vals.iter_mut().enumerate() {
-        if let Some((n, r)) = scan_field(rest, usize::MAX) {
+        if let Some((n, r)) = scan_field(skip_ws(rest), usize::MAX) {
             *v = i64::from(n);
             rest = r;
             if i < 3 {
@@ -914,13 +958,6 @@ impl InputFormat for VobSubDemuxer {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn pkt(pts: i64, pos: i64) -> AVPacket {
-        let mut p = AVPacket::new(b"x");
-        p.pts = pts;
-        p.pos = pos;
-        p
-    }
 
     #[test]
     fn probe_prefix() {
@@ -1037,6 +1074,57 @@ mod tests {
         );
         assert_eq!(parse_delay_line(" 00:00:00:500"), 500);
         assert_eq!(parse_delay_line(" +0:1:0:0"), 60_000);
+        // %d skips whitespace before every conversion.
+        assert_eq!(parse_delay_line(" 01: 02:03:04"), (3600 + 2 * 60 + 3) * 1000 + 4);
+    }
+
+    #[test]
+    fn sscanf_field_semantics() {
+        // The field width of %Nd includes the sign.
+        assert_eq!(scan_field("-12", 2), Some((-1, "2")));
+        assert_eq!(scan_field("+7x", 2), Some((7, "x")));
+        assert_eq!(scan_field("1234", 3), Some((123, "4")));
+        assert_eq!(scan_field("-x", 2), None);
+        // %x accepts a sign and a 0x prefix like strtoul.
+        assert_eq!(scan_hex_u64("0x1f"), Some(0x1f));
+        assert_eq!(scan_hex_u64("-1"), Some(u64::MAX));
+        assert_eq!(scan_hex_u64("xyz"), None);
+    }
+
+    #[test]
+    fn timestamp_line_scanf_whitespace() {
+        assert_eq!(
+            parse_timestamp_line(" 00: 00:01:500, filepos: 0xabc"),
+            Some((0, 0, 1, 500, 0xabc))
+        );
+        assert_eq!(
+            parse_timestamp_line("00:00:01:500, filepos: -1"),
+            Some((0, 0, 1, 500, u64::MAX))
+        );
+    }
+
+    #[test]
+    fn timestamp_after_negative_index_id_errors() {
+        // upstream: `if (stream_id == -1)` -> "Timestamp declared before any
+        // stream" (reachable through `index: -1`).
+        use rustmpeg_format_core::avio::MemoryIo;
+        let dir = std::env::temp_dir();
+        let idx = dir.join(format!("rustmpeg_vobsub_neg_{}.idx", std::process::id()));
+        let sub = dir.join(format!("rustmpeg_vobsub_neg_{}.sub", std::process::id()));
+        std::fs::write(&sub, [0u8; 16]).unwrap();
+        let idx_data =
+            b"# VobSub index file, v7\nid: en, index: -1\ntimestamp: 00:00:00:000, filepos: 0\n";
+        std::fs::write(&idx, idx_data).unwrap();
+
+        let mut d = VobSubDemuxer::new();
+        let mut ctx = AVFormatContext::new(idx.to_str().unwrap());
+        let mut io = MemoryIo::from_slice(idx_data);
+        assert_eq!(
+            d.read_header(&mut ctx, &mut io).unwrap_err(),
+            AVERROR_INVALIDDATA
+        );
+        let _ = std::fs::remove_file(&idx);
+        let _ = std::fs::remove_file(&sub);
     }
 
     #[test]
