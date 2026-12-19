@@ -12,8 +12,8 @@
 //!   nested `SimpleTag`s;
 //! - chapter/track targets are matched against the parsed chapter/track
 //!   UIDs and land in the corresponding `AVChapter`/`AVStream` metadata;
-//!   attachment targets need the attachment demuxer, which this crate does
-//!   not port;
+//!   attachment targets are matched against the attachment streams
+//!   ([`crate::attachments`]);
 //! - every converted dictionary then runs `ff_mkv_metadata_conv`
 //!   (native Matroska names -> generic names, `metadata.c`).
 

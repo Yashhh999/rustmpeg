@@ -4,8 +4,10 @@
 //! refinement, V_FOURCC codec_tag), Clusters with SimpleBlock/BlockGroup
 //! (lacing: none/Xiph/fixed/EBML), timestamp rescaling via TimestampScale,
 //! Chapters and Tags (Tag/SimpleTag/Targets exported into format, stream
-//! and chapter metadata, see [`crate::tags`]).
+//! and chapter metadata, see [`crate::tags`]) and Attachments (AttachedFile
+//! streams with attached pictures, see [`crate::attachments`]).
 
+use crate::attachments::{self, MatroskaAttachment};
 use crate::codec_tags::mkv_codec_id_from_string;
 use crate::ebml::{read_id, read_size, read_uint};
 use crate::tags::{
@@ -63,7 +65,7 @@ const ID_BLOCK_DURATION: u32 = 0x9B;
 const ID_DOCTYPE: u32 = 0x4282;
 const ID_TITLE: u32 = 0x7BA9;
 const ID_MUXINGAPP: u32 = 0x4D80;
-const ID_DATEUTC: u32 = 0x4461;
+pub const ID_DATEUTC: u32 = 0x4461;
 
 // Chapters (matroskadec.c matroska_chapters / matroska_chapter /
 // matroska_chapter_entry / matroska_chapter_display).
@@ -117,6 +119,12 @@ pub struct MatroskaDemuxer {
     pub chapters: Vec<ChapterEntry>,
     /// Parsed `MatroskaTags` list (`MatroskaDemuxContext.tags`).
     pub tags: Vec<MatroskaTags>,
+    /// Parsed `MatroskaAttachment` list (`MatroskaDemuxContext.attachments`).
+    pub attachments: Vec<MatroskaAttachment>,
+    /// `(FileUID, AVStream index)` of the attachment streams created by
+    /// `matroska_read_header()`; `matroska_convert_tags()` resolves
+    /// attachment-targeted tags through it.
+    attachment_streams: Vec<(u64, usize)>,
     /// `MatroskaDemuxContext.title` (Info Title).
     pub title: Option<String>,
     /// `MatroskaDemuxContext.muxingapp` (Info MuxingApp).
@@ -148,6 +156,8 @@ impl MatroskaDemuxer {
             tracks: Vec::new(),
             chapters: Vec::new(),
             tags: Vec::new(),
+            attachments: Vec::new(),
+            attachment_streams: Vec::new(),
             title: None,
             muxingapp: None,
             date_utc: Vec::new(),
@@ -562,6 +572,54 @@ impl MatroskaDemuxer {
         }
     }
 
+    /// `matroska_attachments`/`matroska_attachment`: one
+    /// [`MatroskaAttachment`] per `AttachedFile` with its `FileUID`,
+    /// `FileName` (UTF-8), `FileMimeType` (ASCII), `FileData` (binary) and
+    /// `FileDescription` (UTF-8).
+    fn parse_attachments(&mut self, data: &[u8], mut p: usize, end: usize) {
+        while p < end {
+            let (id, size, _hl, ds) = match Self::elem(data, p) {
+                Ok(v) => v,
+                Err(_) => break,
+            };
+            let elem_end = Self::child_end(size, ds, end);
+            if id == attachments::ID_ATTACHEDFILE {
+                let mut a = MatroskaAttachment::default();
+                let mut q = ds;
+                while q < elem_end {
+                    let (aid, asz, _ahl, ads) = match Self::elem(data, q) {
+                        Ok(v) => v,
+                        Err(_) => break,
+                    };
+                    let aend = Self::child_end(asz, ads, elem_end);
+                    match aid {
+                        attachments::ID_FILEUID => a.uid = read_uint(&data[ads..aend]),
+                        attachments::ID_FILENAME => {
+                            a.filename = Some(ebml_utf8(&data[ads..aend]));
+                        }
+                        attachments::ID_FILEMIMETYPE => {
+                            a.mime = Some(ebml_utf8(&data[ads..aend]));
+                        }
+                        attachments::ID_FILEDATA => a.bin = data[ads..aend].to_vec(),
+                        attachments::ID_FILEDESC => {
+                            a.description = Some(ebml_utf8(&data[ads..aend]));
+                        }
+                        _ => {}
+                    }
+                    q = aend;
+                    if asz < 0 {
+                        break;
+                    }
+                }
+                self.attachments.push(a);
+            }
+            p = elem_end;
+            if size < 0 {
+                break;
+            }
+        }
+    }
+
     /// `matroska_simpletag`: TagName/TagString/TagLanguage/TagDefault (the
     /// spec-buggy `0x44B4` alias shares the `def` field) and nested
     /// SimpleTags. `lang` starts at the syntax default "und".
@@ -630,14 +688,21 @@ impl MatroskaDemuxer {
     }
 
     /// `matroska_convert_tags()`: export every Tag into the metadata of its
-    /// target. Attachments are not demuxed by this crate, so attachment
-    /// targets are dropped (upstream logs a warning instead).
+    /// target (attachment stream, chapter, track, or the format itself).
     fn convert_tags(&mut self, ctx: &mut AVFormatContext) {
         for t in &self.tags {
             if t.target.attachuid != 0 {
-                continue;
-            }
-            if t.target.chapteruid != 0 {
+                let uid = t.target.attachuid;
+                for &(attach_uid, idx) in &self.attachment_streams {
+                    if attach_uid != uid {
+                        continue;
+                    }
+                    if let Some(st) = ctx.streams.get_mut(idx) {
+                        let mut md = Metadata::List(&mut st.metadata);
+                        convert_tag(&t.tag, &mut md, None);
+                    }
+                }
+            } else if t.target.chapteruid != 0 {
                 let uid = t.target.chapteruid;
                 for ch in ctx.chapters.iter_mut().filter(|c| c.id as u64 == uid) {
                     let mut md = Metadata::List(&mut ch.metadata);
@@ -978,6 +1043,7 @@ impl InputFormat for MatroskaDemuxer {
                 ID_INFO => self.parse_info(&data, ds, elem_end, ctx),
                 ID_TRACKS => self.parse_tracks(&data, ds, elem_end),
                 ID_CHAPTERS => self.parse_chapters(&data, ds, elem_end),
+                ID_ATTACHMENTS => self.parse_attachments(&data, ds, elem_end),
                 crate::tags::ID_TAGS => self.parse_tags(&data, ds, elem_end),
                 _ => {}
             }
@@ -1043,6 +1109,44 @@ impl InputFormat for MatroskaDemuxer {
                 list_set(&mut st.metadata, "language", Some(&tr.language));
             }
             list_set(&mut st.metadata, "title", tr.name.as_deref());
+        }
+        // matroska_read_header(): Attachments become streams after Tracks.
+        self.attachment_streams.clear();
+        let mut queued_pics: Vec<AVPacket> = Vec::new();
+        for a in &self.attachments {
+            let (Some(filename), Some(mime)) = (a.filename.as_deref(), a.mime.as_deref()) else {
+                continue; // "incomplete attachment"
+            };
+            if a.bin.is_empty() {
+                continue;
+            }
+            let st = ctx.new_stream();
+            list_set(&mut st.metadata, "filename", Some(filename));
+            list_set(&mut st.metadata, "mimetype", Some(mime));
+            if let Some(desc) = a.description.as_deref() {
+                list_set(&mut st.metadata, "title", Some(desc));
+            }
+            st.codecpar.codec_id =
+                attachments::codec_id_from_mime(mime, attachments::MKV_IMAGE_MIME_TAGS);
+            let idx = st.index as usize;
+            self.attachment_streams.push((a.uid, idx));
+            if st.codecpar.codec_id != AV_CODEC_ID_NONE {
+                // ff_add_attached_pic(): video stream with the picture packet.
+                attachments::add_attached_pic(st, &a.bin);
+                if let Some(pic) = st.attached_pic.clone() {
+                    queued_pics.push(pic);
+                }
+            } else {
+                st.codecpar.codec_type = AVMEDIA_TYPE_ATTACHMENT;
+                st.codecpar.extradata = a.bin.clone();
+                st.codecpar.codec_id =
+                    attachments::codec_id_from_mime(mime, attachments::MKV_MIME_TAGS);
+            }
+        }
+        // avformat_queue_attached_pictures(): pictures are delivered before
+        // the demuxed packets.
+        for pic in queued_pics {
+            self.pending.push_back(pic);
         }
         self.materialize_chapters(ctx);
         self.convert_tags(ctx);

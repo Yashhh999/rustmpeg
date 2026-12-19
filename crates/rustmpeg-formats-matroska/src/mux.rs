@@ -4,7 +4,10 @@
 //! Tracks, Chapters (from `AVFormatContext.chapters`, mkv_write_chapters),
 //! Tags (mkv_write_tags: format/stream/chapter metadata as Tag/SimpleTag,
 //! with per-track reserved DURATION SimpleTags patched by the trailer and
-//! applied in [`finish_buffer`]), one Cluster per `cluster_size`-ish
+//! applied in [`finish_buffer`]), Attachments (mkv_write_attachments for
+//! `AVMEDIA_TYPE_ATTACHMENT` streams, FileUID = TrackUID, plus the
+//! attachment-targeted tags) and the Info DateUTC written from the format
+//! `creation_time` metadata, one Cluster per `cluster_size`-ish
 //! grouping (we emit one
 //! cluster per write_header..trailer session with SimpleBlocks, then
 //! patch SeekHead/Cues minimally: Cues written at trailer like upstream
@@ -15,8 +18,9 @@
 //! oracle muxer is not claimed (UIDs/timestamps/element sizing differ),
 //! but demux-by-oracle compatibility is verified in tests.
 
+use crate::attachments;
 use crate::codec_tags::mkv_string_for_codec;
-use crate::demux::{MatroskaDemuxer, ID_CHAPTERS, ID_CUES, ID_DURATION, ID_CLUSTER, ID_EBML_HEADER, ID_INFO, ID_SEGMENT, ID_SEEKHEAD, ID_TRACKS};
+use crate::demux::{MatroskaDemuxer, ID_ATTACHMENTS, ID_CHAPTERS, ID_CUES, ID_DATEUTC, ID_DURATION, ID_CLUSTER, ID_EBML_HEADER, ID_INFO, ID_SEGMENT, ID_SEEKHEAD, ID_TRACKS};
 use crate::language::{ff_convert_lang_to, AV_LANG_ISO639_2_BIBL};
 use crate::tags::{
     list_metadata_conv, metadata_conv, MetadataConv, ID_SIMPLETAG, ID_TAG, ID_TAGLANG, ID_TAGNAME,
@@ -28,8 +32,12 @@ use crate::ebml::{write_id, write_size_min, write_size_width, write_uint};
 use rustmpeg_codec_core::codec_id::*;
 use rustmpeg_format_core::avio::{AvioWrite, MemoryIo};
 use rustmpeg_format_core::context::{OutputFormat, AVFormatContext};
+use rustmpeg_util::error::averror;
 use rustmpeg_util::opt::AVDictionary;
 use rustmpeg_util::{AVRational, AVPacket};
+
+/// `EINVAL` (matroskaenc error paths).
+const EINVAL: i32 = 22;
 
 struct ElemWriter {
     buf: Vec<u8>,
@@ -125,6 +133,19 @@ fn meta_get<'a>(md: &'a Option<AVDictionary>, key: &str) -> Option<&'a str> {
     rustmpeg_util::opt::av_dict_get(md.as_ref(), key, None, 0).and_then(|e| e.value.as_deref())
 }
 
+/// `ff_parse_creation_time_metadata(s, &ts, 0)` (libavformat/mux.c): the
+/// format-level "creation_time" metadata parsed by `av_parse_time`.
+fn creation_time_us(metadata: &Option<AVDictionary>) -> Option<i64> {
+    let entry = rustmpeg_util::opt::av_dict_get(metadata.as_ref(), "creation_time", None, 0)?;
+    let value = entry.value.as_deref()?;
+    let mut timestamp = 0i64;
+    if rustmpeg_util::av_parse_time(&mut timestamp, value, false) >= 0 {
+        Some(timestamp)
+    } else {
+        None
+    }
+}
+
 /// `av_dict_get(md, key, NULL, 0)` over the `Vec` metadata stand-in
 /// (case-insensitive exact key match, first entry wins).
 fn meta_get_list<'a>(md: &'a [(String, String)], key: &str) -> Option<&'a str> {
@@ -196,6 +217,11 @@ pub struct MatroskaMuxer {
     wrote_tags: bool,
     /// `mkv->tracks[i].uid` (TrackUID; the target of stream tags).
     track_uids: Vec<u64>,
+    /// `mkv->tracks[i].track_num` (0 for attachment streams, which have no
+    /// TrackEntry).
+    track_numbers: Vec<u64>,
+    /// Absolute position of the Attachments element (0 = none).
+    attachments_pos: usize,
     /// `mkv->tracks[i].duration_offset`, relative to the Tags content
     /// (0 = no reserved DURATION slot).
     duration_offsets: Vec<usize>,
@@ -279,8 +305,14 @@ impl MatroskaMuxer {
         // SimpleBlock
         let rel_ts = ts_ms - self.cluster_pts_ms;
         let mut block = Vec::new();
-        // track number vint (1 byte for <127)
-        let tn = (pkt.stream_index + 1) as u64;
+        // track number vint (1 byte for <127): the TrackEntry number, which
+        // skips attachment streams.
+        let tn = self
+            .track_numbers
+            .get(pkt.stream_index.max(0) as usize)
+            .copied()
+            .filter(|&n| n != 0)
+            .unwrap_or((pkt.stream_index + 1) as u64);
         if tn < 127 {
             block.push(0x80 | tn as u8);
         } else {
@@ -320,7 +352,14 @@ impl MatroskaMuxer {
         if !self.cluster_open {
             if !self.live {
                 let pos = if self.dash { 0 } else { io.avio_tell() };
-                self.cues.push((ts_ms, (pkt.stream_index + 1) as i64, pos));
+                // mkv_assemble_cues(): CueTrack is track->track_num.
+                let track_num = self
+                    .track_numbers
+                    .get(idx)
+                    .copied()
+                    .filter(|&n| n != 0)
+                    .unwrap_or((pkt.stream_index + 1) as u64);
+                self.cues.push((ts_ms, track_num as i64, pos));
             }
             self.start_cluster(io, ts_ms)?;
         }
@@ -334,10 +373,12 @@ impl MatroskaMuxer {
 
     fn build_header(&mut self, ctx: &mut AVFormatContext, out: &mut Vec<u8>) -> Result<(), i32> {
         self.chapters_pos = 0;
+        self.attachments_pos = 0;
         self.tags_pos = 0;
         self.tags_content_pos = 0;
         self.tags_buf.clear();
         self.track_uids.clear();
+        self.track_numbers.clear();
         self.duration_offsets.clear();
         self.track_durations.clear();
         self.duration_patches.clear();
@@ -387,6 +428,13 @@ impl MatroskaMuxer {
         }
         info.str_elem(0x4D80, "rustmpeg"); // MuxingApp
         info.str_elem(0x5741, meta_get(&ctx.metadata, "encoding_tool").unwrap_or("rustmpeg")); // WritingApp
+        if let Some(creation_time) = creation_time_us(&ctx.metadata) {
+            // mkv_write_info(): DateUTC is nanoseconds since 2001-01-01.
+            let date_utc = creation_time
+                .wrapping_sub(978_307_200_000_000)
+                .wrapping_mul(1000);
+            info.bytes_elem(ID_DATEUTC, &date_utc.to_be_bytes());
+        }
         if !self.live {
             // Duration patched at trailer (placeholder float64)
             info.float64_elem(0x4489, 0.0);
@@ -396,13 +444,21 @@ impl MatroskaMuxer {
         out.extend_from_slice(&iw.buf);
 
         // Tracks
-        self.tracks_pos = out.len();
+        let tracks_start = out.len();
         let mut tracks = ElemWriter::new();
+        let mut nb_tracks = 0u64;
         for (i, st) in ctx.streams.iter().enumerate() {
-            let mut te = ElemWriter::new();
-            te.uint_elem(0xD7, (i + 1) as u64); // TrackNumber
-            te.uint_elem(0x73C5, (i + 1) as u64); // TrackUID
             self.track_uids.push((i + 1) as u64);
+            if st.codecpar.codec_type == AVMEDIA_TYPE_ATTACHMENT {
+                // mkv_write_track(): attachments have no TrackEntry.
+                self.track_numbers.push(0);
+                continue;
+            }
+            nb_tracks += 1;
+            self.track_numbers.push(nb_tracks);
+            let mut te = ElemWriter::new();
+            te.uint_elem(0xD7, nb_tracks); // TrackNumber
+            te.uint_elem(0x73C5, (i + 1) as u64); // TrackUID
             if let Some(title) = meta_get_list(&st.metadata, "title") {
                 te.str_elem(0x536E, title); // TrackName
             }
@@ -460,9 +516,14 @@ impl MatroskaMuxer {
             }
             tracks.master(0xAE, &te.buf);
         }
-        let mut tw = ElemWriter::new();
-        tw.master(ID_TRACKS, &tracks.buf);
-        out.extend_from_slice(&tw.buf);
+        if nb_tracks > 0 {
+            // mkv_write_tracks(): no Tracks element for an attachments-only
+            // file.
+            self.tracks_pos = tracks_start;
+            let mut tw = ElemWriter::new();
+            tw.master(ID_TRACKS, &tracks.buf);
+            out.extend_from_slice(&tw.buf);
+        }
         let _ = &mut iw;
 
         // Chapters (mkv_write_chapters) come after Tracks and before
@@ -470,6 +531,13 @@ impl MatroskaMuxer {
         let chapters_pos = out.len();
         if self.write_chapters(ctx, out)? {
             self.chapters_pos = chapters_pos;
+        }
+
+        // Attachments (mkv_write_attachments), after Chapters and before
+        // Tags.
+        let attachments_pos = out.len();
+        if self.write_attachments(ctx, out)? {
+            self.attachments_pos = attachments_pos;
         }
 
         // Tags (mkv_write_tags), after Chapters/Attachments.
@@ -588,6 +656,9 @@ impl MatroskaMuxer {
         self.duration_offsets = vec![0; ctx.streams.len()];
         self.track_durations = vec![0; ctx.streams.len()];
         for i in 0..ctx.streams.len() {
+            if ctx.streams[i].codecpar.codec_type == AVMEDIA_TYPE_ATTACHMENT {
+                continue;
+            }
             let reserved = if seekable { DURATION_SIMPLETAG_SIZE } else { 0 };
             let entries = ctx.streams[i].metadata.clone();
             let before = self.tags_buf.len();
@@ -602,7 +673,27 @@ impl MatroskaMuxer {
                 self.duration_offsets[i] = before + n - reserved;
             }
         }
-        // Attachments are not muxed by this crate: no ATTACHMENTUID tags.
+        // Attachment tags: ATTACHUID targets, no reserved DURATION slot.
+        let nb_attachments = ctx
+            .streams
+            .iter()
+            .filter(|st| st.codecpar.codec_type == AVMEDIA_TYPE_ATTACHMENT)
+            .count();
+        if nb_attachments > 0 && !self.webm {
+            for i in 0..ctx.streams.len() {
+                if ctx.streams[i].codecpar.codec_type != AVMEDIA_TYPE_ATTACHMENT {
+                    continue;
+                }
+                let entries = ctx.streams[i].metadata.clone();
+                Self::write_tag(
+                    &mut self.tags_buf,
+                    &entries,
+                    ID_TAGTARGETS_ATTACHUID,
+                    self.track_uids.get(i).copied().unwrap_or(0),
+                    0,
+                );
+            }
+        }
 
         if self.tags_buf.is_empty() {
             return false;
@@ -613,6 +704,50 @@ impl MatroskaMuxer {
         out.extend_from_slice(&w.buf);
         self.tags_content_pos = tags_start + w.buf.len() - self.tags_buf.len();
         true
+    }
+
+    /// `mkv_write_attachments()`: `Attachments > AttachedFile` for every
+    /// attachment stream: `FileDescription` (metadata "title"), `FileName`,
+    /// `FileMimeType`, `FileData` (extradata) and `FileUID` (TrackUID).
+    /// WebM has no attachments (`mkv_write_header` skips the call);
+    /// returns whether an Attachments element was written.
+    fn write_attachments(&self, ctx: &AVFormatContext, out: &mut Vec<u8>) -> Result<bool, i32> {
+        let nb_attachments = ctx
+            .streams
+            .iter()
+            .filter(|st| st.codecpar.codec_type == AVMEDIA_TYPE_ATTACHMENT)
+            .count();
+        if nb_attachments == 0 || self.webm {
+            return Ok(false);
+        }
+        let mut files = ElemWriter::new();
+        for (i, st) in ctx.streams.iter().enumerate() {
+            if st.codecpar.codec_type != AVMEDIA_TYPE_ATTACHMENT {
+                continue;
+            }
+            let mut file = ElemWriter::new();
+            if let Some(title) = meta_get_list(&st.metadata, "title") {
+                file.str_elem(0x467E, title); // FileDescription
+            }
+            let Some(filename) = meta_get_list(&st.metadata, "filename") else {
+                // "Attachment stream %d has no filename tag."
+                return Err(averror(EINVAL));
+            };
+            file.str_elem(0x466E, filename); // FileName
+            let Some(mimetype) = attachments::get_mimetype(st) else {
+                // get_mimetype() is validated by mkv_init() upstream; the
+                // release-build av_assert0() is reported as EINVAL here.
+                return Err(averror(EINVAL));
+            };
+            file.str_elem(0x4660, mimetype); // FileMimeType
+            file.bytes_elem(0x465C, &st.codecpar.extradata); // FileData
+            file.uid_elem(0x46AE, self.track_uids.get(i).copied().unwrap_or(0)); // FileUID
+            files.master(0x61A7, &file.buf); // AttachedFile
+        }
+        let mut w = ElemWriter::new();
+        w.master(ID_ATTACHMENTS, &files.buf);
+        out.extend_from_slice(&w.buf);
+        Ok(true)
     }
 
     /// `mkv_write_trailer()`'s per-track DURATION SimpleTag patch: format the
@@ -779,6 +914,14 @@ impl OutputFormat for MatroskaMuxer {
     }
 
     fn write_packet(&mut self, ctx: &mut AVFormatContext, io: &mut dyn AvioWrite, pkt: &AVPacket) -> Result<(), i32> {
+        // check_packet(): attachment streams carry no packets.
+        if ctx
+            .streams
+            .get(pkt.stream_index.max(0) as usize)
+            .is_some_and(|st| st.codecpar.codec_type == AVMEDIA_TYPE_ATTACHMENT)
+        {
+            return Err(averror(EINVAL));
+        }
         let codec_type = ctx
             .streams
             .get(pkt.stream_index.max(0) as usize)
@@ -850,14 +993,16 @@ fn pkt_pts_ms(pkt: &AVPacket) -> i64 {
 /// In-memory finish helper: patches SeekHead positions + Duration into a
 /// completed mux buffer (used by CLI/tests with MemoryIo).
 pub fn patch_seekhead(buf: &mut [u8], info_pos: usize, tracks_pos: usize, cues_pos: usize, duration_ms: f64) {
-    patch_seekhead_entries(buf, info_pos, tracks_pos, 0, 0, cues_pos, duration_ms);
+    patch_seekhead_entries(buf, info_pos, tracks_pos, 0, 0, 0, cues_pos, duration_ms);
 }
 
+#[allow(clippy::too_many_arguments)]
 fn patch_seekhead_entries(
     buf: &mut [u8],
     info_pos: usize,
     tracks_pos: usize,
     chapters_pos: usize,
+    attachments_pos: usize,
     tags_pos: usize,
     cues_pos: usize,
     duration_ms: f64,
@@ -877,9 +1022,14 @@ fn patch_seekhead_entries(
         seek.master(0x4DBB, &e.buf);
     };
     entry(&mut seek, &ID_INFO.to_be_bytes(), info_pos);
-    entry(&mut seek, &ID_TRACKS.to_be_bytes(), tracks_pos);
+    if tracks_pos > 0 {
+        entry(&mut seek, &ID_TRACKS.to_be_bytes(), tracks_pos);
+    }
     if chapters_pos > 0 {
         entry(&mut seek, &ID_CHAPTERS.to_be_bytes(), chapters_pos);
+    }
+    if attachments_pos > 0 {
+        entry(&mut seek, &ID_ATTACHMENTS.to_be_bytes(), attachments_pos);
     }
     if tags_pos > 0 {
         entry(&mut seek, &ID_TAGS.to_be_bytes(), tags_pos);
@@ -972,6 +1122,7 @@ pub fn finish_buffer(buf: &mut Vec<u8>, mux: &MatroskaMuxer, duration_ms: f64) {
         mux.info_pos,
         mux.tracks_pos,
         mux.chapters_pos,
+        mux.attachments_pos,
         mux.tags_pos,
         cues_pos,
         duration_ms,

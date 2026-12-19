@@ -13,6 +13,12 @@
 //! [`tags`]); key suffixes like `comment-en` map through the ISO 639 tables
 //! in [`language`].
 //!
+//! Attachments are parsed into `AttachedFile` streams (matroskadec
+//! `matroska_attachments` + `ff_add_attached_pic`, image mime types become
+//! attached pictures, other mime types `AVMEDIA_TYPE_ATTACHMENT` extradata
+//! streams) and written back by the muxer (matroskaenc
+//! `mkv_write_attachments`), see [`attachments`].
+//!
 //! Additional libavformat WebM tools ported from release/9.1:
 //! - [`webm_chunk`]: `webm_chunk.c`, the DASH chunk muxer (header chunk +
 //!   one file per chunk over the crate's Matroska/WebM muxer).
@@ -21,6 +27,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod attachments;
 pub mod codec_tags;
 pub mod demux;
 pub mod ebml;
@@ -32,5 +39,6 @@ pub mod webmdashenc;
 
 pub use demux::MatroskaDemuxer;
 pub use mux::MatroskaMuxer;
+pub use attachments::MatroskaAttachment;
 pub use webm_chunk::{ChunkIo, FileChunkIo, MemoryChunkIo, WebmChunkMuxer};
 pub use webmdashenc::WebmDashManifestMuxer;

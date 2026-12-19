@@ -27,10 +27,10 @@
 //! skipped otherwise, the rest of the crate's tests never need the oracle
 //! binaries).
 //!
-//! Limits: attachments are not demuxed/muxed, so attachment-targeted tags
-//! are dropped; the muxer writes no DateUTC (av_parse_time is not ported), so
-//! `creation_time` is not muxed; byte identity with matroskaenc.c is not
-//! claimed (CRC-32, SegmentUID, UIDs and MuxingApp differ).
+//! Limits: byte identity with matroskaenc.c is not claimed (CRC-32,
+//! SegmentUID, UIDs and MuxingApp differ). Attachments and DateUTC are
+//! covered by `oracle_mkv_attachments.rs`; the `creation_time` value used
+//! here ("2024") does not parse as a date, so no DateUTC is written.
 
 use std::process::Command;
 
