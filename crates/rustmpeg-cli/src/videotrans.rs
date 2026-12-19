@@ -19,8 +19,7 @@ use crate::ffmpeg_enc::{self, KeyframeForceCtx};
 use crate::ffmpeg_filter::{self, FilterGraphThread, FilterStep};
 use crate::opts::ParsedCommand;
 use rustmpeg_codec_core::codec_id::*;
-use rustmpeg_codec_core::traits::Decoder;
-use rustmpeg_codecs_video::RawvideoDecoder;
+
 use rustmpeg_filter::graph::{Link, MEDIA_VIDEO};
 use rustmpeg_format_core::avio::MemoryIo;
 use rustmpeg_format_core::context::{AVFormatContext, InputFormat};
@@ -154,9 +153,20 @@ pub fn run_video_transcode(cmd: &ParsedCommand) -> Result<i32, String> {
         .read_header(&mut in_ctx, &mut io)
         .map_err(|c| format!("{}: {}", input.url, rustmpeg_util::av_err2str(c)))?;
 
-    // decode through rawvideo decoder
-    let mut dec = RawvideoDecoder::new();
-    dec.open(&in_ctx.streams[0].codecpar)
+    // decode through the ffmpeg_dec port (DecoderPriv::dec_init)
+    let stream_tb = in_ctx.streams[0].time_base;
+    let in_par = in_ctx.streams[0].codecpar.clone();
+    let dec_opts = crate::ffmpeg_demux::DecoderOpts {
+        flags: 0,
+        name: "0:0".to_string(),
+        codec: Some(in_par.codec_id),
+        par: Some(in_par),
+        time_base: stream_tb,
+        framerate: fps,
+        ..Default::default()
+    };
+    let mut dec_opts_dict = None;
+    let mut dp = crate::ffmpeg_dec::DecoderPriv::dec_init(0, &dec_opts, &mut dec_opts_dict, None)
         .map_err(|c| rustmpeg_util::av_err2str(c))?;
 
     // ---------------- output configuration (ffmpeg_enc / ffmpeg_filter) ---
@@ -221,7 +231,6 @@ pub fn run_video_transcode(cmd: &ParsedCommand) -> Result<i32, String> {
     }
 
     let mut fgt = FilterGraphThread::new(&fg);
-    let stream_tb = in_ctx.streams[0].time_base;
     let mut n_in = 0i64;
     let mut got_any = false;
 
@@ -267,24 +276,31 @@ pub fn run_video_transcode(cmd: &ParsedCommand) -> Result<i32, String> {
                 ));
             }
         };
-        dec.send_packet(Some(&pkt))
+        dp.packet_decode(Some(&pkt))
             .map_err(|c| rustmpeg_util::av_err2str(c))?;
-        let mut frame = dec
-            .receive_frame()
-            .map_err(|c| rustmpeg_util::av_err2str(c))?;
-        // 9.1 uses frame->duration; the local decoder fills the legacy
-        // pkt_duration name for the same value.
-        frame.duration = frame.pkt_duration;
-        if frame.time_base.num == 0 || frame.time_base.den == 0 {
-            frame.time_base = stream_tb;
+        // do_video_out(): every frame the decoder produced goes through the
+        // filtergraph (video_frame_process already fixed pts/duration/tb).
+        while let Some(frame) = dp.receive_frame() {
+            match fgt.filter_thread(&mut fg, Some(frame)) {
+                Ok(FilterStep::Frame) | Ok(FilterStep::Eof) => {}
+                Ok(FilterStep::Done) => break,
+                Err(e) => return Err(rustmpeg_util::av_err2str(e)),
+            }
+            drain_and_encode!();
         }
+        n_in += 1;
+    }
+
+    // Flush the decoder (packet_decode(NULL)) and push the remaining frames
+    // through the graph before signalling EOF.
+    let _ = dp.packet_decode(None);
+    while let Some(frame) = dp.receive_frame() {
         match fgt.filter_thread(&mut fg, Some(frame)) {
             Ok(FilterStep::Frame) | Ok(FilterStep::Eof) => {}
             Ok(FilterStep::Done) => break,
             Err(e) => return Err(rustmpeg_util::av_err2str(e)),
         }
         drain_and_encode!();
-        n_in += 1;
     }
 
     // EOF through the filtergraph, then flush the encoder

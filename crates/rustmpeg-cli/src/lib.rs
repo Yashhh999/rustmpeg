@@ -9,6 +9,7 @@ pub mod transcode;
 pub mod mediatrans;
 pub mod videotrans;
 pub mod ffmpeg_enc;
+pub mod ffmpeg_dec;
 pub mod ffmpeg_filter;
 pub mod ffmpeg_demux;
 pub mod ffmpeg_mux_init;

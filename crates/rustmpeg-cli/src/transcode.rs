@@ -18,7 +18,6 @@ use rustmpeg_codec_core::codec_id::*;
 use rustmpeg_format_core::avio::MemoryIo;
 use rustmpeg_format_core::context::{InputFormat, OutputFormat, AVFormatContext};
 use rustmpeg_formats_wav::{WavDemuxer, WavMuxer};
-use rustmpeg_swresample::context::SwrContext;
 use rustmpeg_util::*;
 
 fn fmt_name_to_sample_fmt(name: &str) -> Option<i32> {
@@ -236,7 +235,7 @@ pub fn run_transcode(cmd: &ParsedCommand) -> Result<i32, String> {
         default_mask(in_ch)
     };
     let out_mask = default_mask(out_ch);
-    let mut swr = SwrContext::alloc_set_opts(
+    let mut swr = crate::mediatrans::alloc_swr(
         out_mask,
         out_fmt_final,
         out_rate,

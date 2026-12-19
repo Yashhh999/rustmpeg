@@ -1,10 +1,18 @@
 //! `ffprobe` binary: stream/format probing for WAV/MKV/MP4/FLAC.
-//! Supports `-show_format`, `-show_streams`, `-show_packets` and
+//! Supports `-show_format`, `-show_streams`, `-show_packets`,
+//! `-show_frames`, `-show_error`, `-bitexact`, `-o`, `-print_filename` and
 //! `-show_entries` in the `default`, `csv`, `json` and `xml` output
 //! formats, with field names/values following system ffprobe 9.1 as
 //! closely as the underlying demuxers allow. Formatting lives in
 //! `ffprobe_fmt` (see that module for the field-order/omission rules and
 //! the container-specific approximations that remain).
+//!
+//! Remaining ffprobe.c gaps (the writers are separate PENDING files):
+//! `flat`/`ini`/`compact`/`mermaid` output, `-read_intervals`, `-show_data`
+//! / `-data_dump_format`, `-show_log`, `-show_private_data`,
+//! `-show_program_version`/`-show_library_versions`/`-show_versions`,
+//! `-show_pixel_formats`, `-show_optional_fields`, `-pretty`, `-sections`
+//! and the unit/prefix/sexagesimal display options.
 //!
 //! There is no FLAC demuxer crate in this workspace, so the minimal
 //! native-FLAC header/frame scan needed for probing lives here.
@@ -43,6 +51,14 @@ struct ProbeOpts {
     /// `-sample_rate`/`-ar`).
     code_size: Option<String>,
     sample_rate_opt: Option<String>,
+    /// `-show_error`: print the probing error as an output section.
+    show_error: bool,
+    /// `-bitexact`: force bitexact output (drop the "encoder" tag).
+    bitexact: bool,
+    /// `-o`: write the output to this file ("-" stays stdout).
+    output_file: Option<String>,
+    /// `-print_filename`: override the printed input filename.
+    print_filename: Option<String>,
 }
 
 fn parse(args: &[String]) -> Result<ProbeOpts, String> {
@@ -61,6 +77,10 @@ fn parse(args: &[String]) -> Result<ProbeOpts, String> {
         input_format: None,
         code_size: None,
         sample_rate_opt: None,
+        show_error: false,
+        bitexact: false,
+        output_file: None,
+        print_filename: None,
     };
     let mut i = 0usize;
     while i < args.len() {
@@ -106,6 +126,22 @@ fn parse(args: &[String]) -> Result<ProbeOpts, String> {
             }
             "-show_chapters" | "-show_programs" | "-show_stream_groups" => {
                 o.any_show = true;
+            }
+            "-show_error" => o.show_error = true,
+            "-bitexact" => o.bitexact = true,
+            "-o" => {
+                // opt_output_file_o(): "-" means stdout ("fd:" upstream),
+                // and a second -o is an error.
+                let v = take_next("o", args, &mut i)?;
+                if let Some(prev) = &o.output_file {
+                    return Err(format!(
+                        "Argument '{v}' provided as output filename, but '{prev}' was already specified."
+                    ));
+                }
+                o.output_file = Some(v);
+            }
+            "-print_filename" => {
+                o.print_filename = Some(take_next("print_filename", args, &mut i)?);
             }
             "-of" | "-print_format" => {
                 o.of = take_next("of", args, &mut i)?;
@@ -170,14 +206,20 @@ pub fn run(args: &[String]) -> i32 {
             return 1;
         }
     };
+    // open_input_file(): if (print_filename) fmt_ctx->url = print_filename.
+    let print_url = opts
+        .print_filename
+        .clone()
+        .unwrap_or_else(|| opts.url.clone());
     let data = match std::fs::read(&opts.url) {
         Ok(d) => d,
         Err(e) => {
-            eprintln!("{}: {}", opts.url, match e.kind() {
-                std::io::ErrorKind::NotFound => "No such file or directory",
-                _ => "Input/output error",
-            });
-            return 1;
+            let (msg, code) = match e.kind() {
+                std::io::ErrorKind::NotFound => ("No such file or directory", averror(2)),
+                _ => ("Input/output error", averror(5)),
+            };
+            eprintln!("{}: {}", opts.url, msg);
+            return probe_error(&opts, code);
         }
     };
     let mkv_score = rustmpeg_formats_matroska::demux::MatroskaDemuxer::probe_bytes(&data);
@@ -213,7 +255,7 @@ pub fn run(args: &[String]) -> i32 {
     let g726_sample_rate: i32 = opts.sample_rate_opt.as_deref().and_then(|v| v.parse().ok()).unwrap_or(8000);
     if !is_wav && !is_mkv && !is_mp4 && !is_flac && !is_ac3 && !is_mp3 && !is_tta && !is_g726 && !is_wv && !is_g722 && !is_shn && !is_avi {
         eprintln!("{}: Invalid data found when processing input", opts.url);
-        return 1;
+        return probe_error(&opts, AVERROR_INVALIDDATA);
     }
     let probe_score = if is_mp4 {
         mp4_score
@@ -240,6 +282,8 @@ pub fn run(args: &[String]) -> i32 {
     };
 
     let mut ctx = AVFormatContext::new(&opts.url);
+    // the printed filename can be overridden with -print_filename
+    ctx.url = print_url.clone();
     let mut packets: Vec<PacketInfo> = Vec::new();
     // Tag extraction straight from the container bytes (the demuxers do
     // not surface metadata).
@@ -273,7 +317,7 @@ pub fn run(args: &[String]) -> i32 {
         let mut io = MemoryIo::from_slice(&data);
         if let Err(c) = demux.read_header(&mut ctx, &mut io) {
             eprintln!("{}: {}", opts.url, av_err2str(c));
-            return 1;
+            return probe_error(&opts, c);
         }
         loop {
             match demux.read_packet(&mut ctx, &mut io) {
@@ -290,7 +334,7 @@ pub fn run(args: &[String]) -> i32 {
         let mut io = MemoryIo::from_slice(&data);
         if let Err(c) = demux.read_header(&mut ctx, &mut io) {
             eprintln!("{}: {}", opts.url, av_err2str(c));
-            return 1;
+            return probe_error(&opts, c);
         }
         // The MKV demuxer drops CodecPrivate; recover it (AVCC/ASC) so
         // profile/level/mime/extradata_size match upstream, and recover
@@ -450,7 +494,7 @@ pub fn run(args: &[String]) -> i32 {
         let mut io = MemoryIo::from_slice(&data);
         if let Err(c) = demux.read_header(&mut ctx, &mut io) {
             eprintln!("{}: {}", opts.url, av_err2str(c));
-            return 1;
+            return probe_error(&opts, c);
         }
         loop {
             match demux.read_packet(&mut ctx, &mut io) {
@@ -464,7 +508,7 @@ pub fn run(args: &[String]) -> i32 {
         let mut io = MemoryIo::from_slice(&data);
         if let Err(c) = demux.read_header(&mut ctx, &mut io) {
             eprintln!("{}: {}", opts.url, av_err2str(c));
-            return 1;
+            return probe_error(&opts, c);
         }
         loop {
             match demux.read_packet(&mut ctx, &mut io) {
@@ -498,7 +542,7 @@ pub fn run(args: &[String]) -> i32 {
         let mut io = MemoryIo::from_slice(&data);
         if let Err(c) = demux.read_header(&mut ctx, &mut io) {
             eprintln!("{}: {}", opts.url, av_err2str(c));
-            return 1;
+            return probe_error(&opts, c);
         }
         loop {
             match demux.read_packet(&mut ctx, &mut io) {
@@ -512,7 +556,7 @@ pub fn run(args: &[String]) -> i32 {
         let mut io = MemoryIo::from_slice(&data);
         if let Err(c) = demux.read_header(&mut ctx, &mut io) {
             eprintln!("{}: {}", opts.url, av_err2str(c));
-            return 1;
+            return probe_error(&opts, c);
         }
         loop {
             match demux.read_packet(&mut ctx, &mut io) {
@@ -526,7 +570,7 @@ pub fn run(args: &[String]) -> i32 {
         let mut io = MemoryIo::from_slice(&data);
         if let Err(c) = demux.read_header(&mut ctx, &mut io) {
             eprintln!("{}: {}", opts.url, av_err2str(c));
-            return 1;
+            return probe_error(&opts, c);
         }
         loop {
             match demux.read_packet(&mut ctx, &mut io) {
@@ -540,7 +584,7 @@ pub fn run(args: &[String]) -> i32 {
         let mut io = MemoryIo::from_slice(&data);
         if let Err(c) = demux.read_header(&mut ctx, &mut io) {
             eprintln!("{}: {}", opts.url, av_err2str(c));
-            return 1;
+            return probe_error(&opts, c);
         }
         loop {
             match demux.read_packet(&mut ctx, &mut io) {
@@ -554,7 +598,7 @@ pub fn run(args: &[String]) -> i32 {
         let mut io = MemoryIo::from_slice(&data);
         if let Err(c) = demux.read_header(&mut ctx, &mut io) {
             eprintln!("{}: {}", opts.url, av_err2str(c));
-            return 1;
+            return probe_error(&opts, c);
         }
         // UtVideo fourcc determines pix_fmt/colorspace in the decoder
         // (decode_init); mirror into codecpar like find_stream_info does.
@@ -595,7 +639,7 @@ pub fn run(args: &[String]) -> i32 {
         let mut io = MemoryIo::from_slice(&data);
         if let Err(c) = demux.read_header(&mut ctx, &mut io) {
             eprintln!("{}: {}", opts.url, av_err2str(c));
-            return 1;
+            return probe_error(&opts, c);
         }
         let mut raw_pkts: Vec<rustmpeg_util::AVPacket> = Vec::new();
         loop {
@@ -641,7 +685,7 @@ pub fn run(args: &[String]) -> i32 {
         let mut io = MemoryIo::from_slice(&data);
         if let Err(c) = demux.read_header(&mut ctx, &mut io) {
             eprintln!("{}: {}", opts.url, av_err2str(c));
-            return 1;
+            return probe_error(&opts, c);
         }
         ctx.deduce_timing();
         let mut total_samples = 0i64;
@@ -689,7 +733,7 @@ pub fn run(args: &[String]) -> i32 {
 
     // upstream: -hide_banner suppresses only the version header; the
     // Input/Duration/Stream block always prints.
-    print_banner(&opts.url, &ctx, data.len() as u64, &format_tags, &stream_tags);
+    print_banner(&print_url, &ctx, data.len() as u64, &format_tags, &stream_tags);
 
     let out_format = OutFormat::parse(&opts.of);
     let entries = opts.show_entries.as_ref().map(|s| Entries::parse(s));
@@ -734,10 +778,61 @@ pub fn run(args: &[String]) -> i32 {
         count_packets: opts.count_packets || opts.show_packets,
         count_frames: opts.frames || opts.count_frames,
         frames: frame_records,
+        bitexact: opts.bitexact,
     };
     let rendered = ffprobe_fmt::render(&ctx, &packets, &extras, &out_format, &sections, entries.as_ref());
-    print!("{rendered}");
+    emit_output(opts.output_file.as_deref(), &rendered);
     0
+}
+
+/// probe_file() end: print the error section when `-show_error` was given.
+fn probe_error(opts: &ProbeOpts, err: i32) -> i32 {
+    if opts.show_error {
+        let text = render_error_section(&opts.of, err);
+        emit_output(opts.output_file.as_deref(), &text);
+    }
+    1
+}
+
+/// `avtextwriter_create_file()` / `avtextwriter_create_stdout()` stand-in:
+/// `-o` writes the rendered output to a file (binary AVIO: LF line endings),
+/// `-o -` is the fd writer (also LF), and no `-o` is the stdout writer, which
+/// on Windows runs in text mode upstream (CRLF).
+fn emit_output(path: Option<&str>, text: &str) {
+    match path {
+        Some(p) if p != "-" => {
+            if let Err(e) = std::fs::write(p, text) {
+                eprintln!("{p}: {e}");
+            }
+        }
+        Some(_) => print!("{text}"),
+        None => {
+            if cfg!(windows) {
+                print!("{}", text.replace('\n', "\r\n"));
+            } else {
+                print!("{text}");
+            }
+        }
+    }
+}
+
+/// `show_error()` (ffprobe.c) for the locally supported writers.
+fn render_error_section(of: &str, err: i32) -> String {
+    let s = av_err2str(err);
+    match OutFormat::parse(of) {
+        OutFormat::Json => format!(
+            "{{\n    \"error\": {{\n        \"code\": {},\n        \"string\": \"{}\"\n    }}\n}}\n",
+            err,
+            ffprobe_fmt::json_escape(&s)
+        ),
+        OutFormat::Xml => format!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<ffprobe>\n    <error code=\"{}\" string=\"{}\"/>\n</ffprobe>\n",
+            err,
+            ffprobe_fmt::xml_escape(&s)
+        ),
+        OutFormat::Csv { .. } => format!("error,{},{}\n", err, s),
+        OutFormat::Default { .. } => format!("[ERROR]\ncode={}\nstring={}\n[/ERROR]\n", err, s),
+    }
 }
 
 // ------------------------------------------------------------ MP4 avcC
@@ -2488,5 +2583,54 @@ mod tests {
         assert!(o.show_format && o.show_streams && !o.show_packets);
         assert_eq!(o.of, "json");
         assert_eq!(o.url, "in.wav");
+    }
+
+    #[test]
+    fn parse_recognises_show_error_bitexact_o_and_print_filename() {
+        let o = parse(&[
+            "-show_error".into(),
+            "-bitexact".into(),
+            "-o".into(),
+            "out.txt".into(),
+            "-print_filename".into(),
+            "renamed.wav".into(),
+            "in.wav".into(),
+        ])
+        .expect("parse");
+        assert!(o.show_error);
+        assert!(o.bitexact);
+        assert_eq!(o.output_file.as_deref(), Some("out.txt"));
+        assert_eq!(o.print_filename.as_deref(), Some("renamed.wav"));
+
+        // opt_output_file_o(): a second -o is rejected.
+        assert!(parse(&[
+            "-o".into(),
+            "a.txt".into(),
+            "-o".into(),
+            "b.txt".into(),
+            "in.wav".into(),
+        ])
+        .is_err());
+    }
+
+    #[test]
+    fn error_section_matches_upstream_writers() {
+        let err = rustmpeg_util::error::AVERROR_INVALIDDATA;
+        assert_eq!(
+            render_error_section("default", err),
+            "[ERROR]\ncode=-1094995529\nstring=Invalid data found when processing input\n[/ERROR]\n"
+        );
+        assert_eq!(
+            render_error_section("json", err),
+            "{\n    \"error\": {\n        \"code\": -1094995529,\n        \"string\": \"Invalid data found when processing input\"\n    }\n}\n"
+        );
+        assert_eq!(
+            render_error_section("csv", err),
+            "error,-1094995529,Invalid data found when processing input\n"
+        );
+        assert_eq!(
+            render_error_section("xml", err),
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<ffprobe>\n    <error code=\"-1094995529\" string=\"Invalid data found when processing input\"/>\n</ffprobe>\n"
+        );
     }
 }

@@ -78,6 +78,10 @@ pub struct ProbeExtras {
     pub count_frames: bool,
     /// Decoded frames for `-show_frames` (empty when not requested).
     pub frames: Vec<FrameRecord>,
+    /// `-bitexact`: drop codec/format long names and the profile field, like
+    /// upstream's `do_bitexact` checks (the pix_fmt endianness swap is not
+    /// modelled).
+    pub bitexact: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -940,6 +944,12 @@ fn build_stream(
     f.push(Field::s("codec_tag_string", codec_tag_string(tag_disp)));
     f.push(Field::sn("codec_tag", format!("0x{tag_disp:04x}")));
 
+    // -bitexact drops the long name and profile (show_stream checks
+    // do_bitexact upstream).
+    if extras.bitexact {
+        f.retain(|x| x.name != "codec_long_name" && x.name != "profile");
+    }
+
     // r/avg frame rates, computed from packets when the demuxer left 0/0.
     let mut r_fr = st.r_frame_rate;
     let mut avg_fr = st.avg_frame_rate;
@@ -1503,6 +1513,10 @@ fn build_model(ctx: &AVFormatContext, packets: &[PacketInfo], extras: &ProbeExtr
     ff.push(Field::i("nb_stream_groups", 0));
     ff.push(Field::s("format_name", format_name_display(ctx)));
     ff.push(Field::s("format_long_name", format_long_name_display(ctx)));
+    // show_format(): if (!do_bitexact) print format_long_name.
+    if extras.bitexact {
+        ff.retain(|x| x.name != "format_long_name");
+    }
     let start = if is_wav || ctx.start_time == AV_NOPTS_VALUE {
         // NOPTS: print_str_opt "N/A" (omitted in json/xml writers)
         "N/A".to_string()

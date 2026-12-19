@@ -14,6 +14,7 @@ mod transcode;
 mod mediatrans;
 mod videotrans;
 mod ffmpeg_enc;
+mod ffmpeg_dec;
 mod ffmpeg_filter;
 mod ffmpeg_demux;
 mod ffmpeg_mux_init;

@@ -8,12 +8,8 @@
 use crate::opts::ParsedCommand;
 use rustmpeg_codec_core::codec_id::*;
 use rustmpeg_codec_core::traits::Decoder;
-use rustmpeg_codecs_audio::aac::AacDecoder;
-use rustmpeg_codecs_audio::flac::FlacDecoder;
 use rustmpeg_codecs_audio::FlacEncoder;
-use rustmpeg_codecs_audio::adpcm::AdpcmDecoder;
-use rustmpeg_codecs_audio::g711::G711Decoder;
-use rustmpeg_codecs_audio::pcm::{PcmDecoder, PcmEncoder};
+use rustmpeg_codecs_audio::pcm::PcmEncoder;
 use rustmpeg_format_core::avio::{AvioRead, MemoryIo};
 use rustmpeg_format_core::context::{InputFormat, OutputFormat, AVFormatContext};
 use rustmpeg_formats_wav::{WavDemuxer, WavMuxer};
@@ -146,204 +142,29 @@ fn trim_frame_padding(frames: &mut Vec<AVFrame>, lead: i32, trail: i32) {
 }
 
 pub(crate) fn make_decoder(codec_id: i32) -> Option<Box<dyn Decoder>> {
-    match codec_id {
-        AV_CODEC_ID_AAC => Some(Box::new(AacDecoder::new())),
-        AV_CODEC_ID_PCM_S16LE | AV_CODEC_ID_PCM_S16BE | AV_CODEC_ID_PCM_S32LE | AV_CODEC_ID_PCM_S32BE
-        | AV_CODEC_ID_PCM_U8 | AV_CODEC_ID_PCM_F32LE | AV_CODEC_ID_PCM_F32BE | AV_CODEC_ID_PCM_S24LE
-        | AV_CODEC_ID_PCM_S24BE | AV_CODEC_ID_PCM_S64LE | AV_CODEC_ID_PCM_S64BE
-        | AV_CODEC_ID_PCM_F64LE | AV_CODEC_ID_PCM_F64BE | AV_CODEC_ID_PCM_S16LE_PLANAR
-        | AV_CODEC_ID_PCM_S32LE_PLANAR => PcmDecoder::new(codec_id).map(|d| Box::new(d) as Box<dyn Decoder>),
-        AV_CODEC_ID_ADPCM_IMA_WAV | AV_CODEC_ID_ADPCM_IMA_QT | AV_CODEC_ID_ADPCM_MS | AV_CODEC_ID_ADPCM_YAMAHA => {
-            Some(Box::new(AdpcmDecoder::new(codec_id)))
-        }
-        AV_CODEC_ID_PCM_ALAW | AV_CODEC_ID_PCM_MULAW => Some(Box::new(G711Decoder::new(codec_id))),
-        AV_CODEC_ID_FLAC => Some(Box::new(FlacDecoder::new())),
-        AV_CODEC_ID_AC3 => Some(Box::new(rustmpeg_codecs_audio::ac3::Ac3Decoder::new())),
-        AV_CODEC_ID_EAC3 => Some(Box::new(rustmpeg_codecs_audio::ac3::Ac3Decoder::new_eac3())),
-        AV_CODEC_ID_ILBC => Some(Box::new(rustmpeg_codecs_audio::ilbcdec::IlbcDecoder::new())),
-        AV_CODEC_ID_MP3 | AV_CODEC_ID_MP2 | AV_CODEC_ID_MP1 => Some(Box::new(rustmpeg_codecs_audio::mp3::Mp3Decoder::new())),
-        AV_CODEC_ID_TTA => Some(Box::new(rustmpeg_codecs_audio::tta::TtaDecoder::new())),
-        AV_CODEC_ID_ADPCM_G726 | AV_CODEC_ID_ADPCM_G726LE => Some(Box::new(rustmpeg_codecs_audio::g726::G726Decoder::new(codec_id))),
-        AV_CODEC_ID_WAVPACK => Some(Box::new(rustmpeg_codecs_audio::wavpack::WavpackDecoder::new())),
-        AV_CODEC_ID_SBC => Some(Box::new(rustmpeg_codecs_audio::sbc::SbcDecoder::new())),
-        AV_CODEC_ID_RA_144 => Some(Box::new(rustmpeg_codecs_audio::ra144::Ra144Decoder::new())),
-        AV_CODEC_ID_G728 => Some(Box::new(rustmpeg_codecs_audio::g728::G728Decoder::new())),
-        AV_CODEC_ID_NELLYMOSER => Some(Box::new(rustmpeg_codecs_audio::nellymoser::NellymoserDecoder::new())),
-        AV_CODEC_ID_TWINVQ => Some(Box::new(rustmpeg_codecs_audio::twinvq::TwinVqDecoder::new())),
-        AV_CODEC_ID_8SVX_FIB => Some(Box::new(rustmpeg_codecs_audio::eightsvx::EightSvxDecoder::new())),
-        AV_CODEC_ID_INTERPLAY_ACM => Some(Box::new(rustmpeg_codecs_audio::interplayacm::InterplayAcmDecoder::new())),
-        AV_CODEC_ID_EVRC => Some(Box::new(rustmpeg_codecs_audio::evrc::EvrcDecoder::new())),
-        AV_CODEC_ID_G729 => Some(Box::new(rustmpeg_codecs_audio::g729::G729Decoder::new())),
-        AV_CODEC_ID_QCELP => Some(Box::new(rustmpeg_codecs_audio::qcelp::QcelpDecoder::new())),
-        AV_CODEC_ID_SIPR => Some(Box::new(rustmpeg_codecs_audio::sipr::SiprDecoder::new())),
-        AV_CODEC_ID_ATRAC1 => Some(Box::new(rustmpeg_codecs_audio::atrac1::Atrac1Decoder::new())),
-        AV_CODEC_ID_AMR_NB => Some(Box::new(rustmpeg_codecs_audio::amrnb::AmrNbDecoder::new())),
-        AV_CODEC_ID_G723_1 => Some(Box::new(rustmpeg_codecs_audio::g723_1::G723Decoder::new())),
-        AV_CODEC_ID_APTX => Some(Box::new(rustmpeg_codecs_audio::aptx::AptxDecoder::new())),
-        AV_CODEC_ID_APTX_HD => Some(Box::new(rustmpeg_codecs_audio::aptx::AptxDecoder::new())),
-        AV_CODEC_ID_COMFORT_NOISE => Some(Box::new(rustmpeg_codecs_audio::cng::CngDecoder::new())),
-        AV_CODEC_ID_DSD_MSBF => Some(Box::new(rustmpeg_codecs_audio::dsd::DsdDecoder::new())),
-        AV_CODEC_ID_GSM => Some(Box::new(rustmpeg_codecs_audio::gsm::GsmDecoder::new())),
-        AV_CODEC_ID_GSM_MS => Some(Box::new(rustmpeg_codecs_audio::gsm::GsmDecoder::new())),
-        AV_CODEC_ID_ADPCM_G722 => Some(Box::new(rustmpeg_codecs_audio::g722::G722Decoder::new())),
-        AV_CODEC_ID_SHORTEN => Some(Box::new(rustmpeg_codecs_audio::shorten::ShortenDecoder::new())),
-        AV_CODEC_ID_MJPEG => Some(Box::new(rustmpeg_codecs_video::MjpegDecoder::new())),
-        AV_CODEC_ID_SP5X => Some(Box::new(rustmpeg_codecs_video::sp5x::Sp5xDecoder::new())),
-        AV_CODEC_ID_ESCAPE130 => Some(Box::new(rustmpeg_codecs_video::escape130::Escape130Decoder::new())),
-        AV_CODEC_ID_MOTIONPIXELS => Some(Box::new(rustmpeg_codecs_video::motionpixels::MotionPixelsDecoder::new())),
-        AV_CODEC_ID_XAN_WC4 => Some(Box::new(rustmpeg_codecs_video::xxan::XxanDecoder::new())),
-        AV_CODEC_ID_AMV => Some(Box::new(rustmpeg_codecs_video::sp5x::Sp5xDecoder::new())),
-        AV_CODEC_ID_UTVIDEO => Some(Box::new(rustmpeg_codecs_video::utvideo::UtvideoDecoder::new())),
-        AV_CODEC_ID_HUFFYUV | AV_CODEC_ID_FFVHUFF | AV_CODEC_ID_HYMT => Some(Box::new(rustmpeg_codecs_video::huffyuv::HuffyuvDecoder::new(codec_id))),
-        AV_CODEC_ID_QOI => Some(Box::new(rustmpeg_codecs_video::qoi::QoiDecoder::new())),
-        AV_CODEC_ID_ALIAS_PIX => Some(Box::new(rustmpeg_codecs_video::aliaspix::AliasPixDecoder::new())),
-        AV_CODEC_ID_MSRLE => Some(Box::new(rustmpeg_codecs_video::msrle::MsrleDecoder::new())),
-        AV_CODEC_ID_MSZH | AV_CODEC_ID_ZLIB => Some(Box::new(rustmpeg_codecs_video::lcl::LclDecoder::new(codec_id))),
-        AV_CODEC_ID_ADPCM_ADX => Some(Box::new(rustmpeg_codecs_audio::adx::AdxDecoder::new())),
-        AV_CODEC_ID_DFPWM => Some(Box::new(rustmpeg_codecs_audio::dfpwm::DfpwmDecoder::new())),
-        AV_CODEC_ID_R210 | AV_CODEC_ID_R10K | AV_CODEC_ID_AVRP => Some(Box::new(rustmpeg_codecs_video::r210::R210Decoder::new(codec_id))),
-        AV_CODEC_ID_CLJR => Some(Box::new(rustmpeg_codecs_video::cljr::CljrDecoder::new())),
-        AV_CODEC_ID_AVUI => Some(Box::new(rustmpeg_codecs_video::avui::AvuiDecoder::new())),
-        AV_CODEC_ID_BITPACKED => Some(Box::new(rustmpeg_codecs_video::bitpacked::BitpackedDecoder::new())),
-        AV_CODEC_ID_FITS => Some(Box::new(rustmpeg_codecs_video::fits::FitsDecoder::new())),
-        AV_CODEC_ID_QOA => Some(Box::new(rustmpeg_codecs_audio::qoa::QoaDecoder::new())),
-        AV_CODEC_ID_DVAUDIO => Some(Box::new(rustmpeg_codecs_audio::dvaudio::DvAudioDecoder::new())),
-        AV_CODEC_ID_AMR_WB => Some(Box::new(rustmpeg_codecs_audio::amrwb::AmrWbDecoder::new())),
-        AV_CODEC_ID_DST => Some(Box::new(rustmpeg_codecs_audio::dst::DstDecoder::new())),
-        AV_CODEC_ID_TAK => Some(Box::new(rustmpeg_codecs_audio::tak::TakDecoder::new())),
-        AV_CODEC_ID_KGV1 => Some(Box::new(rustmpeg_codecs_video::kgv1::Kgv1Decoder::new())),
-        AV_CODEC_ID_LSCR => Some(Box::new(rustmpeg_codecs_video::lscr::LscrDecoder::new())),
-        AV_CODEC_ID_ASV1 | AV_CODEC_ID_ASV2 => Some(Box::new(rustmpeg_codecs_video::asv::AsvDecoder::new(codec_id))),
-        AV_CODEC_ID_JV => Some(Box::new(rustmpeg_codecs_video::jv::JvDecoder::new())),
-        AV_CODEC_ID_GEM => Some(Box::new(rustmpeg_codecs_video::gem::GemDecoder::new())),
-        AV_CODEC_ID_PICTOR => Some(Box::new(rustmpeg_codecs_video::pictor::PictorDecoder::new())),
-        AV_CODEC_ID_ROQ => Some(Box::new(rustmpeg_codecs_video::roq::RoqDecoder::new())),
-        AV_CODEC_ID_MDEC => Some(Box::new(rustmpeg_codecs_video::mdec::MdecDecoder::new())),
-        AV_CODEC_ID_LEAD => Some(Box::new(rustmpeg_codecs_video::lead::LeadDecoder::new())),
-        AV_CODEC_ID_8BPS => Some(Box::new(rustmpeg_codecs_video::eightbps::EightBpsDecoder::new())),
-        AV_CODEC_ID_CDXL => Some(Box::new(rustmpeg_codecs_video::cdxl::CdxlDecoder::new())),
-        AV_CODEC_ID_ANM => Some(Box::new(rustmpeg_codecs_video::anm::AnmDecoder::new())),
-        AV_CODEC_ID_FLIC => Some(Box::new(rustmpeg_codecs_video::flic::FlicDecoder::new())),
-        AV_CODEC_ID_CINEPAK => Some(Box::new(rustmpeg_codecs_video::cinepak::CinepakDecoder::new())),
-        AV_CODEC_ID_LOCO => Some(Box::new(rustmpeg_codecs_video::loco::LocoDecoder::new())),
-        AV_CODEC_ID_C93 => Some(Box::new(rustmpeg_codecs_video::c93::C93Decoder::new())),
-        AV_CODEC_ID_DXA => Some(Box::new(rustmpeg_codecs_video::dxa::DxaDecoder::new())),
-        AV_CODEC_ID_ESCAPE124 => Some(Box::new(rustmpeg_codecs_video::escape124::Escape124Decoder::new())),
-        AV_CODEC_ID_TMV => Some(Box::new(rustmpeg_codecs_video::tmv::TmvDecoder::new())),
-        AV_CODEC_ID_PTX => Some(Box::new(rustmpeg_codecs_video::ptx::PtxDecoder::new())),
-        AV_CODEC_ID_AURA2 => Some(Box::new(rustmpeg_codecs_video::aura2::Aura2Decoder::new())),
-        AV_CODEC_ID_BFI => Some(Box::new(rustmpeg_codecs_video::bfi::BfiDecoder::new())),
-        AV_CODEC_ID_V210 => Some(Box::new(rustmpeg_codecs_video::v210::V210Decoder::new())),
-        AV_CODEC_ID_RPZA => Some(Box::new(rustmpeg_codecs_video::rpza::RpzaDecoder::new())),
-        AV_CODEC_ID_CDGRAPHICS => Some(Box::new(rustmpeg_codecs_video::cdg::CdgDecoder::new())),
-        AV_CODEC_ID_RL2 => Some(Box::new(rustmpeg_codecs_video::rl2::Rl2Decoder::new())),
-        AV_CODEC_ID_ULTI => Some(Box::new(rustmpeg_codecs_video::ulti::UltiDecoder::new())),
-        AV_CODEC_ID_YOP => Some(Box::new(rustmpeg_codecs_video::yop::YopDecoder::new())),
-        AV_CODEC_ID_DFA => Some(Box::new(rustmpeg_codecs_video::dfa::DfaDecoder::new())),
-        AV_CODEC_ID_AVS => Some(Box::new(rustmpeg_codecs_video::avs::AvsDecoder::new())),
-        AV_CODEC_ID_NUV => Some(Box::new(rustmpeg_codecs_video::nuv::NuvDecoder::new())),
-        AV_CODEC_ID_ZMBV => Some(Box::new(rustmpeg_codecs_video::zmbv::ZmbvDecoder::new())),
-        AV_CODEC_ID_PRORES => Some(Box::new(rustmpeg_codecs_video::prores::ProresDecoder::new())),
-        AV_CODEC_ID_MAGICYUV => Some(Box::new(rustmpeg_codecs_video::magicyuv::MagicyuvDecoder::new())),
-        AV_CODEC_ID_DXV => Some(Box::new(rustmpeg_codecs_video::dxv::DxvDecoder::new())),
-        AV_CODEC_ID_FRAPS => Some(Box::new(rustmpeg_codecs_video::fraps::FrapsDecoder::new())),
-        AV_CODEC_ID_TSCC => Some(Box::new(rustmpeg_codecs_video::tscc::TsccDecoder::new())),
-        AV_CODEC_ID_LAGARITH => Some(Box::new(rustmpeg_codecs_video::lagarith::LagarithDecoder::new())),
-        AV_CODEC_ID_DNXHD => Some(Box::new(rustmpeg_codecs_video::dnxhd::DnxhdDecoder::new())),
-        AV_CODEC_ID_XAN_WC3 => Some(Box::new(rustmpeg_codecs_video::xan::XanDecoder::new())),
-        AV_CODEC_ID_HNM4_VIDEO => Some(Box::new(rustmpeg_codecs_video::hnm4::Hnm4Decoder::new())),
-        AV_CODEC_ID_VMDVIDEO => Some(Box::new(rustmpeg_codecs_video::vmd::VmdDecoder::new())),
-        AV_CODEC_ID_INDEO3 => Some(Box::new(rustmpeg_codecs_video::indeo3::Indeo3Decoder::new())),
-        AV_CODEC_ID_SMACKVIDEO => Some(Box::new(rustmpeg_codecs_video::smacker::SmackerDecoder::new())),
-        AV_CODEC_ID_FFV1 => Some(Box::new(rustmpeg_codecs_video::ffv1dec::Ffv1Decoder::new())),
-        AV_CODEC_ID_4XM => Some(Box::new(rustmpeg_codecs_video::fourxm::FourXDecoder::new())),
-        AV_CODEC_ID_HAP => Some(Box::new(rustmpeg_codecs_video::hap::HapDecoder::new())),
-        AV_CODEC_ID_012V => Some(Box::new(rustmpeg_codecs_video::zero12v::Zero12vDecoder::new())),
-        AV_CODEC_ID_TSCC2 => Some(Box::new(rustmpeg_codecs_video::tscc2::Tscc2Decoder::new())),
-        AV_CODEC_ID_BINKVIDEO => Some(Box::new(rustmpeg_codecs_video::bink::BinkDecoder::new())),
-        AV_CODEC_ID_AASC => Some(Box::new(rustmpeg_codecs_video::aasc::AascDecoder::new())),
-        AV_CODEC_ID_WNV1 => Some(Box::new(rustmpeg_codecs_video::wnv1::Wnv1Decoder::new())),
-        AV_CODEC_ID_ZEROCODEC => Some(Box::new(rustmpeg_codecs_video::zerocodec::ZeroCodecDecoder::new())),
-        AV_CODEC_ID_MMVIDEO => Some(Box::new(rustmpeg_codecs_video::mmvideo::MmVideoDecoder::new())),
-        AV_CODEC_ID_MSS1 => Some(Box::new(rustmpeg_codecs_video::mss1::Mss1Decoder::new())),
-        AV_CODEC_ID_BINTEXT => Some(Box::new(rustmpeg_codecs_video::bintext::BinTextDecoder::new())),
-        AV_CODEC_ID_XBIN => Some(Box::new(rustmpeg_codecs_video::bintext::BinTextDecoder::new())),
-        AV_CODEC_ID_IDF => Some(Box::new(rustmpeg_codecs_video::bintext::BinTextDecoder::new())),
-        AV_CODEC_ID_SCREENPRESSO => Some(Box::new(rustmpeg_codecs_video::screenpresso::ScreenpressoDecoder::new())),
-        AV_CODEC_ID_PGX => Some(Box::new(rustmpeg_codecs_video::pgx::PgxDecoder::new())),
-        AV_CODEC_ID_RADIANCE_HDR => Some(Box::new(rustmpeg_codecs_video::hdr::HdrDecoder::new())),
-        AV_CODEC_ID_MXPEG => Some(Box::new(rustmpeg_codecs_video::mxpeg::MxpegDecoder::new())),
-        AV_CODEC_ID_MSP2 => Some(Box::new(rustmpeg_codecs_video::msp2::Msp2Decoder::new())),
-        AV_CODEC_ID_VMIX => Some(Box::new(rustmpeg_codecs_video::vmix::VmixDecoder::new())),
-        AV_CODEC_ID_EIA_608 => Some(Box::new(rustmpeg_codecs_video::subtitles::CcDecoder::new())),
-        AV_CODEC_ID_TEXT => Some(Box::new(rustmpeg_codecs_video::subtitles::TextFamilyDecoder::new())),
-        AV_CODEC_ID_VPLAYER => Some(Box::new(rustmpeg_codecs_video::subtitles::TextFamilyDecoder::with_id(AV_CODEC_ID_VPLAYER))),
-        AV_CODEC_ID_STL => Some(Box::new(rustmpeg_codecs_video::subtitles::TextFamilyDecoder::with_id(AV_CODEC_ID_STL))),
-        AV_CODEC_ID_PJS => Some(Box::new(rustmpeg_codecs_video::subtitles::TextFamilyDecoder::with_id(AV_CODEC_ID_PJS))),
-        AV_CODEC_ID_SUBVIEWER1 => Some(Box::new(rustmpeg_codecs_video::subtitles::TextFamilyDecoder::with_id(AV_CODEC_ID_SUBVIEWER1))),
-        AV_CODEC_ID_HDMV_PGS_SUBTITLE => Some(Box::new(rustmpeg_codecs_video::pgssub::PgsSubDecoder::new())),
-        AV_CODEC_ID_DVB_SUBTITLE => Some(Box::new(rustmpeg_codecs_video::dvbsub::DvbSubDecoder::new())),
-        AV_CODEC_ID_DVD_SUBTITLE => Some(Box::new(rustmpeg_codecs_video::dvdsub::DvdSubDecoder::new())),
-        AV_CODEC_ID_MOV_TEXT => Some(Box::new(rustmpeg_codecs_video::movtext::MovTextDecoder::new())),
-        AV_CODEC_ID_XSUB => Some(Box::new(rustmpeg_codecs_video::xsub::XsubDecoder::new())),
-        AV_CODEC_ID_YUV4 => Some(Box::new(rustmpeg_codecs_video::yuv4dec::Yuv4Decoder::new())),
-        AV_CODEC_ID_PDV => Some(Box::new(rustmpeg_codecs_video::pdvdec::PdvDecoder::new())),
-        AV_CODEC_ID_DDS => Some(Box::new(rustmpeg_codecs_video::dds::DdsDecoder::new())),
-        AV_CODEC_ID_VMNC => Some(Box::new(rustmpeg_codecs_video::vmnc::VmncDecoder::new())),
-        AV_CODEC_ID_TDSC => Some(Box::new(rustmpeg_codecs_video::tdsc::TdscDecoder::new())),
-        AV_CODEC_ID_TARGA => Some(Box::new(rustmpeg_codecs_video::targa::TargaDecoder::new())),
-        AV_CODEC_ID_XPM => Some(Box::new(rustmpeg_codecs_video::xpm::XpmDecoder::new())),
-        AV_CODEC_ID_ASS => Some(Box::new(rustmpeg_codecs_video::subtitles::AssSubtitleDecoder::new())),
-        AV_CODEC_ID_SUBVIEWER => Some(Box::new(rustmpeg_codecs_video::subtitles::SubViewerDecoder::new())),
-        AV_CODEC_ID_REALTEXT => Some(Box::new(rustmpeg_codecs_video::subtitles::RealTextDecoder::new())),
-        AV_CODEC_ID_MPL2 => Some(Box::new(rustmpeg_codecs_video::subtitles::Mpl2Decoder::new())),
-        AV_CODEC_ID_SUBRIP => Some(Box::new(rustmpeg_codecs_video::subtitles::SrtSubtitleDecoder::new())),
-        AV_CODEC_ID_MICRODVD => Some(Box::new(rustmpeg_codecs_video::subtitles::MicroDvdDecoder::new())),
-        AV_CODEC_ID_WEBVTT => Some(Box::new(rustmpeg_codecs_video::subtitles::WebVttDecoder::new())),
-        AV_CODEC_ID_JACOSUB => Some(Box::new(rustmpeg_codecs_video::subtitles::JacoSubDecoder::new())),
-        AV_CODEC_ID_SAMI => Some(Box::new(rustmpeg_codecs_video::subtitles::SamiDecoder::new())),
-        AV_CODEC_ID_CLEARVIDEO => Some(Box::new(rustmpeg_codecs_video::clearvideo::ClearVideoDecoder::new())),
-        AV_CODEC_ID_INTERPLAY_VIDEO => Some(Box::new(rustmpeg_codecs_video::interplay::InterplayDecoder::new())),
-        AV_CODEC_ID_TARGA_Y216 => Some(Box::new(rustmpeg_codecs_video::y216::Y216Decoder::new())),
-        AV_CODEC_ID_Y41P => Some(Box::new(rustmpeg_codecs_video::y41p::Y41pDecoder::new())),
-        AV_CODEC_ID_AVRN => Some(Box::new(rustmpeg_codecs_video::avrn::AvrnDecoder::new())),
-        AV_CODEC_ID_SGIRLE => Some(Box::new(rustmpeg_codecs_video::sgirle::SgiRleDecoder::new())),
-        AV_CODEC_ID_BETHSOFTVID => Some(Box::new(rustmpeg_codecs_video::bethsoft::BethsoftDecoder::new())),
-        AV_CODEC_ID_FLASHSV => Some(Box::new(rustmpeg_codecs_video::flashsv::FlashSvDecoder::new())),
-        AV_CODEC_ID_FLASHSV2 => Some(Box::new(rustmpeg_codecs_video::flashsv::FlashSvDecoder::new_v2())),
-        AV_CODEC_ID_INDEO2 => Some(Box::new(rustmpeg_codecs_video::indeo2::Indeo2Decoder::new())),
-        AV_CODEC_ID_INDEO4 => Some(Box::new(rustmpeg_codecs_video::indeo4::Indeo4Decoder::new())),
-        AV_CODEC_ID_INDEO5 => Some(Box::new(rustmpeg_codecs_video::indeo5::Indeo5Decoder::new())),
-        AV_CODEC_ID_RAWVIDEO => Some(Box::new(rustmpeg_codecs_video::RawvideoDecoder::new())),
-        AV_CODEC_ID_APE => Some(Box::new(rustmpeg_codecs_audio::ApeDecoder::new())),
-        AV_CODEC_ID_VORBIS => Some(Box::new(rustmpeg_codecs_audio::vorbis::VorbisDecoder::new())),
-        AV_CODEC_ID_WMAV1 | AV_CODEC_ID_WMAV2 => {
-            Some(Box::new(rustmpeg_codecs_audio::wma::WmaDecoder::new()))
-        }
-        AV_CODEC_ID_DTS => Some(Box::new(rustmpeg_codecs_audio::dca::DcaDecoder::new())),
-        AV_CODEC_ID_H263 | AV_CODEC_ID_H263P => {
-            Some(Box::new(rustmpeg_codecs_video::h263::H263Decoder::new()))
-        }
-        AV_CODEC_ID_H261 => Some(Box::new(rustmpeg_codecs_video::h261::H261Decoder::new())),
-        AV_CODEC_ID_JPEG2000 => Some(Box::new(rustmpeg_codecs_image::jpeg2000::Jpeg2000Decoder::new())),
-        AV_CODEC_ID_MPEG1VIDEO | AV_CODEC_ID_MPEG2VIDEO => {
-            Some(Box::new(rustmpeg_codecs_video::mpeg12::Mpeg12Decoder::new()))
-        }
-        AV_CODEC_ID_MPEG4 => Some(Box::new(rustmpeg_codecs_video::mpeg4::Mpeg4Decoder::new())),
-        AV_CODEC_ID_WMAPRO => Some(Box::new(rustmpeg_codecs_audio::wmapro::WmaProDecoder::new())),
-        AV_CODEC_ID_ALAC => Some(Box::new(rustmpeg_codecs_audio::alac::AlacDecoder::new())),
-        AV_CODEC_ID_SPEEDHQ => Some(Box::new(rustmpeg_codecs_video::speedhq::SpeedHqDecoder::new())),
-        AV_CODEC_ID_JPEGLS => Some(Box::new(rustmpeg_codecs_video::jpegls::JpegLsDecoder::new())),
-        AV_CODEC_ID_EXR => Some(Box::new(rustmpeg_codecs_image::exr::ExrDecoder::new())),
-        AV_CODEC_ID_TIFF => Some(Box::new(rustmpeg_codecs_image::tiff::TiffDecoder::new())),
-        AV_CODEC_ID_THEORA | AV_CODEC_ID_VP3 | AV_CODEC_ID_VP4 => {
-            Some(Box::new(rustmpeg_codecs_video::vp3::Vp3Decoder::new()))
-        }
-        AV_CODEC_ID_MLP | AV_CODEC_ID_TRUEHD => {
-            Some(Box::new(rustmpeg_codecs_audio::mlp::MlpDecoder::new()))
-        }
-        _ => None,
-    }
+    // The decoder registry lives in the ffmpeg_dec port (avcodec_find_decoder).
+    crate::ffmpeg_dec::find_decoder(codec_id)
+}
+
+/// Allocate a `SwrContext` on the heap.
+///
+/// `SwrContext` is ~81 KB; constructing it by value in a caller's frame (and
+/// once per temporary in debug builds) adds up to over a megabyte across the
+/// transcode functions, which overflows the default 1 MB Windows main-thread
+/// stack. Keeping the by-value temporaries inside this `#[inline(never)]`
+/// helper bounds them to one small frame.
+#[inline(never)]
+pub(crate) fn alloc_swr(
+    out_mask: u64,
+    out_fmt: i32,
+    out_rate: i32,
+    in_mask: u64,
+    in_fmt: i32,
+    in_rate: i32,
+) -> Result<Box<SwrContext>, i32> {
+    Ok(Box::new(SwrContext::alloc_set_opts(
+        out_mask, out_fmt, out_rate, in_mask, in_fmt, in_rate,
+    )?))
 }
 
 fn target_pcm(codec_name: &str) -> Option<(i32, i32)> {
@@ -375,7 +196,7 @@ fn convert_resample_stream(
     let in_planar = av_sample_fmt_is_planar(in_fmt);
     let out_planar = av_sample_fmt_is_planar(out_fmt);
     let out_bps = av_get_bytes_per_sample(out_fmt) as usize;
-    let mut swr = SwrContext::alloc_set_opts(
+    let mut swr = alloc_swr(
         (1u64 << ch) - 1,
         out_fmt,
         target_rate,
@@ -568,36 +389,56 @@ pub fn run_media_transcode(cmd: &ParsedCommand) -> Result<i32, String> {
         return stream_copy_to(cmd, container, out_container, &in_ctx, &pkts, Some(audio_idx));
     }
 
-    // decode audio -> frames
-    let mut dec = match make_decoder(in_par.codec_id) {
-        Some(d) => d,
-        None => {
-            return Err(format!(
+    // decode audio -> frames through the ffmpeg_dec port
+    // (DecoderPriv::dec_init + decoder_thread).
+    let mut dec_opts = crate::ffmpeg_demux::DecoderOpts {
+        flags: 0,
+        name: format!("0:{}", audio_idx),
+        codec: Some(in_par.codec_id),
+        par: Some(in_par.clone()),
+        time_base: in_ctx.streams[audio_idx].time_base,
+        framerate: in_ctx.streams[audio_idx].avg_frame_rate,
+        ..Default::default()
+    };
+    if input
+        .options
+        .get("fix_sub_duration")
+        .is_some_and(|v| v != "0")
+    {
+        dec_opts.flags |= crate::ffmpeg_demux::decoder_flag::FIX_SUB_DURATION;
+    }
+    // DECODER_FLAG_TS_UNRELIABLE is set by ffmpeg_demux.c's ist_use() when the
+    // container timestamps are guessed; the local ist_use port does not set
+    // it, so this path leaves it off too (documented).
+    let mut dec_opts_dict = None;
+    let mut dp = crate::ffmpeg_dec::DecoderPriv::dec_init(
+        audio_idx as i32,
+        &dec_opts,
+        &mut dec_opts_dict,
+        None,
+    )
+    .map_err(|c| {
+        if c == rustmpeg_util::error::AVERROR_DECODER_NOT_FOUND {
+            format!(
                 "Decoder (codec {}) not supported in rustmpeg wave",
                 in_par.codec_id
-            ))
+            )
+        } else {
+            format!(
+                "Error opening decoder for stream #0:{}: {}",
+                audio_idx,
+                av_err2str(c)
+            )
         }
-    };
-    dec.open(&in_par).map_err(|c| format!("Error opening decoder for stream #0:0: {}", av_err2str(c)))?;
-    let mut frames: Vec<AVFrame> = Vec::new();
-    for p in pkts.iter().filter(|p| p.stream_index == audio_idx as i32) {
-        dec.send_packet(Some(p)).map_err(|c| format!("Error submitting packet: {}", av_err2str(c)))?;
-        loop {
-            match dec.receive_frame() {
-                Ok(f) => frames.push(f),
-                Err(e) if e == rustmpeg_codec_core::traits::AVERROR_EAGAIN => break,
-                Err(e) if e == AVERROR_EOF => break,
-                Err(e) => return Err(format!("Error decoding: {}", av_err2str(e))),
-            }
-        }
-    }
-    dec.send_packet(None).ok();
-    loop {
-        match dec.receive_frame() {
-            Ok(f) => frames.push(f),
-            Err(_) => break,
-        }
-    }
+    })?;
+    let selected: Vec<AVPacket> = pkts
+        .iter()
+        .filter(|p| p.stream_index == audio_idx as i32)
+        .cloned()
+        .collect();
+    dp.decoder_thread(selected)
+        .map_err(|c| format!("Error processing packet in decoder: {}", av_err2str(c)))?;
+    let mut frames: Vec<AVFrame> = dp.take_frames();
     // Trim priming/trailing padding declared by the demuxer (e.g. MP3
     // LAME gapless info: initial_padding includes decoder delay).
     trim_frame_padding(&mut frames, in_par.initial_padding, in_par.trailing_padding);
@@ -635,7 +476,7 @@ pub fn run_media_transcode(cmd: &ParsedCommand) -> Result<i32, String> {
                     }
                 }
             } else {
-                let mut swr = SwrContext::alloc_set_opts(
+                let mut swr = alloc_swr(
                     (1u64 << ch) - 1,
                     AV_SAMPLE_FMT_S16P,
                     f.sample_rate.max(1),
@@ -696,7 +537,7 @@ pub fn run_media_transcode(cmd: &ParsedCommand) -> Result<i32, String> {
                 continue;
             }
             let ch = f.channels.max(1);
-            let mut swr = SwrContext::alloc_set_opts(
+            let mut swr = alloc_swr(
                 (1u64 << ch) - 1,
                 out_fmt,
                 f.sample_rate.max(1),
