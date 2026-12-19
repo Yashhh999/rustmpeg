@@ -14,8 +14,12 @@
 //!   `avpriv_set_pts_info(st, 64, 1, 28224000)`), then resyncs on the first
 //!   `0xFFF` syncword. Upstream leaves codecpar to `avformat_find_stream_info`;
 //!   this port fills the fields the parser/decoder would fill (profile,
-//!   sample rate, channel layout, sample format, average bit rate) in
-//!   `read_header` because the port has no separate stream-info stage.
+//!   sample rate, channel layout, sample format, seek pre-roll, average bit
+//!   rate) in `read_header` because the port has no separate stream-info
+//!   stage. The channel layout comes from the leading `TYPE_PCE` element of
+//!   the raw data block when there is one (`decode_frame_ga` case
+//!   `TYPE_PCE`), which is how `channel_configuration == 0` streams (the
+//!   native encoder's PCE mode) get their layout.
 //! - Packets are complete ADTS frames *including* the 7/9-byte header (the
 //!   AAC parser hands the whole frame through; verified against ffprobe).
 //!   `pts`/`dts`/`duration` mirror the parser/`compute_pkt_fields` result
@@ -53,11 +57,19 @@
 //! streams: `decode_pce` and `sniff_channel_order` (`libavcodec/aac/aacdec.c`)
 //! derive the exact extradata length and the channel layout.
 //!
-//! Documented limit: the SBR output-rate multiplier applied by the decoder
-//! (`avctx->sample_rate = m4ac.sample_rate << (sbr && ext_rate > rate)`) is
-//! not modeled; the core sample rate is reported. Multiple programs/layers,
-//! USAC and object types outside the GA/ELD set are rejected, as upstream does
-//! with AVERROR_PATCHWELCOME / AVERROR(ENOSYS).
+//! SBR output-rate timing is modeled after `decode_frame_ga` (aacdec.c):
+//! `avctx->sample_rate = m4ac.sample_rate << multiplier` and
+//! `avctx->frame_size = samples << multiplier` with
+//! `multiplier = (sbr == 1) ? ext_sample_rate > sample_rate : 0`, and
+//! `avctx->seek_preroll = FFMAX(avctx->seek_preroll, seek_preroll(&m4ac))`
+//! (2 frames, upsampled when SBR doubles the rate). The channel layout is the
+//! one `ff_aac_output_configure` derives from the ASC, including the
+//! implicit-PS stereo output for mono SBR streams.
+//!
+//! Documented limit: in-band `TYPE_PCE` elements after the first raw data
+//! block element are not parsed (that needs the full element decoder).
+//! Multiple programs/layers, USAC and object types outside the GA/ELD set are
+//! rejected, as upstream does with AVERROR_PATCHWELCOME / AVERROR(ENOSYS).
 
 #![forbid(unsafe_code)]
 
@@ -636,6 +648,7 @@ const TYPE_SCE: u8 = 0;
 const TYPE_CPE: u8 = 1;
 const TYPE_CCE: u8 = 2;
 const TYPE_LFE: u8 = 3;
+const TYPE_PCE: u8 = 5;
 
 // enum ChannelPosition (libavcodec/aac.h).
 const AAC_CHANNEL_OFF: u8 = 0;
@@ -1893,6 +1906,36 @@ impl AacDemuxer {
         None
     }
 
+    /// Parse the first element of a raw data block as a `TYPE_PCE` element
+    /// (`decode_frame_ga` case `TYPE_PCE` in aacdec.c) and derive the channel
+    /// layout `ff_aac_output_configure` configures from it.
+    ///
+    /// `payload` starts at the raw data block (after the ADTS header and CRC)
+    /// and `payload_alignment` is its bit position in the decoder's bit
+    /// reader (`payload_alignment = get_bits_count(gb)`), used as the byte
+    /// alignment reference of `decode_pce`. Only the first element is
+    /// inspected: skipping over audio elements would need the full AAC
+    /// element decoder.
+    fn first_pce_layout(
+        payload: &[u8],
+        payload_alignment: i32,
+    ) -> Option<rustmpeg_codec_core::codec_par::ChannelLayout> {
+        let mut gb = BitReader::new(payload);
+        if gb.get(3) != u32::from(TYPE_PCE) {
+            return None;
+        }
+        gb.get(4); // element_instance_tag
+        let mut m4ac = Mpeg4AudioConfig::default();
+        let mut layout_map = [LayoutElem::default(); MAX_ELEM_ID * 4];
+        let tags = decode_pce(&mut gb, payload_alignment, &mut m4ac, &mut layout_map).ok()?;
+        if tags < 0 {
+            return None;
+        }
+        // decode_frame_ga: ff_aac_output_configure(ac, layout_map, tags,
+        // OC_TRIAL_PCE, 1); m4ac.ps is -1 on the first frame.
+        aac_output_configure(&mut layout_map, tags as usize, -1).ok()
+    }
+
     /// Would the parser recognize another frame starting at/after `from`?
     /// The sync state machine needs 8 bytes from the frame start, so a
     /// trailing 7-byte fragment is never delivered (verified: 1 frame + 7
@@ -1991,18 +2034,37 @@ impl InputFormat for AacDemuxer {
         // Upstream fills these through the AAC parser/decoder during
         // avformat_find_stream_info; this port has no second stage.
         let first = Self::find_header(&self.data, off);
-        if let Some((_, h)) = first {
+        if let Some((hdr_off, h)) = first {
             self.sample_rate = h.sample_rate as i32;
             self.duration = Self::frame_duration(self.sample_rate);
+            // The raw data block starts after the 7-byte header, plus the
+            // 16-bit CRC when protection_absent == 0 (parse_adts_frame_header
+            // skips it before decode_frame_ga captures payload_alignment).
+            let header_size = if h.crc_absent != 0 {
+                ADTS_HEADER_SIZE
+            } else {
+                ADTS_HEADER_SIZE + 2
+            };
+            let payload = hdr_off + header_size;
+            let pce_layout = if payload <= self.data.len() {
+                Self::first_pce_layout(&self.data[payload..], (header_size * 8) as i32)
+            } else {
+                None
+            };
             let st = &mut ctx.streams[0];
             st.codecpar.sample_rate = self.sample_rate;
             // aac_ac3_parser.c: avctx->profile = hdr.object_type - 1
             st.codecpar.profile = i32::from(h.object_type) - 1;
-            st.codecpar.ch_layout =
-                channel_layout_default(MPEG4AUDIO_CHANNELS[h.chan_config as usize]);
+            st.codecpar.ch_layout = pce_layout.unwrap_or_else(|| {
+                channel_layout_default(MPEG4AUDIO_CHANNELS[h.chan_config as usize])
+            });
             // Native AAC decoder output format.
             st.codecpar.format = rustmpeg_util::AV_SAMPLE_FMT_FLTP;
             st.codecpar.frame_size = 1024;
+            // ff_aac_decode_init: seek_preroll(m4ac) with sbr unset is one
+            // 1024-sample frame. In-band SBR (which raises it to 2048) is not
+            // parsed.
+            st.codecpar.seek_preroll = 1024;
         }
 
         let bit_rate = Self::average_bit_rate(&self.data, off);
@@ -2438,15 +2500,72 @@ pub struct LatmStreamConfig {
     pub object_type: i32,
     /// `channelConfiguration` from the ASC.
     pub chan_config: i32,
-    /// Channel count (`ff_mpeg4audio_channels`; for a PCE the derived count).
+    /// Output channel count (`ff_aac_output_configure`: PCE order, default
+    /// config or implicit PS).
     pub channels: i32,
-    /// Core sample rate.
+    /// Core sample rate (`m4ac.sample_rate`).
     pub sample_rate: i32,
     /// Samples per frame (`1024` for AAC-LC long frames, `960` short...).
     pub frame_length: i32,
-    /// Channel layout the AAC decoder configures from the ASC (PCE order for
-    /// `channelConfiguration == 0`, `av_channel_layout_default` otherwise).
+    /// `m4ac.sbr`: -1 not signaled, 0 absent, 1 present.
+    pub sbr: i32,
+    /// `m4ac.ext_sample_rate` (SBR extension rate, 0 when absent).
+    pub ext_sample_rate: i32,
+    /// `m4ac.frame_length_short` (960 / 480 samples per frame).
+    pub frame_length_short: bool,
+    /// Channel layout the AAC decoder configures from the ASC: the PCE order
+    /// for `channelConfiguration == 0`, the default configuration table
+    /// otherwise (`ff_aac_output_configure`), including implicit PS.
     pub channel_layout: rustmpeg_codec_core::codec_par::ChannelLayout,
+}
+
+impl LatmStreamConfig {
+    /// `multiplier` from `decode_frame_ga` (aacdec.c):
+    /// `(m4ac.sbr == 1) ? m4ac.ext_sample_rate > m4ac.sample_rate : 0`.
+    /// The SBR output is double the core rate whenever the extension rate is
+    /// larger, whatever its actual value.
+    #[must_use]
+    pub fn sbr_multiplier(&self) -> i32 {
+        if self.sbr == 1 {
+            i32::from(self.ext_sample_rate > self.sample_rate)
+        } else {
+            0
+        }
+    }
+
+    /// `avctx->sample_rate = m4ac.sample_rate << multiplier` (decode_frame_ga).
+    #[must_use]
+    pub fn output_sample_rate(&self) -> i32 {
+        self.sample_rate << self.sbr_multiplier()
+    }
+
+    /// `avctx->frame_size = samples` (decode_frame_ga), where
+    /// `samples = (m4ac.frame_length_short ? 960 : 1024) << multiplier`.
+    #[must_use]
+    pub fn output_frame_length(&self) -> i32 {
+        self.frame_length << self.sbr_multiplier()
+    }
+
+    /// `seek_preroll(m4ac)` (aacdec.c): the samples output after a seek
+    /// before the output is reliable. Two frames when SBR is present (its
+    /// envelopes are relative to the previous frame), doubled again when SBR
+    /// upsamples the output.
+    #[must_use]
+    pub fn seek_preroll(&self) -> i32 {
+        let mut frame = if self.frame_length_short { 960 } else { 1024 };
+        let mut frames = 1 + i32::from(self.sbr == 1);
+        let upsampled = i32::from(self.sbr == 1 && self.ext_sample_rate > self.sample_rate);
+
+        if self.object_type == AOT_USAC {
+            frame = if self.frame_length_short { 768 } else { 1024 };
+        } else if self.object_type == AOT_ER_AAC_LD || self.object_type == AOT_ER_AAC_ELD {
+            frame >>= 1;
+        }
+        if self.object_type == AOT_ER_AAC_ELD {
+            frames += 2;
+        }
+        (frame * frames) << upsampled
+    }
 }
 
 /// `latm_get_value` (libavcodec/aac/aacdec_latm.h): 2-bit byte count followed
@@ -2566,22 +2685,17 @@ pub fn latm_stream_config(payload: &[u8]) -> Option<LatmStreamConfig> {
         asc,
         object_type: m4ac.object_type,
         chan_config: m4ac.chan_config,
-        channels: if m4ac.chan_config == 0 {
-            layout.nb_channels
-        } else {
-            m4ac.channels
-        },
+        channels: layout.nb_channels,
         sample_rate: m4ac.sample_rate,
         frame_length: if m4ac.frame_length > 0 {
             m4ac.frame_length
         } else {
             1024
         },
-        channel_layout: if m4ac.chan_config == 0 {
-            layout
-        } else {
-            channel_layout_default(m4ac.channels)
-        },
+        sbr: m4ac.sbr,
+        ext_sample_rate: m4ac.ext_sample_rate,
+        frame_length_short: m4ac.frame_length_short != 0,
+        channel_layout: layout,
     })
 }
 
@@ -2679,18 +2793,24 @@ impl LoasDemuxer {
     /// Fill the decoder-derived stream fields (upstream
     /// `avformat_find_stream_info` opens the AAC LATM decoder).
     fn apply_config(&mut self, ctx: &mut AVFormatContext, cfg: &LatmStreamConfig) {
-        self.sample_rate = cfg.sample_rate;
-        self.frame_length = cfg.frame_length;
+        // decode_frame_ga (aacdec.c) after the first decoded frame:
+        //   multiplier = (m4ac.sbr == 1) ? m4ac.ext_sample_rate > m4ac.sample_rate : 0;
+        //   avctx->sample_rate = m4ac.sample_rate << multiplier;
+        //   avctx->frame_size  = samples << multiplier;   (samples = 1024 / 960)
+        self.sample_rate = cfg.output_sample_rate();
+        self.frame_length = cfg.output_frame_length();
         self.duration = Self::frame_duration(self.frame_length, self.sample_rate);
+        let preroll = cfg.seek_preroll();
         let st = &mut ctx.streams[0];
-        st.codecpar.sample_rate = cfg.sample_rate;
+        st.codecpar.sample_rate = self.sample_rate;
         // aac_ac3_parser.c/aacdec.c: avctx->profile = object_type - 1.
         st.codecpar.profile = cfg.object_type - 1;
         st.codecpar.ch_layout = cfg.channel_layout;
         st.codecpar.format = rustmpeg_util::AV_SAMPLE_FMT_FLTP;
         st.codecpar.frame_size = self.frame_length;
-        // aacdec.c sets avctx->seek_preroll = 1024 for AAC LATM.
-        st.codecpar.seek_preroll = 1024;
+        // aacdec.c: avctx->seek_preroll = FFMAX(avctx->seek_preroll,
+        // seek_preroll(&m4ac)); the container sets no pre-roll of its own.
+        st.codecpar.seek_preroll = st.codecpar.seek_preroll.max(preroll);
         if !cfg.asc.is_empty() {
             st.codecpar.extradata.clone_from(&cfg.asc);
         }
@@ -3476,5 +3596,159 @@ mod tests {
         assert_eq!(m.smc_interval(), 1);
         m.set_smc_interval(0x1_0000);
         assert_eq!(m.smc_interval(), 0xffff);
+    }
+
+    /// Write one LATM frame with `asc` as extradata and return the
+    /// AudioMuxElement bytes (LOAS header stripped).
+    fn latm_element(asc: &[u8], payload: &[u8]) -> Vec<u8> {
+        let mut mux = LatmMuxer::new();
+        let mut out = MemoryIo::new_writable();
+        let mut ctx = AVFormatContext::new("o.latm");
+        {
+            let st = ctx.new_stream();
+            st.codecpar = AVCodecParameters::new(AVMEDIA_TYPE_AUDIO, AV_CODEC_ID_AAC);
+            st.codecpar.extradata = asc.to_vec();
+        }
+        mux.write_header(&mut ctx, &mut out).unwrap();
+        mux.write_packet(&mut ctx, &mut out, &AVPacket::new(payload))
+            .unwrap();
+        let bytes = out.into_bytes();
+        bytes[LOAS_HEADER_SIZE..].to_vec()
+    }
+
+    #[test]
+    fn latm_sbr_output_rate_and_seek_preroll() {
+        // HE-AAC explicit: AOT 5 (SBR), core 22050, mono, ext 44100, LC.
+        fn he_asc(core_sfi: u32, ext_sfi: u32) -> Vec<u8> {
+            let mut bw = BitWriter::new();
+            bw.put(5, 5); // AOT SBR
+            bw.put(4, core_sfi);
+            bw.put(4, 1); // mono
+            bw.put(4, ext_sfi);
+            bw.put(5, 2); // AOT LC
+            bw.put(3, 0); // GASpecificConfig flags
+            bw.flush();
+            bw.into_bytes()
+        }
+        let asc = he_asc(7, 4); // 22050 core, 44100 extension
+        assert_eq!(asc, [0x2B, 0x8A, 0x08, 0x00]);
+        let cfg = latm_stream_config(&latm_element(&asc, &[0u8; 4])).unwrap();
+        assert_eq!(cfg.object_type, AOT_AAC_LC);
+        assert_eq!(cfg.sample_rate, 22050);
+        assert_eq!(cfg.ext_sample_rate, 44100);
+        assert_eq!(cfg.sbr, 1);
+        // multiplier = sbr == 1 && ext > core.
+        assert_eq!(cfg.sbr_multiplier(), 1);
+        // avctx->sample_rate = core << multiplier; frame_size = 1024 << 1.
+        assert_eq!(cfg.output_sample_rate(), 44100);
+        assert_eq!(cfg.output_frame_length(), 2048);
+        // seek_preroll = (1024 * (1 + sbr)) << upsampled = 2048 << 1.
+        assert_eq!(cfg.seek_preroll(), 4096);
+        // Mono SCE with implicit PS is decoded as stereo.
+        assert_eq!(cfg.channels, 2);
+        assert_eq!(
+            cfg.channel_layout,
+            rustmpeg_codec_core::codec_par::ChannelLayout::from_mask(0x3)
+        );
+
+        // AOT 5 with the extension rate equal to the core rate: sbr is still
+        // 1 (only the sync extension clears it), so no rate doubling but the
+        // extra SBR frame pre-roll stays.
+        let asc = he_asc(7, 7);
+        let cfg = latm_stream_config(&latm_element(&asc, &[0u8; 4])).unwrap();
+        assert_eq!((cfg.sample_rate, cfg.ext_sample_rate), (22050, 22050));
+        assert_eq!(cfg.sbr_multiplier(), 0);
+        assert_eq!(cfg.output_sample_rate(), 22050);
+        assert_eq!(cfg.output_frame_length(), 1024);
+        assert_eq!(cfg.seek_preroll(), 2048);
+    }
+
+    #[test]
+    fn mpeg4audio_sync_extension_sbr() {
+        // LC 44.1k mono + sync extension (0x2b7, AOT SBR, sbr present,
+        // 48 kHz): sbr = 1 and the extension rate is kept even though it is
+        // not twice the core rate.
+        let mut bw = BitWriter::new();
+        bw.put(5, 2); // AOT LC
+        bw.put(4, 4); // 44100
+        bw.put(4, 1); // mono
+        bw.put(1, 0); // frame_length_short
+        bw.put(1, 0); // dependsOnCoreCoder
+        bw.put(1, 0); // extension_flag
+        bw.put(11, 0x2b7);
+        bw.put(5, 5); // AOT SBR
+        bw.put(1, 1); // sbr present
+        bw.put(4, 3); // 48000
+        bw.flush();
+        let asc = bw.into_bytes();
+        let (c, _) = mpeg4audio_get_config(&asc, true).unwrap();
+        assert_eq!(c.object_type, AOT_AAC_LC);
+        assert_eq!(c.sample_rate, 44100);
+        assert_eq!(c.sbr, 1);
+        assert_eq!(c.ext_sample_rate, 48000);
+        // Without the sync extension search the fields stay unset.
+        let (c, _) = mpeg4audio_get_config(&asc, false).unwrap();
+        assert_eq!((c.sbr, c.ext_sample_rate), (-1, 0));
+
+        // An extension rate equal to the core rate clears sbr (only this
+        // path does: explicit AOT 5 keeps sbr == 1).
+        let mut bw = BitWriter::new();
+        bw.put(5, 2);
+        bw.put(4, 4);
+        bw.put(4, 1);
+        bw.put(1, 0);
+        bw.put(1, 0);
+        bw.put(1, 0);
+        bw.put(11, 0x2b7);
+        bw.put(5, 5);
+        bw.put(1, 1);
+        bw.put(4, 4); // 44100 == core
+        bw.flush();
+        let asc = bw.into_bytes();
+        let (c, _) = mpeg4audio_get_config(&asc, true).unwrap();
+        assert_eq!((c.sbr, c.ext_sample_rate), (-1, 44100));
+    }
+
+    #[test]
+    fn seek_preroll_object_types() {
+        let base = LatmStreamConfig {
+            asc: Vec::new(),
+            object_type: AOT_AAC_LC,
+            chan_config: 1,
+            channels: 1,
+            sample_rate: 44100,
+            frame_length: 1024,
+            sbr: -1,
+            ext_sample_rate: 0,
+            frame_length_short: false,
+            channel_layout: rustmpeg_codec_core::codec_par::ChannelLayout {
+                mask: 0,
+                nb_channels: 1,
+            },
+        };
+        // Plain LC: one frame.
+        assert_eq!(base.seek_preroll(), 1024);
+        // 960-sample frames.
+        let short = LatmStreamConfig {
+            frame_length_short: true,
+            frame_length: 960,
+            ..base.clone()
+        };
+        assert_eq!(short.seek_preroll(), 960);
+        // ELD: half-size frames and two extra frames.
+        let eld = LatmStreamConfig {
+            object_type: AOT_ER_AAC_ELD,
+            frame_length: 512,
+            ..base.clone()
+        };
+        assert_eq!(eld.seek_preroll(), 512 * 3);
+        // USAC: 768 for short frames regardless of the parsed length.
+        let usac = LatmStreamConfig {
+            object_type: AOT_USAC,
+            frame_length_short: true,
+            frame_length: 768,
+            ..base
+        };
+        assert_eq!(usac.seek_preroll(), 768);
     }
 }

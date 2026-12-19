@@ -46,6 +46,11 @@ struct Fixture {
     sample_rate: i32,
     channels: i32,
     layout_mask: u64,
+    /// `AVCodecContext.frame_size` after decoding (`samples << multiplier`).
+    frame_size: i32,
+    /// `AVCodecContext.seek_preroll` (`seek_preroll(m4ac)`, printed by
+    /// ffprobe).
+    seek_preroll: i32,
     packets: &'static [Pkt],
 }
 
@@ -56,6 +61,8 @@ const MONO44: Fixture = Fixture {
     sample_rate: 44100,
     channels: 1,
     layout_mask: 0x4,
+    frame_size: 1024,
+    seek_preroll: 1024,
     packets: &[
         (206, 0, 655360, 0),
         (89, 655360, 655360, 206),
@@ -100,6 +107,8 @@ const FIXTURES: &[Fixture] = &[
         sample_rate: 44100,
         channels: 3,
         layout_mask: 0xb,
+        frame_size: 1024,
+        seek_preroll: 1024,
         packets: &[
             (129, 0, 655360, 0),
             (88, 655360, 655360, 129),
@@ -124,6 +133,8 @@ const FIXTURES: &[Fixture] = &[
         sample_rate: 44100,
         channels: 1,
         layout_mask: 0x4,
+        frame_size: 1024,
+        seek_preroll: 1024,
         packets: &[
             (209, 0, 655360, 0),
             (89, 655360, 655360, 209),
@@ -162,6 +173,8 @@ const FIXTURES: &[Fixture] = &[
         sample_rate: 44100,
         channels: 1,
         layout_mask: 0x4,
+        frame_size: 1024,
+        seek_preroll: 1024,
         packets: &[
             (210, 0, 655360, 0),
             (89, 655360, 655360, 210),
@@ -202,6 +215,8 @@ const FIXTURES: &[Fixture] = &[
         sample_rate: 44100,
         channels: 3,
         layout_mask: 0xb,
+        frame_size: 1024,
+        seek_preroll: 1024,
         packets: &[
             (132, 0, 655360, 0),
             (88, 655360, 655360, 132),
@@ -224,6 +239,8 @@ const FIXTURES: &[Fixture] = &[
         sample_rate: 48000,
         channels: 2,
         layout_mask: 0x3,
+        frame_size: 1024,
+        seek_preroll: 1024,
         packets: &[
             (153, 0, 602112, 0),
             (91, 602112, 602112, 153),
@@ -259,6 +276,8 @@ const FIXTURES: &[Fixture] = &[
         sample_rate: 8000,
         channels: 1,
         layout_mask: 0x4,
+        frame_size: 1024,
+        seek_preroll: 1024,
         packets: &[
             (737, 0, 3612672, 0),
             (166, 3612672, 3612672, 737),
@@ -273,6 +292,8 @@ const FIXTURES: &[Fixture] = &[
         sample_rate: 44100,
         channels: 1,
         layout_mask: 0x4,
+        frame_size: 1024,
+        seek_preroll: 1024,
         packets: &[
             (206, 0, 655360, 0),
             (89, 655360, 655360, 206),
@@ -297,6 +318,53 @@ const FIXTURES: &[Fixture] = &[
             (206, 13107200, 655360, 3386),
             (300, 13762560, 655360, 3592),
             (267, 14417920, 655360, 3892),
+        ],
+    },
+    Fixture {
+        // HE-AAC (explicit SBR + implicit PS): the native encoder cannot
+        // encode HE-AAC, so the bytes are the mono44 payloads remuxed by this
+        // crate's LATM muxer with ASC 2B 8A 08 00 (AOT 5, core 22050, mono,
+        // extension 44100, AOT LC). ffprobe 9.1 reads it as:
+        //   sample_rate=44100 channels=2 channel_layout=stereo
+        //   seek_preroll=4096 profile=LC extradata_size=4
+        // and packet duration 1310720 (= 2048 samples at 44100 Hz in the
+        // 1/28224000 time base), which is frame_size = 1024 << 1.
+        // The ASC is 25 bits, so esize rounds to 4 bytes and the last
+        // extradata byte contains 7 ASC padding bits plus the first
+        // frameLengthType bit of the following StreamMuxConfig fields:
+        // ffprobe -show_data prints 2b8a080f.
+        name: "he_mono44.latm",
+        hex: "tests/latm/he_mono44.latm.hex",
+        asc: &[0x2B, 0x8A, 0x08, 0x0F],
+        sample_rate: 44100,
+        channels: 2,
+        layout_mask: 0x3,
+        frame_size: 2048,
+        seek_preroll: 4096,
+        packets: &[
+            (207, 0, 1310720, 0),
+            (89, 1310720, 1310720, 207),
+            (137, 2621440, 1310720, 296),
+            (94, 3932160, 1310720, 433),
+            (106, 5242880, 1310720, 527),
+            (124, 6553600, 1310720, 633),
+            (153, 7864320, 1310720, 757),
+            (176, 9175040, 1310720, 910),
+            (191, 10485760, 1310720, 1086),
+            (192, 11796480, 1310720, 1277),
+            (194, 13107200, 1310720, 1469),
+            (186, 14417920, 1310720, 1663),
+            (193, 15728640, 1310720, 1849),
+            (192, 17039360, 1310720, 2042),
+            (185, 18350080, 1310720, 2234),
+            (195, 19660800, 1310720, 2419),
+            (187, 20971520, 1310720, 2614),
+            (192, 22282240, 1310720, 2801),
+            (190, 23592960, 1310720, 2993),
+            (189, 24903680, 1310720, 3183),
+            (207, 26214400, 1310720, 3372),
+            (300, 27525120, 1310720, 3579),
+            (267, 28835840, 1310720, 3879),
         ],
     },
 ];
@@ -329,8 +397,16 @@ fn check_stream(f: &Fixture, ctx: &AVFormatContext) {
     assert_eq!(st.codecpar.ch_layout.mask, f.layout_mask, "{} mask", f.name);
     assert_eq!(st.codecpar.profile, 1, "{} profile (LC)", f.name);
     assert_eq!(st.codecpar.format, AV_SAMPLE_FMT_FLTP, "{} fmt", f.name);
-    assert_eq!(st.codecpar.frame_size, 1024, "{} frame size", f.name);
-    assert_eq!(st.codecpar.seek_preroll, 1024, "{} seek preroll", f.name);
+    assert_eq!(
+        st.codecpar.frame_size, f.frame_size,
+        "{} frame size",
+        f.name
+    );
+    assert_eq!(
+        st.codecpar.seek_preroll, f.seek_preroll,
+        "{} seek preroll",
+        f.name
+    );
     assert_eq!(st.codecpar.extradata, f.asc, "{} extradata", f.name);
     assert_eq!(st.time_base, AVRational::new(1, 28224000), "{} tb", f.name);
     assert_eq!(st.start_time, AV_NOPTS_VALUE, "{} start", f.name);
@@ -434,6 +510,13 @@ fn oracle_loas_mono8k() {
 #[test]
 fn oracle_loas_smc5() {
     check(&FIXTURES[7]);
+}
+
+/// HE-AAC: SBR doubles the output sample rate and frame size, and the seek
+/// pre-roll is upsampled (`decode_frame_ga` / `seek_preroll` in aacdec.c).
+#[test]
+fn oracle_loas_he_aac_sbr() {
+    check(&FIXTURES[8]);
 }
 
 /// `mono44.latm[..4000]`: ffprobe emits the 22 complete frames then flushes the

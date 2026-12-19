@@ -641,6 +641,111 @@ fn corrupt_never_panics() {
     }
 }
 
+/// `-aac_pce 1` ADTS: the header has channel_configuration 0 and the channel
+/// layout comes from the leading `TYPE_PCE` element of the raw data block
+/// (`decode_frame_ga` case TYPE_PCE), exactly like ffprobe 9.1.
+#[test]
+fn oracle_aac_inband_pce() {
+    struct PceFixture {
+        name: &'static str,
+        hex: &'static str,
+        channels: i32,
+        mask: u64,
+        bit_rate: i64,
+        duration_ts: i64,
+        duration_us: i64,
+        format_bit_rate: i64,
+        packets: &'static [Pkt],
+    }
+    let cases = &[
+        PceFixture {
+            name: "pce3.aac",
+            hex: "tests/fixtures/pce3.aac.hex",
+            channels: 3,
+            mask: 0xb,
+            bit_rate: 42550,
+            duration_ts: 7864248,
+            duration_us: 278637,
+            format_bit_rate: 42549,
+            packets: &[
+                (157, 0, 655360, 0),
+                (85, 655360, 655360, 157),
+                (118, 1310720, 655360, 242),
+                (101, 1966080, 655360, 360),
+                (105, 2621440, 655360, 461),
+                (106, 3276800, 655360, 566),
+                (102, 3932160, 655360, 672),
+                (103, 4587520, 655360, 774),
+                (112, 5242880, 655360, 877),
+                (107, 5898240, 655360, 989),
+                (159, 6553600, 655360, 1096),
+                (227, 7208960, 655360, 1255),
+            ],
+        },
+        PceFixture {
+            // 10 channels with the 0xAC height extension in the PCE:
+            // FL+FR+FC+LFE+BL+BR+TFL+TFR+TBL+TBR.
+            name: "pce10.aac",
+            hex: "tests/fixtures/pce10.aac.hex",
+            channels: 10,
+            mask: 0x2d03f,
+            bit_rate: 34741,
+            duration_ts: 7864147,
+            duration_us: 278633,
+            format_bit_rate: 34741,
+            packets: &[
+                (153, 0, 655360, 0),
+                (74, 655360, 655360, 153),
+                (106, 1310720, 655360, 227),
+                (102, 1966080, 655360, 333),
+                (105, 2621440, 655360, 435),
+                (106, 3276800, 655360, 540),
+                (101, 3932160, 655360, 646),
+                (102, 4587520, 655360, 747),
+                (90, 5242880, 655360, 849),
+                (83, 5898240, 655360, 939),
+                (97, 6553600, 655360, 1022),
+                (91, 7208960, 655360, 1119),
+            ],
+        },
+    ];
+    for f in cases {
+        let name = f.name;
+        let data = load_hex(f.hex);
+        let mut d = AacDemuxer::new();
+        assert_eq!(d.probe(&data), 51, "{name} probe");
+        let mut ctx = AVFormatContext::new(name);
+        let mut io = MemoryIo::from_slice(&data);
+        d.read_header(&mut ctx, &mut io)
+            .unwrap_or_else(|e| panic!("{name} header: {e}"));
+        let st = &ctx.streams[0];
+        assert_eq!(st.codecpar.codec_id, AV_CODEC_ID_AAC, "{name} codec");
+        assert_eq!(st.codecpar.sample_rate, 44100, "{name} rate");
+        assert_eq!(st.codecpar.ch_layout.nb_channels, f.channels, "{name} ch");
+        assert_eq!(st.codecpar.ch_layout.mask, f.mask, "{name} mask");
+        assert_eq!(st.codecpar.profile, 1, "{name} profile");
+        assert_eq!(st.codecpar.format, AV_SAMPLE_FMT_FLTP, "{name} fmt");
+        assert_eq!(st.codecpar.seek_preroll, 1024, "{name} preroll");
+        assert_eq!(st.codecpar.frame_size, 1024, "{name} frame size");
+        assert_eq!(st.codecpar.bit_rate, f.bit_rate, "{name} br");
+        assert_eq!(st.duration, f.duration_ts, "{name} duration");
+        assert_eq!(ctx.duration, f.duration_us, "{name} ctx duration");
+        assert_eq!(ctx.bit_rate, f.format_bit_rate, "{name} ctx br");
+        for (i, &(size, pts, dur, pos)) in f.packets.iter().enumerate() {
+            let p = d
+                .read_packet(&mut ctx, &mut io)
+                .unwrap_or_else(|e| panic!("{name} pkt {i}: {e}"));
+            assert_eq!(p.size(), size, "{name} pkt {i} size");
+            assert_eq!(p.pts, pts, "{name} pkt {i} pts");
+            assert_eq!(p.dts, pts, "{name} pkt {i} dts");
+            assert_eq!(p.duration, dur, "{name} pkt {i} duration");
+            assert_eq!(p.pos, pos, "{name} pkt {i} pos");
+            assert_eq!(p.flags, pkt_flag::KEY, "{name} pkt {i} flags");
+        }
+        assert_eq!(d.read_packet(&mut ctx, &mut io).unwrap_err(), AVERROR_EOF);
+    }
+}
+
 /// `AV_PKT_DATA_NEW_EXTRADATA` side data on the first packet sets up the
 /// header mid-stream (adtsenc.c adts_write_packet).
 #[test]
