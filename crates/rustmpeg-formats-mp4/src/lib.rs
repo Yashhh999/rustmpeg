@@ -3,8 +3,11 @@
 //! sample-table parsing (stsd/stts/stsc/stsz/stz2/stco/co64/stss), mdat
 //! packet extraction with correct DTS/PTS (composition offsets), AAC
 //! AudioSpecificConfig extradata from mp4a/esds, `udta`/`meta`/`ilst`/
-//! `keys` metadata (global and per-track), `mvhd`/`mdhd` creation time and
-//! `chpl` chapter atoms.
+//! `keys` metadata (global and per-track), `covr` cover art as
+//! attached-picture streams, `loci` location, `HMMT`/`chpl` chapters, the
+//! `----` freeform atom (iTunSMPB priming), `mvhd`/`mdhd` creation time.
+//! Edit lists (`elst`) are parsed by mov.c but not applied here: packet
+//! timestamps stay in media time.
 
 #![forbid(unsafe_code)]
 

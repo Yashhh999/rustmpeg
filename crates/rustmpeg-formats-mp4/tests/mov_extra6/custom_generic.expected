@@ -1,0 +1,12 @@
+format.major_brand=M4A 
+format.minor_version=512
+format.compatible_brands=M4A isomiso2
+format.encoder=Lavf63.16.100
+format.TESTKEY=hello
+stream.0.codec_type=audio
+stream.0.codec_name=aac
+stream.0.id=1
+stream.0.time_base=1/44100
+stream.0.disposition=default
+stream.0.meta.language=und
+stream.0.meta.handler_name=SoundHandler

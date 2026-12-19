@@ -19,26 +19,33 @@
 //!
 //! # Documented limits
 //!
-//! * `covr` cover art (`mov_read_covr`) is not stored (the demuxer has no
-//!   attached-picture handling); the atom is skipped like an unknown tag.
-//! * `loci`/`HMMT` (`mov_metadata_loci`/`mov_metadata_hmmt`) and the `----`
-//!   custom atom (`mov_read_custom`, iTunSMPB padding) are not parsed.
 //! * `XMP_` is only exported with `-export_xmp`, an option the demuxer does
 //!   not expose.
 //! * Values are decoded as UTF-8 with lossy replacement (the C code passes
 //!   the bytes through unchecked).
+//! * The `iTunSMPB` branch of [`mov_read_custom`] fills `initial_padding`;
+//!   the `first_discard_sample`/`last_discard_sample` bookkeeping it also
+//!   does lives on `FFStream`, which the local `AVStream` does not model, so
+//!   those two values are only exposed on [`SmpbStream`] (unit-tested) and
+//!   dropped by the demuxer.
 //!
-//! It also carries the two `mov.c` helpers added in wave 212:
+//! It also carries the `mov.c` helpers added over several waves:
 //! [`mov_metadata_creation_time`] (`mvhd`/`mdhd` creation time with the
-//! pre-1970 heuristic and `ff_dict_set_timestamp` formatting) and
+//! pre-1970 heuristic and `ff_dict_set_timestamp` formatting),
 //! [`mov_read_chpl`] (Nero chapter atom, including the
-//! [`avpriv_new_chapter`] id-replacement semantics from `demux_utils.c`).
+//! [`avpriv_new_chapter`] id-replacement semantics from `demux_utils.c`),
+//! the attached-picture stream reader [`mov_read_covr`] (`covr` /
+//! `com.apple.quicktime.artwork`), [`mov_metadata_loci`] (3GPP location),
+//! [`mov_metadata_hmmt`] (QuickTime chapter moments) and
+//! [`mov_read_custom`] (the `----` freeform atom, `iTunSMPB` padding and
+//! `DISCSUBTITLE`).
 
+use rustmpeg_codec_core::codec_id::{AV_CODEC_ID_BMP, AV_CODEC_ID_MJPEG, AV_CODEC_ID_PNG};
 use rustmpeg_format_core::avformat::AVChapter;
 use rustmpeg_util::opt::{
     av_dict_get, av_dict_set, av_dict_set_int, AVDictionary, AV_DICT_APPEND, AV_DICT_DONT_OVERWRITE,
 };
-use rustmpeg_util::{AVRational, AV_NOPTS_VALUE};
+use rustmpeg_util::{av_rescale_q, AVRational, AV_NOPTS_VALUE};
 
 use crate::isom::ff_mov_lang_to_iso639;
 
@@ -296,6 +303,47 @@ pub struct UdtaState {
     /// `FormatContextInternal.chapter_ids_monotonic` (demux_utils.c), kept
     /// here because chapters are created while walking `udta`.
     pub chapter_ids_monotonic: bool,
+}
+
+/// One attached-picture stream created by `mov_read_covr()`:
+/// `AVStream.attached_pic` plus the `codecpar` fields `mov_read_covr` sets.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CoverArt {
+    /// Picture bytes (`attached_pic` payload).
+    pub data: Vec<u8>,
+    /// `st->codecpar->codec_id` after the magic sniffing.
+    pub codec_id: i32,
+    /// `attached_pic.pos` (`av_get_packet`: offset of the payload in the file).
+    pub pos: i64,
+}
+
+/// The stream fields [`mov_read_custom`] touches: `AVStream` (`time_base`,
+/// `duration`, `codecpar`) and the `FFStream` discard window (which has no
+/// home in the local `AVStream`).
+#[derive(Debug, Clone)]
+pub struct SmpbStream {
+    pub time_base: AVRational,
+    pub duration: i64,
+    pub sample_rate: i32,
+    pub initial_padding: i32,
+    pub first_discard_sample: i64,
+    pub last_discard_sample: i64,
+}
+
+impl SmpbStream {
+    /// A stream whose fields are still at their `avformat_new_stream()`
+    /// defaults (time base 1/90000 for input formats).
+    #[must_use]
+    pub fn new(time_base: AVRational, duration: i64, sample_rate: i32) -> Self {
+        Self {
+            time_base,
+            duration,
+            sample_rate,
+            initial_padding: 0,
+            first_discard_sample: 0,
+            last_discard_sample: 0,
+        }
+    }
 }
 
 /// Bounded big-endian reader over one atom payload. Reads past the end
@@ -617,6 +665,338 @@ pub fn mov_read_chpl(state: &mut UdtaState, chapters: &mut Vec<AVChapter>, paylo
     }
 }
 
+/// `avio_get_str()` (aviobuf.c): read a NUL-terminated string of at most
+/// `maxlen` bytes into a `buflen`-byte buffer. Bytes past `buflen - 1` are
+/// discarded but still consumed. Returns the string and the bytes consumed.
+fn avio_get_str(cur: &mut Cur, maxlen: usize, buflen: usize) -> (String, usize) {
+    if buflen == 0 {
+        return (String::new(), 0);
+    }
+    // reserve 1 byte for terminating 0
+    let cap = (buflen - 1).min(maxlen);
+    let mut out: Vec<u8> = Vec::new();
+    let mut i = 0usize;
+    while i < cap {
+        let b = cur.r8();
+        i += 1;
+        if b == 0 {
+            return (String::from_utf8_lossy(&out).into_owned(), i);
+        }
+        out.push(b);
+    }
+    while i < maxlen {
+        let b = cur.r8();
+        i += 1;
+        if b == 0 {
+            return (String::from_utf8_lossy(&out).into_owned(), i);
+        }
+    }
+    (String::from_utf8_lossy(&out).into_owned(), maxlen)
+}
+
+/// `mov_metadata_loci()`: 3GPP TS 26.244 location atom. Writes the formatted
+/// `location` tag (and `location-<lang>` when the language is known) to the
+/// global metadata.
+///
+/// # Errors
+///
+/// `AVERROR_INVALIDDATA` when the atom is too short (same checks as
+/// upstream).
+pub fn mov_metadata_loci(
+    global: &mut Option<AVDictionary>,
+    payload: &[u8],
+) -> Result<(), i32> {
+    let mut len = payload.len();
+    if len < 4 + 2 + 1 + 1 + 4 + 4 + 4 {
+        return Err(rustmpeg_util::AVERROR_INVALIDDATA);
+    }
+    let mut cur = Cur::new(payload, 0);
+    cur.rb32(); // version+flags
+    let langcode = cur.rb16();
+    let mut language = [0u8; 4];
+    ff_mov_lang_to_iso639(u32::from(langcode), &mut language);
+    len -= 6;
+
+    let (place, consumed) = avio_get_str(&mut cur, len, 100);
+    len -= consumed;
+    if len < 1 {
+        return Err(rustmpeg_util::AVERROR_INVALIDDATA);
+    }
+    cur.r8(); // role
+    len -= 1;
+    if len < 12 {
+        return Err(rustmpeg_util::AVERROR_INVALIDDATA);
+    }
+    // `((int32_t) avio_rb32(pb)) / (float) (1 << 16)` – the division is done
+    // in float precision upstream.
+    let longitude = f64::from((cur.rb32() as i32) as f32 / 65536.0f32);
+    let latitude = f64::from((cur.rb32() as i32) as f32 / 65536.0f32);
+    let altitude = f64::from((cur.rb32() as i32) as f32 / 65536.0f32);
+
+    // snprintf(buf, 200, "%+08.4f%+09.4f", latitude, longitude) + appends.
+    let mut buf = format!("{latitude:+08.4}{longitude:+09.4}").into_bytes();
+    if altitude != 0.0 {
+        buf.extend_from_slice(format!("{altitude:+.6}").as_bytes());
+    }
+    buf.push(b'/');
+    buf.extend_from_slice(place.as_bytes());
+    buf.truncate(199); // av_strlcatf() keeps the 200-byte buffer NUL terminated
+    let buf = String::from_utf8_lossy(&buf).into_owned();
+
+    let lang_end = language.iter().position(|&b| b == 0).unwrap_or(4);
+    let lang = std::str::from_utf8(&language[..lang_end]).unwrap_or("");
+    if !lang.is_empty() && lang != "und" {
+        av_dict_set(global, Some(&format!("location-{lang}")), Some(&buf), 0);
+    }
+    av_dict_set(global, Some("location"), Some(&buf), 0);
+    Ok(())
+}
+
+/// `mov_metadata_hmmt()`: QuickTime chapter moments (`HMMT`), one chapter
+/// per 32-bit timestamp in milliseconds.
+///
+/// # Errors
+///
+/// `AVERROR_INVALIDDATA` when the chapter count does not fit the atom or the
+/// payload ends mid-entry (upstream returns the same).
+pub fn mov_metadata_hmmt(
+    state: &mut UdtaState,
+    chapters: &mut Vec<AVChapter>,
+    payload: &[u8],
+) -> Result<(), i32> {
+    // c->ignore_chapters is not modelled (no demuxer option).
+    let len = payload.len();
+    if len < 2 {
+        return Ok(());
+    }
+    let mut cur = Cur::new(payload, 0);
+    let mut eof = cur.remaining() < 4;
+    let n_hmmt = cur.rb32() as i64;
+    if n_hmmt > (len / 4) as i64 {
+        return Err(rustmpeg_util::AVERROR_INVALIDDATA);
+    }
+    let mut i = 0i64;
+    while i < n_hmmt && !eof {
+        if cur.remaining() < 4 {
+            eof = true;
+        }
+        let moment_time = i64::from(cur.rb32() as i32);
+        avpriv_new_chapter(
+            chapters,
+            &mut state.chapter_ids_monotonic,
+            i,
+            AVRational::new(1, 1000),
+            moment_time,
+            AV_NOPTS_VALUE,
+            None,
+        );
+        i += 1;
+    }
+    if eof {
+        return Err(rustmpeg_util::AVERROR_INVALIDDATA);
+    }
+    Ok(())
+}
+
+/// `mov_read_covr()`: read one cover picture into a new attached-picture
+/// stream. Unknown data types are skipped without creating a stream.
+/// `payload_pos` is the file offset of `cur`'s buffer start (`av_get_packet`
+/// positions the packet at the absolute offset).
+fn mov_read_covr(
+    covers: &mut Vec<CoverArt>,
+    cur: &mut Cur,
+    payload_pos: usize,
+    data_type: u32,
+    len: usize,
+) {
+    let mut codec_id = match data_type {
+        0xd => AV_CODEC_ID_MJPEG,
+        0xe => AV_CODEC_ID_PNG,
+        0x1b => AV_CODEC_ID_BMP,
+        _ => {
+            // av_log(... "Unknown cover type"); avio_skip(pb, len);
+            cur.p = (cur.p + len).min(cur.d.len());
+            return;
+        }
+    };
+    let pos = (payload_pos + cur.p) as i64;
+    let available = cur.remaining().min(len);
+    let data = cur.d[cur.p..cur.p + available].to_vec();
+    cur.p += available;
+    // av_get_packet() leaves an empty packet unreferenced (pos = -1).
+    let pos = if data.is_empty() { -1 } else { pos };
+    if data.len() >= 8 && codec_id != AV_CODEC_ID_BMP {
+        if data[..8] == [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a] {
+            codec_id = AV_CODEC_ID_PNG;
+        } else {
+            codec_id = AV_CODEC_ID_MJPEG;
+        }
+    }
+    covers.push(CoverArt {
+        data,
+        codec_id,
+        pos,
+    });
+}
+
+/// One `%16llx` conversion of C `sscanf` in its plain form: skip whitespace,
+/// at most 16 hex digits. Returns (value, position after the field).
+fn scan_hex16(b: &[u8], mut i: usize) -> Option<(u64, usize)> {
+    while i < b.len() && b[i].is_ascii_whitespace() {
+        i += 1;
+    }
+    let mut v: u64 = 0;
+    let mut n = 0usize;
+    while i < b.len() && n < 16 && b[i].is_ascii_hexdigit() {
+        v = v
+            .wrapping_mul(16)
+            .wrapping_add(u64::from((b[i] as char).to_digit(16).unwrap()));
+        i += 1;
+        n += 1;
+    }
+    if n == 0 {
+        return None;
+    }
+    Some((v, i))
+}
+
+/// `ff_itunes_parse_smpb()` (id3v2.c): reserved, priming, remainder and
+/// samples as four hex fields; a field cut short at 16 digits and counts over
+/// 2^40 are rejected.
+fn itunes_parse_smpb(value: &str) -> Option<(i64, i64, i64)> {
+    const SMPB_MAX_SAMPLES: u64 = 1 << 40;
+    let b = value.as_bytes();
+    let mut i = 0usize;
+    let mut vals = [0u64; 4];
+    for v in &mut vals {
+        let (val, end) = scan_hex16(b, i)?;
+        if end < b.len() && b[end].is_ascii_hexdigit() {
+            return None;
+        }
+        *v = val;
+        i = end;
+    }
+    let [_, p, r, s] = vals;
+    if p > SMPB_MAX_SAMPLES || r > SMPB_MAX_SAMPLES || s > SMPB_MAX_SAMPLES {
+        return None;
+    }
+    Some((p as i64, r as i64, s as i64))
+}
+
+/// C string view of a byte buffer (`strlen`).
+fn c_string(b: &[u8]) -> &[u8] {
+    &b[..b.iter().position(|&c| c == 0).unwrap_or(b.len())]
+}
+
+/// `mov_read_custom()`: the `----` freeform metadata atom (`mean`/`name`/
+/// `data` children). `iTunSMPB` fills gapless fields on `st`, other keys go to
+/// the global metadata (`DISCSUBTITLE` is also mirrored as `disc_subtitle`).
+///
+/// # Errors
+///
+/// Only propagates the (never failing in practice) dictionary writes;
+/// malformed atoms are silently ignored like upstream.
+pub fn mov_read_custom(
+    global: &mut Option<AVDictionary>,
+    st: Option<&mut SmpbStream>,
+    payload: &[u8],
+) -> Result<(), i32> {
+    // if (c->fc->nb_streams < 1) return 0; – no stream, no metadata either.
+    let Some(st) = st else { return Ok(()) };
+    let end = payload.len();
+    let mut cur = Cur::new(payload, 0);
+    let mut key: Option<Vec<u8>> = None;
+    let mut val: Option<Vec<u8>> = None;
+    let mut mean: Option<Vec<u8>> = None;
+
+    for _ in 0..3 {
+        if end.saturating_sub(cur.p) <= 12 {
+            break;
+        }
+        let mut len = cur.rb32() as usize;
+        let tag = cur.rl32();
+        cur.rb32(); // flags
+        if len < 12 || len - 12 > end - cur.p {
+            break;
+        }
+        len -= 12;
+        let target: &mut Option<Vec<u8>> = if tag == mktag(b"mean") {
+            &mut mean
+        } else if tag == mktag(b"name") {
+            &mut key
+        } else if tag == mktag(b"data") && len > 4 {
+            cur.rb32();
+            len -= 4;
+            &mut val
+        } else {
+            break;
+        };
+        if target.is_some() {
+            break;
+        }
+        if cur.remaining() < len {
+            // ffio_read_size() failed: av_freep(p)
+            break;
+        }
+        *target = Some(cur.d[cur.p..cur.p + len].to_vec());
+        cur.p += len;
+    }
+
+    if let (Some(mean), Some(key), Some(val)) = (mean, key, val) {
+        let key_c = c_string(&key);
+        let val_s = String::from_utf8_lossy(c_string(&val)).into_owned();
+        if key_c == b"iTunSMPB" {
+            if let Some((mut priming, mut remainder, mut samples)) = itunes_parse_smpb(&val_s) {
+                if priming > 0 && priming < 16384 {
+                    priming = av_rescale_q(
+                        priming,
+                        st.time_base,
+                        AVRational::new(1, st.sample_rate),
+                    );
+                    st.initial_padding = priming as i32;
+                }
+                if remainder > 0 {
+                    let duration = av_rescale_q(
+                        st.duration,
+                        st.time_base,
+                        AVRational::new(1, st.sample_rate),
+                    );
+                    remainder = av_rescale_q(
+                        remainder,
+                        st.time_base,
+                        AVRational::new(1, st.sample_rate),
+                    );
+                    samples = av_rescale_q(
+                        samples,
+                        st.time_base,
+                        AVRational::new(1, st.sample_rate),
+                    );
+                    if duration > remainder && duration > samples {
+                        st.first_discard_sample = duration - remainder;
+                        st.last_discard_sample = duration;
+                    }
+                }
+            }
+        }
+        let key_s = String::from_utf8_lossy(key_c).into_owned();
+        let mut val_consumed = false;
+        if c_string(&mean) == b"com.apple.iTunes" && key_c == b"DISCSUBTITLE" {
+            av_dict_set(global, Some("disc_subtitle"), Some(&val_s), 0);
+            val_consumed = true;
+        }
+        if key_c != b"cdec" {
+            if val_consumed {
+                // av_dict_set(&metadata, key, NULL, ...): delete the entry.
+                av_dict_set(global, Some(&key_s), None, 0);
+            } else {
+                av_dict_set(global, Some(&key_s), Some(&val_s), 0);
+            }
+        }
+    }
+    // avio_seek(pb, end, SEEK_SET) – the payload slice already ends there.
+    Ok(())
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Parse {
     None,
@@ -647,11 +1027,11 @@ fn udta_key(atom_type: [u8; 4]) -> Option<(&'static str, Parse, bool)> {
         [b'F', b'I', b'R', b'M'] => ("firmware", None, true),
         [b'g', b'n', b'r', b'e'] => ("genre", Gnre, false),
         [b'h', b'd', b'v', b'd'] => ("hd_video", Int8NoPadding, false),
-        // HMMT -> mov_metadata_hmmt (not parsed).
+        // HMMT -> mov_metadata_hmmt (handled by the walker, creates chapters).
         [b'H', b'M', b'M', b'T'] => return Option::None,
         [b'k', b'e', b'y', b'w'] => ("keywords", None, false),
         [b'l', b'd', b'e', b's'] => ("synopsis", None, false),
-        // loci -> mov_metadata_loci (not parsed).
+        // loci -> mov_metadata_loci (handled by the walker).
         [b'l', b'o', b'c', b'i'] => return Option::None,
         [b'm', b'a', b'n', b'u'] => ("make", None, false),
         [b'm', b'o', b'd', b'l'] => ("model", None, false),
@@ -717,13 +1097,18 @@ fn udta_key(atom_type: [u8; 4]) -> Option<(&'static str, Parse, bool)> {
 /// resulting dictionary entries.
 ///
 /// `global` is `AVFormatContext.metadata`, `stream` the current track's
-/// `AVStream.metadata` (used when `trak_index >= 0`).
+/// `AVStream.metadata` (used when `trak_index >= 0`), `cover_art` receives
+/// attached-picture streams (`covr`) and `payload_pos` is the file offset of
+/// `payload` (for `attached_pic.pos`).
+#[allow(clippy::too_many_arguments)]
 pub fn mov_read_udta_string(
     state: &mut UdtaState,
     atom_type: [u8; 4],
     payload: &[u8],
+    payload_pos: usize,
     global: &mut Option<AVDictionary>,
     stream: &mut Option<AVDictionary>,
+    cover_art: &mut Vec<CoverArt>,
     trak_index: i32,
 ) {
     let (mut key, parse, mut raw): (Option<&str>, Parse, bool) = match udta_key(atom_type) {
@@ -757,7 +1142,13 @@ pub fn mov_read_udta_string(
                     }
                 }
                 if atom_type == *b"covr" || key == Some("com.apple.quicktime.artwork") {
-                    // mov_read_covr is not ported (see module docs).
+                    mov_read_covr(
+                        cover_art,
+                        &mut cur,
+                        payload_pos,
+                        data_type,
+                        str_size as usize,
+                    );
                     atom_size -= str_size as i64;
                     if atom_size > 8 {
                         continue 'retry;
@@ -980,6 +1371,8 @@ struct Walker<'a> {
     state: &'a mut UdtaState,
     global: &'a mut Option<AVDictionary>,
     stream: &'a mut Option<AVDictionary>,
+    cover_art: &'a mut Vec<CoverArt>,
+    smpb: Option<&'a mut SmpbStream>,
     chapters: &'a mut Vec<AVChapter>,
     trak_index: i32,
     isom: bool,
@@ -1033,17 +1426,34 @@ impl Walker<'_> {
             } else if typ == *b"chpl" {
                 mov_read_chpl(self.state, self.chapters, &self.data[body..box_end]);
                 handled = true;
+            } else if typ == *b"----" {
+                // Dedicated mov_default_parse_table entry: handled at any
+                // nesting level.
+                mov_read_custom(
+                    self.global,
+                    self.smpb.as_deref_mut(),
+                    &self.data[body..box_end],
+                )?;
+                handled = true;
             }
 
             if !handled && (is_udta_child || is_ilst_child) {
-                mov_read_udta_string(
-                    self.state,
-                    typ,
-                    &self.data[body..box_end],
-                    self.global,
-                    self.stream,
-                    self.trak_index,
-                );
+                if typ == *b"HMMT" {
+                    mov_metadata_hmmt(self.state, self.chapters, &self.data[body..box_end])?;
+                } else if typ == *b"loci" {
+                    mov_metadata_loci(self.global, &self.data[body..box_end])?;
+                } else {
+                    mov_read_udta_string(
+                        self.state,
+                        typ,
+                        &self.data[body..box_end],
+                        body,
+                        self.global,
+                        self.stream,
+                        self.cover_art,
+                        self.trak_index,
+                    );
+                }
             }
             p = box_end;
         }
@@ -1072,7 +1482,9 @@ impl Walker<'_> {
 ///
 /// `stream` is the metadata dictionary of the track being parsed when
 /// called from a `trak`; `trak_index < 0` means global metadata.
-/// `chapters` receives `chpl` chapter entries.
+/// `cover_art` receives attached-picture streams (`covr`) in file order,
+/// `smpb` is the stream `----`/`iTunSMPB` fields apply to, and `chapters`
+/// receives `chpl`/`HMMT` chapter entries.
 #[allow(clippy::too_many_arguments)]
 pub fn parse_udta(
     data: &[u8],
@@ -1081,6 +1493,8 @@ pub fn parse_udta(
     state: &mut UdtaState,
     global: &mut Option<AVDictionary>,
     stream: &mut Option<AVDictionary>,
+    cover_art: &mut Vec<CoverArt>,
+    smpb: Option<&mut SmpbStream>,
     chapters: &mut Vec<AVChapter>,
     trak_index: i32,
     isom: bool,
@@ -1090,6 +1504,8 @@ pub fn parse_udta(
         state,
         global,
         stream,
+        cover_art,
+        smpb,
         chapters,
         trak_index,
         isom,
@@ -1106,6 +1522,8 @@ pub fn parse_meta(
     state: &mut UdtaState,
     global: &mut Option<AVDictionary>,
     stream: &mut Option<AVDictionary>,
+    cover_art: &mut Vec<CoverArt>,
+    smpb: Option<&mut SmpbStream>,
     chapters: &mut Vec<AVChapter>,
     trak_index: i32,
     isom: bool,
@@ -1115,6 +1533,8 @@ pub fn parse_meta(
         state,
         global,
         stream,
+        cover_art,
+        smpb,
         chapters,
         trak_index,
         isom,
@@ -1217,6 +1637,8 @@ mod tests {
             &mut state,
             &mut global,
             &mut stream,
+            &mut Vec::new(),
+            None,
             &mut chapters,
             0, // inside a trak
             true,
@@ -1263,8 +1685,10 @@ mod tests {
             &mut state,
             [0, 0, 0, 1],
             &payload,
+            0,
             &mut global,
             &mut stream,
+            &mut Vec::new(),
             -1,
         );
         assert_eq!(
@@ -1288,8 +1712,10 @@ mod tests {
             &mut state,
             [0, 0, 0, 1],
             &data_atom(22, &[0, 0, 1, 2]),
+            0,
             &mut global,
             &mut stream,
+            &mut Vec::new(),
             -1,
         );
         assert_eq!(
@@ -1307,8 +1733,10 @@ mod tests {
             &mut state,
             [0, 0, 0, 1],
             &data_atom(23, &1.5f32.to_bits().to_be_bytes()),
+            0,
             &mut global,
             &mut stream,
+            &mut Vec::new(),
             -1,
         );
         assert_eq!(
@@ -1332,8 +1760,10 @@ mod tests {
             &mut state,
             [0xa9, b'c', b'm', b't'],
             &[0x10, 0x00, b'h', b'i'],
+            0,
             &mut global,
             &mut stream,
+            &mut Vec::new(),
             -1,
         );
         assert_eq!(
@@ -1503,5 +1933,232 @@ mod tests {
         let mut md5: Option<AVDictionary> = None;
         mov_metadata_creation_time(&mut md5, &zero, 0, 0);
         assert!(md5.is_none());
+    }
+
+    /// `----` payload: mean/name/data atoms.
+    fn custom_payload(mean: &[u8], name: &[u8], value: &[u8], data_type: u32) -> Vec<u8> {
+        fn atom(typ: &[u8], payload: &[u8]) -> Vec<u8> {
+            let mut out = ((8 + payload.len()) as u32).to_be_bytes().to_vec();
+            out.extend_from_slice(typ);
+            out.extend_from_slice(payload);
+            out
+        }
+        let mut mean_body = vec![0u8; 4];
+        mean_body.extend_from_slice(mean);
+        let mut name_body = vec![0u8; 4];
+        name_body.extend_from_slice(name);
+        let mut data_body = data_type.to_be_bytes().to_vec();
+        data_body.extend_from_slice(&[0u8; 4]);
+        data_body.extend_from_slice(value);
+        let mut out = atom(b"mean", &mean_body);
+        out.extend_from_slice(&atom(b"name", &name_body));
+        out.extend_from_slice(&atom(b"data", &data_body));
+        out
+    }
+
+    #[test]
+    fn custom_atom_metadata() {
+        let mut st = SmpbStream::new(AVRational::new(1, 44100), 8820, 44100);
+        let mut global: Option<AVDictionary> = None;
+        mov_read_custom(
+            &mut global,
+            Some(&mut st),
+            &custom_payload(b"com.example", b"TESTKEY", b"hello", 1),
+        )
+        .unwrap();
+        assert_eq!(
+            global
+                .as_ref()
+                .unwrap()
+                .get("TESTKEY", None, 0)
+                .unwrap()
+                .value
+                .as_deref(),
+            Some("hello")
+        );
+
+        // DISCSUBTITLE is mirrored as disc_subtitle and not kept under its
+        // own key (upstream's second av_dict_set passes NULL).
+        let mut global: Option<AVDictionary> = None;
+        mov_read_custom(
+            &mut global,
+            Some(&mut st),
+            &custom_payload(b"com.apple.iTunes", b"DISCSUBTITLE", b"Bonus", 1),
+        )
+        .unwrap();
+        let g = global.unwrap();
+        assert_eq!(
+            g.get("disc_subtitle", None, 0).unwrap().value.as_deref(),
+            Some("Bonus")
+        );
+        assert!(g.get("DISCSUBTITLE", None, 0).is_none());
+
+        // iTunSMPB priming fills initial_padding (time_base == sample rate).
+        let mut st = SmpbStream::new(AVRational::new(1, 44100), 8820, 44100);
+        let mut global: Option<AVDictionary> = None;
+        mov_read_custom(
+            &mut global,
+            Some(&mut st),
+            &custom_payload(
+                b"com.apple.iTunes",
+                b"iTunSMPB",
+                b" 00000000 00000840 000001C0 0000000000001F40",
+                1,
+            ),
+        )
+        .unwrap();
+        assert_eq!(st.initial_padding, 0x840);
+        // remainder 0x1c0 > 0: duration (8820) > remainder and > samples
+        // (8000) -> discard window [duration - remainder, duration].
+        assert_eq!(st.first_discard_sample, 8820 - 0x1c0);
+        assert_eq!(st.last_discard_sample, 8820);
+    }
+
+    #[test]
+    fn custom_atom_without_stream_is_ignored() {
+        // mov_read_custom() returns before touching metadata when there is
+        // no stream yet.
+        let mut global: Option<AVDictionary> = None;
+        mov_read_custom(
+            &mut global,
+            None,
+            &custom_payload(b"com.example", b"TESTKEY", b"hello", 1),
+        )
+        .unwrap();
+        assert!(global.is_none());
+    }
+
+    #[test]
+    fn loci_formats_location() {
+        let lat = 37.7749f64;
+        let lon = -122.4194f64;
+        let mut payload = vec![0u8; 4]; // version+flags
+        payload.extend_from_slice(&0u16.to_be_bytes()); // language 0 -> "eng"
+        payload.extend_from_slice(b"earth\0");
+        payload.push(0); // role
+        payload.extend_from_slice(&((lon * 65536.0) as i32).to_be_bytes());
+        payload.extend_from_slice(&((lat * 65536.0) as i32).to_be_bytes());
+        payload.extend_from_slice(&0i32.to_be_bytes());
+        payload.extend_from_slice(b"earth\0");
+        payload.push(0);
+        let mut global: Option<AVDictionary> = None;
+        mov_metadata_loci(&mut global, &payload).unwrap();
+        let g = global.unwrap();
+        assert_eq!(
+            g.get("location", None, 0).unwrap().value.as_deref(),
+            Some("+37.7749-122.4194/earth")
+        );
+        assert_eq!(
+            g.get("location-eng", None, 0).unwrap().value.as_deref(),
+            Some("+37.7749-122.4194/earth")
+        );
+
+        // Too short: AVERROR_INVALIDDATA.
+        assert_eq!(
+            mov_metadata_loci(&mut None, &[0u8; 10]),
+            Err(rustmpeg_util::AVERROR_INVALIDDATA)
+        );
+
+        // Long place names are truncated to the 100-byte buffer.
+        let long = vec![b'x'; 150];
+        let mut payload = vec![0u8; 4];
+        payload.extend_from_slice(&0u16.to_be_bytes());
+        payload.extend_from_slice(&long);
+        payload.push(0);
+        payload.push(0); // role
+        payload.extend_from_slice(&[0u8; 12]);
+        let mut global: Option<AVDictionary> = None;
+        mov_metadata_loci(&mut global, &payload).unwrap();
+        let v = global
+            .unwrap()
+            .get("location", None, 0)
+            .unwrap()
+            .value
+            .clone()
+            .unwrap();
+        assert_eq!(
+            v.len(),
+            format!("{:+08.4}{:+09.4}/", 0.0, 0.0).len() + 99
+        );
+    }
+
+    #[test]
+    fn hmmt_creates_chapters() {
+        let mut state = UdtaState::default();
+        let mut chapters = Vec::new();
+        let mut payload = 2u32.to_be_bytes().to_vec();
+        payload.extend_from_slice(&0u32.to_be_bytes());
+        payload.extend_from_slice(&150u32.to_be_bytes());
+        mov_metadata_hmmt(&mut state, &mut chapters, &payload).unwrap();
+        assert_eq!(chapters.len(), 2);
+        assert_eq!(chapters[0].id, 0);
+        assert_eq!(chapters[0].time_base, AVRational::new(1, 1000));
+        assert_eq!(chapters[0].start, 0);
+        assert_eq!(chapters[0].end, AV_NOPTS_VALUE);
+        assert!(chapters[0].metadata.is_empty());
+        assert_eq!(chapters[1].id, 1);
+        assert_eq!(chapters[1].start, 150);
+
+        // n_hmmt larger than the remaining payload.
+        assert_eq!(
+            mov_metadata_hmmt(&mut state, &mut chapters, &[0, 0, 0, 9, 0, 0, 0, 0]),
+            Err(rustmpeg_util::AVERROR_INVALIDDATA)
+        );
+        // Too short to be interesting.
+        assert_eq!(mov_metadata_hmmt(&mut state, &mut chapters, &[0]), Ok(()));
+    }
+
+    #[test]
+    fn covr_creates_attached_pic_entries() {
+        let png = [
+            0x89u8, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4, 5, 6, 7, 8,
+        ];
+        let mut state = UdtaState::default();
+        state.itunes_metadata = true;
+        let mut global = None;
+        let mut stream = None;
+        let mut covers = Vec::new();
+        mov_read_udta_string(
+            &mut state,
+            *b"covr",
+            &data_atom(0xe, &png),
+            0,
+            &mut global,
+            &mut stream,
+            &mut covers,
+            -1,
+        );
+        assert_eq!(covers.len(), 1);
+        assert_eq!(covers[0].codec_id, AV_CODEC_ID_PNG);
+        assert_eq!(covers[0].data, png);
+        assert_eq!(covers[0].pos, 16); // after the data atom header
+
+        // Unknown data type: skipped, no stream.
+        covers.clear();
+        mov_read_udta_string(
+            &mut state,
+            *b"covr",
+            &data_atom(0x99, &png),
+            0,
+            &mut global,
+            &mut stream,
+            &mut covers,
+            -1,
+        );
+        assert!(covers.is_empty());
+
+        // Magic sniffing overrides a wrong data type for non-BMP pictures.
+        covers.clear();
+        mov_read_udta_string(
+            &mut state,
+            *b"covr",
+            &data_atom(0xd, &png), // declared JPEG, payload is PNG
+            0,
+            &mut global,
+            &mut stream,
+            &mut covers,
+            -1,
+        );
+        assert_eq!(covers[0].codec_id, AV_CODEC_ID_PNG);
     }
 }

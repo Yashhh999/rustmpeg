@@ -11,7 +11,7 @@ use rustmpeg_util::{AVPacket, AVRational, AVERROR_EOF, AVERROR_INVALIDDATA};
 use crate::isom::ff_mov_lang_to_iso639;
 use crate::mov_udta::{
     av_fourcc_make_string, mov_metadata_creation_time, mov_read_hdlr, parse_meta, parse_udta,
-    UdtaState,
+    CoverArt, SmpbStream, UdtaState,
 };
 
 fn be32(d: &[u8], p: usize) -> u32 {
@@ -96,6 +96,36 @@ struct Track {
     bit_rate: i64,
     /// `AVStream.metadata` entries in upstream insertion order.
     metadata: Option<AVDictionary>,
+    /// `AVStream.attached_pic` (cover-art stream created by `mov_read_covr`).
+    attached_pic: Option<AVPacket>,
+    /// `AVCodecParameters.initial_padding` (from `----`/`iTunSMPB`).
+    initial_padding: i32,
+}
+
+/// The stream `mov_read_covr()` creates for one cover picture.
+fn cover_track(c: CoverArt) -> Track {
+    let mut pkt = AVPacket::new(&c.data);
+    pkt.pos = c.pos;
+    pkt.flags = rustmpeg_util::pkt_flag::KEY;
+    Track {
+        sample_fmt: -1,
+        codec_id: c.codec_id,
+        attached_pic: Some(pkt),
+        ..Track::default()
+    }
+}
+
+/// The `----`/`iTunSMPB` target fields of a track as seen at `time_base`
+/// (the stream's `AVStream.time_base` at the point the atom is parsed).
+fn track_smpb(track: &Track, time_base: AVRational) -> SmpbStream {
+    SmpbStream {
+        time_base,
+        duration: track.duration,
+        sample_rate: track.sample_rate,
+        initial_padding: track.initial_padding,
+        first_discard_sample: 0,
+        last_discard_sample: 0,
+    }
 }
 
 #[derive(Debug)]
@@ -366,6 +396,7 @@ impl MovDemuxer {
         let mut track = Track::default();
         track.sample_fmt = -1;
         let trak_index = self.tracks.len() as i32;
+        let mut covers: Vec<CoverArt> = Vec::new();
         let mut p = start;
         while p < end {
             let b = match read_box(data, p, end) {
@@ -475,6 +506,10 @@ impl MovDemuxer {
                     }
                 }
                 b"udta" => {
+                    // Inside a trak the stream's time base is still the
+                    // avformat_new_stream() default (1/90000): mov_read_trak
+                    // calls avpriv_set_pts_info() after its children.
+                    let mut smpb = track_smpb(&track, AVRational::new(1, 90000));
                     parse_udta(
                         data,
                         b.start + b.header,
@@ -482,12 +517,16 @@ impl MovDemuxer {
                         &mut self.udta,
                         &mut self.metadata,
                         &mut track.metadata,
+                        &mut covers,
+                        Some(&mut smpb),
                         &mut self.chapters,
                         trak_index,
                         self.isom,
                     )?;
+                    track.initial_padding = smpb.initial_padding;
                 }
                 b"meta" => {
+                    let mut smpb = track_smpb(&track, AVRational::new(1, 90000));
                     parse_meta(
                         data,
                         b.start + b.header,
@@ -495,10 +534,13 @@ impl MovDemuxer {
                         &mut self.udta,
                         &mut self.metadata,
                         &mut track.metadata,
+                        &mut covers,
+                        Some(&mut smpb),
                         &mut self.chapters,
                         trak_index,
                         self.isom,
                     )?;
+                    track.initial_padding = smpb.initial_padding;
                 }
                 _ => {}
             }
@@ -508,6 +550,11 @@ impl MovDemuxer {
             track.sample_fmt = rustmpeg_util::AV_SAMPLE_FMT_FLTP;
         }
         self.tracks.push(track);
+        // mov_read_covr() creates the attached-picture stream right after the
+        // stream of the trak being parsed.
+        for c in covers {
+            self.tracks.push(cover_track(c));
+        }
         Ok(())
     }
 
@@ -1196,6 +1243,11 @@ impl InputFormat for MovDemuxer {
                 }
                 b"trak" => self.parse_trak(&data, b.start + b.header, bend)?,
                 b"udta" => {
+                    let mut covers: Vec<CoverArt> = Vec::new();
+                    let mut smpb = self
+                        .tracks
+                        .last()
+                        .map(|tr| track_smpb(tr, stream_tb(tr)));
                     parse_udta(
                         &data,
                         b.start + b.header,
@@ -1203,12 +1255,25 @@ impl InputFormat for MovDemuxer {
                         &mut self.udta,
                         &mut self.metadata,
                         &mut None,
+                        &mut covers,
+                        smpb.as_mut(),
                         &mut self.chapters,
                         -1,
                         self.isom,
                     )?;
+                    if let (Some(s), Some(tr)) = (smpb, self.tracks.last_mut()) {
+                        tr.initial_padding = s.initial_padding;
+                    }
+                    for c in covers {
+                        self.tracks.push(cover_track(c));
+                    }
                 }
                 b"meta" => {
+                    let mut covers: Vec<CoverArt> = Vec::new();
+                    let mut smpb = self
+                        .tracks
+                        .last()
+                        .map(|tr| track_smpb(tr, stream_tb(tr)));
                     parse_meta(
                         &data,
                         b.start + b.header,
@@ -1216,10 +1281,18 @@ impl InputFormat for MovDemuxer {
                         &mut self.udta,
                         &mut self.metadata,
                         &mut None,
+                        &mut covers,
+                        smpb.as_mut(),
                         &mut self.chapters,
                         -1,
                         self.isom,
                     )?;
+                    if let (Some(s), Some(tr)) = (smpb, self.tracks.last_mut()) {
+                        tr.initial_padding = s.initial_padding;
+                    }
+                    for c in covers {
+                        self.tracks.push(cover_track(c));
+                    }
                 }
                 _ => {}
             }
@@ -1233,6 +1306,21 @@ impl InputFormat for MovDemuxer {
         ctx.format_long_name = "QuickTime / MOV".to_string();
         for tr in &self.tracks {
             let st = ctx.new_stream();
+            if let Some(pic) = &tr.attached_pic {
+                // ff_add_attached_pic() + mov_read_covr(): the stream is a
+                // video attached picture with no sample entry or tkhd.
+                st.disposition = rustmpeg_format_core::context::disposition::ATTACHED_PIC;
+                st.codecpar.codec_type = AVMEDIA_TYPE_VIDEO;
+                st.codecpar.codec_id = tr.codec_id;
+                // avformat_new_stream(): input streams get the MPEG-like
+                // 1/90000 time base; AVStream.id stays 0 without a tkhd.
+                st.id = 0;
+                st.time_base = AVRational::new(1, 90000);
+                let mut pkt = pic.clone();
+                pkt.stream_index = st.index;
+                st.attached_pic = Some(pkt);
+                continue;
+            }
             st.codecpar.codec_type =
                 if tr.handler == *b"vide" || is_video_tag(&tr.codec_tag.to_be_bytes()) {
                     AVMEDIA_TYPE_VIDEO
@@ -1262,6 +1350,7 @@ impl InputFormat for MovDemuxer {
             st.codecpar.bit_rate = tr.bit_rate;
             st.codecpar.format = tr.sample_fmt;
             st.codecpar.extradata = tr.extradata.clone();
+            st.codecpar.initial_padding = tr.initial_padding;
             if st.codecpar.codec_type == AVMEDIA_TYPE_VIDEO {
                 // mov defaults compressed video to YUV420P (avcC SPS may refine)
                 st.codecpar.format = if tr.pix_fmt > 0 {
@@ -1297,6 +1386,10 @@ impl InputFormat for MovDemuxer {
             let mut seen_video = false;
             let mut seen_audio = false;
             for st in ctx.streams.iter_mut() {
+                if st.disposition & rustmpeg_format_core::context::disposition::ATTACHED_PIC != 0 {
+                    // ff_add_attached_pic() streams carry no tkhd/default flag.
+                    continue;
+                }
                 let par = &mut st.codecpar;
                 if par.codec_type == AVMEDIA_TYPE_VIDEO && par.width > 0 && par.height > 0 {
                     par.sample_aspect_ratio = rustmpeg_util::AVRational::new(1, 1);
