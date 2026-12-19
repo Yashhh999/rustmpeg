@@ -8,11 +8,20 @@
 //!   cookies (via [`crate::esds`], a port of `mov_esds.c`), ALAC old/new
 //!   style cookies, FLAC dfLa cookies, Opus synthetic OpusHead, and raw
 //!   extradata fallthrough.
-//! - `info` entries are exposed on stream 0's metadata list (no
-//!   format-level metadata dictionary in this port).
+//! - `info` entries go to the format-level metadata dictionary
+//!   (`AVFormatContext.metadata`), like upstream `s->metadata`.
 //! - Variable-size packet tables: the pakt index is stored (pos,
 //!   timestamp) per packet; `read_packet` follows the index. The
 //!   `mp4_descr_len`-encoded variable packet sizes are ported.
+//! - `chan` layouts expressed as channel descriptions
+//!   (`kCAFChannelLayoutTag_UseChannelDescriptions`, custom order) cannot
+//!   be represented by this port's `ChannelLayout` (mask + count); only
+//!   layout tags and the channel bitmap are decoded.
+//! - `AvioRead` has no seekability flag, so inputs are always treated as
+//!   seekable (upstream breaks out of the chunk loop for non-seekable
+//!   input after `data` and does not skip the data chunk there).
+//! - `need_parsing = AVSTREAM_PARSE_HEADERS` for non-intra codecs is a
+//!   parser-layer behaviour; this port has no parser pipeline.
 
 use crate::caf::{
     btag, caf_codec_get_id, chan_tag_to_mask, ltag, mov_get_lpcm_codec_id,
@@ -22,13 +31,17 @@ use rustmpeg_codec_core::codec_par::ChannelLayout;
 use rustmpeg_format_core::avio::AvioRead;
 use rustmpeg_format_core::context::{InputFormat, AVFormatContext};
 use rustmpeg_util::intreadwrite::{av_rb16, av_rb32, av_rb64, av_rl32};
-use rustmpeg_util::{AVRational, AVERROR_EOF, AVERROR_INVALIDDATA, AVPacket};
+use rustmpeg_util::{av_dict_set, AVRational, AVERROR_EOF, AVERROR_INVALIDDATA, AVPacket};
+use rustmpeg_util::pkt_flag;
 
 /// `AVPROBE_SCORE_MAX`.
 pub const AVPROBE_SCORE_MAX: i32 = 100;
 
 /// `FLAC_STREAMINFO_SIZE`.
 const FLAC_STREAMINFO_SIZE: usize = 34;
+
+/// `AV_INPUT_BUFFER_PADDING_SIZE` (libavcodec/defs.h).
+const AV_INPUT_BUFFER_PADDING_SIZE: i64 = 64;
 
 /// `CafContext` + index bookkeeping.
 #[derive(Debug, Default)]
@@ -116,33 +129,34 @@ fn mp4_descr_len(io: &mut dyn AvioRead) -> Result<i64, i32> {
     Ok(len)
 }
 
-/// `avio_get_str`: read a NUL-terminated string up to `maxlen - 1` bytes
-/// (consumes the terminator).
-fn read_cstr(io: &mut dyn AvioRead, maxlen: usize) -> String {
-    let mut out = Vec::new();
-    while out.len() + 1 < maxlen {
-        let mut b = [0u8; 1];
-        match io.avio_read(&mut b) {
-            Ok(1) => {
-                if b[0] == 0 {
-                    break;
-                }
-                out.push(b[0]);
-            }
-            _ => break,
-        }
+/// `avio_r8`: returns 0 at EOF or on error (C semantics).
+fn read_byte(io: &mut dyn AvioRead) -> u8 {
+    let mut b = [0u8; 1];
+    match io.avio_read(&mut b) {
+        Ok(1) => b[0],
+        _ => 0,
     }
-    String::from_utf8_lossy(&out).into_owned()
 }
 
-fn set_meta(ctx: &mut AVFormatContext, key: String, value: String) {
-    if let Some(st) = ctx.streams.first_mut() {
-        if let Some(e) = st.metadata.iter_mut().find(|(k, _)| *k == key) {
-            e.1 = value;
-        } else {
-            st.metadata.push((key, value));
-        }
+/// `avio_get_str(pb, INT_MAX, buf, buflen)`: store at most `buflen - 1`
+/// bytes, then consume (and discard) the rest of an over-long string up to
+/// `maxlen` (INT_MAX for the CAF `info` chunk callers) so that the stream
+/// stays aligned for the next entry.
+fn read_cstr(io: &mut dyn AvioRead, buflen: usize) -> String {
+    let mut out = Vec::new();
+    if buflen == 0 {
+        return String::new();
     }
+    for _ in 0..buflen - 1 {
+        let b = read_byte(io);
+        if b == 0 {
+            return String::from_utf8_lossy(&out).into_owned();
+        }
+        out.push(b);
+    }
+    // Buffer full: avio_get_str keeps reading until the terminator.
+    while read_byte(io) != 0 {}
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 fn parse_flac_block_header(buf: &[u8; 4]) -> (bool, u8, u32) {
@@ -234,7 +248,7 @@ impl CafDemuxer {
         io: &mut dyn AvioRead,
         size: i64,
     ) -> Result<(), i32> {
-        if size < 0 || size > i64::from(i32::MAX) {
+        if size < 0 || size > i64::from(i32::MAX) - AV_INPUT_BUFFER_PADDING_SIZE {
             return Err(AVERROR_INVALIDDATA);
         }
         let codec_id = ctx.streams[0].codecpar.codec_id;
@@ -450,7 +464,8 @@ impl CafDemuxer {
             if key.is_empty() {
                 continue;
             }
-            set_meta(ctx, key, value);
+            // av_dict_set(&s->metadata, key, value, 0)
+            let _ = av_dict_set(&mut ctx.metadata, Some(key.as_str()), Some(value.as_str()), 0);
         }
         Ok(())
     }
@@ -607,13 +622,11 @@ impl InputFormat for CafDemuxer {
             }
         } else if !self.state.index.is_empty() && ctx.streams[0].duration > 0 {
             let sr = ctx.streams[0].codecpar.sample_rate;
-            if sr != 0 {
-                let ratio = self.state.data_size / ctx.streams[0].duration;
-                if ratio > i64::MAX / i64::from(sr) / 8 {
-                    return Err(AVERROR_INVALIDDATA);
-                }
-                ctx.streams[0].codecpar.bit_rate = i64::from(sr) * 8 * ratio;
+            let ratio = self.state.data_size / ctx.streams[0].duration;
+            if sr != 0 && ratio > i64::MAX / i64::from(sr) / 8 {
+                return Err(AVERROR_INVALIDDATA);
             }
+            ctx.streams[0].codecpar.bit_rate = i64::from(sr) * 8 * ratio;
         } else {
             return Err(AVERROR_INVALIDDATA);
         }
@@ -681,16 +694,30 @@ impl InputFormat for CafDemuxer {
         if pkt_size <= 0 || pkt_frames <= 0 || pkt_size > left {
             return Err(AVERROR_INVALIDDATA);
         }
-        let mut buf = vec![0u8; pkt_size as usize];
-        let n = io.avio_read(&mut buf)?;
-        if n == 0 {
+        // av_get_packet(): fill the requested size; a short read shrinks the
+        // packet and marks it corrupt (append_packet_chunked()).
+        let requested = pkt_size as usize;
+        let mut buf = vec![0u8; requested];
+        let mut off = 0usize;
+        while off < requested {
+            match io.avio_read(&mut buf[off..]) {
+                Ok(0) => break,
+                Ok(n) => off += n,
+                Err(e) => return Err(e),
+            }
+        }
+        if off == 0 {
             return Err(AVERROR_EOF);
         }
-        buf.truncate(n);
+        buf.truncate(off);
+        let short = off < requested;
         if self.state.packet_cnt == 0 {
             priming = ctx.streams[0].codecpar.initial_padding as u32;
         }
         let mut pkt = AVPacket::new(&buf);
+        if short {
+            pkt.flags |= pkt_flag::CORRUPT; // AV_PKT_FLAG_CORRUPT
+        }
         if priming > 0 || remainder > 0 {
             let mut sd = vec![0u8; 10];
             sd[0..4].copy_from_slice(&priming.to_le_bytes());
@@ -701,7 +728,7 @@ impl InputFormat for CafDemuxer {
         pkt.stream_index = 0;
         pkt.pts = self.state.frame_cnt;
         pkt.dts = self.state.frame_cnt;
-        pkt.pos = io.avio_tell() - n as i64;
+        pkt.pos = io.avio_tell() - off as i64;
         pkt.time_base = ctx.streams[0].time_base;
         self.state.packet_cnt += 1;
         self.state.frame_cnt += pkt_frames;
@@ -757,7 +784,7 @@ impl InputFormat for CafDemuxer {
         if pos > i64::MAX - self.state.data_start {
             return Err(-1);
         }
-        io.avio_seek(pos + self.state.data_start, 0)?;
+        io.avio_seek(pos + self.state.data_start, 0).map_err(|_| -1)?;
         self.state.packet_cnt = packet_cnt;
         self.state.frame_cnt = frame_cnt;
         let _ = &mut frame_cnt;
@@ -883,8 +910,7 @@ mod tests {
     }
 
     #[test]
-    fn info_chunk_metadata() {
-        let mut v = build_caf_pcm(&[1, 2]);
+    fn info_chunk_metadata() {        let mut v = build_caf_pcm(&[1, 2]);
         // Insert info before data? Simplest: rebuild with info chunk.
         v.clear();
         v.extend_from_slice(b"caff");
@@ -911,7 +937,11 @@ mod tests {
         let mut ctx = AVFormatContext::new("i.caf");
         let mut io = MemoryIo::from_slice(&v);
         d.read_header(&mut ctx, &mut io).unwrap();
-        assert_eq!(ctx.streams[0].metadata, vec![("title".to_string(), "hello".to_string())]);
+        let md = ctx.metadata.as_ref().unwrap();
+        assert_eq!(md.entries().len(), 1);
+        assert_eq!(md.entries()[0].key, "title");
+        assert_eq!(md.entries()[0].value.as_deref(), Some("hello"));
+        assert!(ctx.streams[0].metadata.is_empty());
     }
 
     /// CAF with an AAC `desc` and the given `kuki` cookie payload.
@@ -989,5 +1019,56 @@ mod tests {
         let mut ctx = AVFormatContext::new("a.caf");
         let mut io = MemoryIo::from_slice(&f);
         assert_eq!(d.read_header(&mut ctx, &mut io).unwrap_err(), AVERROR_INVALIDDATA);
+    }
+
+    #[test]
+    fn info_overlong_key_still_consumes_terminator() {
+        // avio_get_str() stores buflen-1 bytes but keeps reading until the
+        // NUL, so the following value/entry stay aligned.
+        let long_key = "k".repeat(40);
+        let mut info = Vec::new();
+        info.extend_from_slice(&2u32.to_be_bytes());
+        info.extend_from_slice(long_key.as_bytes());
+        info.extend_from_slice(b"\0v\0title\0hello\0");
+        let size = info.len() as i64;
+        let mut d = CafDemuxer::new();
+        let mut ctx = AVFormatContext::new("i.caf");
+        ctx.new_stream();
+        let mut io = MemoryIo::from_slice(&info);
+        d.read_info_chunk(&mut ctx, &mut io, size).unwrap();
+        let md = ctx.metadata.as_ref().unwrap();
+        assert_eq!(md.entries().len(), 2);
+        assert_eq!(md.entries()[0].key, "k".repeat(31));
+        assert_eq!(md.entries()[0].value.as_deref(), Some("v"));
+        assert_eq!(md.entries()[1].key, "title");
+        assert_eq!(md.entries()[1].value.as_deref(), Some("hello"));
+    }
+
+    #[test]
+    fn alac_new_style_cookie_is_fabricated() {
+        // ALAC_PREAMBLE(12) + ALAC_NEW_KUKI-12: the 36-byte old-style header
+        // is rebuilt as size/'alac'/0/preamble/next 12 bytes.
+        let preamble: [u8; 12] = [
+            0, 0, 0, 12, b'a', b'l', b'a', b'c', 0x11, 0x22, 0x33, 0x44,
+        ];
+        let tail: [u8; 12] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
+        let mut kuki = Vec::new();
+        kuki.extend_from_slice(&preamble);
+        kuki.extend_from_slice(&tail);
+        let mut d = CafDemuxer::new();
+        let mut ctx = AVFormatContext::new("a.caf");
+        ctx.new_stream();
+        ctx.streams[0].codecpar.codec_id = AV_CODEC_ID_ALAC;
+        ctx.streams[0].codecpar.ch_layout.nb_channels = 1;
+        let mut io = MemoryIo::from_slice(&kuki);
+        d.read_kuki_chunk(&mut ctx, &mut io, kuki.len() as i64).unwrap();
+        let mut expected = Vec::new();
+        expected.extend_from_slice(&36u32.to_be_bytes());
+        expected.extend_from_slice(b"alac");
+        expected.extend_from_slice(&0u32.to_be_bytes());
+        expected.extend_from_slice(&preamble);
+        expected.extend_from_slice(&tail);
+        assert_eq!(ctx.streams[0].codecpar.extradata, expected);
+        assert_eq!(io.avio_tell(), 24);
     }
 }

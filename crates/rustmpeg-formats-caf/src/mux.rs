@@ -1,26 +1,42 @@
 //! Apple CAF muxer â€” port of `libavformat/cafenc.c`
 //! (`codec_flags`, `samples_per_packet`, `caf_write_header`,
-//! `caf_write_packet`, `caf_write_trailer`).
+//! `caf_write_packet`, `caf_write_trailer`; `caf_write_init` is folded into
+//! `write_header` since this port has no separate init stage).
 //!
 //! The port's `AvioWrite` is write-only: `data` chunk size patching is
 //! done by `patch_data_size` on the finished buffer (upstream seeks back
 //! to `caf->data`). `pakt` chunks for variable-size streams are appended
 //! in `write_trailer` through the same `AvioWrite` (upstream seeks to
-//! EOF first, which is where we already are).
+//! EOF first, which is where we already are). Because `pakt` is appended
+//! after the data payload, `patch_data_size` uses the data end captured
+//! at trailer start, not the final file length.
 //!
-//! Metadata (`info` chunk) is read from stream 0's metadata list since
-//! `AVFormatContext` has no format-level dictionary in this port.
+//! `write_packet` increments `st->nb_frames` itself (mux.c does this in
+//! the generic mux layer, which this port does not have); `caf_write_trailer`
+//! reads it for the `pakt` packet count.
+//!
+//! Metadata (`info` chunk) is read from the format-level
+//! `AVFormatContext.metadata` dictionary, and `ff_standardize_creation_time`
+//! is applied first, like `caf_write_header`.
+//! `AvioWrite` also carries no seekability flag, so the upstream
+//! "non-seekable output" checks/paths are not modelled; `pakt` is always
+//! written when needed and `patch_data_size` is the caller's job.
 
-use crate::caf::{bits_per_sample, caf_codec_get_tag, chan_payload, ltag};
+use crate::caf::{bits_per_sample, caf_codec_get_tag, chan_payload};
 use rustmpeg_codec_core::codec_id::*;
 use rustmpeg_format_core::avio::AvioWrite;
 use rustmpeg_format_core::context::{OutputFormat, AVFormatContext};
-use rustmpeg_util::{AVPacket, AVERROR_INVALIDDATA};
+use rustmpeg_util::{
+    av_dict_get, av_dict_set, av_parse_time, AVDictionary, AVPacket, AVERROR_INVALIDDATA,
+};
 
 /// `CAFContext` + linear-write positions.
 #[derive(Debug, Default)]
 pub struct CafMuxState {
     pub data_pos: i64,
+    /// End of the data payload, captured at trailer start (upstream
+    /// `file_size = avio_tell(pb)` before the `pakt` chunk is appended).
+    pub data_end: Option<i64>,
     pub total_duration: i64,
     pub frame_size: u32,
     pub pakt_len: usize,
@@ -142,19 +158,83 @@ impl CafMuxer {
         out.push((num & 127) as u8);
     }
 
+    /// `ff_standardize_creation_time()` (libavformat/mux_utils.c): rewrite a
+    /// parseable `creation_time` metadata value as the canonical UTC form.
+    /// caf_write_header ignores the return value.
+    fn standardize_creation_time(metadata: &mut Option<AVDictionary>) {
+        let Some(entry) = av_dict_get(metadata.as_ref(), "creation_time", None, 0) else {
+            return;
+        };
+        let value = entry.value.clone().unwrap_or_default();
+        let mut timestamp = 0i64;
+        if av_parse_time(&mut timestamp, &value, false) < 0 {
+            return;
+        }
+        if let Some(text) = dict_set_timestamp(timestamp) {
+            let _ = av_dict_set(metadata, Some("creation_time"), Some(text.as_str()), 0);
+        }
+    }
+
     /// Patch the `data` chunk size after the file is complete
-    /// (upstream `caf_write_trailer` seek-back).
+    /// (upstream `caf_write_trailer` seek-back). The size covers only the
+    /// data payload, so when a `pakt` chunk was appended by
+    /// [`CafMuxer::write_trailer`] the end of the data payload captured
+    /// there is used instead of the final file length.
     pub fn patch_data_size(&self, buf: &mut [u8]) {
         if !self.state.started {
             return;
         }
-        let file_size = buf.len() as i64;
+        let file_size = self.state.data_end.unwrap_or(buf.len() as i64);
         let v = (file_size - self.state.data_pos - 8) as u64;
         let p = self.state.data_pos as usize;
         if p + 8 <= buf.len() {
             buf[p..p + 8].copy_from_slice(&v.to_be_bytes());
         }
     }
+}
+
+/// `gmtime_r()` fields for a Unix second count.
+fn gmtime(seconds: i64) -> (i64, u32, u32, u32, u32, u32) {
+    let days = seconds.div_euclid(86_400);
+    let secs = seconds.rem_euclid(86_400);
+    let (y, m, d) = civil_from_days(days);
+    (
+        y,
+        m,
+        d,
+        (secs / 3600) as u32,
+        ((secs % 3600) / 60) as u32,
+        (secs % 60) as u32,
+    )
+}
+
+/// Howard Hinnant's `civil_from_days`: days since 1970-01-01 to (y, m, d).
+fn civil_from_days(z: i64) -> (i64, u32, u32) {
+    let z = z + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097; // [0, 146096]
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365; // [0, 399]
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100); // [0, 365]
+    let mp = (5 * doy + 2) / 153; // [0, 11]
+    let d = doy - (153 * mp + 2) / 5 + 1; // [1, 31]
+    let m = if mp < 10 { mp + 3 } else { mp - 9 }; // [1, 12]
+    (if m <= 2 { y + 1 } else { y }, m as u32, d as u32)
+}
+
+/// `ff_dict_set_timestamp()` (libavformat/utils.c): store
+/// `%Y-%m-%dT%H:%M:%S.%06dZ` in UTC. `None` mirrors a `gmtime_r` failure.
+fn dict_set_timestamp(timestamp: i64) -> Option<String> {
+    let microsecs = (timestamp % 1_000_000) as i32;
+    let seconds = timestamp / 1_000_000 - i64::from(microsecs < 0);
+    let (y, mo, d, h, mi, s) = gmtime(seconds);
+    let year = if y < 0 {
+        format!("-{:04}", -y)
+    } else {
+        format!("{y:04}")
+    };
+    let usec = microsecs + i32::from(microsecs < 0) * 1_000_000;
+    Some(format!("{year}-{mo:02}-{d:02}T{h:02}:{mi:02}:{s:02}.{usec:06}Z"))
 }
 
 impl OutputFormat for CafMuxer {
@@ -172,17 +252,20 @@ impl OutputFormat for CafMuxer {
         }
         let idx = 0usize;
         let codec_id = ctx.streams[idx].codecpar.codec_id;
-        let codec_tag = caf_codec_get_tag(codec_id).ok_or(AVERROR_INVALIDDATA)?;
+        // caf_write_init(): AAC/Opus are rejected before the tag lookup.
         if codec_id == AV_CODEC_ID_AAC || codec_id == AV_CODEC_ID_OPUS {
-            return Err(-0x3f5b_a3a1);
+            return Err(-0x3f5b_a3a1); // AVERROR_PATCHWELCOME
         }
+        let codec_tag = caf_codec_get_tag(codec_id).ok_or(AVERROR_INVALIDDATA)?;
         let mut sample_rate = ctx.streams[idx].codecpar.sample_rate;
         let block_align = ctx.streams[idx].codecpar.block_align;
         let par_frame_size = ctx.streams[idx].codecpar.frame_size;
         let channels = ctx.streams[idx].codecpar.ch_layout.nb_channels;
         let mask = ctx.streams[idx].codecpar.ch_layout.mask;
         let extradata = ctx.streams[idx].codecpar.extradata.clone();
-        let metadata = ctx.streams[idx].metadata.clone();
+        // caf_write_header(): ff_standardize_creation_time(s) before the
+        // info chunk.
+        Self::standardize_creation_time(&mut ctx.metadata);
 
         let mut frame_size = par_frame_size;
         if codec_id != AV_CODEC_ID_MP3 || frame_size != 576 {
@@ -242,19 +325,22 @@ impl OutputFormat for CafMuxer {
             _ => {}
         }
 
-        if !metadata.is_empty() {
-            Self::fourcc(io, b"info")?;
-            let mut chunk_size: u64 = 0;
-            for (k, v) in &metadata {
-                chunk_size += (k.len() + v.len() + 2) as u64;
-            }
-            Self::wb64(io, chunk_size + 4)?;
-            Self::wb32(io, metadata.len() as u32)?;
-            for (k, v) in &metadata {
-                io.avio_write(k.as_bytes())?;
-                io.avio_write(&[0])?;
-                io.avio_write(v.as_bytes())?;
-                io.avio_write(&[0])?;
+        if let Some(md) = ctx.metadata.as_ref() {
+            if md.count() > 0 {
+                Self::fourcc(io, b"info")?;
+                let mut chunk_size: u64 = 0;
+                for e in md.entries() {
+                    chunk_size +=
+                        (e.key.len() + e.value.as_deref().unwrap_or("").len() + 2) as u64;
+                }
+                Self::wb64(io, chunk_size + 4)?;
+                Self::wb32(io, md.count() as u32)?;
+                for e in md.entries() {
+                    io.avio_write(e.key.as_bytes())?;
+                    io.avio_write(&[0])?;
+                    io.avio_write(e.value.as_deref().unwrap_or("").as_bytes())?;
+                    io.avio_write(&[0])?;
+                }
             }
         }
 
@@ -265,8 +351,8 @@ impl OutputFormat for CafMuxer {
         self.state.total_duration = 0;
         self.state.pakt_len = 0;
         self.state.pakt_buf.clear();
+        self.state.data_end = None;
         self.state.started = true;
-        let _ = ltag;
         Ok(())
     }
 
@@ -291,8 +377,12 @@ impl OutputFormat for CafMuxer {
             // store varints in stream's unused nb_frames? Use private vec.
             self.state.pakt_buf.extend_from_slice(&buf);
         }
-        self.state.total_duration += pkt.duration;
+        self.state.total_duration = self.state.total_duration.wrapping_add(pkt.duration);
         io.avio_write(pkt.data())?;
+        // mux.c: if (ret >= 0) st->nb_frames++; this port has no generic mux
+        // core, and caf_write_trailer reads st->nb_frames for the pakt
+        // packet count.
+        st.nb_frames = st.nb_frames.wrapping_add(1);
         Ok(())
     }
 
@@ -301,6 +391,10 @@ impl OutputFormat for CafMuxer {
         ctx: &mut AVFormatContext,
         io: &mut dyn AvioWrite,
     ) -> Result<(), i32> {
+        // caf_write_trailer(): file_size is the end of the data payload,
+        // before the pakt chunk (which this port appends at the current
+        // position instead of seeking back to it).
+        self.state.data_end = Some(io.avio_tell());
         let (block_align, initial_padding) = ctx
             .streams
             .first()
@@ -313,7 +407,7 @@ impl OutputFormat for CafMuxer {
             0
         };
         let mut valid_frames = if self.state.frame_size != 0 {
-            nb_frames * i64::from(self.state.frame_size)
+            nb_frames.wrapping_mul(i64::from(self.state.frame_size))
         } else {
             self.state.total_duration
         };
@@ -323,8 +417,8 @@ impl OutputFormat for CafMuxer {
             0
         };
         if block_align == 0 || self.state.frame_size == 0 || initial_padding != 0 || remainder_frames != 0 {
-            valid_frames -= i64::from(initial_padding);
-            valid_frames -= i64::from(remainder_frames);
+            valid_frames = valid_frames.wrapping_sub(i64::from(initial_padding));
+            valid_frames = valid_frames.wrapping_sub(i64::from(remainder_frames));
             Self::fourcc(io, b"pakt")?;
             Self::wb64(io, 24 + self.state.pakt_buf.len() as u64)?;
             Self::wb64(io, packets as u64)?;
@@ -409,8 +503,8 @@ mod tests {
                 nb_channels: 2,
             };
             st.codecpar.block_align = 4;
-            st.metadata.push(("encoder".into(), "test".into()));
         }
+        let _ = av_dict_set(&mut ctx.metadata, Some("encoder"), Some("test"), 0);
         mux.write_header(&mut ctx, &mut io).unwrap();
         mux.write_trailer(&mut ctx, &mut io).unwrap();
         let mut bytes = io.into_bytes();
@@ -423,5 +517,38 @@ mod tests {
         assert_eq!(u32::from_be_bytes(bytes[info_pos + 12..info_pos + 16].try_into().unwrap()), 1);
         assert_eq!(&bytes[info_pos + 16..info_pos + 29], b"encoder\0test\0");
         let _ = mux.pakt_buf();
+    }
+
+    #[test]
+    fn creation_time_is_standardized_like_ffmpeg() {
+        let mut md = None;
+        let _ = av_dict_set(&mut md, Some("creation_time"), Some("2024-02-29T12:34:56Z"), 0);
+        let _ = av_dict_set(&mut md, Some("encoder"), Some("x"), 0);
+        CafMuxer::standardize_creation_time(&mut md);
+        let md = md.unwrap();
+        assert_eq!(
+            av_dict_get(Some(&md), "creation_time", None, 0).unwrap().value.as_deref(),
+            Some("2024-02-29T12:34:56.000000Z")
+        );
+        assert_eq!(av_dict_get(Some(&md), "encoder", None, 0).unwrap().value.as_deref(), Some("x"));
+
+        // Negative microsecond timestamps borrow into the previous second.
+        let mut md = None;
+        let _ = av_dict_set(&mut md, Some("creation_time"), Some("1969-12-31T23:59:59.999999Z"), 0);
+        CafMuxer::standardize_creation_time(&mut md);
+        assert_eq!(
+            av_dict_get(md.as_ref(), "creation_time", None, 0).unwrap().value.as_deref(),
+            Some("1969-12-31T23:59:59.999999Z")
+        );
+
+        // Unparseable values are left untouched (caf_write_header ignores
+        // the error).
+        let mut md = None;
+        let _ = av_dict_set(&mut md, Some("creation_time"), Some("not a time"), 0);
+        CafMuxer::standardize_creation_time(&mut md);
+        assert_eq!(
+            av_dict_get(md.as_ref(), "creation_time", None, 0).unwrap().value.as_deref(),
+            Some("not a time")
+        );
     }
 }

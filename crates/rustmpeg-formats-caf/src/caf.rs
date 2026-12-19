@@ -84,7 +84,7 @@ pub fn caf_codec_get_tag(codec_id: i32) -> Option<u32> {
     None
 }
 
-/// `ff_get_pcm_codec_id(bps, flt, be, sflags)` (riffdec.c).
+/// `ff_get_pcm_codec_id(bps, flt, be, sflags)` (libavformat/utils.c).
 #[must_use]
 pub fn ff_get_pcm_codec_id(bps_in: i32, flt: bool, be: bool, sflags: i32) -> i32 {
     if bps_in <= 0 || bps_in > 64 {
@@ -122,21 +122,12 @@ pub fn mov_get_lpcm_codec_id(bps: i32, flags: i32) -> i32 {
     ff_get_pcm_codec_id(bps, flags & 1 != 0, flags & 2 != 0, if flags & 4 != 0 { -1 } else { 0 })
 }
 
-/// `av_get_bits_per_sample(codec_id)` for CAF muxer's `mBitsPerChannel`.
+/// `av_get_bits_per_sample(codec_id)` for CAF muxer's `mBitsPerChannel`
+/// (libavcodec/utils.c) — delegates to the workspace port, which carries the
+/// full upstream switch (PCM exact bits plus the DFPWM/ADPCM overrides).
 #[must_use]
 pub fn bits_per_sample(codec_id: i32) -> i32 {
-    match codec_id {
-        AV_CODEC_ID_PCM_S8
-        | AV_CODEC_ID_PCM_U8
-        | AV_CODEC_ID_PCM_ALAW
-        | AV_CODEC_ID_PCM_MULAW => 8,
-        AV_CODEC_ID_PCM_S16LE | AV_CODEC_ID_PCM_S16BE => 16,
-        AV_CODEC_ID_PCM_S24LE | AV_CODEC_ID_PCM_S24BE => 24,
-        AV_CODEC_ID_PCM_S32LE | AV_CODEC_ID_PCM_S32BE => 32,
-        AV_CODEC_ID_PCM_F32LE | AV_CODEC_ID_PCM_F32BE => 32,
-        AV_CODEC_ID_PCM_F64LE | AV_CODEC_ID_PCM_F64BE => 64,
-        _ => 0,
-    }
+    rustmpeg_codec_core::avcodec::av_get_bits_per_sample(codec_id)
 }
 
 /// Channel layout constants (libavutil/channel_layout.h) used by the
@@ -262,6 +253,18 @@ mod tests {
         assert_eq!(caf_codec_get_tag(AV_CODEC_ID_PCM_S16LE), Some(ltag(b'l', b'p', b'c', b'm')));
         assert_eq!(caf_codec_get_tag(AV_CODEC_ID_AAC), Some(ltag(b'a', b'a', b'c', b' ')));
         assert_eq!(caf_codec_get_id(0x1234_5678), AV_CODEC_ID_NONE);
+    }
+
+    #[test]
+    fn bits_per_sample_matches_avcodec_table() {
+        // PCM family comes from av_get_exact_bits_per_sample, ADPCM from the
+        // av_get_bits_per_sample overrides.
+        assert_eq!(bits_per_sample(AV_CODEC_ID_PCM_S16BE), 16);
+        assert_eq!(bits_per_sample(AV_CODEC_ID_PCM_F64LE), 64);
+        assert_eq!(bits_per_sample(AV_CODEC_ID_PCM_ALAW), 8);
+        assert_eq!(bits_per_sample(AV_CODEC_ID_ADPCM_MS), 4);
+        assert_eq!(bits_per_sample(AV_CODEC_ID_ADPCM_IMA_QT), 4);
+        assert_eq!(bits_per_sample(AV_CODEC_ID_MP3), 0);
     }
 
     #[test]

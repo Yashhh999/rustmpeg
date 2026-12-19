@@ -234,17 +234,22 @@ pub fn ff_mp4_read_dec_config_descr(io: &mut dyn AvioRead, par: &mut AVCodecPara
             return AVERROR_INVALIDDATA;
         }
 
-        // ff_get_extradata(): allocate, read, and clear on a short read.
+        // ff_get_extradata(): allocate, read (avio_read fills unless
+        // EOF/error), and clear on a short read.
         let size = len as usize;
         par.extradata = vec![0u8; size];
-        let ret = match io.avio_read(&mut par.extradata) {
-            Ok(n) => n,
-            Err(e) => {
-                par.extradata.clear();
-                return e;
+        let mut off = 0usize;
+        while off < size {
+            match io.avio_read(&mut par.extradata[off..]) {
+                Ok(0) => break,
+                Ok(n) => off += n,
+                Err(e) => {
+                    par.extradata.clear();
+                    return e;
+                }
             }
-        };
-        if ret != size {
+        }
+        if off != size {
             par.extradata.clear();
             return AVERROR_INVALIDDATA;
         }

@@ -1,9 +1,16 @@
-﻿//! Differential oracle tests against FFmpeg 9.1 (Gyan full build).
+//! Differential oracle tests against FFmpeg 9.1 (Gyan full build).
 //! Fixtures were produced with:
 //!   ffmpeg -f lavfi -i sine=... -c:a <codec> -f caf ...
 //! and ffprobe stream/packet values are asserted below; each fixture is
 //! then re-muxed with our muxer and compared byte-for-byte with the
 //! oracle file.
+//!
+//! `alac.caf` additionally exercises the ALAC `kuki` cookie (old style,
+//! `frmaalac` preamble + 36-byte ALAC header), the `pakt` chunk in both
+//! directions (variable packet sizes) and the skip-samples side data on the
+//! last packet (remainder 192). `adpcm_ms.caf` exercises the non-PCM mux
+//! path (`codec_flags` 0, `samples_per_packet` formula,
+//! `av_get_bits_per_sample` = 4) with four fixed-size packets.
 
 use rustmpeg_codec_core::codec_id::*;
 use rustmpeg_codec_core::codec_par::AVCodecParameters;
@@ -23,14 +30,27 @@ struct Fixture {
     mask: u64,
     bits: i32,
     block_align: i32,
+    frame_size: i32,
     bit_rate: i64,
     nb_frames: i64,
-    packet_size: usize,
-    packet_duration: i64,
+    duration: i64,
+    extradata: &'static [u8],
+    /// (size, duration) for every packet in file order.
+    packets: &'static [(usize, i64)],
+    /// `AV_PKT_DATA_SKIP_SAMPLES` (priming, remainder) on the last packet.
+    last_skip: Option<(u32, u32)>,
     metadata: &'static [(&'static str, &'static str)],
 }
 
 const ENCODER_TAG: (&str, &str) = ("encoder", "Lavf63.16.100");
+
+/// ALAC magic cookie as reconstructed by the demuxer from the old-style
+/// `frmaalac` kuki (36-byte `alac` atom payload).
+const ALAC_EXTRADATA: &[u8] = &[
+    0x00, 0x00, 0x00, 0x24, b'a', b'l', b'a', b'c', 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10, 0x00,
+    0x00, 0x10, 0x28, 0x0a, 0x0e, 0x01, 0x00, 0x00, 0x00, 0x00, 0x20, 0x04, 0x00, 0x01, 0xf4, 0x00,
+    0x00, 0x00, 0x1f, 0x40,
+];
 
 const FIXTURES: &[Fixture] = &[
     Fixture {
@@ -43,10 +63,13 @@ const FIXTURES: &[Fixture] = &[
         mask: layout_masks::MONO,
         bits: 16,
         block_align: 2,
+        frame_size: 0,
         bit_rate: 128000,
         nb_frames: 400,
-        packet_size: 800,
-        packet_duration: 400,
+        duration: rustmpeg_util::AV_NOPTS_VALUE,
+        extradata: &[],
+        packets: &[(800, 400)],
+        last_skip: None,
         metadata: &[ENCODER_TAG],
     },
     Fixture {
@@ -59,10 +82,13 @@ const FIXTURES: &[Fixture] = &[
         mask: layout_masks::STEREO,
         bits: 24,
         block_align: 6,
+        frame_size: 0,
         bit_rate: 384000,
         nb_frames: 400,
-        packet_size: 2400,
-        packet_duration: 400,
+        duration: rustmpeg_util::AV_NOPTS_VALUE,
+        extradata: &[],
+        packets: &[(2400, 400)],
+        last_skip: None,
         metadata: &[ENCODER_TAG],
     },
     Fixture {
@@ -75,10 +101,13 @@ const FIXTURES: &[Fixture] = &[
         mask: layout_masks::MONO,
         bits: 32,
         block_align: 4,
+        frame_size: 0,
         bit_rate: 256000,
         nb_frames: 400,
-        packet_size: 1600,
-        packet_duration: 400,
+        duration: rustmpeg_util::AV_NOPTS_VALUE,
+        extradata: &[],
+        packets: &[(1600, 400)],
+        last_skip: None,
         metadata: &[ENCODER_TAG],
     },
     Fixture {
@@ -91,10 +120,13 @@ const FIXTURES: &[Fixture] = &[
         mask: layout_masks::FIVE_POINT_ONE,
         bits: 16,
         block_align: 12,
+        frame_size: 0,
         bit_rate: 768000,
         nb_frames: 160,
-        packet_size: 1920,
-        packet_duration: 160,
+        duration: rustmpeg_util::AV_NOPTS_VALUE,
+        extradata: &[],
+        packets: &[(1920, 160)],
+        last_skip: None,
         metadata: &[ENCODER_TAG],
     },
     Fixture {
@@ -107,10 +139,13 @@ const FIXTURES: &[Fixture] = &[
         mask: layout_masks::MONO,
         bits: 8,
         block_align: 1,
+        frame_size: 0,
         bit_rate: 64000,
         nb_frames: 400,
-        packet_size: 400,
-        packet_duration: 400,
+        duration: rustmpeg_util::AV_NOPTS_VALUE,
+        extradata: &[],
+        packets: &[(400, 400)],
+        last_skip: None,
         metadata: &[ENCODER_TAG],
     },
     Fixture {
@@ -123,11 +158,52 @@ const FIXTURES: &[Fixture] = &[
         mask: layout_masks::MONO,
         bits: 16,
         block_align: 2,
+        frame_size: 0,
         bit_rate: 128000,
         nb_frames: 160,
-        packet_size: 320,
-        packet_duration: 160,
+        duration: rustmpeg_util::AV_NOPTS_VALUE,
+        extradata: &[],
+        packets: &[(320, 160)],
+        last_skip: None,
         metadata: &[("title", "Hello"), ENCODER_TAG],
+    },
+    Fixture {
+        name: "alac.caf",
+        path: "tests/fixtures/alac.caf",
+        codec_id: AV_CODEC_ID_ALAC,
+        codec_tag: 0x63616C61, // 'alac'
+        sample_rate: 8000,
+        channels: 1,
+        mask: layout_masks::MONO,
+        bits: 0,
+        block_align: 0,
+        frame_size: 4096,
+        bit_rate: 0,
+        nb_frames: 8192, // 8000 valid + 192 remainder
+        duration: 8000,
+        extradata: ALAC_EXTRADATA,
+        packets: &[(3280, 4096), (2794, 3904)],
+        last_skip: Some((0, 192)),
+        metadata: &[ENCODER_TAG],
+    },
+    Fixture {
+        name: "adpcm_ms.caf",
+        path: "tests/fixtures/adpcm_ms.caf",
+        codec_id: AV_CODEC_ID_ADPCM_MS,
+        codec_tag: 0x0200736D, // 'ms' 0 2
+        sample_rate: 8000,
+        channels: 1,
+        mask: layout_masks::MONO,
+        bits: 4,
+        block_align: 1024,
+        frame_size: 2036,
+        bit_rate: 32188,
+        nb_frames: 8144,
+        duration: 8000,
+        extradata: &[],
+        packets: &[(1024, 2036), (1024, 2036), (1024, 2036), (1024, 1892)],
+        last_skip: Some((0, 144)),
+        metadata: &[ENCODER_TAG],
     },
 ];
 
@@ -141,31 +217,70 @@ fn check_fixture(f: &Fixture) {
     d.read_header(&mut ctx, &mut io)
         .unwrap_or_else(|e| panic!("{} header: {e}", f.name));
     assert_eq!(ctx.streams.len(), 1);
-    let st = &ctx.streams[0];
-    assert_eq!(st.codecpar.codec_id, f.codec_id, "{} codec", f.name);
-    assert_eq!(st.codecpar.codec_tag, f.codec_tag, "{} tag", f.name);
-    assert_eq!(st.codecpar.sample_rate, f.sample_rate, "{} rate", f.name);
-    assert_eq!(st.codecpar.ch_layout.nb_channels, f.channels, "{} ch", f.name);
-    assert_eq!(st.codecpar.ch_layout.mask, f.mask, "{} mask", f.name);
-    assert_eq!(st.codecpar.bits_per_coded_sample, f.bits, "{} bits", f.name);
-    assert_eq!(st.codecpar.block_align, f.block_align, "{} ba", f.name);
-    assert_eq!(st.codecpar.bit_rate, f.bit_rate, "{} br", f.name);
-    assert_eq!(st.nb_frames, f.nb_frames, "{} nb_frames", f.name);
-    assert_eq!(st.time_base, AVRational::new(1, f.sample_rate), "{} tb", f.name);
-    let expected_md: Vec<(String, String)> = f
+    {
+        let st = &ctx.streams[0];
+        assert_eq!(st.codecpar.codec_id, f.codec_id, "{} codec", f.name);
+        assert_eq!(st.codecpar.codec_tag, f.codec_tag, "{} tag", f.name);
+        assert_eq!(st.codecpar.sample_rate, f.sample_rate, "{} rate", f.name);
+        assert_eq!(st.codecpar.ch_layout.nb_channels, f.channels, "{} ch", f.name);
+        assert_eq!(st.codecpar.ch_layout.mask, f.mask, "{} mask", f.name);
+        assert_eq!(st.codecpar.bits_per_coded_sample, f.bits, "{} bits", f.name);
+        assert_eq!(st.codecpar.block_align, f.block_align, "{} ba", f.name);
+        assert_eq!(st.codecpar.frame_size, f.frame_size, "{} frame size", f.name);
+        assert_eq!(st.codecpar.bit_rate, f.bit_rate, "{} br", f.name);
+        assert_eq!(st.nb_frames, f.nb_frames, "{} nb_frames", f.name);
+        assert_eq!(st.duration, f.duration, "{} duration", f.name);
+        assert_eq!(st.time_base, AVRational::new(1, f.sample_rate), "{} tb", f.name);
+        assert_eq!(st.codecpar.extradata, f.extradata, "{} extradata", f.name);
+        assert!(st.metadata.is_empty(), "{} stream metadata", f.name);
+    }
+    let expected_md: Vec<rustmpeg_util::AVDictionaryEntry> = f
         .metadata
         .iter()
-        .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
+        .map(|(k, v)| rustmpeg_util::AVDictionaryEntry {
+            key: (*k).to_string(),
+            value: Some((*v).to_string()),
+        })
         .collect();
-    assert_eq!(st.metadata, expected_md, "{} metadata", f.name);
+    let md = ctx.metadata.as_ref().unwrap_or_else(|| panic!("{} metadata", f.name));
+    assert_eq!(md.entries(), expected_md.as_slice(), "{} metadata", f.name);
 
-    let p = d.read_packet(&mut ctx, &mut io).unwrap();
-    assert_eq!(p.data().len(), f.packet_size, "{} pkt size", f.name);
-    assert_eq!(p.duration, f.packet_duration, "{} pkt dur", f.name);
-    assert_eq!(p.pts, 0, "{} pts", f.name);
-    assert_eq!(d.read_packet(&mut ctx, &mut io).unwrap_err(), AVERROR_EOF, "{} eof", f.name);
+    let mut pkts = Vec::new();
+    loop {
+        match d.read_packet(&mut ctx, &mut io) {
+            Ok(p) => pkts.push(p),
+            Err(e) => {
+                assert_eq!(e, AVERROR_EOF, "{} eof", f.name);
+                break;
+            }
+        }
+    }
+    assert_eq!(pkts.len(), f.packets.len(), "{} packet count", f.name);
+    let mut pts = 0i64;
+    for (i, (p, &(size, duration))) in pkts.iter().zip(f.packets.iter()).enumerate() {
+        assert_eq!(p.data().len(), size, "{} pkt {i} size", f.name);
+        assert_eq!(p.duration, duration, "{} pkt {i} dur", f.name);
+        assert_eq!(p.pts, pts, "{} pkt {i} pts", f.name);
+        assert_eq!(p.dts, pts, "{} pkt {i} dts", f.name);
+        assert_eq!(p.stream_index, 0);
+        if i + 1 == pkts.len() {
+            match f.last_skip {
+                Some((priming, remainder)) => {
+                    let mut sd = vec![0u8; 10];
+                    sd[0..4].copy_from_slice(&priming.to_le_bytes());
+                    sd[4..8].copy_from_slice(&remainder.to_le_bytes());
+                    assert_eq!(p.side_data, vec![(12, sd)], "{} last skip", f.name);
+                }
+                None => assert!(p.side_data.is_empty(), "{} pkt {i} side data", f.name),
+            }
+        } else {
+            assert!(p.side_data.is_empty(), "{} pkt {i} side data", f.name);
+        }
+        pts += duration;
+    }
 
-    // Re-mux and require byte-identical output.
+    // Re-mux and require byte-identical output. `write_packet` maintains
+    // st->nb_frames like mux.c, so the pakt trailer is self-contained.
     let audio = &ctx.streams[0];
     let mut mux = CafMuxer::new();
     let mut mctx = AVFormatContext::new("out.caf");
@@ -176,15 +291,18 @@ fn check_fixture(f: &Fixture) {
         st.codecpar.ch_layout = audio.codecpar.ch_layout;
         st.codecpar.block_align = audio.codecpar.block_align;
         st.codecpar.bits_per_coded_sample = audio.codecpar.bits_per_coded_sample;
-        st.metadata = audio.metadata.clone();
+        st.codecpar.frame_size = audio.codecpar.frame_size;
+        st.codecpar.initial_padding = audio.codecpar.initial_padding;
+        st.codecpar.extradata = audio.codecpar.extradata.clone();
     }
+    mctx.metadata = ctx.metadata.clone();
     let mut out = MemoryIo::new_writable();
     mux.write_header(&mut mctx, &mut out).unwrap();
-    let mut pkt = AVPacket::new(p.data());
-    pkt.duration = p.duration;
-    mux.write_packet(&mut mctx, &mut out, &pkt).unwrap();
-    // Stub: simulate nb_frames (upstream muxers track st->nb_frames).
-    mctx.streams[0].nb_frames = f.nb_frames;
+    for p in &pkts {
+        let mut pkt = AVPacket::new(p.data());
+        pkt.duration = p.duration;
+        mux.write_packet(&mut mctx, &mut out, &pkt).unwrap();
+    }
     mux.write_trailer(&mut mctx, &mut out).unwrap();
     let mut bytes = out.into_bytes();
     mux.patch_data_size(&mut bytes);
@@ -234,6 +352,16 @@ fn oracle_mono_s8() {
 #[test]
 fn oracle_metadata_info() {
     check_fixture(&FIXTURES[5]);
+}
+
+#[test]
+fn oracle_alac_kuki_pakt() {
+    check_fixture(&FIXTURES[6]);
+}
+
+#[test]
+fn oracle_adpcm_ms() {
+    check_fixture(&FIXTURES[7]);
 }
 
 /// AAC-in-CAF `kuki` esds cookie. ffmpeg's CAF muxer refuses AAC
