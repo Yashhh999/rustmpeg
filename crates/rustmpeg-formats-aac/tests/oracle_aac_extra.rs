@@ -29,7 +29,7 @@ use rustmpeg_codec_core::codec_par::AVCodecParameters;
 use rustmpeg_format_core::avio::MemoryIo;
 use rustmpeg_format_core::context::{AVFormatContext, InputFormat, OutputFormat};
 use rustmpeg_formats_aac::{
-    AacDemuxer, AV_PKT_DATA_NEW_EXTRADATA, BitWriter, LatmMuxer, LoasDemuxer,
+    AV_PKT_DATA_NEW_EXTRADATA, AacDemuxer, BitWriter, LatmMuxer, LoasDemuxer,
 };
 use rustmpeg_util::{
     AV_NOPTS_VALUE, AV_SAMPLE_FMT_FLTP, AVERROR_EOF, AVERROR_INVALIDDATA, AVPacket, AVRational,
@@ -85,6 +85,138 @@ const MONO44: Fixture = Fixture {
 
 const FIXTURES: &[Fixture] = &[
     MONO44,
+    Fixture {
+        // Real encoder output with channelConfiguration == 0: the PCE (with
+        // a "Lavc63.24.100" comment) rides in the StreamMuxConfig ASC, the
+        // layout is 2.1 (FL+FR+LFE) and the 22-byte extradata is exactly what
+        // the LATM decoder stores. Generated with:
+        // ffmpeg -f lavfi -i sine -ac 3 -c:a aac -f latm pce21.latm
+        name: "pce21.latm",
+        hex: "tests/latm/pce21.latm.hex",
+        asc: &[
+            0x12, 0x00, 0x05, 0x04, 0x01, 0x00, 0x20, 0x00, 0x0d, 0x4c, 0x61, 0x76, 0x63, 0x36,
+            0x33, 0x2e, 0x32, 0x34, 0x2e, 0x31, 0x30, 0x30,
+        ],
+        sample_rate: 44100,
+        channels: 3,
+        layout_mask: 0xb,
+        packets: &[
+            (129, 0, 655360, 0),
+            (88, 655360, 655360, 129),
+            (99, 1310720, 655360, 217),
+            (81, 1966080, 655360, 316),
+            (83, 2621440, 655360, 397),
+            (85, 3276800, 655360, 480),
+            (84, 3932160, 655360, 565),
+            (85, 4587520, 655360, 649),
+            (90, 5242880, 655360, 734),
+            (94, 5898240, 655360, 824),
+            (148, 6553600, 655360, 918),
+            (175, 7208960, 655360, 1066),
+        ],
+    },
+    Fixture {
+        // audioMuxVersion == 1 (audioMuxVersionA == 0, taraFullness 0,
+        // ascLen == 16): same ASC as mono44.latm, one extra prefix byte.
+        name: "v1_mono44.latm",
+        hex: "tests/latm/v1_mono44.latm.hex",
+        asc: &[0x12, 0x08],
+        sample_rate: 44100,
+        channels: 1,
+        layout_mask: 0x4,
+        packets: &[
+            (209, 0, 655360, 0),
+            (89, 655360, 655360, 209),
+            (137, 1310720, 655360, 298),
+            (94, 1966080, 655360, 435),
+            (106, 2621440, 655360, 529),
+            (124, 3276800, 655360, 635),
+            (153, 3932160, 655360, 759),
+            (176, 4587520, 655360, 912),
+            (191, 5242880, 655360, 1088),
+            (192, 5898240, 655360, 1279),
+            (194, 6553600, 655360, 1471),
+            (186, 7208960, 655360, 1665),
+            (193, 7864320, 655360, 1851),
+            (192, 8519680, 655360, 2044),
+            (185, 9175040, 655360, 2236),
+            (195, 9830400, 655360, 2421),
+            (187, 10485760, 655360, 2616),
+            (192, 11141120, 655360, 2803),
+            (190, 11796480, 655360, 2995),
+            (189, 12451840, 655360, 3185),
+            (206, 13107200, 655360, 3374),
+            (300, 13762560, 655360, 3580),
+            (267, 14417920, 655360, 3880),
+        ],
+    },
+    Fixture {
+        // audioMuxVersion == 1 with ascLen == 24 (8 padding bits after the
+        // 16-bit ASC): the decoder keeps a 3-byte extradata, 12 08 00. The
+        // later v0 StreamMuxConfig (smc interval 20) does NOT replace it:
+        // latm_decode_audio_specific_config only reinitializes when the
+        // sample rate or channel configuration changed.
+        name: "v1_asc24.latm",
+        hex: "tests/latm/v1_asc24.latm.hex",
+        asc: &[0x12, 0x08, 0x00],
+        sample_rate: 44100,
+        channels: 1,
+        layout_mask: 0x4,
+        packets: &[
+            (210, 0, 655360, 0),
+            (89, 655360, 655360, 210),
+            (137, 1310720, 655360, 299),
+            (94, 1966080, 655360, 436),
+            (106, 2621440, 655360, 530),
+            (124, 3276800, 655360, 636),
+            (153, 3932160, 655360, 760),
+            (176, 4587520, 655360, 913),
+            (191, 5242880, 655360, 1089),
+            (192, 5898240, 655360, 1280),
+            (194, 6553600, 655360, 1472),
+            (186, 7208960, 655360, 1666),
+            (193, 7864320, 655360, 1852),
+            (192, 8519680, 655360, 2045),
+            (185, 9175040, 655360, 2237),
+            (195, 9830400, 655360, 2422),
+            (187, 10485760, 655360, 2617),
+            (192, 11141120, 655360, 2804),
+            (190, 11796480, 655360, 2996),
+            (189, 12451840, 655360, 3186),
+            (206, 13107200, 655360, 3375),
+            (300, 13762560, 655360, 3581),
+            (267, 14417920, 655360, 3881),
+        ],
+    },
+    Fixture {
+        // pce21.latm rewritten with audioMuxVersion == 1 and ascLen == 176.
+        // The ASC starts at bit 47 of the AudioMuxElement (not byte aligned),
+        // so the PCE byte-alignment reference differs from the v0 file; the
+        // extradata and layout must still match pce21.latm exactly.
+        name: "v1_pce21.latm",
+        hex: "tests/latm/v1_pce21.latm.hex",
+        asc: &[
+            0x12, 0x00, 0x05, 0x04, 0x01, 0x00, 0x20, 0x00, 0x0d, 0x4c, 0x61, 0x76, 0x63, 0x36,
+            0x33, 0x2e, 0x32, 0x34, 0x2e, 0x31, 0x30, 0x30,
+        ],
+        sample_rate: 44100,
+        channels: 3,
+        layout_mask: 0xb,
+        packets: &[
+            (132, 0, 655360, 0),
+            (88, 655360, 655360, 132),
+            (99, 1310720, 655360, 220),
+            (81, 1966080, 655360, 319),
+            (83, 2621440, 655360, 400),
+            (85, 3276800, 655360, 483),
+            (84, 3932160, 655360, 568),
+            (85, 4587520, 655360, 652),
+            (90, 5242880, 655360, 737),
+            (94, 5898240, 655360, 827),
+            (148, 6553600, 655360, 921),
+            (175, 7208960, 655360, 1069),
+        ],
+    },
     Fixture {
         name: "stereo48.latm",
         hex: "tests/latm/stereo48.latm.hex",
@@ -178,7 +310,11 @@ fn load_hex(path: &str) -> Vec<u8> {
 
 fn check_stream(f: &Fixture, ctx: &AVFormatContext) {
     let st = &ctx.streams[0];
-    assert_eq!(st.codecpar.codec_id, AV_CODEC_ID_AAC_LATM, "{} codec", f.name);
+    assert_eq!(
+        st.codecpar.codec_id, AV_CODEC_ID_AAC_LATM,
+        "{} codec",
+        f.name
+    );
     assert_eq!(
         st.codecpar.codec_type, AVMEDIA_TYPE_AUDIO,
         "{} type",
@@ -202,7 +338,11 @@ fn check_stream(f: &Fixture, ctx: &AVFormatContext) {
     assert_eq!(ctx.duration, AV_NOPTS_VALUE, "{} ctx duration", f.name);
     assert_eq!(ctx.bit_rate, 0, "{} ctx br", f.name);
     assert_eq!(ctx.format_name, "loas", "{} name", f.name);
-    assert_eq!(ctx.format_long_name, "LOAS AudioSyncStream", "{} long", f.name);
+    assert_eq!(
+        ctx.format_long_name, "LOAS AudioSyncStream",
+        "{} long",
+        f.name
+    );
 }
 
 fn read_all_packets(f: &Fixture, data: &[u8], expected: &[Pkt]) -> Vec<AVPacket> {
@@ -262,18 +402,38 @@ fn oracle_loas_mono44() {
 }
 
 #[test]
-fn oracle_loas_stereo48() {
+fn oracle_loas_pce21() {
     check(&FIXTURES[1]);
 }
 
 #[test]
-fn oracle_loas_mono8k() {
+fn oracle_loas_audio_mux_version_1() {
     check(&FIXTURES[2]);
 }
 
 #[test]
-fn oracle_loas_smc5() {
+fn oracle_loas_audio_mux_version_1_asc_padding() {
     check(&FIXTURES[3]);
+}
+
+#[test]
+fn oracle_loas_audio_mux_version_1_pce() {
+    check(&FIXTURES[4]);
+}
+
+#[test]
+fn oracle_loas_stereo48() {
+    check(&FIXTURES[5]);
+}
+
+#[test]
+fn oracle_loas_mono8k() {
+    check(&FIXTURES[6]);
+}
+
+#[test]
+fn oracle_loas_smc5() {
+    check(&FIXTURES[7]);
 }
 
 /// `mono44.latm[..4000]`: ffprobe emits the 22 complete frames then flushes the
@@ -290,7 +450,9 @@ fn oracle_loas_truncated_mid_frame() {
         .collect();
     // Keep only frames that end before the cut, then the flush packet.
     expected.retain(|&(size, _, _, pos)| (pos as usize) + size <= cut);
-    let last_pos = expected.last().map_or(0, |&(size, _, _, pos)| pos + size as i64);
+    let last_pos = expected
+        .last()
+        .map_or(0, |&(size, _, _, pos)| pos + size as i64);
     let next_pts = expected.len() as i64 * 655360;
     expected.push((cut - last_pos as usize, next_pts, 655360, last_pos));
     read_all_packets(&MONO44, &data[..cut], &expected);
@@ -342,8 +504,16 @@ fn oracle_loas_tiny_raw_packet_size() {
     d.read_header(&mut ctx, &mut io).unwrap();
     for (i, &(size, pts, dur, pos)) in MONO44.packets.iter().enumerate() {
         let p = d.read_packet(&mut ctx, &mut io).unwrap();
-        assert_eq!((p.size(), p.pts, p.duration, p.pos), (size, pts, dur, pos), "pkt {i}");
-        assert_eq!(p.data(), &data[pos as usize..pos as usize + size], "pkt {i} data");
+        assert_eq!(
+            (p.size(), p.pts, p.duration, p.pos),
+            (size, pts, dur, pos),
+            "pkt {i}"
+        );
+        assert_eq!(
+            p.data(),
+            &data[pos as usize..pos as usize + size],
+            "pkt {i} data"
+        );
     }
     assert_eq!(d.read_packet(&mut ctx, &mut io).unwrap_err(), AVERROR_EOF);
 }
@@ -407,7 +577,11 @@ fn mux(interval: i32, expected: &str) {
             .unwrap();
     }
     mux.write_trailer(&mut mctx, &mut out).unwrap();
-    assert_eq!(out.into_bytes(), load_hex(expected), "smc interval {interval}");
+    assert_eq!(
+        out.into_bytes(),
+        load_hex(expected),
+        "smc interval {interval}"
+    );
 }
 
 /// Raw AAC payloads + ASC: default `smc-interval` (20) reproduces the encoder's
@@ -477,7 +651,8 @@ fn oracle_latm_mux_new_extradata_side_data() {
     for (i, payload) in adts_payloads().iter().enumerate() {
         let mut pkt = AVPacket::new(payload);
         if i == 0 {
-            pkt.side_data.push((AV_PKT_DATA_NEW_EXTRADATA, vec![0x12, 0x08]));
+            pkt.side_data
+                .push((AV_PKT_DATA_NEW_EXTRADATA, vec![0x12, 0x08]));
         }
         mux.write_packet(&mut mctx, &mut out, &pkt).unwrap();
     }
@@ -518,7 +693,10 @@ fn latm_mux_errors() {
     let mut mux = LatmMuxer::new();
     let mut out = MemoryIo::new_writable();
     let mut mctx = new_latm_ctx(AV_CODEC_ID_AAC, &[0u8; 1025]);
-    assert_eq!(mux.write_header(&mut mctx, &mut out).unwrap_err(), AVERROR_INVALIDDATA);
+    assert_eq!(
+        mux.write_header(&mut mctx, &mut out).unwrap_err(),
+        AVERROR_INVALIDDATA
+    );
 
     // Packet larger than the 13-bit LATM length.
     let mut mux = LatmMuxer::new();

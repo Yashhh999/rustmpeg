@@ -43,6 +43,21 @@
 //! `compute_pkt_fields` timing) into `read_packet`, exactly like [`AacDemuxer`]
 //! folds the ADTS parser. [`LatmMuxer`] writes the LOAS headers and
 //! `StreamMuxConfig` every `smc-interval` frames (default 20).
+//!
+//! The `StreamMuxConfig` parser ([`latm_stream_config`]) ports the AAC LATM
+//! decoder's `read_stream_mux_config` / `latm_decode_audio_specific_config`
+//! (`libavcodec/aac/aacdec_latm.h`) for `audioMuxVersion` 0 and 1 with
+//! `audioMuxVersionA == 0` (the version 1 ASC is wrapped in `taraFullness` and
+//! `ascLen` `latmGetValue()` fields). ASC parsing goes through
+//! `GASpecificConfig`, including PCE-based `channelConfiguration == 0`
+//! streams: `decode_pce` and `sniff_channel_order` (`libavcodec/aac/aacdec.c`)
+//! derive the exact extradata length and the channel layout.
+//!
+//! Documented limit: the SBR output-rate multiplier applied by the decoder
+//! (`avctx->sample_rate = m4ac.sample_rate << (sbr && ext_rate > rate)`) is
+//! not modeled; the core sample rate is reported. Multiple programs/layers,
+//! USAC and object types outside the GA/ELD set are rejected, as upstream does
+//! with AVERROR_PATCHWELCOME / AVERROR(ENOSYS).
 
 #![forbid(unsafe_code)]
 
@@ -50,8 +65,8 @@ use rustmpeg_codec_core::codec_id::*;
 use rustmpeg_format_core::avio::{AvioRead, AvioWrite};
 use rustmpeg_format_core::context::{AV_TIME_BASE_Q, AVFormatContext, InputFormat, OutputFormat};
 use rustmpeg_util::{
-    AV_NOPTS_VALUE, AVERROR_EOF, AVERROR_INVALIDDATA, AVPacket, AVRational, AvRounding, av_rescale,
-    av_rescale_q, av_rescale_rnd,
+    AV_NOPTS_VALUE, AVERROR_EOF, AVERROR_INVALIDDATA, AVERROR_PATCHWELCOME, AVPacket, AVRational,
+    AvRounding, av_rescale, av_rescale_q, av_rescale_rnd,
 };
 
 /// `AVPROBE_SCORE_EXTENSION` (libavformat/avformat.h).
@@ -105,12 +120,37 @@ pub const AV_PKT_DATA_NEW_EXTRADATA: i32 = 1;
 pub struct BitReader<'a> {
     data: &'a [u8],
     bit_pos: usize,
+    /// `GetBitContext.size_in_bits`: the logical end of the buffer. C's
+    /// `init_get_bits(gb, buf, bits)` may declare more bits than `buf` holds
+    /// (the caller guarantees zero padding); reads past `data` are zeros.
+    size_bits: usize,
 }
 
 impl<'a> BitReader<'a> {
     #[must_use]
     pub fn new(data: &'a [u8]) -> Self {
-        Self { data, bit_pos: 0 }
+        Self {
+            data,
+            bit_pos: 0,
+            size_bits: data.len() * 8,
+        }
+    }
+
+    /// `init_get_bits(gb, data, bits)`: same reads, but `get_bits_left` counts
+    /// down from `bits` instead of the slice length.
+    #[must_use]
+    pub fn with_bits(data: &'a [u8], bits: usize) -> Self {
+        Self {
+            data,
+            bit_pos: 0,
+            size_bits: bits,
+        }
+    }
+
+    /// The underlying buffer (`GetBitContext.buffer`).
+    #[must_use]
+    pub fn data(&self) -> &'a [u8] {
+        self.data
     }
 
     /// `get_bits_count` (in bits).
@@ -122,7 +162,7 @@ impl<'a> BitReader<'a> {
     /// `get_bits_left`.
     #[must_use]
     pub fn bits_left(&self) -> i64 {
-        (self.data.len() * 8) as i64 - self.bit_pos as i64
+        self.size_bits as i64 - self.bit_pos as i64
     }
 
     /// `get_bits(gb, n)` for `n <= 32`.
@@ -386,7 +426,10 @@ const AOT_AAC_LC: i32 = 2;
 const AOT_AAC_SSR: i32 = 3;
 const AOT_AAC_LTP: i32 = 4;
 const AOT_SBR: i32 = 5;
+const AOT_AAC_SCALABLE: i32 = 6;
 const AOT_ER_AAC_LC: i32 = 17;
+const AOT_ER_AAC_LTP: i32 = 19;
+const AOT_ER_AAC_SCALABLE: i32 = 20;
 const AOT_ER_BSAC: i32 = 22;
 const AOT_ER_AAC_LD: i32 = 23;
 const AOT_PS: i32 = 29;
@@ -449,22 +492,20 @@ fn parse_config_als(gb: &mut BitReader<'_>, c: &mut Mpeg4AudioConfig) -> Result<
     Ok(())
 }
 
-/// `ff_mpeg4audio_get_config_gb`: parse an AudioSpecificConfig. Returns the
-/// config and the bit offset (`specific_config_bitindex - start`) the ADTS
-/// muxer needs to locate `GASpecificConfig` flags / PCE data.
-pub fn mpeg4audio_get_config(
-    buf: &[u8],
+/// `ff_mpeg4audio_get_config_gb` (libavcodec/mpeg4audio.c): parse an
+/// AudioSpecificConfig from a shared bit reader, advancing it exactly like the
+/// C function. Returns the config and
+/// `specific_config_bitindex - start_bit_index` (the bit offset the ADTS muxer
+/// uses to locate `GASpecificConfig` flags / PCE data).
+pub fn mpeg4audio_get_config_gb(
+    gb: &mut BitReader<'_>,
     sync_extension: bool,
 ) -> Result<(Mpeg4AudioConfig, i32), i32> {
-    if buf.is_empty() {
-        return Err(AVERROR_INVALIDDATA);
-    }
-    let mut gb = BitReader::new(buf);
     let mut c = Mpeg4AudioConfig::default();
     let start_bit_index = gb.bit_pos() as i32;
 
-    c.object_type = get_object_type(&mut gb);
-    c.sample_rate = get_sample_rate(&mut gb, &mut c.sampling_index);
+    c.object_type = get_object_type(gb);
+    c.sample_rate = get_sample_rate(gb, &mut c.sampling_index);
     c.chan_config = gb.get(4) as i32;
     if c.chan_config < MPEG4AUDIO_CHANNELS.len() as i32 {
         c.channels = MPEG4AUDIO_CHANNELS[c.chan_config as usize];
@@ -481,8 +522,8 @@ pub fn mpeg4audio_get_config(
         }
         c.ext_object_type = AOT_SBR;
         c.sbr = 1;
-        c.ext_sample_rate = get_sample_rate(&mut gb, &mut c.ext_sampling_index);
-        c.object_type = get_object_type(&mut gb);
+        c.ext_sample_rate = get_sample_rate(gb, &mut c.ext_sampling_index);
+        c.object_type = get_object_type(gb);
         if c.object_type == AOT_ER_BSAC {
             c.ext_chan_config = gb.get(4) as i32;
         }
@@ -499,7 +540,7 @@ pub fn mpeg4audio_get_config(
             gb.skip(24);
         }
         specific_config_bitindex = gb.bit_pos() as i32;
-        parse_config_als(&mut gb, &mut c)?;
+        parse_config_als(gb, &mut c)?;
     }
     match c.object_type {
         AOT_AAC_MAIN | AOT_AAC_LC | AOT_AAC_SSR | AOT_AAC_LTP | AOT_ER_AAC_LC => {
@@ -539,11 +580,11 @@ pub fn mpeg4audio_get_config(
         while gb.bits_left() > 15 {
             if gb.show(11) == 0x2b7 {
                 gb.get(11);
-                c.ext_object_type = get_object_type(&mut gb);
+                c.ext_object_type = get_object_type(gb);
                 if c.ext_object_type == AOT_SBR {
                     c.sbr = gb.get_bits1() as i32;
                     if c.sbr == 1 {
-                        c.ext_sample_rate = get_sample_rate(&mut gb, &mut c.ext_sampling_index);
+                        c.ext_sample_rate = get_sample_rate(gb, &mut c.ext_sampling_index);
                         if c.ext_sample_rate == c.sample_rate {
                             c.sbr = -1;
                         }
@@ -569,6 +610,1009 @@ pub fn mpeg4audio_get_config(
     }
 
     Ok((c, specific_config_bitindex - start_bit_index))
+}
+
+/// Parse an AudioSpecificConfig from a byte buffer, see
+/// [`mpeg4audio_get_config_gb`].
+pub fn mpeg4audio_get_config(
+    buf: &[u8],
+    sync_extension: bool,
+) -> Result<(Mpeg4AudioConfig, i32), i32> {
+    if buf.is_empty() {
+        return Err(AVERROR_INVALIDDATA);
+    }
+    let mut gb = BitReader::new(buf);
+    mpeg4audio_get_config_gb(&mut gb, sync_extension)
+}
+
+// ---------------------------------------------------------------------------
+// AAC channel layout derived from a PCE (libavcodec/aac/aacdec.c:
+// decode_channel_map / decode_pce / sniff_channel_order /
+// ff_aac_set_default_channel_config / ff_aac_output_configure)
+// ---------------------------------------------------------------------------
+
+// RawDataBlockType (libavcodec/aac.h).
+const TYPE_SCE: u8 = 0;
+const TYPE_CPE: u8 = 1;
+const TYPE_CCE: u8 = 2;
+const TYPE_LFE: u8 = 3;
+
+// enum ChannelPosition (libavcodec/aac.h).
+const AAC_CHANNEL_OFF: u8 = 0;
+const AAC_CHANNEL_FRONT: u8 = 1;
+const AAC_CHANNEL_SIDE: u8 = 2;
+const AAC_CHANNEL_BACK: u8 = 3;
+const AAC_CHANNEL_LFE: u8 = 4;
+const AAC_CHANNEL_CC: u8 = 5;
+
+/// `MAX_ELEM_ID` / `MAX_CHANNELS` (libavcodec/aac.h, release/9.1).
+const MAX_ELEM_ID: usize = 64;
+const MAX_CHANNELS: i32 = 64;
+
+// AVChannel values (libavutil/channel_layout.h).
+const AV_CHAN_NONE: i32 = -1;
+const AV_CHAN_FRONT_LEFT: i32 = 0;
+const AV_CHAN_FRONT_RIGHT: i32 = 1;
+const AV_CHAN_FRONT_CENTER: i32 = 2;
+const AV_CHAN_LOW_FREQUENCY: i32 = 3;
+const AV_CHAN_BACK_LEFT: i32 = 4;
+const AV_CHAN_BACK_RIGHT: i32 = 5;
+const AV_CHAN_FRONT_LEFT_OF_CENTER: i32 = 6;
+const AV_CHAN_FRONT_RIGHT_OF_CENTER: i32 = 7;
+const AV_CHAN_BACK_CENTER: i32 = 8;
+const AV_CHAN_SIDE_LEFT: i32 = 9;
+const AV_CHAN_SIDE_RIGHT: i32 = 10;
+const AV_CHAN_TOP_CENTER: i32 = 11;
+const AV_CHAN_TOP_FRONT_LEFT: i32 = 12;
+const AV_CHAN_TOP_FRONT_CENTER: i32 = 13;
+const AV_CHAN_TOP_FRONT_RIGHT: i32 = 14;
+const AV_CHAN_TOP_BACK_LEFT: i32 = 15;
+const AV_CHAN_TOP_BACK_CENTER: i32 = 16;
+const AV_CHAN_TOP_BACK_RIGHT: i32 = 17;
+const AV_CHAN_LOW_FREQUENCY_2: i32 = 35;
+const AV_CHAN_TOP_SIDE_LEFT: i32 = 36;
+const AV_CHAN_TOP_SIDE_RIGHT: i32 = 37;
+const AV_CHAN_BOTTOM_FRONT_CENTER: i32 = 38;
+const AV_CHAN_BOTTOM_FRONT_LEFT: i32 = 39;
+const AV_CHAN_BOTTOM_FRONT_RIGHT: i32 = 40;
+
+/// `AV_CHAN_UNUSED` (a reserved slot).
+const AV_CHAN_UNUSED: i32 = 0x200;
+
+/// `AV_CH_LAYOUT_22POINT2` = 1<<{0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,
+/// 35,36,37,38,39,40}.
+const AV_CH_LAYOUT_22POINT2: u64 = 0x01F8_0003_FFFF;
+
+/// `1ULL << channel_position`, with C's out-of-range shifts (never reached by
+/// the checked table entries) mapped to 0 instead of a Rust shift panic.
+fn ch_bit(pos: i32) -> u64 {
+    if (0..64).contains(&pos) {
+        1u64 << pos
+    } else {
+        0
+    }
+}
+
+/// `ff_aac_channel_map[3][4][6]` (libavcodec/aac/aacdec_tab.c).
+const FF_AAC_CHANNEL_MAP: [[[i32; 6]; 4]; 3] = [
+    [
+        [
+            AV_CHAN_FRONT_CENTER,
+            AV_CHAN_FRONT_LEFT_OF_CENTER,
+            AV_CHAN_FRONT_RIGHT_OF_CENTER,
+            AV_CHAN_FRONT_LEFT,
+            AV_CHAN_FRONT_RIGHT,
+            AV_CHAN_NONE,
+        ],
+        [
+            AV_CHAN_UNUSED,
+            AV_CHAN_SIDE_LEFT,
+            AV_CHAN_SIDE_RIGHT,
+            AV_CHAN_NONE,
+            AV_CHAN_NONE,
+            AV_CHAN_NONE,
+        ],
+        [
+            AV_CHAN_UNUSED,
+            AV_CHAN_SIDE_LEFT,
+            AV_CHAN_SIDE_RIGHT,
+            AV_CHAN_BACK_LEFT,
+            AV_CHAN_BACK_RIGHT,
+            AV_CHAN_BACK_CENTER,
+        ],
+        [
+            AV_CHAN_LOW_FREQUENCY,
+            AV_CHAN_LOW_FREQUENCY_2,
+            AV_CHAN_NONE,
+            AV_CHAN_NONE,
+            AV_CHAN_NONE,
+            AV_CHAN_NONE,
+        ],
+    ],
+    [
+        [
+            AV_CHAN_TOP_FRONT_CENTER,
+            AV_CHAN_NONE,
+            AV_CHAN_NONE,
+            AV_CHAN_TOP_FRONT_LEFT,
+            AV_CHAN_TOP_FRONT_RIGHT,
+            AV_CHAN_NONE,
+        ],
+        [
+            AV_CHAN_UNUSED,
+            AV_CHAN_TOP_SIDE_LEFT,
+            AV_CHAN_TOP_SIDE_RIGHT,
+            AV_CHAN_NONE,
+            AV_CHAN_NONE,
+            AV_CHAN_TOP_CENTER,
+        ],
+        [
+            AV_CHAN_UNUSED,
+            AV_CHAN_NONE,
+            AV_CHAN_NONE,
+            AV_CHAN_TOP_BACK_LEFT,
+            AV_CHAN_TOP_BACK_RIGHT,
+            AV_CHAN_TOP_BACK_CENTER,
+        ],
+        [
+            AV_CHAN_NONE,
+            AV_CHAN_NONE,
+            AV_CHAN_NONE,
+            AV_CHAN_NONE,
+            AV_CHAN_NONE,
+            AV_CHAN_NONE,
+        ],
+    ],
+    [
+        [
+            AV_CHAN_BOTTOM_FRONT_CENTER,
+            AV_CHAN_NONE,
+            AV_CHAN_NONE,
+            AV_CHAN_BOTTOM_FRONT_LEFT,
+            AV_CHAN_BOTTOM_FRONT_RIGHT,
+            AV_CHAN_NONE,
+        ],
+        [
+            AV_CHAN_NONE,
+            AV_CHAN_NONE,
+            AV_CHAN_NONE,
+            AV_CHAN_NONE,
+            AV_CHAN_NONE,
+            AV_CHAN_NONE,
+        ],
+        [
+            AV_CHAN_NONE,
+            AV_CHAN_NONE,
+            AV_CHAN_NONE,
+            AV_CHAN_NONE,
+            AV_CHAN_NONE,
+            AV_CHAN_NONE,
+        ],
+        [
+            AV_CHAN_NONE,
+            AV_CHAN_NONE,
+            AV_CHAN_NONE,
+            AV_CHAN_NONE,
+            AV_CHAN_NONE,
+            AV_CHAN_NONE,
+        ],
+    ],
+];
+
+/// `ff_tags_per_config[16]` (libavcodec/aac/aacdec_tab.c).
+const FF_TAGS_PER_CONFIG: [i8; 16] = [0, 1, 1, 2, 3, 3, 4, 5, 0, 0, 0, 5, 5, 16, 5, 0];
+
+/// `ff_aac_channel_layout_map[16][16][3]`, rows of `ff_tags_per_config`
+/// `(syn_ele, elem_id, position)` triples (libavcodec/aac/aacdec_tab.c).
+const FF_AAC_CHANNEL_LAYOUT_MAP: [&[(u8, u8, u8)]; 16] = [
+    &[(TYPE_SCE, 0, AAC_CHANNEL_FRONT)],
+    &[(TYPE_CPE, 0, AAC_CHANNEL_FRONT)],
+    &[
+        (TYPE_SCE, 0, AAC_CHANNEL_FRONT),
+        (TYPE_CPE, 0, AAC_CHANNEL_FRONT),
+    ],
+    &[
+        (TYPE_SCE, 0, AAC_CHANNEL_FRONT),
+        (TYPE_CPE, 0, AAC_CHANNEL_FRONT),
+        (TYPE_SCE, 1, AAC_CHANNEL_BACK),
+    ],
+    &[
+        (TYPE_SCE, 0, AAC_CHANNEL_FRONT),
+        (TYPE_CPE, 0, AAC_CHANNEL_FRONT),
+        (TYPE_CPE, 1, AAC_CHANNEL_BACK),
+    ],
+    &[
+        (TYPE_SCE, 0, AAC_CHANNEL_FRONT),
+        (TYPE_CPE, 0, AAC_CHANNEL_FRONT),
+        (TYPE_CPE, 1, AAC_CHANNEL_BACK),
+        (TYPE_LFE, 0, AAC_CHANNEL_LFE),
+    ],
+    &[
+        (TYPE_SCE, 0, AAC_CHANNEL_FRONT),
+        (TYPE_CPE, 0, AAC_CHANNEL_FRONT),
+        (TYPE_CPE, 1, AAC_CHANNEL_FRONT),
+        (TYPE_CPE, 2, AAC_CHANNEL_BACK),
+        (TYPE_LFE, 0, AAC_CHANNEL_LFE),
+    ],
+    &[],
+    &[],
+    &[],
+    &[
+        (TYPE_SCE, 0, AAC_CHANNEL_FRONT),
+        (TYPE_CPE, 0, AAC_CHANNEL_FRONT),
+        (TYPE_CPE, 1, AAC_CHANNEL_BACK),
+        (TYPE_SCE, 1, AAC_CHANNEL_BACK),
+        (TYPE_LFE, 0, AAC_CHANNEL_LFE),
+    ],
+    &[
+        (TYPE_SCE, 0, AAC_CHANNEL_FRONT),
+        (TYPE_CPE, 0, AAC_CHANNEL_FRONT),
+        (TYPE_CPE, 1, AAC_CHANNEL_BACK),
+        (TYPE_CPE, 2, AAC_CHANNEL_BACK),
+        (TYPE_LFE, 0, AAC_CHANNEL_LFE),
+    ],
+    &[
+        (TYPE_SCE, 0, AAC_CHANNEL_FRONT),
+        (TYPE_CPE, 0, AAC_CHANNEL_FRONT),
+        (TYPE_CPE, 1, AAC_CHANNEL_FRONT),
+        (TYPE_CPE, 2, AAC_CHANNEL_BACK),
+        (TYPE_CPE, 3, AAC_CHANNEL_BACK),
+        (TYPE_SCE, 1, AAC_CHANNEL_BACK),
+        (TYPE_LFE, 0, AAC_CHANNEL_LFE),
+        (TYPE_LFE, 1, AAC_CHANNEL_LFE),
+        (TYPE_SCE, 2, AAC_CHANNEL_FRONT),
+        (TYPE_CPE, 4, AAC_CHANNEL_FRONT),
+        (TYPE_CPE, 5, AAC_CHANNEL_SIDE),
+        (TYPE_SCE, 3, AAC_CHANNEL_SIDE),
+        (TYPE_CPE, 6, AAC_CHANNEL_BACK),
+        (TYPE_SCE, 4, AAC_CHANNEL_BACK),
+        (TYPE_SCE, 5, AAC_CHANNEL_FRONT),
+        (TYPE_CPE, 7, AAC_CHANNEL_FRONT),
+    ],
+    &[
+        (TYPE_SCE, 0, AAC_CHANNEL_FRONT),
+        (TYPE_CPE, 0, AAC_CHANNEL_FRONT),
+        (TYPE_CPE, 1, AAC_CHANNEL_BACK),
+        (TYPE_LFE, 0, AAC_CHANNEL_LFE),
+        (TYPE_CPE, 2, AAC_CHANNEL_FRONT),
+    ],
+    &[],
+    &[],
+];
+
+/// One `layout_map[]` entry: `{ syn_ele, element id, channel position }`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct LayoutElem {
+    syn_ele: u8,
+    elem_id: u8,
+    position: u8,
+}
+
+/// `struct elem_to_channel` (aacdec.c sniff_channel_order).
+#[derive(Debug, Clone, Copy, Default)]
+struct ElemToChannel {
+    av_position: u64,
+    syn_ele: u8,
+    elem_id: u8,
+    aac_position: u8,
+}
+
+/// `AV_CHANNEL_ORDER_UNSPEC` layout with `nb_channels`.
+fn channel_layout_unspec(nb_channels: i32) -> rustmpeg_codec_core::codec_par::ChannelLayout {
+    rustmpeg_codec_core::codec_par::ChannelLayout {
+        mask: 0,
+        nb_channels,
+    }
+}
+
+/// `count_channels` (aacdec.c).
+fn count_channels(layout: &[LayoutElem]) -> i32 {
+    layout
+        .iter()
+        .map(|e| {
+            let pos = e.position;
+            (1 + i32::from(e.syn_ele == TYPE_CPE))
+                * i32::from(pos != AAC_CHANNEL_OFF && pos != AAC_CHANNEL_CC)
+        })
+        .sum()
+}
+
+/// `decode_channel_map` (aacdec.c).
+fn decode_channel_map(layout_map: &mut [LayoutElem], pos: u8, gb: &mut BitReader<'_>, n: i32) {
+    for k in 0..n as usize {
+        let syn_ele = match pos {
+            AAC_CHANNEL_FRONT | AAC_CHANNEL_BACK | AAC_CHANNEL_SIDE => gb.get_bits1() as u8,
+            AAC_CHANNEL_CC => {
+                gb.get_bits1();
+                TYPE_CCE
+            }
+            AAC_CHANNEL_LFE => TYPE_LFE,
+            // C: av_assert0(0); the enum has no other value.
+            _ => return,
+        };
+        layout_map[k].syn_ele = syn_ele;
+        layout_map[k].elem_id = gb.get(4) as u8;
+        layout_map[k].position = pos;
+    }
+}
+
+/// `relative_align_get_bits` (aacdec.c).
+fn relative_align_get_bits(gb: &mut BitReader<'_>, reference_position: i32) {
+    let n = (reference_position - gb.bit_pos() as i32) & 7;
+    if n != 0 {
+        gb.skip(n as u32);
+    }
+}
+
+/// `decode_pce` (aacdec.c): parse a program_config_element, filling
+/// `layout_map` and returning the number of elements (or a negative error).
+fn decode_pce(
+    gb: &mut BitReader<'_>,
+    byte_align_ref: i32,
+    _m4ac: &mut Mpeg4AudioConfig,
+    layout_map: &mut [LayoutElem],
+) -> Result<i32, i32> {
+    gb.skip(2); // object_type
+    gb.get(4); // sampling_index (only a mismatch warning upstream)
+
+    let num_front = gb.get(4) as i32;
+    let num_side = gb.get(4) as i32;
+    let num_back = gb.get(4) as i32;
+    let num_lfe = gb.get(2) as i32;
+    let num_assoc_data = gb.get(3) as i32;
+    let num_cc = gb.get(4) as i32;
+
+    if gb.get_bits1() != 0 {
+        gb.skip(4); // mono_mixdown_tag
+    }
+    if gb.get_bits1() != 0 {
+        gb.skip(4); // stereo_mixdown_tag
+    }
+    if gb.get_bits1() != 0 {
+        gb.skip(3); // mixdown_coeff_index and pseudo_surround
+    }
+
+    if gb.bits_left()
+        < i64::from(
+            5 * (num_front + num_side + num_back + num_cc)
+                + 4 * (num_lfe + num_assoc_data + num_cc),
+        )
+    {
+        // C returns -1 here (not a tagged AVERROR).
+        return Err(-1);
+    }
+
+    let mut tags = 0usize;
+    decode_channel_map(&mut layout_map[tags..], AAC_CHANNEL_FRONT, gb, num_front);
+    tags += num_front as usize;
+    decode_channel_map(&mut layout_map[tags..], AAC_CHANNEL_SIDE, gb, num_side);
+    tags += num_side as usize;
+    decode_channel_map(&mut layout_map[tags..], AAC_CHANNEL_BACK, gb, num_back);
+    tags += num_back as usize;
+    decode_channel_map(&mut layout_map[tags..], AAC_CHANNEL_LFE, gb, num_lfe);
+    tags += num_lfe as usize;
+
+    gb.skip_long(i64::from(4 * num_assoc_data));
+
+    decode_channel_map(&mut layout_map[tags..], AAC_CHANNEL_CC, gb, num_cc);
+    tags += num_cc as usize;
+
+    relative_align_get_bits(gb, byte_align_ref);
+
+    // comment field, first byte is length
+    let mut comment_len = i32::from(gb.get(8) as u8) * 8;
+    if gb.bits_left() < i64::from(comment_len) {
+        return Err(AVERROR_INVALIDDATA);
+    }
+
+    // Height extension
+    let mut height_ext = false;
+    if comment_len >= 16 + (num_front * 2 + num_side * 2 + num_back * 2) {
+        height_ext = gb.show(8) == 0xAC;
+    }
+    if height_ext {
+        // 0 == base, 1 == top, 2 == bottom.
+        let mut height_map = [[0u8; 16]; 4]; // [ChannelPosition][Channel]
+        let mut tag = [[LayoutElem::default(); 16]; 6];
+        let mut height_tags = 0usize;
+        let mut invalid = 0;
+
+        gb.skip(8);
+
+        // Read height extension bits to height_map, which define which layer
+        // each element belongs to, and copy layout_map for the reorder.
+        for i in 0..num_front as usize {
+            let height = gb.get(2);
+            invalid |= i32::from(height > 2);
+            height_map[AAC_CHANNEL_FRONT as usize][i] = height as u8;
+            tag[AAC_CHANNEL_FRONT as usize][i] = layout_map[height_tags];
+            height_tags += 1;
+        }
+        for i in 0..num_side as usize {
+            let height = gb.get(2);
+            invalid |= i32::from(height > 2);
+            height_map[AAC_CHANNEL_SIDE as usize][i] = height as u8;
+            tag[AAC_CHANNEL_SIDE as usize][i] = layout_map[height_tags];
+            height_tags += 1;
+        }
+        for i in 0..num_back as usize {
+            let height = gb.get(2);
+            invalid |= i32::from(height > 2);
+            height_map[AAC_CHANNEL_BACK as usize][i] = height as u8;
+            tag[AAC_CHANNEL_BACK as usize][i] = layout_map[height_tags];
+            height_tags += 1;
+        }
+        for i in 0..num_lfe as usize {
+            tag[AAC_CHANNEL_LFE as usize][i] = layout_map[height_tags];
+            height_tags += 1;
+        }
+        for i in 0..num_cc as usize {
+            tag[AAC_CHANNEL_CC as usize][i] = layout_map[height_tags];
+            height_tags += 1;
+        }
+
+        if invalid == 0 {
+            height_tags = 0;
+            // For each height layer, check that an element belongs to it and
+            // copy it back to layout_map.
+            for layer in 0..3 {
+                for j in 0..num_front as usize {
+                    if height_map[AAC_CHANNEL_FRONT as usize][j] == layer {
+                        layout_map[height_tags] = tag[AAC_CHANNEL_FRONT as usize][j];
+                        height_tags += 1;
+                    }
+                }
+                for j in 0..num_side as usize {
+                    if height_map[AAC_CHANNEL_SIDE as usize][j] == layer {
+                        layout_map[height_tags] = tag[AAC_CHANNEL_SIDE as usize][j];
+                        height_tags += 1;
+                    }
+                }
+                for j in 0..num_back as usize {
+                    if height_map[AAC_CHANNEL_BACK as usize][j] == layer {
+                        layout_map[height_tags] = tag[AAC_CHANNEL_BACK as usize][j];
+                        height_tags += 1;
+                    }
+                }
+                if layer == 0 {
+                    // Base height: LFE and CC elements before top/bottom.
+                    for j in 0..num_lfe as usize {
+                        layout_map[height_tags] = tag[AAC_CHANNEL_LFE as usize][j];
+                        height_tags += 1;
+                    }
+                    for j in 0..num_cc as usize {
+                        layout_map[height_tags] = tag[AAC_CHANNEL_CC as usize][j];
+                        height_tags += 1;
+                    }
+                }
+            }
+        }
+
+        comment_len -= 8 + (num_front * 2 + num_side * 2 + num_back * 2);
+    }
+
+    gb.skip_long(i64::from(comment_len));
+    Ok(tags as i32)
+}
+
+/// `assign_pair` (aacdec.c).
+fn assign_pair(
+    e2c_vec: &mut [ElemToChannel],
+    layout_map: &[LayoutElem],
+    offset: usize,
+    left: u64,
+    right: u64,
+    pos: u8,
+    layout: &mut u64,
+) -> i32 {
+    if layout_map[offset].syn_ele == TYPE_CPE {
+        e2c_vec[offset] = ElemToChannel {
+            av_position: left | right,
+            syn_ele: TYPE_CPE,
+            elem_id: layout_map[offset].elem_id,
+            aac_position: pos,
+        };
+        if e2c_vec[offset].av_position != u64::MAX {
+            *layout |= e2c_vec[offset].av_position;
+        }
+        1
+    } else {
+        e2c_vec[offset] = ElemToChannel {
+            av_position: left,
+            syn_ele: TYPE_SCE,
+            elem_id: layout_map[offset].elem_id,
+            aac_position: pos,
+        };
+        e2c_vec[offset + 1] = ElemToChannel {
+            av_position: right,
+            syn_ele: TYPE_SCE,
+            elem_id: layout_map[offset + 1].elem_id,
+            aac_position: pos,
+        };
+        if left != u64::MAX {
+            *layout |= left;
+        }
+        if right != u64::MAX {
+            *layout |= right;
+        }
+        2
+    }
+}
+
+/// `count_paired_channels` (aacdec.c).
+fn count_paired_channels(layout_map: &[LayoutElem], tags: usize, pos: u8, current: usize) -> i32 {
+    let mut num_pos_channels = 0i32;
+    let mut first_cpe = false;
+    let mut sce_parity = false;
+    for i in current..tags {
+        if layout_map[i].position != pos {
+            break;
+        }
+        if layout_map[i].syn_ele == TYPE_CPE {
+            if sce_parity {
+                if pos == AAC_CHANNEL_FRONT && !first_cpe {
+                    sce_parity = false;
+                } else {
+                    return -1;
+                }
+            }
+            num_pos_channels += 2;
+            first_cpe = true;
+        } else {
+            num_pos_channels += 1;
+            if pos != AAC_CHANNEL_LFE {
+                sce_parity = !sce_parity;
+            }
+        }
+    }
+    if sce_parity && pos == AAC_CHANNEL_FRONT && first_cpe {
+        return -1;
+    }
+    num_pos_channels
+}
+
+/// `assign_channels` (aacdec.c).
+fn assign_channels(
+    e2c_vec: &mut [ElemToChannel],
+    layout_map: &[LayoutElem],
+    layout: &mut u64,
+    tags: usize,
+    layer: usize,
+    pos: u8,
+    current: &mut usize,
+) -> i32 {
+    let mut i = *current;
+    let mut j = 0usize;
+    let mut nb_channels = count_paired_channels(layout_map, tags, pos, i);
+    if !(0..=5).contains(&nb_channels) {
+        return 0;
+    }
+    let map = &FF_AAC_CHANNEL_MAP[layer][pos as usize - 1];
+
+    if pos == AAC_CHANNEL_LFE {
+        while nb_channels > 0 {
+            if map[j] == AV_CHAN_NONE {
+                return -1;
+            }
+            e2c_vec[i] = ElemToChannel {
+                av_position: ch_bit(map[j]),
+                syn_ele: layout_map[i].syn_ele,
+                elem_id: layout_map[i].elem_id,
+                aac_position: pos,
+            };
+            *layout |= e2c_vec[i].av_position;
+            i += 1;
+            j += 1;
+            nb_channels -= 1;
+        }
+        *current = i;
+        return 0;
+    }
+
+    while nb_channels & 1 != 0 {
+        if map[0] == AV_CHAN_NONE {
+            return -1;
+        }
+        if map[0] == AV_CHAN_UNUSED {
+            break;
+        }
+        e2c_vec[i] = ElemToChannel {
+            av_position: ch_bit(map[0]),
+            syn_ele: layout_map[i].syn_ele,
+            elem_id: layout_map[i].elem_id,
+            aac_position: pos,
+        };
+        *layout |= e2c_vec[i].av_position;
+        i += 1;
+        nb_channels -= 1;
+    }
+
+    j = if pos != AAC_CHANNEL_SIDE && nb_channels <= 3 {
+        3
+    } else {
+        1
+    };
+    while nb_channels >= 2 {
+        if map[j] == AV_CHAN_NONE || map[j + 1] == AV_CHAN_NONE {
+            return -1;
+        }
+        i += assign_pair(
+            e2c_vec,
+            layout_map,
+            i,
+            ch_bit(map[j]),
+            ch_bit(map[j + 1]),
+            pos,
+            layout,
+        ) as usize;
+        j += 2;
+        nb_channels -= 2;
+    }
+    while nb_channels & 1 != 0 {
+        if map[5] == AV_CHAN_NONE {
+            return -1;
+        }
+        e2c_vec[i] = ElemToChannel {
+            av_position: ch_bit(map[5]),
+            syn_ele: layout_map[i].syn_ele,
+            elem_id: layout_map[i].elem_id,
+            aac_position: pos,
+        };
+        *layout |= e2c_vec[i].av_position;
+        i += 1;
+        nb_channels -= 1;
+    }
+    if nb_channels != 0 {
+        return -1;
+    }
+    *current = i;
+    0
+}
+
+/// `sniff_channel_order` (aacdec.c): derive an `AV_CH_LAYOUT_*` mask from the
+/// PCE layout map, reordering the map to the FFmpeg channel order.
+fn sniff_channel_order(layout_map: &mut [LayoutElem], tags: usize) -> u64 {
+    let mut e2c_vec = [ElemToChannel::default(); 4 * MAX_ELEM_ID];
+    let mut layout = 0u64;
+
+    if e2c_vec.len() < tags {
+        return 0;
+    }
+
+    let mut n = 0usize;
+    let mut i = 0usize;
+    while n < 3 && i < tags {
+        if assign_channels(
+            &mut e2c_vec,
+            layout_map,
+            &mut layout,
+            tags,
+            n,
+            AAC_CHANNEL_FRONT,
+            &mut i,
+        ) < 0
+        {
+            return 0;
+        }
+        if assign_channels(
+            &mut e2c_vec,
+            layout_map,
+            &mut layout,
+            tags,
+            n,
+            AAC_CHANNEL_SIDE,
+            &mut i,
+        ) < 0
+        {
+            return 0;
+        }
+        if assign_channels(
+            &mut e2c_vec,
+            layout_map,
+            &mut layout,
+            tags,
+            n,
+            AAC_CHANNEL_BACK,
+            &mut i,
+        ) < 0
+        {
+            return 0;
+        }
+        if assign_channels(
+            &mut e2c_vec,
+            layout_map,
+            &mut layout,
+            tags,
+            n,
+            AAC_CHANNEL_LFE,
+            &mut i,
+        ) < 0
+        {
+            return 0;
+        }
+        n += 1;
+    }
+
+    let total_non_cc_elements = i;
+
+    if layout == AV_CH_LAYOUT_22POINT2 {
+        // 22.2 needs a custom reorder.
+        for (a, b) in [
+            (2, 0),
+            (2, 1),
+            (6, 2),
+            (4, 3),
+            (6, 4),
+            (7, 6),
+            (9, 8),
+            (11, 10),
+            (12, 11),
+        ] {
+            e2c_vec.swap(a, b);
+        }
+    } else {
+        // Stable bubble sort by channel position.
+        loop {
+            let mut next_n = 0usize;
+            for k in 1..i {
+                if e2c_vec[k - 1].av_position > e2c_vec[k].av_position {
+                    e2c_vec.swap(k - 1, k);
+                    next_n = k;
+                }
+            }
+            if next_n == 0 {
+                break;
+            }
+        }
+    }
+
+    for k in 0..total_non_cc_elements {
+        layout_map[k] = LayoutElem {
+            syn_ele: e2c_vec[k].syn_ele,
+            elem_id: e2c_vec[k].elem_id,
+            position: e2c_vec[k].aac_position,
+        };
+    }
+
+    layout
+}
+
+/// `ff_aac_set_default_channel_config` (aacdec.c), returning the element
+/// count and filling `layout_map`.
+fn set_default_channel_config(
+    channel_config: i32,
+    layout_map: &mut [LayoutElem; MAX_ELEM_ID * 4],
+) -> Result<usize, i32> {
+    if channel_config < 1 || (channel_config > 7 && channel_config < 11) || channel_config > 14 {
+        return Err(AVERROR_INVALIDDATA);
+    }
+    let tags = FF_TAGS_PER_CONFIG[channel_config as usize] as usize;
+    for (k, &(syn_ele, elem_id, position)) in FF_AAC_CHANNEL_LAYOUT_MAP[channel_config as usize - 1]
+        .iter()
+        .enumerate()
+    {
+        layout_map[k] = LayoutElem {
+            syn_ele,
+            elem_id,
+            position,
+        };
+    }
+
+    // The 7.1(wide) default config is decoded as 7.1 unless strict.
+    if channel_config == 7 {
+        layout_map[2].position = AAC_CHANNEL_BACK;
+    }
+
+    Ok(tags)
+}
+
+/// `ff_aac_output_configure` (aacdec.c): channel count and layout from a
+/// layout map. The per-element decoder allocation is not modeled; only the
+/// observable `AVCodecContext.ch_layout` result.
+fn aac_output_configure(
+    layout_map: &mut [LayoutElem; MAX_ELEM_ID * 4],
+    tags: usize,
+    ps: i32,
+) -> Result<rustmpeg_codec_core::codec_par::ChannelLayout, i32> {
+    let mut channels = 0i32;
+    let mut layout = sniff_channel_order(layout_map, tags);
+
+    let mut id_map = [[0u8; MAX_ELEM_ID]; 8];
+    let mut type_counts = [0u8; 8];
+    for e in &layout_map[..tags] {
+        let t = e.syn_ele as usize;
+        let id = e.elem_id as usize;
+        if t < id_map.len() && id < MAX_ELEM_ID {
+            id_map[t][id] = type_counts[t];
+            type_counts[t] += 1;
+            if id_map[t][id] as usize >= MAX_ELEM_ID {
+                return Err(AVERROR_PATCHWELCOME);
+            }
+        }
+    }
+
+    for e in &layout_map[..tags] {
+        if e.position == AAC_CHANNEL_OFF {
+            continue;
+        }
+        if e.syn_ele == TYPE_CCE {
+            continue;
+        }
+        let pair = e.syn_ele == TYPE_CPE || (e.syn_ele == TYPE_SCE && ps == 1);
+        if channels >= MAX_CHANNELS - i32::from(pair) {
+            return Err(AVERROR_INVALIDDATA);
+        }
+        channels += 1;
+        if pair {
+            channels += 1;
+        }
+    }
+
+    if ps == 1 && channels == 2 {
+        if layout == 1u64 << AV_CHAN_FRONT_CENTER {
+            layout = (1u64 << AV_CHAN_FRONT_LEFT) | (1u64 << AV_CHAN_FRONT_RIGHT);
+        } else {
+            layout = 0;
+        }
+    }
+
+    if layout != 0 {
+        Ok(rustmpeg_codec_core::codec_par::ChannelLayout::from_mask(
+            layout,
+        ))
+    } else {
+        Ok(channel_layout_unspec(channels))
+    }
+}
+
+/// `decode_eld_specific_config` (aacdec.c).
+fn decode_eld_specific_config(
+    gb: &mut BitReader<'_>,
+    m4ac: &mut Mpeg4AudioConfig,
+) -> Result<rustmpeg_codec_core::codec_par::ChannelLayout, i32> {
+    const ELDEXT_TERM: u32 = 0;
+    m4ac.ps = 0;
+    m4ac.sbr = 0;
+    m4ac.frame_length_short = gb.get_bits1() as i32;
+    let res_flags = gb.get(3);
+    if res_flags != 0 {
+        return Err(AVERROR_PATCHWELCOME);
+    }
+    if gb.get_bits1() != 0 {
+        // ldSbrPresentFlag: Low Delay SBR is not supported.
+        return Err(AVERROR_PATCHWELCOME);
+    }
+    while gb.get(4) != ELDEXT_TERM {
+        let mut len = gb.get(4);
+        if len == 15 {
+            len += gb.get(8);
+        }
+        if len == 15 + 255 {
+            len += gb.get(16);
+        }
+        if gb.bits_left() < i64::from(len) * 8 + 4 {
+            return Err(AVERROR_INVALIDDATA);
+        }
+        gb.skip_long(i64::from(len) * 8);
+    }
+    let mut layout_map = [LayoutElem::default(); MAX_ELEM_ID * 4];
+    let tags = set_default_channel_config(m4ac.chan_config, &mut layout_map)?;
+    let layout = aac_output_configure(&mut layout_map, tags, m4ac.ps)?;
+    let ep_config = gb.get(2);
+    if ep_config != 0 {
+        return Err(AVERROR_PATCHWELCOME);
+    }
+    Ok(layout)
+}
+
+/// `decode_ga_specific_config` (aacdec.c): `GASpecificConfig` plus the PCE
+/// when `channelConfiguration == 0`.
+fn decode_ga_specific_config(
+    gb: &mut BitReader<'_>,
+    get_bit_alignment: i32,
+    m4ac: &mut Mpeg4AudioConfig,
+) -> Result<rustmpeg_codec_core::codec_par::ChannelLayout, i32> {
+    m4ac.frame_length_short = gb.get_bits1() as i32;
+
+    if gb.get_bits1() != 0 {
+        gb.skip(14); // coreCoderDelay
+    }
+    let extension_flag = gb.get_bits1();
+
+    if m4ac.object_type == AOT_AAC_SCALABLE || m4ac.object_type == AOT_ER_AAC_SCALABLE {
+        gb.skip(3); // layerNr
+    }
+
+    let mut layout_map = [LayoutElem::default(); MAX_ELEM_ID * 4];
+    let tags;
+    if m4ac.chan_config == 0 {
+        gb.skip(4); // element_instance_tag
+        let t = decode_pce(gb, get_bit_alignment, m4ac, &mut layout_map)?;
+        if t < 0 {
+            return Err(t);
+        }
+        tags = t as usize;
+    } else {
+        tags = set_default_channel_config(m4ac.chan_config, &mut layout_map)?;
+    }
+
+    if count_channels(&layout_map[..tags]) > 1 {
+        m4ac.ps = 0;
+    } else if m4ac.sbr == 1 && m4ac.ps == -1 {
+        m4ac.ps = 1;
+    }
+
+    let layout = aac_output_configure(&mut layout_map, tags, m4ac.ps)?;
+
+    if extension_flag != 0 {
+        match m4ac.object_type {
+            AOT_ER_BSAC => {
+                gb.skip(5); // numOfSubFrame
+                gb.skip(11); // layer_length
+            }
+            AOT_ER_AAC_LC | AOT_ER_AAC_LTP | AOT_ER_AAC_SCALABLE | AOT_ER_AAC_LD => {
+                let res_flags = gb.get(3);
+                if res_flags != 0 {
+                    return Err(AVERROR_PATCHWELCOME);
+                }
+            }
+            _ => {}
+        }
+        gb.get_bits1(); // extensionFlag3
+    }
+    match m4ac.object_type {
+        AOT_ER_AAC_LC | AOT_ER_AAC_LTP | AOT_ER_AAC_SCALABLE | AOT_ER_AAC_LD => {
+            let ep_config = gb.get(2);
+            if ep_config != 0 {
+                return Err(AVERROR_PATCHWELCOME);
+            }
+        }
+        _ => {}
+    }
+    Ok(layout)
+}
+
+/// `decode_audio_specific_config_gb` (aacdec.c): parse an AudioSpecificConfig
+/// through `GASpecificConfig` / `ELDSpecificConfig`, returning the derived
+/// config and channel layout. `gb` ends up after the parsed config; its bit
+/// position is `get_bits_count()`, i.e. the ASC length in bits.
+fn decode_audio_specific_config_gb(
+    gb: &mut BitReader<'_>,
+    get_bit_alignment: i32,
+    sync_extension: bool,
+) -> Result<
+    (
+        Mpeg4AudioConfig,
+        rustmpeg_codec_core::codec_par::ChannelLayout,
+    ),
+    i32,
+> {
+    // C parses on a copy (`GetBitContext gbc = *gb`) and then skips the
+    // returned prefix length on the original reader.
+    let mut gbc = gb.clone();
+    let (mut m4ac, i) =
+        mpeg4audio_get_config_gb(&mut gbc, sync_extension).map_err(|_| AVERROR_INVALIDDATA)?;
+
+    if m4ac.sampling_index > 12 {
+        return Err(AVERROR_INVALIDDATA);
+    }
+    if m4ac.object_type == AOT_ER_AAC_LD && (m4ac.sampling_index < 3 || m4ac.sampling_index > 7) {
+        return Err(AVERROR_INVALIDDATA);
+    }
+
+    gb.skip_long(i64::from(i));
+
+    let layout = match m4ac.object_type {
+        AOT_AAC_MAIN | AOT_AAC_LC | AOT_AAC_SSR | AOT_AAC_LTP | AOT_ER_AAC_LC | AOT_ER_AAC_LD => {
+            decode_ga_specific_config(gb, get_bit_alignment, &mut m4ac)?
+        }
+        AOT_ER_AAC_ELD => decode_eld_specific_config(gb, &mut m4ac)?,
+        // avpriv_report_missing_feature + AVERROR(ENOSYS): USAC and the
+        // remaining object types are not supported here (same as upstream's
+        // AAC LATM decoder without CONFIG_AAC_DECODER).
+        _ => return Err(-38),
+    };
+    Ok((m4ac, layout))
 }
 
 /// `ff_copy_pce_data` (libavcodec/mpeg4audio_copy_pce.h, static inline in
@@ -1387,29 +2431,97 @@ fn find_loas_sync(buf: &[u8]) -> Option<usize> {
 /// (`libavcodec/latm_template.c` + `aacdec`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LatmStreamConfig {
-    /// AudioSpecificConfig bytes; empty when the exact length cannot be
-    /// derived (a PCE with `channelConfiguration == 0`).
+    /// AudioSpecificConfig bytes; empty only when the ASC parse fails before
+    /// producing extradata (upstream `AVCodecContext.extradata`, `esize` bytes).
     pub asc: Vec<u8>,
     /// `AudioObjectType` from the ASC.
     pub object_type: i32,
     /// `channelConfiguration` from the ASC.
     pub chan_config: i32,
-    /// Channel count (`ff_mpeg4audio_channels`; 0 when a PCE carries them).
+    /// Channel count (`ff_mpeg4audio_channels`; for a PCE the derived count).
     pub channels: i32,
     /// Core sample rate.
     pub sample_rate: i32,
     /// Samples per frame (`1024` for AAC-LC long frames, `960` short...).
     pub frame_length: i32,
+    /// Channel layout the AAC decoder configures from the ASC (PCE order for
+    /// `channelConfiguration == 0`, `av_channel_layout_default` otherwise).
+    pub channel_layout: rustmpeg_codec_core::codec_par::ChannelLayout,
+}
+
+/// `latm_get_value` (libavcodec/aac/aacdec_latm.h): 2-bit byte count followed
+/// by that many bytes.
+fn latm_get_value(gb: &mut BitReader<'_>) -> u32 {
+    let length = gb.get(2);
+    gb.get_long((length + 1) * 8)
+}
+
+/// `latm_decode_audio_specific_config` (libavcodec/aac/aacdec_latm.h): parse
+/// the ASC of a `StreamMuxConfig` and derive the `esize`-byte extradata the
+/// AAC LATM decoder keeps in `AVCodecContext.extradata`. `gb` is advanced by
+/// `asclen` bits (the caller's position after the ASC).
+fn latm_decode_audio_specific_config(
+    gb: &mut BitReader<'_>,
+    asclen: i32,
+) -> Option<(
+    Vec<u8>,
+    Mpeg4AudioConfig,
+    rustmpeg_codec_core::codec_par::ChannelLayout,
+)> {
+    let config_start_bit = gb.bit_pos() as i64;
+    let mut asclen = i64::from(asclen);
+    let mut sync_extension = false;
+    let mut gbc;
+    if asclen > 0 {
+        // A declared ASC length bounds the parse; the sync extension is
+        // searched because the length is known.
+        sync_extension = true;
+        asclen = asclen.min(gb.bits_left());
+        gbc = BitReader::with_bits(gb.data(), (config_start_bit + asclen) as usize);
+        gbc.skip_long(config_start_bit);
+    } else if asclen == 0 {
+        gbc = gb.clone();
+    } else {
+        return None;
+    }
+    if gb.bits_left() <= 0 {
+        return None;
+    }
+
+    let (m4ac, layout) =
+        decode_audio_specific_config_gb(&mut gbc, config_start_bit as i32, sync_extension).ok()?;
+
+    let bits_consumed = gbc.bit_pos() as i64;
+    if bits_consumed < config_start_bit {
+        return None;
+    }
+    let bits_consumed = bits_consumed - config_start_bit;
+    if asclen == 0 {
+        asclen = bits_consumed;
+    }
+
+    // esize bytes are copied from the ASC start, zero padded past the buffer.
+    let esize = (asclen + 7) / 8;
+    let mut extradata = Vec::with_capacity(esize as usize);
+    let mut reader = gb.clone();
+    for _ in 0..esize {
+        extradata.push(reader.get(8) as u8);
+    }
+
+    gb.skip_long(asclen);
+    Some((extradata, m4ac, layout))
 }
 
 /// Parse the `AudioMuxElement` header of a LATM payload (the bytes after the
 /// 3-byte LOAS header) far enough to extract the AudioSpecificConfig.
 ///
-/// `audioMuxVersion == 0` is supported (what FFmpeg's muxer writes and what
-/// common encoders produce); version 1 carries the ASC inside `latmGetValue`
-/// fields and is not ported, so `None` is returned for it. `None` is also the
-/// answer when `useSameStreamMux == 1` (the caller reuses the previous
-/// configuration).
+/// This ports `read_audio_mux_element` / `read_stream_mux_config` /
+/// `latm_decode_audio_specific_config` from
+/// `libavcodec/aac/aacdec_latm.h` (release/9.1), including `audioMuxVersion
+/// == 1` (with `audioMuxVersionA == 0`): the ASC is then preceded by
+/// `taraFullness` and an explicit `ascLen`, both `latmGetValue()` fields.
+/// `audioMuxVersionA == 1` carries no ASC and returns `None`, as does
+/// `useSameStreamMux == 1` (the caller reuses the previous configuration).
 #[must_use]
 pub fn latm_stream_config(payload: &[u8]) -> Option<LatmStreamConfig> {
     let mut gb = BitReader::new(payload);
@@ -1417,51 +2529,60 @@ pub fn latm_stream_config(payload: &[u8]) -> Option<LatmStreamConfig> {
     if use_same_stream_mux != 0 {
         return None;
     }
+
+    // StreamMuxConfig
     let audio_mux_version = gb.get(1);
+    let mut audio_mux_version_a = 0;
     if audio_mux_version != 0 {
-        // audioMuxVersionA + tara/latmGetValue layout not ported.
+        audio_mux_version_a = gb.get(1);
+    }
+    if audio_mux_version_a != 0 {
+        // Nothing else is parsed; no ASC is present.
         return None;
+    }
+    if audio_mux_version != 0 {
+        latm_get_value(&mut gb); // taraFullness
     }
     gb.get(1); // allStreamsSameTimeFraming
     gb.get(6); // numSubFrames
-    gb.get(4); // numProgram
-    gb.get(3); // numLayer
-    // audioMuxVersion == 0: AudioSpecificConfig follows, byte aligned here
-    // (1 + 1 + 1 + 6 + 4 + 3 = 16 bits).
-    let asc_off = gb.bit_pos() / 8;
-    let asc_all = payload.get(asc_off..)?;
-    let (m4ac, off) = mpeg4audio_get_config(asc_all, true).ok()?;
-    let asc_len = asc_byte_len(asc_all, off, m4ac.chan_config);
+    if gb.get(4) != 0 {
+        // Multiple programs: AVERROR_PATCHWELCOME upstream.
+        return None;
+    }
+    if gb.get(3) != 0 {
+        // Multiple layers: AVERROR_PATCHWELCOME upstream.
+        return None;
+    }
+
+    let asclen = if audio_mux_version == 0 {
+        0
+    } else {
+        // C: int ascLen = latm_get_value(gb); (uint32_t wraps into int)
+        latm_get_value(&mut gb) as i32
+    };
+    let (asc, m4ac, layout) = latm_decode_audio_specific_config(&mut gb, asclen)?;
+
     Some(LatmStreamConfig {
-        asc: asc_len.map_or_else(Vec::new, |n| asc_all[..n].to_vec()),
+        asc,
         object_type: m4ac.object_type,
         chan_config: m4ac.chan_config,
-        channels: m4ac.channels,
+        channels: if m4ac.chan_config == 0 {
+            layout.nb_channels
+        } else {
+            m4ac.channels
+        },
         sample_rate: m4ac.sample_rate,
         frame_length: if m4ac.frame_length > 0 {
             m4ac.frame_length
         } else {
             1024
         },
+        channel_layout: if m4ac.chan_config == 0 {
+            layout
+        } else {
+            channel_layout_default(m4ac.channels)
+        },
     })
-}
-
-/// Byte length of the AudioSpecificConfig through the end of
-/// `GASpecificConfig` (`frameLengthFlag`, `dependsOnCoreCoder` [+ 14 bits],
-/// `extensionFlag`). `None` for `channelConfiguration == 0`: the PCE length is
-/// not computed here (documented limit).
-fn asc_byte_len(asc: &[u8], off: i32, chan_config: i32) -> Option<usize> {
-    if chan_config == 0 || off < 0 {
-        return None;
-    }
-    let mut gb = BitReader::new(asc);
-    gb.skip_long(i64::from(off));
-    gb.get(1); // frameLengthFlag
-    if gb.get(1) != 0 {
-        gb.skip(14); // coreCoderDelay
-    }
-    gb.get(1); // extensionFlag
-    Some((gb.bit_pos() + 7) / 8)
 }
 
 /// LOAS/LATM demuxer (`ff_loas_demuxer`).
@@ -1565,7 +2686,7 @@ impl LoasDemuxer {
         st.codecpar.sample_rate = cfg.sample_rate;
         // aac_ac3_parser.c/aacdec.c: avctx->profile = object_type - 1.
         st.codecpar.profile = cfg.object_type - 1;
-        st.codecpar.ch_layout = channel_layout_default(cfg.channels);
+        st.codecpar.ch_layout = cfg.channel_layout;
         st.codecpar.format = rustmpeg_util::AV_SAMPLE_FMT_FLTP;
         st.codecpar.frame_size = self.frame_length;
         // aacdec.c sets avctx->seek_preroll = 1024 for AAC LATM.
@@ -1619,8 +2740,8 @@ impl InputFormat for LoasDemuxer {
             let sync = find_loas_sync(&self.buf);
             let (packet_len, flush) = match sync {
                 Some(s) if self.buf.len() >= s + LOAS_HEADER_SIZE => {
-                    let size = (usize::from(self.buf[s + 1] & 0x1f) << 8)
-                        | usize::from(self.buf[s + 2]);
+                    let size =
+                        (usize::from(self.buf[s + 1] & 0x1f) << 8) | usize::from(self.buf[s + 2]);
                     let total = s + LOAS_HEADER_SIZE + size;
                     if self.buf.len() >= total {
                         (total, false)
@@ -1650,7 +2771,16 @@ impl InputFormat for LoasDemuxer {
             // syncword; the parser keeps junk in front of it).
             if let Some(s) = find_loas_sync(&packet_data) {
                 if let Some(cfg) = latm_stream_config(&packet_data[s + LOAS_HEADER_SIZE..]) {
-                    if self.config.as_ref() != Some(&cfg) {
+                    // latm_decode_audio_specific_config only reinitializes the
+                    // decoder (and refreshes extradata) when the sample rate or
+                    // channel configuration changed.
+                    let changed = match &self.config {
+                        None => true,
+                        Some(old) => {
+                            old.sample_rate != cfg.sample_rate || old.chan_config != cfg.chan_config
+                        }
+                    };
+                    if changed {
                         self.apply_config(ctx, &cfg);
                         self.config = Some(cfg);
                     }
@@ -1695,7 +2825,10 @@ fn copy_bits(pb: &mut BitWriter, src: &[u8], length: usize) {
         pb.put(16, u32::from(rb16_padded(src, 2 * i)));
     }
     if bits != 0 {
-        pb.put(bits as u32, u32::from(rb16_padded(src, 2 * words)) >> (16 - bits));
+        pb.put(
+            bits as u32,
+            u32::from(rb16_padded(src, 2 * words)) >> (16 - bits),
+        );
     }
 }
 
@@ -1709,11 +2842,7 @@ fn rb16_padded(d: &[u8], off: usize) -> u16 {
 /// `avio_write` that treats a short write as AVERROR(EIO).
 fn write_all(io: &mut dyn AvioWrite, data: &[u8]) -> Result<(), i32> {
     let n = io.avio_write(data)?;
-    if n == data.len() {
-        Ok(())
-    } else {
-        Err(-5)
-    }
+    if n == data.len() { Ok(()) } else { Err(-5) }
 }
 
 /// LATM/LOAS muxer (`ff_latm_muxer`).
@@ -1827,7 +2956,9 @@ impl LatmMuxer {
     /// has no BSF chain, so the filter name is reported for the caller.
     #[must_use]
     pub fn check_bitstream(&self, codec_id: i32, pkt: &AVPacket) -> Option<&'static str> {
-        if codec_id == AV_CODEC_ID_AAC && pkt.size() > 2 && (rb16_padded(pkt.data(), 0) & 0xfff0) == 0xfff0
+        if codec_id == AV_CODEC_ID_AAC
+            && pkt.size() > 2
+            && (rb16_padded(pkt.data(), 0) & 0xfff0) == 0xfff0
         {
             Some("aac_adtstoasc")
         } else {
@@ -1943,11 +3074,7 @@ impl OutputFormat for LatmMuxer {
             return Err(AVERROR_INVALIDDATA);
         }
 
-        let header = [
-            0x56u8,
-            0xe0 | ((len >> 8) & 0x1f) as u8,
-            (len & 0xff) as u8,
-        ];
+        let header = [0x56u8, 0xe0 | ((len >> 8) & 0x1f) as u8, (len & 0xff) as u8];
         write_all(io, &header)?;
         write_all(io, bs.as_bytes())?;
         Ok(())
@@ -2285,11 +3412,60 @@ mod tests {
     }
 
     #[test]
-    fn latm_audio_mux_version_1_not_ported() {
-        // useSameStreamMux = 0, audioMuxVersion = 1, audioMuxVersionA = 0.
+    fn pce_height_extension() {
+        // ASC of a 10-channel file produced by the native encoder
+        // (`-ac 10`): PCE with the 0xAC height extension. ffprobe 9.1:
+        // "10 channels (FL+FR+FC+LFE+BL+BR+TFL+TFR+TBL+TBR)".
+        let asc = [
+            0x12u8, 0x00, 0x05, 0x0c, 0x09, 0x00, 0x01, 0x09, 0x46, 0x60, 0x04, 0xac, 0x04, 0x40,
+            0x0a,
+        ];
+        let mut gb = BitReader::new(&asc);
+        let (c, layout) = decode_audio_specific_config_gb(&mut gb, 0, false).unwrap();
+        assert_eq!(c.chan_config, 0);
+        assert_eq!(layout.nb_channels, 10);
+        assert_eq!(
+            layout.mask,
+            (1 << 0)
+                | (1 << 1)
+                | (1 << 2)
+                | (1 << 3)
+                | (1 << 4)
+                | (1 << 5)
+                | (1 << 12)
+                | (1 << 14)
+                | (1 << 15)
+                | (1 << 17)
+        );
+    }
+
+    #[test]
+    fn latm_audio_mux_version_1() {
+        // useSameStreamMux = 0, audioMuxVersion = 1, audioMuxVersionA = 0 with
+        // no ASC bits left: the ASC parse runs out of bits.
         assert_eq!(latm_stream_config(&[0b0100_0000]), None);
+        // audioMuxVersionA = 1: no ASC is carried.
+        assert_eq!(latm_stream_config(&[0b0110_0000]), None);
         // useSameStreamMux = 1: continuation frame.
         assert_eq!(latm_stream_config(&[0b1000_0000]), None);
+    }
+
+    #[test]
+    fn pce_audio_specific_config() {
+        // ASC: LC, 44.1k, channelConfiguration 0, GASpecificConfig flags 0,
+        // element_instance_tag 0, PCE with one front SCE and no comment.
+        let asc = [0x12u8, 0x00, 0x05, 0x04, 0x00, 0x00, 0x00, 0x00];
+        let mut gb = BitReader::new(&asc);
+        let (c, layout) = decode_audio_specific_config_gb(&mut gb, 0, false).unwrap();
+        assert_eq!(c.object_type, AOT_AAC_LC);
+        assert_eq!(c.chan_config, 0);
+        assert_eq!(
+            layout,
+            rustmpeg_codec_core::codec_par::ChannelLayout::from_mask(0x4)
+        );
+        // 13 prefix bits + 3 GA flags + 4 element_instance_tag + PCE
+        // (27 fixed + 3 mixdown + 5 channel + 1 align + 8 comment length).
+        assert_eq!(gb.bit_pos(), 64);
     }
 
     #[test]
