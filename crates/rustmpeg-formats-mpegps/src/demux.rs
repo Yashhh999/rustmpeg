@@ -17,8 +17,10 @@
 //!
 //! The demuxer emits one packet per PES payload chunk, exactly like
 //! upstream `mpegps_read_packet` (FFmpeg then feeds those chunks to the
-//! per-stream parsers). `AVFMT_SHOW_IDS | AVFMT_TS_DISCONT` flags and the
-//! `read_timestamp` index hook are the only upstream pieces not modelled.
+//! per-stream parsers). `read_dts` (`read_timestamp`) is ported; the
+//! `AVFMT_SHOW_IDS | AVFMT_TS_DISCONT` format flags and the index-entry
+//! side effect of `read_timestamp` are the only upstream pieces not
+//! modelled.
 
 use std::collections::VecDeque;
 
@@ -356,7 +358,7 @@ impl MpegPsDemuxer {
 
     /// Port of `mpegps_read_pes_header`. Returns the packet payload length
     /// together with start code, PTS/DTS and start-code position.
-    fn read_pes_header(&mut self, io: &mut dyn AvioRead) -> Result<PesHeader, i32> {
+    pub(crate) fn read_pes_header(&mut self, io: &mut dyn AvioRead) -> Result<PesHeader, i32> {
         let mut last_sync;
         loop {
             // `redo:` label
@@ -956,6 +958,40 @@ impl MpegPsDemuxer {
             }
             return Ok(pkt);
         }
+    }
+
+    /// Port of `mpegps_read_dts` (`read_timestamp`): starting at `*ppos`,
+    /// scan PES headers until one for `stream_index` carries a DTS, then
+    /// update `*ppos` to its start-code position and return the DTS.
+    /// Returns `AV_NOPTS_VALUE` on failure.
+    pub fn read_dts(
+        &mut self,
+        ctx: &AVFormatContext,
+        io: &mut dyn AvioRead,
+        stream_index: usize,
+        ppos: &mut i64,
+    ) -> i64 {
+        let mut pos = *ppos;
+        let mut dts = AV_NOPTS_VALUE;
+        if Self::seek(io, pos) < 0 {
+            return AV_NOPTS_VALUE;
+        }
+
+        loop {
+            let h = match self.read_pes_header(io) {
+                Ok(h) => h,
+                Err(_) => return AV_NOPTS_VALUE,
+            };
+            pos = h.pos;
+            let id = ctx.streams.get(stream_index).map_or(0, |s| s.id);
+            if h.startcode == id && h.dts != AV_NOPTS_VALUE {
+                dts = h.dts;
+                break;
+            }
+            let _ = Self::skip(io, i64::from(h.len));
+        }
+        *ppos = pos;
+        dts
     }
 
     /// Feed a raw PES chunk through the per-stream elementary splitter.

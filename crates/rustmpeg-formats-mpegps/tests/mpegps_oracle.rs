@@ -462,6 +462,42 @@ fn parsed_packets_match_oracle_mpeg1_mp2() {
     );
 }
 
+#[test]
+fn read_dts_matches_oracle() {
+    // mpegps_read_dts (read_timestamp): first DTS per stream found from
+    // position 0 must match the first raw ffprobe packet DTS of that stream.
+    for name in [
+        "oracle_mpeg2_mp2.mpg",
+        "oracle_mpeg2_ac3.vob",
+        "oracle_mpeg1_mp2.mpg",
+    ] {
+        let data = fixture(name);
+        let (_demux, ctx, _pkts) = our_packets(&data, false);
+        let oracle = oracle_packets(&Path::new("tests/fixtures").join(name), true);
+        for si in 0..ctx.streams.len() {
+            let Some(want) = oracle
+                .iter()
+                .filter(|p| p.stream as usize == si)
+                .find_map(|p| p.dts)
+            else {
+                continue;
+            };
+            let mut demux = MpegPsDemuxer::new();
+            let mut io = MemoryIo::from_slice(&data);
+            let mut pos = 0i64;
+            let got = demux.read_dts(&ctx, &mut io, si, &mut pos);
+            assert_eq!(got, want, "{name}: stream {si} first dts");
+            assert!(pos > 0, "{name}: stream {si} position updated");
+            // Reading again from the returned position reports the same dts.
+            let mut io = MemoryIo::from_slice(&data);
+            let mut pos2 = pos;
+            let again = demux.read_dts(&ctx, &mut io, si, &mut pos2);
+            assert_eq!(again, want, "{name}: stream {si} re-read dts");
+            assert_eq!(pos2, pos, "{name}: stream {si} stable position");
+        }
+    }
+}
+
 /// Extract the elementary payloads with our demuxer and verify:
 /// - concatenation equals the oracle's `-c copy` elementary stream bytes
 /// - the oracle ffmpeg decodes them (and the whole file) without errors.
