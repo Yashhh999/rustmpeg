@@ -3910,3 +3910,8 @@
 - Oracle: ffprobe 9.1 sees APEv2 tags on a file but none over stdin - our non-seekable demuxer matches the pipe (one audio stream, identical packets); our tag for cover_png.ape is byte-identical to ffmpeg's 86-byte APEv2 tag (Artist only, no picture) and the TTA-remux fixture proves it.
 - Traps: tag bytes belong to the final packet (final size from file size; over a pipe it is finalframeblocks*8); without the gate a forward seek reads the stream to the footer and breaks the first packet; tag_bytes excludes the header for fields but includes it for tag_start.
 - ID3v1 fallback deliberately not added (ape.c never calls it).
+
+## wave-277 - filter batch 63: ahistogram/showspatial/showvolume/showwaves(pic)/afwtdn (2026-12-20)
+- [DONE] avf_ahistogram.c, avf_showspatial.c, avf_showvolume.c, avf_showwaves.c, af_afwtdn.c -> filters63.rs. 22 oracle tests byte-exact + 5 option-table unit tests (298 lib total).
+- Traps: ahistogram mixes double trig with float operands and truncates float->u8; showwaves scale drawing wraps u8; av_clipf NaN semantics; showvolume/ahistogram keep persistent in-place pictures and draw on the writable clone; afwtdn's in-place conv_down aliasing is modelled by copy (equivalent since the read cursor stays ahead).
+- Limits: showspatial reuses the pow2 FFT (non-pow2 win_size rejected); afwtdn's first-frame read-before-buffer is clamped to 0; activate() pull model via FIFOs + drain().
