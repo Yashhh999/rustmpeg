@@ -466,8 +466,7 @@ unsafe fn put_pixels_y2_avx2(row0: &[u8], row1: &[u8], dst: &mut [u8]) {
             i += 32;
         }
         while i < n {
-            *dst.get_unchecked_mut(i) =
-                pavgb(*row0.get_unchecked(i), *row1.get_unchecked(i));
+            *dst.get_unchecked_mut(i) = pavgb(*row0.get_unchecked(i), *row1.get_unchecked(i));
             i += 1;
         }
     }
@@ -529,9 +528,8 @@ unsafe fn put_no_rnd_pixels_x2_avx2(src: &[u8], dst: &mut [u8]) {
             i += 32;
         }
         while i < n {
-            *dst.get_unchecked_mut(i) = ((*src.get_unchecked(i) as u16
-                + *src.get_unchecked(i + 1) as u16)
-                >> 1) as u8;
+            *dst.get_unchecked_mut(i) =
+                ((*src.get_unchecked(i) as u16 + *src.get_unchecked(i + 1) as u16) >> 1) as u8;
             i += 1;
         }
     }
@@ -557,17 +555,13 @@ unsafe fn avg_no_rnd_pixels_x2_avx2(src: &[u8], dst: &mut [u8]) {
                 ones,
             );
             let r = _mm256_xor_si256(_mm256_avg_epu8(a, b), ones);
-            let r = _mm256_avg_epu8(
-                r,
-                _mm256_loadu_si256(dst.as_ptr().add(i) as *const __m256i),
-            );
+            let r = _mm256_avg_epu8(r, _mm256_loadu_si256(dst.as_ptr().add(i) as *const __m256i));
             _mm256_storeu_si256(dst.as_mut_ptr().add(i) as *mut __m256i, r);
             i += 32;
         }
         while i < n {
-            let no_rnd = ((*src.get_unchecked(i) as u16
-                + *src.get_unchecked(i + 1) as u16)
-                >> 1) as u8;
+            let no_rnd =
+                ((*src.get_unchecked(i) as u16 + *src.get_unchecked(i + 1) as u16) >> 1) as u8;
             *dst.get_unchecked_mut(i) = pavgb(no_rnd, *dst.get_unchecked(i));
             i += 1;
         }

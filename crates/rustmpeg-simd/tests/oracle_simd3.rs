@@ -33,7 +33,7 @@ use rustmpeg_simd::hpeldsp::{
 use rustmpeg_simd::pixelutils::{
     sad_8x8, sad_8x8_scalar, sad_16x16, sad_16x16_scalar, sad_32x32, sad_32x32_scalar,
 };
-use rustmpeg_util::pixelutils::{block_sad_16x16_c, block_sad_32x32_c, block_sad_8x8_c};
+use rustmpeg_util::pixelutils::{block_sad_8x8_c, block_sad_16x16_c, block_sad_32x32_c};
 
 /// Lengths straddling 16/32-byte blocks: 0, exact blocks, +/-1, odd
 /// tails, several larger sizes.
@@ -112,7 +112,11 @@ fn put_pixels_y2_matches_scalar_all_lengths() {
 #[test]
 fn avg_pixels_y2_matches_scalar_all_lengths() {
     for &n in LENGTHS {
-        for (s0, s1, sd) in [(0u32, 1u32, 2u32), (7, 11, 13), (0xDEAD_BEEF, 0x1234_5678, 0x9ABC)] {
+        for (s0, s1, sd) in [
+            (0u32, 1u32, 2u32),
+            (7, 11, 13),
+            (0xDEAD_BEEF, 0x1234_5678, 0x9ABC),
+        ] {
             let row0 = pattern(n, s0);
             let row1 = pattern(n, s1);
             let base = pattern(n, sd);
@@ -158,7 +162,10 @@ fn y2_exhaustive_byte_pairs() {
             put_pixels_y2_scalar(&row0, &row1, &mut expect);
             put_pixels_y2(&row0, &row1, &mut got);
             assert_eq!(got, expect, "put a={a} b={b}");
-            assert!(got.iter().all(|&x| x == pavgb(a, b)), "put closed a={a} b={b}");
+            assert!(
+                got.iter().all(|&x| x == pavgb(a, b)),
+                "put closed a={a} b={b}"
+            );
 
             let mut expect = [0x5Au8; N];
             let mut got = [0x5Au8; N];
@@ -304,23 +311,48 @@ fn pixelutils_matches_scalar_all_strides() {
 /// Cross-check against the independent C-port oracle in rustmpeg-util.
 #[test]
 fn pixelutils_matches_util_c_oracle() {
-    for (w, stride) in [(8usize, 8usize), (8, 13), (16, 16), (16, 21), (32, 32), (32, 47)] {
+    for (w, stride) in [
+        (8usize, 8usize),
+        (8, 13),
+        (16, 16),
+        (16, 21),
+        (32, 32),
+        (32, 47),
+    ] {
         let n = (w - 1) * stride + w;
         for seed in [0u32, 5, 0x1234_5678] {
             let a = pattern(n, seed);
             let b = pattern(n, seed ^ 0xA5A5);
             match w {
                 8 => {
-                    assert_eq!(sad_8x8_scalar(&a, stride, &b, stride), block_sad_8x8_c(&a, stride, &b, stride) as u64);
-                    assert_eq!(sad_8x8(&a, stride, &b, stride), block_sad_8x8_c(&a, stride, &b, stride) as u64);
+                    assert_eq!(
+                        sad_8x8_scalar(&a, stride, &b, stride),
+                        block_sad_8x8_c(&a, stride, &b, stride) as u64
+                    );
+                    assert_eq!(
+                        sad_8x8(&a, stride, &b, stride),
+                        block_sad_8x8_c(&a, stride, &b, stride) as u64
+                    );
                 }
                 16 => {
-                    assert_eq!(sad_16x16_scalar(&a, stride, &b, stride), block_sad_16x16_c(&a, stride, &b, stride) as u64);
-                    assert_eq!(sad_16x16(&a, stride, &b, stride), block_sad_16x16_c(&a, stride, &b, stride) as u64);
+                    assert_eq!(
+                        sad_16x16_scalar(&a, stride, &b, stride),
+                        block_sad_16x16_c(&a, stride, &b, stride) as u64
+                    );
+                    assert_eq!(
+                        sad_16x16(&a, stride, &b, stride),
+                        block_sad_16x16_c(&a, stride, &b, stride) as u64
+                    );
                 }
                 _ => {
-                    assert_eq!(sad_32x32_scalar(&a, stride, &b, stride), block_sad_32x32_c(&a, stride, &b, stride) as u64);
-                    assert_eq!(sad_32x32(&a, stride, &b, stride), block_sad_32x32_c(&a, stride, &b, stride) as u64);
+                    assert_eq!(
+                        sad_32x32_scalar(&a, stride, &b, stride),
+                        block_sad_32x32_c(&a, stride, &b, stride) as u64
+                    );
+                    assert_eq!(
+                        sad_32x32(&a, stride, &b, stride),
+                        block_sad_32x32_c(&a, stride, &b, stride) as u64
+                    );
                 }
             }
         }
@@ -389,7 +421,10 @@ fn unaligned_slices_match_scalar() {
             let big2 = pattern(need + off, 0x22);
             let p1 = &big1[off..off + need];
             let p2 = &big2[off..off + need];
-            assert_eq!(sad_8x8(p1, stride, p2, stride), sad_8x8_scalar(p1, stride, p2, stride));
+            assert_eq!(
+                sad_8x8(p1, stride, p2, stride),
+                sad_8x8_scalar(p1, stride, p2, stride)
+            );
         }
     }
 }

@@ -1,8 +1,8 @@
 //! Runtime feature dispatch honoring the libavutil CPU-flag mask.
 
 use rustmpeg_util::cpu::{
-    av_get_cpu_flags, AV_CPU_FLAG_AVX, AV_CPU_FLAG_AVX2, AV_CPU_FLAG_AVX512, AV_CPU_FLAG_BMI2,
-    AV_CPU_FLAG_FMA3, AV_CPU_FLAG_SSE2, AV_CPU_FLAG_SSE4, AV_CPU_FLAG_SSSE3,
+    AV_CPU_FLAG_AVX, AV_CPU_FLAG_AVX2, AV_CPU_FLAG_AVX512, AV_CPU_FLAG_BMI2, AV_CPU_FLAG_FMA3,
+    AV_CPU_FLAG_SSE2, AV_CPU_FLAG_SSE4, AV_CPU_FLAG_SSSE3, av_get_cpu_flags,
 };
 use std::sync::OnceLock;
 

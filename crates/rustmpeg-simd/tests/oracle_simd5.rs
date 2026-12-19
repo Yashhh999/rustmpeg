@@ -138,8 +138,15 @@ fn vsad_intra_exhaustive_byte_pairs() {
     for a in 0..=255u8 {
         for b in 0..=255u8 {
             let plane = [a, b];
-            assert_eq!(vsad_intra(&plane, 1, 1, 2), a.abs_diff(b) as u64, "a={a} b={b}");
-            assert_eq!(vsad_intra(&plane, 1, 1, 2), vsad_intra_scalar(&plane, 1, 1, 2));
+            assert_eq!(
+                vsad_intra(&plane, 1, 1, 2),
+                a.abs_diff(b) as u64,
+                "a={a} b={b}"
+            );
+            assert_eq!(
+                vsad_intra(&plane, 1, 1, 2),
+                vsad_intra_scalar(&plane, 1, 1, 2)
+            );
         }
     }
     // Constant row pairs at w=63 (AVX2 block + tail).
@@ -151,7 +158,10 @@ fn vsad_intra_exhaustive_byte_pairs() {
                 N as u64 * a.abs_diff(b) as u64,
                 "a={a} b={b}"
             );
-            assert_eq!(vsad_intra(&plane, N, N, 2), vsad_intra_scalar(&plane, N, N, 2));
+            assert_eq!(
+                vsad_intra(&plane, N, N, 2),
+                vsad_intra_scalar(&plane, N, N, 2)
+            );
         }
     }
 }
@@ -169,7 +179,10 @@ fn vsad_intra_lane_positions() {
         r1[pos] = 100;
         let plane = [r0, r1].concat();
         assert_eq!(vsad_intra(&plane, N, N, 2), 100, "pos={pos}");
-        assert_eq!(vsad_intra(&plane, N, N, 2), vsad_intra_scalar(&plane, N, N, 2));
+        assert_eq!(
+            vsad_intra(&plane, N, N, 2),
+            vsad_intra_scalar(&plane, N, N, 2)
+        );
     }
 }
 
@@ -216,7 +229,10 @@ fn block_sad_lane_positions() {
         a[pos] = 250;
         b[pos] = 150;
         assert_eq!(block_sad(&a, &b, N, N, 1), 100, "pos={pos}");
-        assert_eq!(block_sad(&a, &b, N, N, 1), block_sad_scalar(&a, &b, N, N, 1));
+        assert_eq!(
+            block_sad(&a, &b, N, N, 1),
+            block_sad_scalar(&a, &b, N, N, 1)
+        );
     }
 }
 
@@ -295,7 +311,10 @@ fn block_sse_lane_positions() {
         a[pos] = 255;
         b[pos] = 0;
         assert_eq!(block_sse(&a, &b, N, N, 1), 65025, "pos={pos}");
-        assert_eq!(block_sse(&a, &b, N, N, 1), block_sse_scalar(&a, &b, N, N, 1));
+        assert_eq!(
+            block_sse(&a, &b, N, N, 1),
+            block_sse_scalar(&a, &b, N, N, 1)
+        );
     }
 }
 
@@ -365,7 +384,12 @@ fn canaries_survive_read_only_kernels() {
     // The kernels have no destination; wrap the block in canary bytes and
     // check nothing is written anywhere in the buffer.
     const CANARY: u8 = 0xA7;
-    for (w, h, stride) in [(8usize, 8usize, 8usize), (16, 16, 21), (32, 8, 40), (33, 5, 41)] {
+    for (w, h, stride) in [
+        (8usize, 8usize, 8usize),
+        (16, 16, 21),
+        (32, 8, 40),
+        (33, 5, 41),
+    ] {
         let len = need(stride, w, h);
         for seed in [0u32, 5] {
             let inner = pattern(len, seed);

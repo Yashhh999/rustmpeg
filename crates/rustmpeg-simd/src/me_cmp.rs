@@ -535,10 +535,7 @@ unsafe fn block_sse_avx2(src1: &[u8], src2: &[u8], stride: usize, w: usize, h: u
                 let a = _mm256_loadu_si256(p1.add(x) as *const __m256i);
                 let b = _mm256_loadu_si256(p2.add(x) as *const __m256i);
                 // psubusb both ways + por = unsigned |a - b|, as in the asm.
-                let d = _mm256_or_si256(
-                    _mm256_subs_epu8(a, b),
-                    _mm256_subs_epu8(b, a),
-                );
+                let d = _mm256_or_si256(_mm256_subs_epu8(a, b), _mm256_subs_epu8(b, a));
                 let lo = _mm256_cvtepu8_epi16(_mm256_castsi256_si128(d));
                 let hi = _mm256_cvtepu8_epi16(_mm256_extracti128_si256::<1>(d));
                 let plo = _mm256_madd_epi16(lo, lo);

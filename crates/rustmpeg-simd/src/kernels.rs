@@ -33,7 +33,10 @@ pub fn invert_luma_inplace_scalar(buf: &mut [u8]) {
 /// summed in 64-bit, matching the asm reduction.
 pub fn sad_u8_scalar(a: &[u8], b: &[u8]) -> u64 {
     debug_assert_eq!(a.len(), b.len());
-    a.iter().zip(b.iter()).map(|(&x, &y)| x.abs_diff(y) as u64).sum()
+    a.iter()
+        .zip(b.iter())
+        .map(|(&x, &y)| x.abs_diff(y) as u64)
+        .sum()
 }
 
 /// Sum of absolute values (blocks-matching metric).
@@ -174,17 +177,11 @@ unsafe fn avg_u8_avx2(a: &[u8], b: &[u8], out: &mut [u8]) {
             let a_lo = _mm256_cvtepu8_epi16(_mm256_castsi256_si128(va));
             let b_lo = _mm256_cvtepu8_epi16(_mm256_castsi256_si128(vb));
             let _ = zero256;
-            let sum_lo = _mm256_add_epi16(
-                _mm256_add_epi16(a_lo, b_lo),
-                _mm256_set1_epi16(1),
-            );
+            let sum_lo = _mm256_add_epi16(_mm256_add_epi16(a_lo, b_lo), _mm256_set1_epi16(1));
             let avg_lo = _mm256_srli_epi16(sum_lo, 1);
             let a_hi = _mm256_cvtepu8_epi16(_mm256_extracti128_si256::<1>(va));
             let b_hi = _mm256_cvtepu8_epi16(_mm256_extracti128_si256::<1>(vb));
-            let sum_hi = _mm256_add_epi16(
-                _mm256_add_epi16(a_hi, b_hi),
-                _mm256_set1_epi16(1),
-            );
+            let sum_hi = _mm256_add_epi16(_mm256_add_epi16(a_hi, b_hi), _mm256_set1_epi16(1));
             let avg_hi = _mm256_srli_epi16(sum_hi, 1);
             // avg_lo holds bytes 0..16 widened (lanes 0..16 across both
             // 128-bit halves of the __m256i), avg_hi holds bytes 16..32.
@@ -230,7 +227,9 @@ mod tests {
 
     #[test]
     fn invert_matches_scalar_all_lengths() {
-        for &n in &[0usize, 1, 3, 7, 15, 16, 17, 31, 32, 33, 63, 64, 100, 255, 256, 1000] {
+        for &n in &[
+            0usize, 1, 3, 7, 15, 16, 17, 31, 32, 33, 63, 64, 100, 255, 256, 1000,
+        ] {
             let src = pattern(n, 42);
             let mut expect = vec![0u8; n];
             let mut got = vec![0u8; n];
