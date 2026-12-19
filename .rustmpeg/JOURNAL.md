@@ -3827,3 +3827,8 @@
 - Oracle: 4 real ffmpeg 9.1 AIFFs (v2.4 metadata, v2.3 UTF-16 TIT2, APIC PNG, CTOC+CHAP) demux exactly and re-mux BYTE-IDENTICALLY. 35 + 6 + 4 + 4 tests (clean HEAD checkout while a shared crate was mid-edit).
 - Traps: v2.4 plain-vs-syncsafe sizes need seek-back; merge_date's NULL removal reorders the dict (v2.3 roundtrip depends on reinsertion at date); APIC length excludes header fields; nb_frames increments after the muxer callback.
 - Limits: zlib-compressed frames skipped; attached pictures not queued as packets by read_packet; no encoder tag synthesized.
+
+## wave-261 - AC-3: stream params from the parser/probe decoder + mixed-chain bit rate (2026-12-19)
+- read_header now models find_stream_info: sample rate and (AC-3) layout follow the LAST COMMITTED frame while E-AC-3 layout comes from the first decoded probe frame; codec_id is the raw demuxer id (latched by the probe). E-AC-3 keeps the first decoded frame's bit rate and stops the AC-3 average after the latch. Packet durations use each frame's own rate with AV_ROUND_DOWN (1536@44.1k = 3134); the flushed packet sees stale values.
+- Oracle: six mixed AC-3/E-AC-3 chains match ffprobe field-for-field (codec, rate, channels, bit rate, duration) and every passthrough remux is byte-identical; single-frame-at-EOF and frame+junk cases assert ffprobe's 48000-vs-0 sample rate. 7 + 13 tests green.
+- Traps: the final frame is never committed (EOF flush skips the got_frame block) - a lone frame gets parameters from the probe decoder but frame+junk only gets ch_layout; E-AC-3 parser updates rate but not layout.
