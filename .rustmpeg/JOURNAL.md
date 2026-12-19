@@ -3878,3 +3878,8 @@
 - me_cmp.rs: vsad_intra (VSAD_INTRA), block_sad (SAD) and block_sse (SUM_SQUARED_ERRORS) as AVX2 intrinsics with scalar references, runtime dispatch and exact tails. 9 + 11 + 11 + 11 + 13 tests (AVX2 active on this host; exhaustive constants and lane positions).
 - Traps: `_approx` kernels (vsad_approx, put_no_rnd_pixels8_x2_approx) and the saturating-u16 kernels are deliberately NOT bit-exact with C, so they were discarded; _mm_cvtepu8_epi16 widens only the low 8 bytes; castsi128_si256 leaves the upper lane undefined (use zextsi128).
 - Limits: exact u64 sums (equal to C int for upstream block sizes); any h accepted (upstream assumes even).
+
+## wave-271 - CAF: non-seekable IO modelling + chan channel descriptions (2026-12-20)
+- Seekability flags on CafDemuxer/CafMuxer gate the three upstream seekable decisions (break after data, payload skip, chunk skip) and muxer rejection of variable packet/frame size, pakt writing and data-size patching. chan layout_tag 0 (UseChannelDescriptions) parsed with mov_get_channel_id, capping, 20-byte records and canonical retype; full layout exposed via CafDemuxState.
+- Oracle: 4 new tests - adpcm_ms over a pipe (N/A duration, 8144 frames, uniform packets, no side data), alac over a pipe fails Missing packet table like ffprobe, non-seekable mux output byte-identical to ffmpeg pipe output (data size -1, no pakt), and 5 chan fixtures match ffprobe (stereo, 2 channels FR+FL, 1 capped, unknown, invalid zero descriptions). 23 + 13 tests.
+- Traps: a pakt after data is invisible on a pipe so the last packet keeps full duration; ff_mov_read_chan returns 0 on a short size; capped descriptions skip by size-12; canonical retype can produce a non-standard native mask.
