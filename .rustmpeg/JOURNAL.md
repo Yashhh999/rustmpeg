@@ -3757,3 +3757,8 @@
 - [DONE] pcmdec.c and pcmenc.c ported (plus the pcm.c helpers again inside formats-mpegps), and mpeg.c completed with the VobSub demuxer and mpegps_read_dts. Final suite EXIT=0 (37 unit + 6 mux + 11 demux + 1 mpegvideo + 4 pcm + 4 vobsub oracle tests).
 - Oracle: 10 raw PCM formats demux/mux/seek against ffprobe and ffmpeg; VobSub .idx/.sub streams, packets, md5 and queue seek semantics match ffprobe; read_dts matches the oracle.
 - Traps: the no-bitrate packet-size fallback does not apply av_log2 (block_align 3 -> 4095); 9.1 raw PCM options are -sample_rate/-ch_layout and raw comparison needs +nofillin+noparse; VobSub alt: only affects later streams and header extradata stops at the first id:/alt:; AVPacket::default() here zeroes pts/dts/pos unlike av_packet_alloc.
+
+## wave-248 - NUT v4 broadcast/SM_DATA, APE tag writer + muxer path, util batch 17 (2026-12-19)
+- NUT: Syncpoint.wallclock + broadcast wallclock hook, SM_DATA count-before-entries bug fixed, 16-byte PARAM_CHANGE side data, UserData default arm, write_index 0 trim. 15 new tests (36 total); v4 pipe/broadcast/no-index remuxes byte-identical.
+- APE: ff_ape_write_tag with creation_time canonicalisation, ApeMuxer (tag-path muxer), read_seek_flags. 7 new tests (34 integration); the 181-byte APEv2 tag is byte-identical to ffmpeg's.
+- [DONE] util refstruct/slicethread/threadmessage/time (7 oracle tests against real libavutil harnesses).
