@@ -42,6 +42,22 @@
 //! * `InputFormat::read_seek` does not flush the caller's packet queues
 //!   (`ff_read_frame_flush`'s queue part); the demuxer state is reset, and
 //!   the local CLI calls it before reading or after draining.
+//!
+//! # Interval seeking (`avformat_seek_file`)
+//!
+//! [`OggDemuxer::read_seek_file`] is `avformat_seek_file()` over the literal
+//! `seek.c` port, with the Ogg vtable above: since Ogg has `read_seek` but no
+//! `read_seek2`, the generic fallback runs - direction chosen by the
+//! unsigned distance to the interval bounds, `av_seek_frame()` to `ts`, then
+//! (when the interval is non-degenerate and the first seek failed) the far
+//! bound followed by `ts` with the direction flipped. This is exactly the
+//! call ffprobe/ffmpeg make for `-read_intervals`/`-ss`:
+//! `avformat_seek_file(s, -1, -INT64_MAX, ts, INT64_MAX, 0)`.
+//! `AVSEEK_FLAG_BACKWARD` is cleared first, like upstream.
+//!
+//! Errors: `-1` for an invalid interval (`min_ts > ts || max_ts < ts`, the C
+//! `return -1`), `AVERROR(EINVAL)` for an out-of-range stream index, and the
+//! negative code of the seek itself when every attempt fails.
 
 use rustmpeg_format_core::avio::{AVSEEK_FLAG_ANY, AVSEEK_FLAG_BACKWARD, AvioRead};
 use rustmpeg_format_core::context::AVFormatContext;
@@ -50,7 +66,7 @@ use rustmpeg_format_core::format::{
 };
 use rustmpeg_format_core::seek::{
     SeekCaps, SeekContext, SeekFormat, SeekIo, SeekStream, av_find_default_stream_index,
-    ff_seek_frame_binary,
+    avformat_seek_file, ff_seek_frame_binary,
 };
 use rustmpeg_util::{AV_NOPTS_VALUE, av_rescale_q, pkt_flag};
 
@@ -164,7 +180,9 @@ struct OggSeekFormat<'a> {
 impl SeekFormat for OggSeekFormat<'_> {
     fn caps(&self) -> SeekCaps {
         SeekCaps {
-            read_seek: false,
+            // ff_ogg_demuxer has read_seek (ogg_read_seek) and
+            // read_timestamp (ogg_read_timestamp); no read_seek2.
+            read_seek: true,
             read_seek2: false,
             read_timestamp: true,
             read_packet: false,
@@ -174,6 +192,24 @@ impl SeekFormat for OggSeekFormat<'_> {
     fn iformat_flags(&self) -> i32 {
         // ff_ogg_demuxer.flags
         AVFMT_GENERIC_INDEX | AVFMT_TS_DISCONT | AVFMT_NOBINSEARCH
+    }
+
+    fn read_seek(
+        &mut self,
+        _s: &mut SeekContext,
+        io: &mut dyn SeekIo,
+        stream_index: i32,
+        timestamp: i64,
+        flags: i32,
+    ) -> i32 {
+        let mut avio = SeekIoAvio::new(io);
+        match self
+            .demux
+            .read_seek_stream(self.ctx, &mut avio, stream_index, timestamp, flags)
+        {
+            Ok(()) => 0,
+            Err(e) => e,
+        }
     }
 
     fn read_timestamp(
@@ -393,5 +429,46 @@ impl OggDemuxer {
             )
         };
         self.read_seek_stream(ctx, io, default, ts, AVSEEK_FLAG_BACKWARD)
+    }
+
+    /// `avformat_seek_file()`: seek to `ts` constrained to
+    /// `[min_ts, max_ts]`, in the upstream API convention - `AV_TIME_BASE`
+    /// units when `stream_index == -1`, stream time base otherwise.
+    ///
+    /// This is the interval API ffprobe's `-read_intervals` and ffmpeg's
+    /// input `-ss` use. The Ogg vtable has `read_seek` but no `read_seek2`,
+    /// so the generic fallback of `seek.c` runs (see the module docs).
+    ///
+    /// # Errors
+    ///
+    /// Returns `-1` for `min_ts > ts || max_ts < ts`, `AVERROR(EINVAL)`
+    /// (`-22`) for an invalid stream index and the negative seek error when
+    /// no position could be found.
+    pub fn read_seek_file(
+        &mut self,
+        ctx: &mut AVFormatContext,
+        io: &mut dyn AvioRead,
+        stream_index: i32,
+        min_ts: i64,
+        ts: i64,
+        max_ts: i64,
+        flags: i32,
+    ) -> Result<(), i32> {
+        let mut sc = self.seek_context(ctx);
+        let ret = {
+            let mut io_adapter = AvioSeek { io };
+            let mut fmt = OggSeekFormat { demux: self, ctx };
+            avformat_seek_file(
+                &mut sc,
+                stream_index,
+                min_ts,
+                ts,
+                max_ts,
+                flags,
+                &mut io_adapter,
+                &mut fmt,
+            )
+        };
+        if ret < 0 { Err(ret) } else { Ok(()) }
     }
 }

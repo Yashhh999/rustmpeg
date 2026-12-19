@@ -120,7 +120,7 @@ pub fn vp8_header(d: &mut OggDemuxer, ctx: &mut AVFormatContext, idx: usize) -> 
                 return Err(AVERROR_INVALIDDATA);
             }
             // ff_vorbis_stream_comment's return value is ignored upstream.
-            let _ = vorbis::stream_comment(st, &p[7..]);
+            let _ = vorbis::stream_comment(ctx, idx, &p[7..]);
         }
         _ => return Err(AVERROR_INVALIDDATA),
     }

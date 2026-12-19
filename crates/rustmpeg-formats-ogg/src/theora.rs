@@ -52,7 +52,6 @@ pub fn theora_header(
     idx: usize,
 ) -> Result<i32, i32> {
     let os = &mut d.streams[idx];
-    let st = &mut ctx.streams[idx];
 
     let first = os.buf[os.pstart];
     if first & 0x80 == 0 {
@@ -67,6 +66,7 @@ pub fn theora_header(
 
     match first {
         0x80 => {
+            let st = &mut ctx.streams[idx];
             let pkt = os.buf[os.pstart..os.pstart + os.psize].to_vec();
             let mut gb = Bits {
                 data: &pkt,
@@ -117,7 +117,7 @@ pub fn theora_header(
         }
         0x81 => {
             let comments = os.buf[os.pstart + 7..os.pstart + os.psize].to_vec();
-            crate::vorbis::stream_comment(st, &comments);
+            crate::vorbis::stream_comment(ctx, idx, &comments);
             if thp.version == 0 {
                 return Err(AVERROR_INVALIDDATA);
             }
@@ -133,6 +133,7 @@ pub fn theora_header(
     }
 
     let pkt = os.buf[os.pstart..os.pstart + os.psize].to_vec();
+    let st = &mut ctx.streams[idx];
     st.codecpar
         .extradata
         .extend_from_slice(&(os.psize as u16).to_be_bytes());

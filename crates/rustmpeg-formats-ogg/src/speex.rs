@@ -257,7 +257,7 @@ pub fn speex_header(d: &mut OggDemuxer, ctx: &mut AVFormatContext, idx: usize) -
         // ff_vorbis_stream_comment(s, st, p, os->psize); the return value is
         // ignored upstream.
         let p = os.buf[os.pstart..os.pstart + os.psize].to_vec();
-        vorbis::stream_comment(st, &p);
+        vorbis::stream_comment(ctx, idx, &p);
     }
 
     spxp.seq += 1;

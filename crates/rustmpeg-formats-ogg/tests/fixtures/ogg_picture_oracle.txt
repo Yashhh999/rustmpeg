@@ -1,0 +1,53 @@
+# Ogg attached-picture oracle, captured with the Gyan FFmpeg/ffprobe 9.1.
+#
+# Fixture generation (pic_vorbis.ogg, embedded as pic_vorbis.ogg.hex):
+#   ffmpeg -f lavfi -i color=c=red:s=16x16 -frames:v 1 pic.png
+#   # FLAC picture block: type 3 (Cover (front)), mime image/png,
+#   # description "Ogg test cover", 16x16, depth 24, colors 0, PNG payload.
+#   # pic.png is the 16x16 red frame (102 bytes, md5
+#   # 2f5cf0fcacdd96b2c39f78aaab671cb6).
+#   METADATA_BLOCK_PICTURE=AAAAAwAAAAlpbWFnZS9wbmcAAAAOT2dnIHRlc3QgY292ZXIAAAAQ
+#     AAAAEAAAABgAAAAAAAAAZolQTkcNChoKAAAADUlIRFIAAAAQAAAAEAgCAAAAkJFoNgAAAAlw
+#     SFlzAAAAAQAAAAEATyXE1gAAABhJREFUeJxj/MtAGmAhUT3DqIZRDUNHAwBoAAE73B+ZcwAA
+#     AABJRU5ErkJggg==
+#   ffmpeg -i vorbis.ogg -map 0:a -c copy \
+#          -metadata "METADATA_BLOCK_PICTURE=<base64>" pic.ogg
+#
+# Oracle commands:
+#   ffprobe -show_streams -show_packets pic.ogg
+#   ffmpeg -i pic.ogg -map 0:v -c copy extract.png   # md5 == md5(pic.png)
+#
+# Record format:
+#   FILE|name
+#   STREAM|index|codec|type|width|height|attached_pic|attached_size|attached_md5|comment|title
+#   PACKET|stream|pts|dts|size|duration|flags      (N = AV_NOPTS_VALUE)
+#   END
+#
+# The attached picture is also returned by ffprobe as a first packet
+# (stream 1, pts/dts N/A, size 102, flags K__): that packet comes from the
+# generic avformat_queue_attached_pictures() layer, not from the Ogg demuxer,
+# so it is not part of the PACKET records. Its payload is checked through the
+# stream's attached_pic (size + md5) instead.
+FILE|pic_vorbis.ogg.hex
+STREAM|0|vorbis|audio|0|0|0|-1|||
+STREAM|1|png|video|16|16|1|102|2f5cf0fcacdd96b2c39f78aaab671cb6|Cover (front)|Ogg test cover
+PACKET|0|-128|-128|31|128|K
+PACKET|0|0|0|60|576|K
+PACKET|0|576|576|39|1024|K
+PACKET|0|1600|1600|37|1024|K
+PACKET|0|2624|2624|37|1024|K
+PACKET|0|3648|3648|37|1024|K
+PACKET|0|4672|4672|37|1024|K
+PACKET|0|5696|5696|37|1024|K
+PACKET|0|6720|6720|37|1024|K
+PACKET|0|7744|7744|37|1024|K
+PACKET|0|8768|8768|37|1024|K
+PACKET|0|9792|9792|37|1024|K
+PACKET|0|10816|10816|37|1024|K
+PACKET|0|11840|11840|39|1024|K
+PACKET|0|12864|12864|37|1024|K
+PACKET|0|13888|13888|37|1024|K
+PACKET|0|14912|14912|37|1024|K
+PACKET|0|15936|15936|49|1024|K
+PACKET|0|16960|16960|126|1024|K
+END

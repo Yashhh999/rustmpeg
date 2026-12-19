@@ -112,7 +112,7 @@ pub fn opus_header(
             return Err(AVERROR_INVALIDDATA);
         }
         let comments = packet[8..].to_vec();
-        vorbis::stream_comment(st, &comments);
+        vorbis::stream_comment(ctx, idx, &comments);
         pdata.need_comments -= 1;
         return Ok(1);
     }
@@ -153,9 +153,8 @@ pub fn opus_packet(
     }
     if is_tags {
         let os = &mut d.streams[idx];
-        let st = &mut ctx.streams[idx];
         let (start, size) = (os.pstart + 8, os.psize - 8);
-        let ret = crate::vorbis::update_metadata_range(os, st, start, size);
+        let ret = crate::vorbis::update_metadata_range(ctx, idx, os, start, size);
         if ret < 0 {
             return Err(ret);
         }

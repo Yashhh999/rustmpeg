@@ -2,7 +2,8 @@
 //! `ff_vorbis_comment` in `oggparsevorbis.c`) and writing
 //! (`ff_vorbiscomment_write`).
 
-use rustmpeg_util::AVERROR_INVALIDDATA;
+use rustmpeg_format_core::context::AVFormatContext;
+use rustmpeg_util::{av_base64_decode_to_vec, AVERROR_INVALIDDATA};
 
 /// `ff_vorbiscomment_metadata_conv`.
 const METADATA_CONV: &[(&str, &str)] = &[
@@ -61,8 +62,47 @@ pub fn write_comment(out: &mut Vec<u8>, meta: &[(String, String)], vendor: &str)
 
 /// `ff_vorbis_comment`: parse a Vorbis comment block into `meta`.
 ///
-/// Returns the number of metadata updates, or a negative AVERROR.
+/// This is the `parse_picture = 0` form: `METADATA_BLOCK_PICTURE` is stored
+/// as an ordinary tag. Returns the number of metadata updates, or a negative
+/// AVERROR.
 pub fn parse_comment(buf: &[u8], meta: &mut Vec<(String, String)>) -> Result<i32, i32> {
+    parse_comment_inner(buf, meta, None)
+}
+
+/// `ff_vorbis_comment(..., parse_picture = 1)` plus the picture streams:
+/// `METADATA_BLOCK_PICTURE` entries are base64-decoded and handed to
+/// [`crate::picture::parse_picture`] (a new attached-picture stream on
+/// `ctx`), and are never stored as tags - exactly like
+/// `vorbis_parse_single_comment`.
+///
+/// Parsing errors of the picture blocks are swallowed like the C warning
+/// path (`goto end`), so the comment parse itself still succeeds.
+pub fn parse_comment_pictures(
+    ctx: &mut AVFormatContext,
+    idx: usize,
+    buf: &[u8],
+) -> Result<i32, i32> {
+    // The metadata dictionary of the stream is updated in place while `ctx`
+    // is also passed to the picture parser, so move it out temporarily.
+    let mut meta = std::mem::take(&mut ctx.streams[idx].metadata);
+    let mut pictures = Vec::new();
+    let ret = parse_comment_inner(buf, &mut meta, Some(&mut pictures));
+    ctx.streams[idx].metadata = meta;
+    for pic in pictures {
+        // ff_flac_parse_picture's error is logged and ignored upstream.
+        let _ = crate::picture::parse_picture(ctx, &pic);
+    }
+    ret
+}
+
+/// `ff_vorbis_comment` body. `pictures` is the `parse_picture` flag: when
+/// `Some`, `METADATA_BLOCK_PICTURE` values are decoded and collected instead
+/// of being added to `meta`.
+fn parse_comment_inner(
+    buf: &[u8],
+    meta: &mut Vec<(String, String)>,
+    mut pictures: Option<&mut Vec<Vec<u8>>>,
+) -> Result<i32, i32> {
     if buf.len() < 8 {
         return Err(AVERROR_INVALIDDATA);
     }
@@ -88,8 +128,21 @@ pub fn parse_comment(buf: &[u8], meta: &mut Vec<(String, String)>) -> Result<i32
             if eq > 0 && eq + 1 < entry.len() {
                 let key = String::from_utf8_lossy(&entry[..eq]).to_string();
                 let value = String::from_utf8_lossy(&entry[eq + 1..]).to_string();
-                // Cover art (METADATA_BLOCK_PICTURE) is not attached here;
-                // the metadata key itself is still exposed like a plain tag.
+                if let Some(pics) = pictures.as_deref_mut() {
+                    if key.eq_ignore_ascii_case("METADATA_BLOCK_PICTURE") {
+                        // int len = AV_BASE64_DECODE_SIZE(vl);
+                        // ret = av_base64_decode(pict, v, len);
+                        // if (ret > 0) ret = ff_flac_parse_picture(as, ...);
+                        if let Ok(decoded) = av_base64_decode_to_vec(&entry[eq + 1..]) {
+                            if !decoded.is_empty() {
+                                pics.push(decoded);
+                            }
+                        }
+                        p += s as usize;
+                        n -= 1;
+                        continue;
+                    }
+                }
                 let key = convert_key(&key);
                 if let Some(existing) = meta.iter_mut().find(|(k, _)| *k == key) {
                     existing.1.push(';');

@@ -356,8 +356,8 @@ pub fn ogm_header(d: &mut OggDemuxer, ctx: &mut AVFormatContext, idx: usize) -> 
         p.skip(7);
         if p.left() > 1 {
             let len = p.left() - 1;
-            let data = &p.remaining()[..len];
-            vorbis::stream_comment(&mut ctx.streams[idx], data);
+            let data = p.remaining()[..len].to_vec();
+            vorbis::stream_comment(ctx, idx, &data);
         }
     }
 

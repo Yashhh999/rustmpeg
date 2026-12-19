@@ -246,6 +246,88 @@ fn seek_matches_ffprobe_oracle() {
 }
 
 #[test]
+fn seek_file_matches_ffprobe_oracle() {
+    // ffprobe -read_intervals <T>% calls
+    //   avformat_seek_file(s, -1, -INT64_MAX, T, INT64_MAX, 0)
+    // (ffprobe.c read_interval_packets), so the very same oracle record
+    // validates OggDemuxer::read_seek_file.
+    let oracle = load_oracle();
+    for f in &oracle {
+        let data = fixture_bytes(&f.name);
+        let (mut demux, mut ctx, mut io) = open(&f.name, &data);
+        for s in &f.seeks {
+            demux
+                .read_seek_file(&mut ctx, &mut io, -1, -i64::MAX, s.ts, i64::MAX, 0)
+                .unwrap_or_else(|e| panic!("{}: seek file to {} us failed with {e}", f.name, s.ts));
+            let mut ours = Vec::new();
+            while ours.len() < s.packets.len() {
+                match demux.read_packet(&mut ctx, &mut io) {
+                    Ok(p) => ours.push(pkt_rec(&ctx, &p)),
+                    Err(e) => panic!(
+                        "{}: seek file {} us: packet {} failed with {e}",
+                        f.name,
+                        s.ts,
+                        ours.len()
+                    ),
+                }
+            }
+            for (i, (a, b)) in ours.iter().zip(s.packets.iter()).enumerate() {
+                assert_eq!(a, b, "{}: seek file {} us: packet {i}", f.name, s.ts);
+            }
+        }
+    }
+}
+
+#[test]
+fn seek_file_interval_semantics() {
+    let data = fixture_bytes("seek_vp8.ogg.hex");
+    let (mut demux, mut ctx, mut io) = open("interval.ogg", &data);
+
+    // min_ts > ts or max_ts < ts: the C avformat_seek_file returns -1.
+    assert_eq!(
+        demux
+            .read_seek_file(&mut ctx, &mut io, -1, 10, 5, 20, 0)
+            .unwrap_err(),
+        -1
+    );
+    assert_eq!(
+        demux
+            .read_seek_file(&mut ctx, &mut io, -1, 0, 25, 20, 0)
+            .unwrap_err(),
+        -1
+    );
+    // Invalid stream index: AVERROR(EINVAL).
+    assert_eq!(
+        demux
+            .read_seek_file(&mut ctx, &mut io, 99, i64::MIN, 0, i64::MAX, 0)
+            .unwrap_err(),
+        -22
+    );
+
+    // A bounded interval around a target still seeks and yields packets.
+    demux
+        .read_seek_file(&mut ctx, &mut io, -1, 250_000, 500_000, 750_000, 0)
+        .unwrap();
+    let p = demux.read_packet(&mut ctx, &mut io).unwrap();
+    assert!(p.size() > 0);
+
+    // A degenerate exact interval [T, T, T] takes the forward direction
+    // (the unsigned distances are equal) and lands on a valid position.
+    demux
+        .read_seek_file(&mut ctx, &mut io, -1, 1_050_000, 1_050_000, 1_050_000, 0)
+        .unwrap();
+    let p = demux.read_packet(&mut ctx, &mut io).unwrap();
+    assert!(p.size() > 0);
+
+    // A target past the end still succeeds: the generic search clamps to the
+    // last timestamp found (ffprobe -read_intervals 10% behaves the same).
+    demux
+        .read_seek_file(&mut ctx, &mut io, -1, -i64::MAX, 10_000_000, i64::MAX, 0)
+        .unwrap();
+    let _ = demux.read_packet(&mut ctx, &mut io).unwrap();
+}
+
+#[test]
 fn seek_back_and_forth_keeps_state_consistent() {
     // Seek forward, read one packet, seek backward, read one packet: the
     // second seek must fully reset the demuxer (no leftover lastpts or

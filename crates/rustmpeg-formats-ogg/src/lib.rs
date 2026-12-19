@@ -42,6 +42,10 @@
 //!   Vorbis/Opus/FLAC/Theora/VP8/Speex header builders.
 //! - `libavformat/vorbiscomment.c` (write path): vendor string and
 //!   `key=value` comment serialization used by the header builders.
+//! - `libavformat/flac_picture.c` through `rustmpeg-formats-flac`:
+//!   `METADATA_BLOCK_PICTURE` comments become attached-picture streams
+//!   (`src/picture.rs`, called from every Ogg mapping that parses Vorbis
+//!   comments).
 //!
 //! The old FLAC (`\177FLAC` with the Ogg mapping of the pre-standard
 //! encapsulation) codec is not registered; such streams are skipped exactly
@@ -57,6 +61,7 @@ pub mod flac;
 pub mod mux;
 pub mod ogm;
 pub mod opus;
+pub mod picture;
 pub mod seek;
 pub mod skeleton;
 pub mod speex;

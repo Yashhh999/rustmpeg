@@ -74,8 +74,8 @@ pub fn flac_header(
         st.codecpar.extradata = extra.to_vec();
         st.time_base = AVRational::new(1, samplerate as i32);
     } else if mdt == FLAC_METADATA_TYPE_VORBIS_COMMENT {
-        let comments = &pkt[4..];
-        vorbis::stream_comment(st, comments);
+        let comments = pkt[4..].to_vec();
+        vorbis::stream_comment(ctx, idx, &comments);
     }
     Ok(1)
 }
@@ -96,8 +96,7 @@ pub fn flac_packet(
     if os.psize > 0 && (os.buf[os.pstart] & 0x7F) == FLAC_METADATA_TYPE_VORBIS_COMMENT {
         // Metadata update; the comment payload starts after the block header.
         let (start, size) = (os.pstart + 4, os.psize - 4);
-        let st_meta = &mut ctx.streams[idx];
-        let ret = vorbis::update_metadata_range(os, st_meta, start, size);
+        let ret = vorbis::update_metadata_range(ctx, idx, os, start, size);
         if ret < 0 {
             return Err(ret);
         }

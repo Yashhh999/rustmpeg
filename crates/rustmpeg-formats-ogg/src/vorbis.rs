@@ -9,6 +9,9 @@ use crate::codecs::CodecPrivate;
 use crate::demux::{OggDemuxer, OggStream, OGG_FLAG_EOS};
 use crate::vorbiscomment;
 
+/// `AVSTREAM_EVENT_FLAG_METADATA_UPDATED` (libavformat/avformat.h).
+pub const AVSTREAM_EVENT_FLAG_METADATA_UPDATED: i32 = 0x0001;
+
 /// `VORBIS_FLAG_HEADER`.
 pub const VORBIS_FLAG_HEADER: i32 = 0x0001;
 /// `VORBIS_FLAG_COMMENT`.
@@ -403,29 +406,34 @@ pub fn pack_dictionary(meta: &[(String, String)]) -> Vec<u8> {
 
 /// `ff_vorbis_update_metadata`: reparse the comment packet, replace stream
 /// metadata and queue the packed dictionary for the next packet.
-pub fn update_metadata(os: &mut OggStream, st: &mut AVStream) -> i32 {
+pub fn update_metadata(ctx: &mut AVFormatContext, idx: usize, os: &mut OggStream) -> i32 {
     if os.psize <= 8 {
         return 0;
     }
     let start = os.pstart + 7;
     let size = os.psize - 8;
-    update_metadata_range(os, st, start, size)
+    update_metadata_range(ctx, idx, os, start, size)
 }
 
 /// `ff_vorbis_update_metadata` over an explicit buffer range.
 pub fn update_metadata_range(
+    ctx: &mut AVFormatContext,
+    idx: usize,
     os: &mut OggStream,
-    st: &mut AVStream,
     start: usize,
     size: usize,
 ) -> i32 {
     let buf = os.buf[start..start + size].to_vec();
-    st.metadata.clear();
-    match vorbiscomment::parse_comment(&buf, &mut st.metadata) {
+    ctx.streams[idx].metadata.clear();
+    match vorbiscomment::parse_comment_pictures(ctx, idx, &buf) {
         Err(e) => e,
         Ok(updates) => {
-            let packed = pack_dictionary(&st.metadata);
-            os.new_metadata_size = if st.metadata.is_empty() { 0 } else { packed.len() };
+            if updates > 0 {
+                ctx.streams[idx].event_flags |= AVSTREAM_EVENT_FLAG_METADATA_UPDATED;
+            }
+            let meta = &ctx.streams[idx].metadata;
+            let packed = pack_dictionary(meta);
+            os.new_metadata_size = if meta.is_empty() { 0 } else { packed.len() };
             os.new_metadata = Some(packed);
             updates
         }
@@ -433,9 +441,14 @@ pub fn update_metadata_range(
 }
 
 /// `ff_vorbis_stream_comment`.
-pub fn stream_comment(st: &mut AVStream, buf: &[u8]) -> i32 {
-    match vorbiscomment::parse_comment(buf, &mut st.metadata) {
-        Ok(updates) => updates,
+pub fn stream_comment(ctx: &mut AVFormatContext, idx: usize, buf: &[u8]) -> i32 {
+    match vorbiscomment::parse_comment_pictures(ctx, idx, buf) {
+        Ok(updates) => {
+            if updates > 0 {
+                ctx.streams[idx].event_flags |= AVSTREAM_EVENT_FLAG_METADATA_UPDATED;
+            }
+            updates
+        }
         Err(e) => e,
     }
 }
@@ -483,8 +496,8 @@ pub fn vorbis_header(
     }
 
     if pkt_type == 3 {
-        let updated = update_metadata(os, st) >= 0;
         let psize = os.psize;
+        let updated = update_metadata(ctx, idx, os) >= 0;
         let CodecPrivate::Vorbis(pdata) = os.private.as_mut().unwrap() else {
             return Err(AVERROR_INVALIDDATA);
         };
@@ -656,7 +669,7 @@ pub fn vorbis_packet(
     }
 
     if flags & VORBIS_FLAG_COMMENT != 0 {
-        let ret = update_metadata(&mut d.streams[idx], &mut ctx.streams[idx]);
+        let ret = update_metadata(ctx, idx, &mut d.streams[idx]);
         if ret < 0 {
             return Err(ret);
         }

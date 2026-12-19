@@ -11,6 +11,10 @@ description = "Ogg demuxer and muxer (libavformat oggdec.c/oggenc.c + oggparse*.
 rustmpeg-util = { path = "../rustmpeg-util" }
 rustmpeg-codec-core = { path = "../rustmpeg-codec-core" }
 rustmpeg-format-core = { path = "../rustmpeg-format-core" }
+# Shared upstream helper: libavformat/flac_picture.c (`ff_flac_parse_picture`)
+# is used by both the FLAC demuxer and the Ogg Vorbis-comment parser, and its
+# port already lives in rustmpeg-formats-flac. No code is duplicated here.
+rustmpeg-formats-flac = { path = "../rustmpeg-formats-flac" }
 
 [lints]
 workspace = true
