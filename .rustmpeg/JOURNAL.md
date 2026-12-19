@@ -4067,3 +4067,9 @@
 - [DONE] h274.c, aom_film_grain.c, elsdec.c -> codecs-image (14 oracle tests: H.274 pixel-exact against ffmpeg, AV1 grain pixel-exact on 7 cases cross-checked against compiled C, ELS state-exact over 80 streams). After this the image-codec pool has no un-delivered entry left.
 - [DONE] mccdec.c, mccenc.c -> formats-subs (MCC demux matches ffprobe on 3 fixtures with both eia608_extract modes; MCC mux is BYTE-IDENTICAL to ffmpeg for 6 variants). Crate total 164 tests.
 - Traps: the SEI RBSP stop bit is stripped before parsing; av_crc tables are byte-swapped upstream; the H.274 grain slice indexes at (y_offset, x_offset); the AOM chroma padding needs a spare sample, not a wider stride; MCC cc_pad literals carry NULs, convert() wraps u8, and any time-code decrease is a 24h wrap.
+
+## wave-309 - MP3 audit complete + full mp3enc muxer (2026-12-20)
+- AUDIT.md (included in the crate docs) records the line-by-line table for mp3dec.c (15 rows + 4 helpers), mp3enc.c (17), id3v2.c/id3v1.c (40) and id3v2enc.c (23) - every function ported, adapted or n/a.
+- New src/mp3enc.rs: complete muxer (Xing/Info frame with 400-bag TOC, CBR/VBR, first-frame header rebuild, tag CRC; ID3v2 + ID3v1 writing; APIC; audio queue; delay/padding). Probe corrected to C (buf2+1, whole_used, 1 MiB cap, strict magic), MPADecodeHeader2 full fields + ff_mpa_encode_header + free-format return 1, read_header in upstream order, CRC-gated Xing encoder tag, SKIP_SAMPLES side data injection.
+- Oracle: whole-file mux BYTE-IDENTICAL to ffmpeg 9.1 for v2.4/v2.3, UTF-8/UTF-16, padding 100, picture and ReplayGain cases; demux fields match ffprobe; probe tiers 52/25; ID3v1 tail split matches. 83 tests.
+- Traps: buf = buf2+1; whole_used is dead upstream; the Xing dummy header grows by bitrate index until the LAME area fits; Info overwrites Xing little-endian; the ID3v1 comment key has become COMM after conversion so comments never reach ID3v1.
