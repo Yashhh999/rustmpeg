@@ -3770,3 +3770,8 @@
 ## wave-250 - GXF: metadata wiring, pts_wrap_bits, indexed seek (2026-12-19)
 - gxf.c/gxfenc.c extensions: timecode metadata both ways, creation_time parse, pts_wrap_bits (32 demux / 64 mux), gxf_seek with stream index. 34 unit + 11 oracle tests; the new creation_time fixture remuxes BYTE-IDENTICALLY (all 8 fixtures do).
 - Traps: creation_time is written to UMF but never recovered by the demuxer; the material NAME embeds the path after the last '/', so a backslash path changes packet sizes; gxf_seek tolerates +-4 fields and FFABS(i64::MIN) stays negative (wrapping_abs reproduced).
+
+## wave-251 - TTA: ID3v1 at EOF + binary APE items as streams (2026-12-19)
+- id3v1.rs (literal id3v1.c: genre table, 511-byte cap trim, track condition, filesize > 128 guard) called at the start of read_header before the TTA magic check; APE binary items now create attached-picture or attachment streams (ff_img_tags, disposition, stream metadata).
+- Oracle: ID3v1 fields match ffprobe exactly (7 fields, trimming, genre 255 dropped); demux->mux of the ID3v1 file is byte-identical to ffmpeg; binary APE stream 1 = attached PNG, stream 2 = attachment extradata; tag-order hiding matches. 52 tests, EXIT=0.
+- Traps: seekability gating is unconditional here (whole file available); Latin-1/UTF-8 lossy conversions documented; short binary payloads keep CORRUPT for pics but fail for extradata.
