@@ -3888,3 +3888,8 @@
 - av1_trace.rs (literal read side of cbs_av1_syntax_template + cbs_av1_read_unit dispatch) added; trace_headers.rs now traces HEVC PPS (range/multilayer/SCC extensions) and slice segment headers, on top of H.264/MPEG-2/HEVC parameter sets. 8 oracle tests, each comparing every log line (prefix stripped) and asserting byte-identical passthrough (AV1 328/1017/326 lines, HEVC 500/650).
 - Traps: PowerShell 2> splits long stderr lines (use cmd /c); ffprobe -show_data hexdumps leak the ASCII column; a one-element pipeline is a scalar (wrap with @()); HEVC byte_alignment traces a one bit first; AV1 subexp prints a zero-bit line and ns counts an extra bit; non-tile AV1 OBUs need a trailing-bits byte.
 - Limits: VVC still untraced; HEVC SEI untraced; AV1 tile data untraced (like C).
+
+## wave-273 - util batch 19: the AV_TX framework (tx.c + float/double/int32 templates) (2026-12-20)
+- [DONE] libavutil/tx.c, tx_float.c, tx_double.c, tx_int32.c (+ tx_template shared) -> rustmpeg-util/src/tx.rs + tx_template.rs. 4260/4260 oracle cases match the C: 18 AVTXTypes, 32 lengths, forward/inverse, all flag sets, 3 scales and 969 init-error cases - comparing both output hashes AND the codelet chains av_tx_init selects. 202 unit tests.
+- Traps: RESCALE mirrors llrintf's FLOAT parameter (double product rounded to f32 first); int32 uses wrapping ops with i128 round31; dctIII/dstI pass sizeof(float) strides even for double/int32; fft9 int32 reads in[0] after writing out[0] when aliased; inverse MDCT doubles the map with negative source indices; complex stride is in bytes so the root int32/double FFT stride 0 collapses writes onto element 0.
+- Limits: hashes are platform-specific (pure-C codelets with forced scalar CPU); only out-of-place calls are replayed.
