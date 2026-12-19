@@ -576,6 +576,19 @@ fn id3v1_tail_metadata_oracle() {
     );
 }
 
+/// The trailing ID3v1 tag is never delivered as audio: the whole-frame model
+/// stops at EOF after the last frame, like the parser that drops the tag.
+/// Reference `ffprobe -show_entries packet=size,pos`: 417/418/418 at
+/// 417, 834, 1252.
+#[test]
+fn id3v1_tail_is_not_delivered_as_audio() {
+    let (_, pkts) = demux_named("id3v2", "c_v1_only.mp3");
+    let sizes: Vec<usize> = pkts.iter().map(|p| p.data().len()).collect();
+    let poss: Vec<i64> = pkts.iter().map(|p| p.pos).collect();
+    assert_eq!(sizes, [417, 418, 418]);
+    assert_eq!(poss, [417, 834, 1252]);
+}
+
 #[test]
 fn id3v2_metadata_wins_over_id3v1() {
     // Prepending an ID3v2 tag to a file with an ID3v1 tail must keep the
@@ -849,4 +862,21 @@ fn id3v2chap_roundtrip_v4() {
 #[test]
 fn id3v2chap_ambiguous_v4() {
     chap_roundtrip(4, true);
+}
+
+// ---------------------------------------------------------------------------
+// mp3_read_probe
+// ---------------------------------------------------------------------------
+
+/// The probe tiers of `mp3_read_probe` on a real file. `probe_input_format_
+/// internal` strips the ID3v2 tag before `read_probe`, so the audio starts at
+/// the Xing frame and the frame chain gives the extension score + 2. On the
+/// raw tagged file the chain starts at offset 0 inside the tag, so the lower
+/// max-frames tier applies instead.
+#[test]
+fn probe_real_file_tiers() {
+    let data = load("seek_cbr.mp3");
+    let tag = id3v2_tag_len(&data) as usize;
+    assert_eq!(rustmpeg_formats_mp3::probe_bytes(&data[tag..]), 52);
+    assert_eq!(rustmpeg_formats_mp3::probe_bytes(&data), 25);
 }

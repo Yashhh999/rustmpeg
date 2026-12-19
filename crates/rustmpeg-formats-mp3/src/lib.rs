@@ -21,14 +21,20 @@
 //! clamp are modelled by whole-frame packets; when `mp3_seek` returns `-1`
 //! (no TOC option and no fast seek) `demux.c`'s `seek_frame_generic` fallback
 //! is outside the local `InputFormat` trait, so `read_seek` returns the error.
+//!
+//! The muxer ([`Mp3Muxer`], `libavformat/mp3enc.c`) is in [`mp3enc`]. The
+//! full line-by-line audit of `mp3dec.c`, `mp3enc.c`, `id3v2.c` and
+//! `id3v2enc.c` - every function, its port status and the documented limits -
+//! follows.
+
+#![doc = include_str!("../AUDIT.md")]
 
 #![forbid(unsafe_code)]
 
+use rustmpeg_codec_core::avcodec::AV_PKT_DATA_SKIP_SAMPLES;
 use rustmpeg_codec_core::codec_id::*;
-use rustmpeg_format_core::avio::{AVSEEK_FLAG_BACKWARD, AvioRead, AvioWrite};
-use rustmpeg_format_core::context::{
-    AVFormatContext, InputFormat, OutputFormat, flags as fmt_flags,
-};
+use rustmpeg_format_core::avio::{AVSEEK_FLAG_BACKWARD, AvioRead};
+use rustmpeg_format_core::context::{AVFormatContext, InputFormat, flags as fmt_flags};
 use rustmpeg_format_core::seek::{
     AVINDEX_KEYFRAME, AVIndexEntry, ff_add_index_entry, ff_index_search_timestamp,
 };
@@ -38,6 +44,9 @@ use rustmpeg_util::{
 
 pub mod id3v2;
 pub mod id3v2enc;
+pub mod mp3enc;
+
+pub use mp3enc::Mp3Muxer;
 
 const BITRATE_TAB: [[[u16; 15]; 3]; 2] = [
     [
@@ -75,16 +84,62 @@ const CHECK_WRONG_HEADER: i32 = -1;
 const CHECK_SEEK_FAILED: i32 = -2;
 /// `XING_TOC_COUNT`.
 const XING_TOC_COUNT: usize = 100;
+/// `RELATIVE_TS_BASE` (avformat_internal.h).
+const RELATIVE_TS_BASE: i64 = i64::MAX - (1i64 << 48);
 
-#[derive(Debug, Clone, Copy)]
+/// `is_relative` (avformat_internal.h).
+fn is_relative(ts: i64) -> bool {
+    ts > RELATIVE_TS_BASE - (1i64 << 48)
+}
+
+/// `MPADecodeHeader2` as filled by `ff_mpegaudio_decode_header`
+/// (mpegaudiodecheader.c). `frame_size == 0` and `bit_rate == 0` mean free
+/// format, where `avpriv_mpegaudio_decode_header2` returns 1 (the frame size
+/// must be computed externally).
+#[derive(Debug, Clone, Copy, Default)]
 struct Hdr {
     lsf: i32,
     layer: i32,
     sample_rate: i32,
+    /// 0..8 (index into the 3-entry table, offset by MPEG version).
+    sample_rate_index: i32,
     channels: i32,
     bit_rate: i32,
+    bitrate_index: i32,
     frame_size: usize,
     spf: i32,
+    error_protection: i32,
+    padding: i32,
+    mode: i32,
+    mode_ext: i32,
+    private_bit: i32,
+    copyright: i32,
+    original: i32,
+    emphasis: i32,
+}
+
+impl Hdr {
+    /// `ff_mpa_encode_header` (mpegaudiodecheader.h).
+    fn encode_header(&self) -> u32 {
+        let version = if self.sample_rate_index < 6 {
+            3 - self.sample_rate_index / 3
+        } else {
+            0
+        };
+        (0xffeu32 << 20)
+            | ((version as u32) << 19)
+            | (((4 - self.layer) as u32) << 17)
+            | ((u32::from(self.error_protection == 0)) << 16)
+            | ((self.bitrate_index as u32) << 12)
+            | (((self.sample_rate_index % 3) as u32) << 10)
+            | ((self.padding as u32) << 9)
+            | ((self.private_bit as u32) << 8)
+            | ((self.mode as u32) << 6)
+            | ((self.mode_ext as u32) << 4)
+            | ((self.copyright as u32) << 3)
+            | ((self.original as u32) << 2)
+            | (self.emphasis as u32)
+    }
 }
 
 fn check_header(header: u32) -> bool {
@@ -96,7 +151,10 @@ fn check_header(header: u32) -> bool {
         && (header & (3 << 10)) != 3 << 10
 }
 
-/// `avpriv_mpegaudio_decode_header2` (non-free-format subset).
+/// `avpriv_mpegaudio_decode_header2` (`ff_mpegaudio_decode_header`).
+///
+/// Returns the decoded header; `frame_size == 0` is the free-format case
+/// where the C function returns 1. `None` is a negative return: bad header.
 fn parse_header(header: u32) -> Option<Hdr> {
     if !check_header(header) {
         return None;
@@ -112,19 +170,10 @@ fn parse_header(header: u32) -> Option<Hdr> {
         sri = 0;
     }
     let sample_rate = FREQ_TAB[sri as usize] >> (lsf + mpeg25);
-    let bitrate_index = ((header >> 12) & 0xF) as usize;
+    let bitrate_index = ((header >> 12) & 0xF) as i32;
     let padding = ((header >> 9) & 1) as i32;
     let mode = ((header >> 6) & 3) as i32;
     let channels = if mode == 3 { 1 } else { 2 };
-    if bitrate_index == 0 {
-        return None; // free format: unsupported here (upstream parser handles)
-    }
-    let br = BITRATE_TAB[lsf as usize][(layer - 1) as usize][bitrate_index] as i32;
-    let frame_size = match layer {
-        1 => ((br * 12000) / sample_rate + padding) * 4,
-        2 => (br * 144000) / sample_rate + padding,
-        _ => (br * 144000) / (sample_rate << lsf) + padding,
-    };
     let spf = match layer {
         1 => 384,
         2 => 1152,
@@ -136,15 +185,37 @@ fn parse_header(header: u32) -> Option<Hdr> {
             }
         }
     };
-    Some(Hdr {
+    let mut h = Hdr {
         lsf,
         layer,
         sample_rate,
+        sample_rate_index: sri + 3 * (lsf + mpeg25),
         channels,
-        bit_rate: br * 1000,
-        frame_size: frame_size as usize,
+        bit_rate: 0,
+        bitrate_index,
+        frame_size: 0,
         spf,
-    })
+        error_protection: (((header >> 16) & 1) as i32) ^ 1,
+        padding,
+        mode,
+        mode_ext: ((header >> 4) & 3) as i32,
+        private_bit: ((header >> 8) & 1) as i32,
+        copyright: ((header >> 3) & 1) as i32,
+        original: ((header >> 2) & 1) as i32,
+        emphasis: (header & 3) as i32,
+    };
+    if bitrate_index != 0 {
+        let br = BITRATE_TAB[lsf as usize][(layer - 1) as usize][bitrate_index as usize] as i32;
+        h.bit_rate = br * 1000;
+        let frame_size = match layer {
+            1 => ((br * 12000) / sample_rate + padding) * 4,
+            2 => (br * 144000) / sample_rate + padding,
+            _ => (br * 144000) / (sample_rate << lsf) + padding,
+        };
+        h.frame_size = frame_size as usize;
+    }
+    // bitrate_index == 0: free format, frame size unknown (C returns 1).
+    Some(h)
 }
 
 fn rb32(d: &[u8], off: usize) -> u32 {
@@ -152,6 +223,7 @@ fn rb32(d: &[u8], off: usize) -> u32 {
 }
 
 /// ID3v2 tag length at `data` (0 when absent): syncsafe size + 10 (+footer).
+/// This is `ff_id3v2_tag_len` without the preceding `ff_id3v2_match`.
 fn id3v2_len(data: &[u8]) -> usize {
     if data.len() < 10 || &data[0..3] != b"ID3" {
         return 0;
@@ -163,11 +235,31 @@ fn id3v2_len(data: &[u8]) -> usize {
     10 + size + if data[5] & 0x10 != 0 { 10 } else { 0 }
 }
 
-/// Port of `mp3_read_probe` scoring tiers. The demuxer declares
-/// ID3V2_AUTO, so the framework strips any ID3v2 tag before probing;
-/// mirror that here.
+/// `ff_id3v2_match(ID3v2_DEFAULT_MAGIC)` + `ff_id3v2_tag_len`, returning 0
+/// when the magic does not match.
+fn id3v2_match_len(data: &[u8]) -> usize {
+    if data.len() < 10
+        || data[0] != b'I'
+        || data[1] != b'D'
+        || data[2] != b'3'
+        || data[3] == 0xff
+        || data[4] == 0xff
+        || data[6] & 0x80 != 0
+        || data[7] & 0x80 != 0
+        || data[8] & 0x80 != 0
+        || data[9] & 0x80 != 0
+    {
+        return 0;
+    }
+    id3v2_len(data)
+}
+
+/// Port of `mp3_read_probe` scoring tiers.
+///
+/// Like the C function this does not strip `ID3v2` tags itself: the caller
+/// that declares `FF_INFMT_FLAG_ID3V2_AUTO` (`probe_input_format_internal`
+/// in format.c) already skipped them before `read_probe`.
 pub fn probe_bytes(data: &[u8]) -> i32 {
-    let data = &data[id3v2_len(data).min(data.len())..];
     let mut buf0 = 0usize;
     while buf0 + 4 < data.len() && data[buf0] == 0 {
         buf0 += 1;
@@ -185,10 +277,15 @@ pub fn probe_bytes(data: &[u8]) -> i32 {
         while buf2 < end {
             let header = rb32(data, buf2);
             let Some(h) = parse_header(header) else { break };
+            if h.frame_size == 0 {
+                // Free format: decode_header2 returns 1, the C loop breaks
+                // (`ret != 0`) before counting the frame.
+                break;
+            }
             let available = h.frame_size.min(end - buf2);
             let mut header_emu = 0;
             let mut buf3 = buf2 + 4;
-            while buf3 + 4 <= buf2 + available {
+            while buf3 < buf2 + available {
                 if rb32(data, buf3) & MP3_MASK == header & MP3_MASK {
                     header_emu += 1;
                 }
@@ -208,22 +305,29 @@ pub fn probe_bytes(data: &[u8]) -> i32 {
         max_framesizes = max_framesizes.max(framesizes);
         if buf == buf0 {
             first_frames = frames;
-            if buf2 >= end {
+            // C: buf2 == end + sizeof(uint32_t), i.e. the chain consumed the
+            // whole buffer exactly.
+            if buf2 == data.len() {
                 whole_used = true;
             }
         }
-        buf += 1;
+        buf = buf2 + 1; // C for-loop increment: buf = buf2 + 1
     }
     let buf_size = data.len() as i64;
     const EXT: i32 = 50;
+    let id3_len = id3v2_match_len(&data[buf0.min(data.len())..]) as i64;
     if first_frames >= 7 {
         EXT + 2
     } else if max_frames > 200 && buf_size < 2 * max_framesizes as i64 {
         EXT
     } else if max_frames >= 4 && buf_size < 2 * max_framesizes as i64 {
         EXT / 2
-    } else if id3v2_len(&data[buf0..]) > 0 && 2 * id3v2_len(&data[buf0..]) as i64 >= buf_size {
-        if buf_size < 4096 { EXT / 4 } else { EXT - 2 }
+    } else if id3_len > 0 && 2 * id3_len >= buf_size {
+        if buf_size < rustmpeg_format_core::format::PROBE_BUF_MAX as i64 {
+            EXT / 4
+        } else {
+            EXT - 2
+        }
     } else if first_frames > 1 && whole_used {
         5
     } else if max_frames >= 1 && buf_size < 10 * max_framesizes as i64 {
@@ -347,7 +451,8 @@ fn parse_info_tag(
     // falls back to the bitrate estimate.
     // uint64_t fsize = avio_size(pb); int64_t pos = avio_tell(pb);
     // fsize = fsize >= pos ? fsize - pos : 0;
-    let fsize = (data.len() as u64).saturating_sub(frame_off as u64);
+    // `pos` is after the 4-byte frame header read by mp3_parse_vbr_tags.
+    let fsize = (data.len() as u64).saturating_sub(frame_off as u64 + 4);
     if fsize != 0 && t.header_filesize != 0 {
         let min = fsize.min(t.header_filesize);
         let delta = fsize.max(t.header_filesize) - min;
@@ -380,46 +485,65 @@ fn parse_info_tag(
     // LAME extension: 9-byte version, rev, lowpass, peak(4), rgain(2+2),
     // flags, abr, delays(3: start_pad<<12 | end_pad), misc, gain, preset(2),
     // musiclen(4), musiccrc(2), infocrc(2)
-    if q + 9 <= data.len() {
-        let ver = &data[q..q + 9];
-        t.lame = ver.starts_with(b"LAME") || ver.starts_with(b"Lavf") || ver.starts_with(b"Lavc");
-        if t.lame {
-            let dpos = q + 9 + 1 + 1 + 4 + 2 + 2 + 1 + 1;
-            if dpos + 3 <= data.len() {
-                let v = ((data[dpos] as u32) << 16)
-                    | ((data[dpos + 1] as u32) << 8)
-                    | data[dpos + 2] as u32;
-                t.start_pad = (v >> 12) as i64;
-                t.end_pad = (v & 4095) as i64;
-            }
-        }
+    // avio_read / avio_r8 past EOF see zero padding.
+    let r8 = |o: usize| -> u8 { data.get(o).copied().unwrap_or(0) };
+    let version: [u8; 9] = std::array::from_fn(|i| r8(q + i));
+    t.lame = version.starts_with(b"LAME") || version.starts_with(b"Lavf") || version.starts_with(b"Lavc");
+    if t.lame {
+        let dpos = q + 9 + 1 + 1 + 4 + 2 + 2 + 1 + 1;
+        let v = (u32::from(r8(dpos)) << 16)
+            | (u32::from(r8(dpos + 1)) << 8)
+            | u32::from(r8(dpos + 2));
+        t.start_pad = (v >> 12) as i64;
+        t.end_pad = (v & 4095) as i64;
     }
     (t, toc_entries)
 }
 
 /// `mp3_parse_vbri_tag`: VBRI header 32 bytes after the MPEG header.
 /// Returns (stream bytes, frame count).
+///
+/// The C code seeks to `base + 36` before reading; seeking past EOF succeeds
+/// and `avio_r*` then returns zeros, which the padded reads mirror.
 fn parse_vbri_tag(data: &[u8], base: usize) -> Option<(u64, u64)> {
     let p = base + 4 + 32;
-    if p + 18 > data.len() || &data[p..p + 4] != b"VBRI" {
+    let r8 = |o: usize| -> u8 { data.get(o).copied().unwrap_or(0) };
+    let rb16p = |o: usize| -> u16 { u16::from(r8(o)) << 8 | u16::from(r8(o + 1)) };
+    let rb32p = |o: usize| -> u32 {
+        u32::from(r8(o)) << 24
+            | u32::from(r8(o + 1)) << 16
+            | u32::from(r8(o + 2)) << 8
+            | u32::from(r8(o + 3))
+    };
+    if [r8(p), r8(p + 1), r8(p + 2), r8(p + 3)] != *b"VBRI" {
         return None;
     }
-    let version = u16::from_be_bytes([data[p + 4], data[p + 5]]);
-    if version != 1 {
+    if rb16p(p + 4) != 1 {
         return None;
     }
-    // skip delay (2) and quality (2)
-    let header_filesize = rb32(data, p + 10) as u64;
-    let frames = rb32(data, p + 14) as u64;
+    // skip delay and quality
+    let header_filesize = u64::from(rb32p(p + 10));
+    let frames = u64::from(rb32p(p + 14));
     Some((header_filesize, frames))
 }
 
+/// `av_dict_get(md, key, NULL, AV_DICT_IGNORE_SUFFIX)`: first entry whose key
+/// starts with `prefix`, compared case-insensitively like C's `av_toupper`.
+fn metadata_has_prefix(k: &str, prefix: &str) -> bool {
+    k.len() >= prefix.len()
+        && k.as_bytes()[..prefix.len()].eq_ignore_ascii_case(prefix.as_bytes())
+}
+
 /// `find_itunes_smpb`: a COMM language key, a TXXX description key, or the
-/// bare key (files remuxed by older versions).
+/// bare key (files remuxed by older versions). Dictionary lookups are
+/// case-insensitive.
 fn find_itunes_smpb(metadata: &[(String, String)]) -> Option<&str> {
     const COMMENT: &str = "comment-iTunSMPB";
+    // while ((de = av_dict_get(metadata, comment, de, AV_DICT_IGNORE_SUFFIX))):
+    // a sequential scan visits the same entries in the same order.
     for (k, v) in metadata {
-        if let Some(lang) = k.strip_prefix(COMMENT) {
+        if metadata_has_prefix(k, COMMENT) {
+            let lang = &k[COMMENT.len()..];
             // und and xxx come without a suffix, the rest as a three letter one.
             if lang.is_empty() || (lang.starts_with('-') && lang.len() == 4) {
                 return Some(v);
@@ -428,7 +552,7 @@ fn find_itunes_smpb(metadata: &[(String, String)]) -> Option<&str> {
     }
     metadata
         .iter()
-        .find(|(k, _)| k == "iTunSMPB")
+        .find(|(k, _)| k.eq_ignore_ascii_case("iTunSMPB"))
         .map(|(_, v)| v.as_str())
 }
 
@@ -520,13 +644,9 @@ fn xing_encoder_tag(data: &[u8], frame_off: usize, h: &Hdr) -> Option<String> {
     if crc_pos + 2 > data.len() || q + 9 > data.len() {
         return None;
     }
+    // The C code writes the encoder metadata for any version string when the
+    // tag CRC matches (the LAME-only gate above it is for the delay fields).
     let version = &data[q..q + 9];
-    if !(version.starts_with(b"LAME")
-        || version.starts_with(b"Lavf")
-        || version.starts_with(b"Lavc"))
-    {
-        return None;
-    }
     let stored = u16::from_be_bytes([data[crc_pos], data[crc_pos + 1]]) as u32;
     let tab = rustmpeg_util::av_crc_get_table(rustmpeg_util::AvCrcId::Crc16AnsiLe)?;
     let computed = rustmpeg_util::av_crc(tab, 0, &data[frame_off..crc_pos]);
@@ -568,6 +688,14 @@ pub struct Mp3Demuxer {
     stream_duration: i64,
     /// `si->data_offset`: the audio start (position after the header).
     data_offset: i64,
+    /// `sti->start_skip_samples` (LAME priming or iTunSMPB priming).
+    start_skip_samples: i64,
+    /// `sti->first_discard_sample`.
+    first_discard_sample: i64,
+    /// `sti->last_discard_sample`.
+    last_discard_sample: i64,
+    /// `sti->skip_samples`, consumed by the first packet.
+    skip_samples: i64,
 }
 
 impl Mp3Demuxer {
@@ -620,16 +748,19 @@ impl Mp3Demuxer {
         let mut off = from;
         while off + 4 <= self.data.len() && off - from < 64 * 1024 {
             if let Some(h) = self.frame_at(off) {
-                if first.is_none() {
-                    // framesize sanity: must fit (or be last partial)
-                    if h.frame_size >= 4 {
+                // frame_size 0 is free format, which check() rejects.
+                if h.frame_size >= 4 {
+                    if first.is_none() {
                         first = Some((off, h));
                     }
-                }
-                let next = off + h.frame_size;
-                if let Some(h2) = self.frame_at(next) {
-                    if h2.sample_rate == h.sample_rate && h2.layer == h.layer {
-                        return Some((off, h));
+                    let next = off + h.frame_size;
+                    if let Some(h2) = self.frame_at(next) {
+                        if h2.frame_size >= 4
+                            && h2.sample_rate == h.sample_rate
+                            && h2.layer == h.layer
+                        {
+                            return Some((off, h));
+                        }
                     }
                 }
             }
@@ -656,10 +787,10 @@ impl Mp3Demuxer {
             return CHECK_WRONG_HEADER;
         }
         match parse_header(header) {
-            Some(h) => h.frame_size as i32,
-            // ff_mpa_check_header passed but decode_header2 failed (free
-            // format is the documented non-portable subset).
-            None => CHECK_WRONG_HEADER,
+            // decode_header2 returns 1 for free format (frame size unknown);
+            // the C caller treats any nonzero return as a wrong header.
+            Some(h) if h.frame_size > 0 => h.frame_size as i32,
+            _ => CHECK_WRONG_HEADER,
         }
     }
 
@@ -825,7 +956,18 @@ impl InputFormat for Mp3Demuxer {
         if self.data.len() < 4 {
             return Err(AVERROR_INVALIDDATA);
         }
-        let start0 = id3v2_len(&self.data);
+        // avformat_open_input reads the leading ID3v2 tag(s) with
+        // ff_id3v2_match/ff_id3v2_tag_len before read_header; consecutive
+        // tags are consumed by the same loop.
+        let mut start0 = 0usize;
+        while start0 + 10 <= self.data.len() {
+            let l = id3v2_match_len(&self.data[start0..]);
+            if l == 0 {
+                break;
+            }
+            start0 = start0.saturating_add(l);
+        }
+        start0 = start0.min(self.data.len());
 
         // mp3_read_header: s->metadata = si->id3v2_meta;
         // if (!av_dict_count(s->metadata)) ff_id3v1_read(s);
@@ -848,34 +990,38 @@ impl InputFormat for Mp3Demuxer {
             ctx.metadata = dict;
         }
 
-        let (off, h) = self.find_frame(start0).ok_or(AVERROR_INVALIDDATA)?;
-        self.pos = off;
-        self.sample_rate = h.sample_rate;
-
-        let codec_id = match h.layer {
-            1 => AV_CODEC_ID_MP1,
-            2 => AV_CODEC_ID_MP2,
-            _ => AV_CODEC_ID_MP3,
-        };
-
         // mp3_parse_vbr_tags: Xing/Info, VBRI and iTunSMPB all live on the
-        // first frame right after the ID3v2 tag (the demuxer may resync over
-        // junk later, but the tag parse uses that first header).
+        // first frame right after the ID3v2 tag(s) (`off = avio_tell`).
+        let mut pos = start0;
         let mut vbr = VbrTag::default();
         let mut toc_entries: Vec<AVIndexEntry> = Vec::new();
         let mut xing_enc = None;
         let mut itunes: Option<(i64, i64, i64)> = None;
-        if h.layer == 3 {
-            if let Some(h0) = self.frame_at(start0) {
+        let mut vbr_header: Option<Hdr> = None;
+        self.frame_duration = 0;
+
+        if let Some(c) = self.frame_at(start0) {
+            // avpriv_mpegaudio_decode_header2 >= 0; for free format it
+            // returns 1 and vbrtag_size stays 0 (frame size unknown).
+            let vbrtag_size = c.frame_size;
+            // C: a non-layer-3 header sets ret = -1 and skips the tag parse
+            // (read_header then seeks back to off).
+            if c.layer == 3 {
+                vbr_header = Some(c);
+                self.frame_duration = av_rescale_q(
+                    c.spf as i64,
+                    AVRational::new(1, c.sample_rate),
+                    AVRational::new(1, TB_DEN as i32),
+                );
                 // usetoc/fast_seek are open-time options upstream; the local
                 // demuxer exposes usetoc as a field and fastseek via
                 // AVFormatContext.flags.
                 let fill_index = self.usetoc || (ctx.flags & fmt_flags::FAST_SEEK != 0);
-                let (tag, entries) = parse_info_tag(&self.data, start0, &h0, fill_index);
+                let (tag, entries) = parse_info_tag(&self.data, start0, &c, fill_index);
                 vbr = tag;
                 toc_entries = entries;
                 if vbr.found {
-                    xing_enc = xing_encoder_tag(&self.data, start0, &h0);
+                    xing_enc = xing_encoder_tag(&self.data, start0, &c);
                 }
                 if let Some((filesize, frames)) = parse_vbri_tag(&self.data, start0) {
                     vbr.header_filesize = filesize;
@@ -890,7 +1036,7 @@ impl InputFormat for Mp3Demuxer {
                                 && samples != 0
                                 && (vbr.frames == 0
                                     || priming + samples + remainder
-                                        == vbr.frames as i64 * h0.spf as i64)
+                                        == vbr.frames as i64 * c.spf as i64)
                             {
                                 itunes = Some((priming, remainder, samples));
                             }
@@ -899,7 +1045,7 @@ impl InputFormat for Mp3Demuxer {
                 }
                 // Skip the VBR tag frame when it carried frame/size info.
                 if vbr.frames != 0 || vbr.header_filesize != 0 {
-                    self.pos = start0 + h0.frame_size;
+                    pos = start0 + vbrtag_size;
                 }
             }
         }
@@ -907,7 +1053,7 @@ impl InputFormat for Mp3Demuxer {
         // mp3_read_header: resync from the current position over up to
         // 64 KiB of junk; the seek index is relative to the end of the xing
         // vbr headers, so shift it by the final audio start.
-        let audio_start = self.sync_scan(self.pos)?;
+        let audio_start = self.sync_scan(pos)?;
         self.pos = audio_start;
         self.data_offset = audio_start as i64;
         for e in &mut toc_entries {
@@ -918,21 +1064,34 @@ impl InputFormat for Mp3Demuxer {
         self.frames = vbr.frames;
         self.header_filesize = vbr.header_filesize;
         self.is_cbr = vbr.is_cbr;
-        self.frame_duration = if h.layer == 3 {
-            av_rescale_q(
-                h.spf as i64,
-                AVRational::new(1, h.sample_rate),
-                AVRational::new(1, TB_DEN as i32),
-            )
-        } else {
-            0
+
+        // The parameters will be extracted from the compressed bitstream
+        // upstream; this port fills them from the first synced header.
+        let h = match self.frame_at(audio_start) {
+            Some(h) if h.frame_size >= 4 => h,
+            _ => self
+                .find_frame(start0)
+                .map(|(_, h)| h)
+                .ok_or(AVERROR_INVALIDDATA)?,
+        };
+        self.sample_rate = h.sample_rate;
+
+        let codec_id = match h.layer {
+            1 => AV_CODEC_ID_MP1,
+            2 => AV_CODEC_ID_MP2,
+            _ => AV_CODEC_ID_MP3,
         };
 
+        // Header used by mp3_parse_vbr_tags for its timestamp math (falls
+        // back to the synced header when the tag parse did not run).
+        let hv = vbr_header.unwrap_or(h);
         let initial_padding = if let Some((priming, _, _)) = itunes {
             // Contrary to the LAME tag, the priming count covers the
             // decoder delay.
             priming as i32
-        } else if vbr.lame && (vbr.start_pad > 0 || vbr.end_pad > 0) {
+        } else if vbr.lame {
+            // sti->start_skip_samples = start_pad + 528 + 1 (also when both
+            // delay fields are zero: the decoder delay is always skipped).
             (vbr.start_pad + MP3_DECODER_DELAY) as i32
         } else {
             0
@@ -946,35 +1105,54 @@ impl InputFormat for Mp3Demuxer {
         } else {
             0
         };
+        // Gapless fields that demux.c turns into AV_PKT_DATA_SKIP_SAMPLES
+        // (start_skip -> skip_samples on the first packet, first/last
+        // discard -> discard_padding on the last one).
+        let mut start_skip_samples = 0i64;
+        let mut first_discard_sample = 0i64;
+        let mut last_discard_sample = 0i64;
+        if let Some((priming, remainder, samples)) = itunes {
+            start_skip_samples = priming;
+            first_discard_sample = priming + samples;
+            last_discard_sample = priming + samples + remainder;
+        } else if vbr.lame {
+            start_skip_samples = vbr.start_pad + MP3_DECODER_DELAY;
+            if vbr.frames > 0 {
+                first_discard_sample =
+                    -vbr.end_pad + MP3_DECODER_DELAY + vbr.frames as i64 * hv.spf as i64;
+                last_discard_sample = vbr.frames as i64 * hv.spf as i64;
+            }
+        }
+        self.start_skip_samples = start_skip_samples;
+        self.first_discard_sample = first_discard_sample;
+        self.last_discard_sample = last_discard_sample;
+        self.skip_samples = 0;
         let tb = rustmpeg_util::AVRational::new(1, TB_DEN as i32);
         let to_tb = |samples: i64| -> i64 {
-            // av_rescale_q(samples, {1, sample_rate}, tb)
-            (samples as i128 * TB_DEN as i128 / h.sample_rate.max(1) as i128) as i64
+            av_rescale_q(samples, AVRational::new(1, hv.sample_rate.max(1)), tb)
         };
 
-        // duration: VBR tag frame count when present, else filesize/bitrate
-        // estimate (upstream estimate_timings_from_bitrate: single rescale
-        // from bytes to stream tb, no intermediate sample truncation)
+        // Stream duration: the VBR tag frame count when present (the
+        // iTunSMPB duration wins), else left to estimate_timings_from_bitrate.
         let mut dur_samples: i64 = 0;
         let mut dur_tb_est: i64 = 0;
+        let mut tag_duration = false;
         if let Some((_, _, samples)) = itunes {
             dur_samples = samples;
+            tag_duration = true;
         } else if vbr.frames > 0 {
-            dur_samples = vbr.frames as i64 * h.spf as i64 - vbr.start_pad - vbr.end_pad;
+            dur_samples = vbr.frames as i64 * hv.spf as i64 - vbr.start_pad - vbr.end_pad;
+            tag_duration = true;
         } else if h.bit_rate > 0 {
-            // estimate_timings_from_bitrate over the bytes left after the
-            // header (the VBR tag frame is already skipped above).
+            // estimate_timings_from_bit_rate: av_rescale(filesize, 8 * tb.den,
+            // bit_rate * tb.num) over the bytes after data_offset.
             let audio_bytes = self.data.len().saturating_sub(self.pos) as i128;
             let br = h.bit_rate as i128;
             dur_tb_est = ((audio_bytes * 8 * TB_DEN as i128 + br / 2) / br) as i64;
             dur_samples = (dur_tb_est as i128 * h.sample_rate as i128 / TB_DEN as i128) as i64;
         }
 
-        let st_start = if initial_padding != 0 {
-            to_tb(initial_padding as i64)
-        } else {
-            0
-        };
+        let st_start = to_tb(initial_padding as i64);
         let st_duration = if dur_tb_est > 0 {
             dur_tb_est
         } else if dur_samples > 0 {
@@ -994,8 +1172,8 @@ impl InputFormat for Mp3Demuxer {
             // VBR bitrate from the Xing/VBRI stream size (upstream only sets
             // it for non-CBR files with a known byte count).
             if vbr.header_filesize > 0 && !vbr.is_cbr && vbr.frames > 0 {
-                let den = vbr.frames as i128 * h.spf as i128;
-                st.codecpar.bit_rate = ((vbr.header_filesize as i128 * 8 * h.sample_rate as i128
+                let den = vbr.frames as i128 * hv.spf as i128;
+                st.codecpar.bit_rate = ((vbr.header_filesize as i128 * 8 * hv.sample_rate as i128
                     + den / 2)
                     / den) as i64;
             }
@@ -1003,8 +1181,10 @@ impl InputFormat for Mp3Demuxer {
             st.codecpar.trailing_padding = trailing_padding;
             st.codecpar.frame_size = h.spf;
             st.time_base = tb;
+            // avpriv_set_pts_info(st, 64, 1, 14112000)
+            st.pts_wrap_bits = 64;
             st.start_time = st_start;
-            if dur_samples > 0 {
+            if tag_duration || dur_tb_est > 0 {
                 st.duration = st_duration;
             }
             if let Some(enc) = xing_enc {
@@ -1105,64 +1285,43 @@ impl InputFormat for Mp3Demuxer {
         }
         self.next_pts += pkt.duration;
         self.pos = off + len;
+
+        // demux.c: inject AV_PKT_DATA_SKIP_SAMPLES from the gapless fields
+        // read_header stored (the local AVFormatContext has no FFStream to
+        // keep them on).
+        let sample_rate = h.sample_rate.max(1) as i64;
+        let ts_to_samples = |ts: i64| -> i64 {
+            av_rescale(
+                ts,
+                pkt.time_base.num as i64 * sample_rate,
+                i64::from(pkt.time_base.den),
+            )
+        };
+        let mut discard_padding = 0i64;
+        if self.first_discard_sample != 0 && pkt.pts != rustmpeg_util::AV_NOPTS_VALUE {
+            let pts = pkt.pts - if is_relative(pkt.pts) { RELATIVE_TS_BASE } else { 0 };
+            let sample = ts_to_samples(pts);
+            let duration = i64::from(h.spf).max(ts_to_samples(pkt.duration));
+            let end_sample = sample.saturating_add(duration);
+            if duration > 0
+                && end_sample >= self.first_discard_sample
+                && sample < self.last_discard_sample
+            {
+                discard_padding = (end_sample - self.first_discard_sample).min(duration);
+            }
+        }
+        if self.start_skip_samples != 0 && (pkt.pts == 0 || pkt.pts == RELATIVE_TS_BASE) {
+            self.skip_samples = self.start_skip_samples;
+        }
+        self.skip_samples = self.skip_samples.max(0);
+        if self.skip_samples != 0 || discard_padding != 0 {
+            let mut d = [0u8; 10];
+            d[0..4].copy_from_slice(&(self.skip_samples as u32).to_le_bytes());
+            d[4..8].copy_from_slice(&(discard_padding as u32).to_le_bytes());
+            pkt.side_data.push((AV_PKT_DATA_SKIP_SAMPLES as i32, d.to_vec()));
+            self.skip_samples = 0;
+        }
         Ok(pkt)
-    }
-}
-
-#[derive(Debug, Default)]
-pub struct Mp3Muxer {
-    started: bool,
-}
-
-impl Mp3Muxer {
-    #[must_use]
-    pub fn new() -> Self {
-        Self::default()
-    }
-}
-
-impl OutputFormat for Mp3Muxer {
-    fn name(&self) -> &'static str {
-        "mp3"
-    }
-
-    fn long_name(&self) -> &'static str {
-        "MP2/3 (MPEG audio layer 2/3)"
-    }
-
-    fn write_header(
-        &mut self,
-        ctx: &mut AVFormatContext,
-        _io: &mut dyn AvioWrite,
-    ) -> Result<(), i32> {
-        let st = ctx.streams.first().ok_or(-22)?;
-        if st.codecpar.codec_id != AV_CODEC_ID_MP3 && st.codecpar.codec_id != AV_CODEC_ID_MP2 {
-            return Err(-22);
-        }
-        self.started = true;
-        ctx.format_name = "mp3".to_string();
-        Ok(())
-    }
-
-    fn write_packet(
-        &mut self,
-        _ctx: &mut AVFormatContext,
-        io: &mut dyn AvioWrite,
-        pkt: &AVPacket,
-    ) -> Result<(), i32> {
-        if !self.started {
-            return Err(-22);
-        }
-        io.avio_write(pkt.data())?;
-        Ok(())
-    }
-
-    fn write_trailer(
-        &mut self,
-        _ctx: &mut AVFormatContext,
-        _io: &mut dyn AvioWrite,
-    ) -> Result<(), i32> {
-        Ok(())
     }
 }
 
@@ -1173,6 +1332,41 @@ mod tests {
     #[test]
     fn probe_rejects_garbage() {
         assert_eq!(probe_bytes(b"hello world, not mp3 at all........"), 0);
+        assert_eq!(probe_bytes(&[0u8; 100]), 0);
+    }
+
+    /// MPEG1 layer III 128 kbit/s 44100 Hz stereo frames (417 bytes each).
+    fn frame_chain(n: usize) -> Vec<u8> {
+        let mut data = Vec::new();
+        for _ in 0..n {
+            data.extend_from_slice(&0xFFFB_9000u32.to_be_bytes());
+            data.resize(data.len() + 417 - 4, 0);
+        }
+        data
+    }
+
+    #[test]
+    fn probe_frame_chain_scores() {
+        // first_frames >= 7 -> AVPROBE_SCORE_EXTENSION + 2
+        assert_eq!(probe_bytes(&frame_chain(8)), 52);
+        // max_frames >= 4 and buf_size < 2 * max_framesizes -> score / 2
+        assert_eq!(probe_bytes(&frame_chain(4)), 25);
+        // one or two frames -> minimal score
+        assert_eq!(probe_bytes(&frame_chain(2)), 1);
+        assert_eq!(probe_bytes(&frame_chain(1)), 1);
+    }
+
+    #[test]
+    fn probe_id3v2_fallback_and_probe_buf_max() {
+        // A tag that claims more bytes than the probe buffer: the ID3v2
+        // fallback tier applies (no MPEG frames found).
+        let mut data = b"ID3\x04\x00\x00\x7f\x7f\x7f\x7f".to_vec();
+        data.resize(4096, 0);
+        // p->buf_size < PROBE_BUF_MAX -> AVPROBE_SCORE_EXTENSION / 4
+        assert_eq!(probe_bytes(&data), 12);
+        // At PROBE_BUF_MAX the larger fallback score is used.
+        data.resize(1 << 20, 0);
+        assert_eq!(probe_bytes(&data), 48);
     }
 
     #[test]
@@ -1181,9 +1375,33 @@ mod tests {
         let h = parse_header(0xFFFB_9000).unwrap();
         assert_eq!(h.layer, 3);
         assert_eq!(h.sample_rate, 44100);
+        assert_eq!(h.sample_rate_index, 0);
         assert_eq!(h.frame_size, (128_000 * 144) / 44100);
         assert_eq!(h.spf, 1152);
         assert_eq!(h.channels, 2);
+        assert_eq!(h.bitrate_index, 9);
+        assert_eq!(h.error_protection, 0);
+        // ff_mpa_encode_header round trip
+        assert_eq!(h.encode_header(), 0xFFFB_9000);
+
+        // MPEG2.5 layer III (version bits 00): sample rate >> 2, spf 576.
+        let h25 = parse_header(0xFFE3_8000).unwrap();
+        assert_eq!(h25.sample_rate, 11025);
+        assert_eq!(h25.spf, 576);
+        assert_eq!(h25.lsf, 1);
+        assert_eq!(h25.layer, 3);
+    }
+
+    #[test]
+    fn free_format_header_decodes_without_frame_size() {
+        // bitrate index 0: avpriv_mpegaudio_decode_header2 returns 1 and
+        // leaves frame_size/bit_rate zero (check() treats it as wrong).
+        let h = parse_header(0xFFFB_0000).unwrap();
+        assert_eq!(h.frame_size, 0);
+        assert_eq!(h.bit_rate, 0);
+        assert_eq!(h.bitrate_index, 0);
+        assert_eq!(h.sample_rate, 44100);
+        assert_eq!(h.spf, 1152);
     }
 
     #[test]

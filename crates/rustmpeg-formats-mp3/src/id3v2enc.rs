@@ -585,8 +585,11 @@ fn id3v2_3_metadata_split_date(pm: &mut Metadata) {
                 i += 1;
             }
             if byte(i) == 0 || byte(i) == b'-' {
-                let year = &value[..4.min(value.len())];
-                dict_set(&mut dst, "TYER", Some(year), 0);
+                // av_strlcpy(year, value, 5): raw bytes, so a 4-byte prefix
+                // may split a UTF-8 sequence (kept lossily here).
+                let n = 4.min(v.len());
+                let year = String::from_utf8_lossy(&v[..n]).into_owned();
+                dict_set(&mut dst, "TYER", Some(&year), 0);
                 if byte(i) == b'-'
                     && (b'0'..=b'1').contains(&byte(i + 1))
                     && byte(i + 2).is_ascii_digit()

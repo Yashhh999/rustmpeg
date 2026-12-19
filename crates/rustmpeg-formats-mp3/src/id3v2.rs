@@ -127,9 +127,8 @@ pub fn dict_set(m: &mut Metadata, key: &str, value: Option<&str>, flags: u32) {
         }
         if let Some(v) = value {
             if flags & AV_DICT_APPEND != 0 {
-                let joined = format!("{}{}", m[i].1, v);
-                m.swap_remove(i);
-                m.push((key.to_string(), joined));
+                // C appends to the existing value in place (same position).
+                m[i].1.push_str(v);
                 return;
             }
         }
