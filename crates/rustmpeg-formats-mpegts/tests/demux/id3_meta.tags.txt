@@ -1,0 +1,4 @@
+com.apple.streaming.transportStreamTimestamp=95443.66
+comment-eng=timed id3 comment
+id3v2_priv.com.apple.streaming.transportStreamTimestamp=\x00\x00\x00\x00\x00\x00\x00\x01
+title=Timed ID3 title

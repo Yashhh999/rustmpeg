@@ -64,6 +64,16 @@ impl MpegTsDemuxer {
             self.split_audio(si, raw, codec_id, stream_id);
         } else {
             let mut raw = raw;
+            // compute_pkt_fields(): key flag for parser-less packets of DATA
+            // streams (`pkt->flags |= AV_PKT_FLAG_KEY`). Intra-only codecs
+            // are covered by the video parser heuristic below.
+            if ctx
+                .streams
+                .get(si)
+                .is_some_and(|st| st.codecpar.codec_type == AVMEDIA_TYPE_DATA)
+            {
+                raw.flags |= pkt_flag::KEY;
+            }
             if is_video && is_keyframe_video(codec_id, raw.data()) {
                 raw.flags |= pkt_flag::KEY;
             }

@@ -2,7 +2,7 @@
 //! `mpegts_push_data`, `new_pes_packet`, `mpegts_set_stream_info`,
 //! `mpegts_find_stream_type`, `read_sl_header` (mpegts.c, release/9.1).
 
-use rustmpeg_format_core::context::AVFormatContext;
+use rustmpeg_format_core::context::{AVFormatContext, AVStream};
 use rustmpeg_util::{pkt_flag, AVPacket, AVRational, AV_NOPTS_VALUE};
 
 use super::*;
@@ -677,8 +677,16 @@ impl MpegTsDemuxer {
         pkt.side_data
             .push((AV_PKT_DATA_MPEGTS_STREAM_ID, vec![pes.stream_id]));
 
-        // timed_id3_update_metadata: documented limit (id3v2.c not ported).
-        let _ = ctx;
+        // timed_id3_update_metadata (mpegts.c): the metadata carried by a
+        // timed-ID3 PES payload is merged into the stream metadata.
+        if pes.st >= 0
+            && ctx.streams[pes.st as usize].codecpar.codec_id == AV_CODEC_ID_TIMED_ID3
+        {
+            let ret = timed_id3_update_metadata(&mut ctx.streams[pes.st as usize], &data);
+            if ret < 0 {
+                return ret;
+            }
+        }
         self.out_pkt = Some(pkt);
         0
     }
@@ -790,6 +798,25 @@ impl MpegTsDemuxer {
 
         ((br.bit_index + 7) >> 3) as i32
     }
+}
+
+/// `timed_id3_update_metadata` (mpegts.c): parse the ID3v2 tag in a timed-ID3
+/// PES payload (`ff_id3v2_read_dict` + `ff_id3v2_parse_priv_dict`, id3v2.c)
+/// and copy the resulting dictionary into the stream metadata
+/// (`av_dict_copy(&s->metadata, metadata, 0)`).
+fn timed_id3_update_metadata(st: &mut AVStream, data: &[u8]) -> i32 {
+    use super::id3v2;
+    let mut io = rustmpeg_format_core::avio::MemoryIo::from_slice(data);
+    let mut tag = id3v2::id3v2_read_dict(&mut io, id3v2::ID3V2_DEFAULT_MAGIC);
+    id3v2::id3v2_parse_priv_dict(&mut tag.metadata, &tag.extra_meta);
+    if tag.metadata.is_empty() {
+        return 0;
+    }
+    for (key, value) in &tag.metadata {
+        id3v2::dict_set(&mut st.metadata, key, Some(value.as_str()), 0);
+    }
+    st.event_flags |= AVSTREAM_EVENT_FLAG_METADATA_UPDATED;
+    0
 }
 
 // ---------------------------------------------------------------------------

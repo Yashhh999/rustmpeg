@@ -47,6 +47,7 @@ const CASES: &[&str] = &[
     "multi_stream.ts",
     "mpeg2_ac3.m2ts",
     "raw_pcr.ts",
+    "wrap_33bit.ts",
 ];
 
 fn fixture_dir() -> PathBuf {
@@ -435,6 +436,11 @@ fn demux_multi_stream() {
 #[test]
 fn demux_m2ts() {
     check_case("mpeg2_ac3.m2ts");
+}
+
+#[test]
+fn demux_wrap_33bit() {
+    check_case("wrap_33bit.ts");
 }
 
 #[test]

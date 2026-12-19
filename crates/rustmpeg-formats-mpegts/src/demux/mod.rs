@@ -25,21 +25,21 @@
 //! - `AVStreamGroup` handling (`create_stream_groups`, LCEVC/Dolby Vision
 //!   grouping): format-core has no stream-group API. The descriptors are
 //!   still parsed and their per-stream effects applied.
-//! - Dolby Vision side data: `AVCodecParameters` has no `coded_side_data`;
-//!   the parsed configuration record is kept per stream and exposed through
+//! - Dolby Vision side data: `AVCodecParameters` has no `coded_side_data`
+//!   (where `mpegts.c` stores the `AV_PKT_DATA_DOVI_CONF` record); the parsed
+//!   configuration record is kept per stream and exposed through
 //!   [`MpegTsDemuxer::dovi_config`].
-//! - `timed_id3_update_metadata` (ID3v2 parsing of timed-ID3 PES packets) is
-//!   not applied - the packet payload is still emitted. It lives in
-//!   `libavformat/id3v2.c`, not `mpegts.c`.
 //! - DVB string conversion (`getstr8` with `CONFIG_ICONV`): the byte-copy
 //!   fallback path is implemented (ASCII service names are identical).
 //! - MPEG-4 SL/IOD descriptors: the descriptor structure and the SL
 //!   configuration are parsed (as in `mpegts.c`); decoder-config extradata
 //!   synthesis (`ff_mp4_read_dec_config_descr` from `isom.c` /
 //!   `mpeg4audio.c`) is not ported.
-//! - Timestamp wrap unwrapping and the generic seek driver live in
-//!   `libavformat/demux.c` / `seek.c`; byte-position seek is implemented,
-//!   timestamp seek is not available in this harness.
+//! - Timestamp seek: the generic binary-search driver lives in
+//!   `libavformat/seek.c`; byte-position seek is implemented, timestamp seek
+//!   is not available in this harness. Timestamp wrap unwrapping
+//!   (`update_wrap_reference` / `wrap_timestamp` from `demux.c`) is applied to
+//!   demuxed packets in `timestamps.rs`.
 
 use std::collections::VecDeque;
 
@@ -51,6 +51,8 @@ use rustmpeg_util::{AVPacket, AVRational, AV_NOPTS_VALUE, AVERROR_EOF, AVERROR_I
 mod parser_stage;
 mod pes;
 mod sections;
+mod timestamps;
+mod id3v2;
 
 #[cfg(test)]
 mod port_tests;
@@ -291,6 +293,9 @@ const AV_PTS_WRAP_IGNORE: i32 = 0;
 
 /// `AV_PKT_DATA_MPEGTS_STREAM_ID` (libavcodec/packet.h enum value 19).
 pub const AV_PKT_DATA_MPEGTS_STREAM_ID: i32 = 19;
+
+/// `AVSTREAM_EVENT_FLAG_METADATA_UPDATED` (libavformat/avformat.h).
+pub const AVSTREAM_EVENT_FLAG_METADATA_UPDATED: i32 = 0x0001;
 
 /// `AV_INPUT_BUFFER_PADDING_SIZE`.
 const AV_INPUT_BUFFER_PADDING_SIZE: usize = 64;
@@ -682,6 +687,8 @@ pub struct MpegTsDemuxer {
     audio_split: Vec<parser_stage::AudioSplit>,
     audio_split_codec: Vec<i32>,
     eof: bool,
+    /// `AVFormatContext.correct_ts_overflow` option (default 1).
+    correct_ts_overflow: bool,
 }
 
 impl Default for MpegTsDemuxer {
@@ -731,6 +738,7 @@ impl MpegTsDemuxer {
             audio_split: Vec::new(),
             audio_split_codec: Vec::new(),
             eof: false,
+            correct_ts_overflow: true,
         }
     }
 
@@ -774,6 +782,11 @@ impl MpegTsDemuxer {
     /// `max_packet_size`.
     pub fn set_max_packet_size(&mut self, size: i32) {
         self.max_packet_size = size;
+    }
+
+    /// `correct_ts_overflow` (AVFormatContext option, default 1).
+    pub fn set_correct_ts_overflow(&mut self, v: bool) {
+        self.correct_ts_overflow = v;
     }
 
     /// `s->probesize`.
@@ -1291,7 +1304,10 @@ impl MpegTsDemuxer {
             if let Some(p) = self.out_queue.pop_front() {
                 return Ok(p);
             }
-            if let Some(raw) = self.raw_pending.pop_front() {
+            if let Some(mut raw) = self.raw_pending.pop_front() {
+                // demux.c handle_new_packet(): update_timestamps() runs on the
+                // demuxer packet before the parser stage.
+                self.update_timestamps(ctx, &mut raw);
                 self.process_raw_packet(ctx, raw);
                 continue;
             }
@@ -1454,12 +1470,11 @@ impl InputFormat for MpegTsRawDemuxer {
 
     fn read_packet(
         &mut self,
-        _ctx: &mut AVFormatContext,
+        ctx: &mut AVFormatContext,
         io: &mut dyn AvioRead,
     ) -> Result<AVPacket, i32> {
-        self.inner.read_packet_raw(io)
+        self.inner.read_packet_raw(ctx, io)
     }
-
     fn read_seek(
         &mut self,
         _ctx: &mut AVFormatContext,
@@ -1568,7 +1583,11 @@ impl MpegTsDemuxer {
     }
 
     /// `mpegts_raw_read_packet`.
-    fn read_packet_raw(&mut self, io: &mut dyn AvioRead) -> Result<AVPacket, i32> {
+    fn read_packet_raw(
+        &mut self,
+        ctx: &mut AVFormatContext,
+        io: &mut dyn AvioRead,
+    ) -> Result<AVPacket, i32> {
         const MAX_PACKET_READAHEAD: usize = (128 * 1024) / TS_PACKET_SIZE;
         let packet = self.read_ts_packet(io)?;
         let pos = io.avio_tell();
@@ -1616,6 +1635,9 @@ impl MpegTsDemuxer {
         }
         pkt.flags |= rustmpeg_util::pkt_flag::KEY;
         pkt.stream_index = 0;
+        // demux.c update_timestamps() for the raw packets (pts_wrap_bits 60,
+        // time_base 1/27000000).
+        self.update_timestamps(ctx, &mut pkt);
         Ok(pkt)
     }
 

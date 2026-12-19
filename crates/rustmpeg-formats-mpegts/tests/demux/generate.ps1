@@ -43,6 +43,12 @@ Encode ($v + $a + $t + @('-c:v', 'mpeg2video', '-c:a', 'ac3') + $zero + @('-f', 
 # (mpegts_read_header's raw path starts scanning after the 8 KiB probe read.)
 Encode ($v + $a + @('-t', '0.5') + @('-c:v', 'mpeg2video', '-c:a', 'mp2', '-pcr_period', '20') + $zero + @('-f', 'mpegts', 'raw_pcr.ts'))
 
+# 33-bit PTS wrap: remux mpeg2_mp2.ts with the timestamps shifted just before
+# the wrap point (2^33 / 90000 ~= 95443.7 s). The demuxer's wrap unwrapping
+# turns the first timestamps negative (AV_PTS_WRAP_SUB_OFFSET) and continues
+# monotonically after the wrap.
+Encode (@('-i', 'mpeg2_mp2.ts', '-c', 'copy') + $zero + @('-mpegts_copyts', '1', '-output_ts_offset', '95443.66', '-f', 'mpegts', 'wrap_33bit.ts'))
+
 # --- expectations -----------------------------------------------------------
 function Field([object]$v, [string]$name) {
     if ($null -eq $v) { return 'N/A' }

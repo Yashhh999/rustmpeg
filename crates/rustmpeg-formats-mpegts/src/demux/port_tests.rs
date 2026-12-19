@@ -885,14 +885,22 @@ fn pes_pts_dts_and_payload() {
 #[test]
 fn pts_33bit_wrap_values() {
     // PTS values around the 33-bit wrap parse as unsigned 33-bit numbers.
+    // demux.c's update_timestamps() would unwrap them (see the wrap tests
+    // below), so the wrap correction is disabled here to observe the raw
+    // 33-bit PES values.
     for pts in [0x1_FFFF_FFFFi64, 0x1_FFFF_FF00, 0, 10] {
         let mut b = TsBuilder::default();
         b.section(PAT_PID, &pat_section(1, &[(1, 0x1000)]));
         b.section(0x1000, &pmt_section(1, 0x100, &[], &[(STREAM_TYPE_VIDEO_MPEG2, 0x100, Vec::new())]));
         b.pes(0x100, &pes_bytes(0xE0, Some(pts), None, &[0u8; 20]));
-        let (_ctx, _d, pkts) = demux_packets(&b.bytes());
-        assert_eq!(pkts[0].pts, pts, "pts {pts:#x}");
-        assert_eq!(pkts[0].dts, pts);
+        let mut d = MpegTsDemuxer::new();
+        d.set_correct_ts_overflow(false);
+        let mut ctx = AVFormatContext::new("test.ts");
+        let mut io = MemoryIo::from_slice(&b.bytes());
+        d.read_header(&mut ctx, &mut io).expect("read_header");
+        let pkt = d.read_packet(&mut ctx, &mut io).expect("packet");
+        assert_eq!(pkt.pts, pts, "pts {pts:#x}");
+        assert_eq!(pkt.dts, pts);
     }
 }
 
@@ -944,8 +952,194 @@ fn multiple_pes_in_one_ts_packet_keeps_first() {
 }
 
 // ---------------------------------------------------------------------------
-// Probe / packet size detection
+// Timed ID3 metadata / timestamp wrap
 // ---------------------------------------------------------------------------
+
+fn id3_syncsafe(n: usize) -> [u8; 4] {
+    [
+        ((n >> 21) & 0x7f) as u8,
+        ((n >> 14) & 0x7f) as u8,
+        ((n >> 7) & 0x7f) as u8,
+        (n & 0x7f) as u8,
+    ]
+}
+
+/// Build an ID3v2.4 tag from (frame id, frame body) pairs.
+fn id3v24(frames: &[(&[u8; 4], Vec<u8>)]) -> Vec<u8> {
+    let mut body = Vec::new();
+    for (id, data) in frames {
+        body.extend_from_slice(*id);
+        body.extend_from_slice(&id3_syncsafe(data.len()));
+        body.extend_from_slice(&[0, 0]); // flags
+        body.extend_from_slice(data);
+    }
+    let mut tag = b"ID3\x04\x00\x00".to_vec();
+    tag.extend_from_slice(&id3_syncsafe(body.len()));
+    tag.extend_from_slice(&body);
+    tag
+}
+
+fn id3_text(s: &str) -> Vec<u8> {
+    let mut v = vec![0x03]; // UTF-8
+    v.extend_from_slice(s.as_bytes());
+    v
+}
+
+fn id3_priv(owner: &str, data: &[u8]) -> Vec<u8> {
+    let mut v = owner.as_bytes().to_vec();
+    v.push(0);
+    v.extend_from_slice(data);
+    v
+}
+
+/// Metadata descriptor body advertising "ID3 " (as mpegtsenc writes it).
+fn id3_metadata_desc() -> Vec<u8> {
+    let mut desc = vec![METADATA_DESCRIPTOR, 13, 0xFF, 0xFF];
+    desc.extend_from_slice(b"ID3 ");
+    desc.push(0xFF);
+    desc.extend_from_slice(b"ID3 ");
+    desc.push(0); // metadata service id
+    desc.push(0xF); // metadata_locator_record_flag|MPEG_carriage_flags|reserved
+    desc
+}
+
+fn timed_id3_ts(tags: &[Vec<u8>]) -> Vec<u8> {
+    let mut b = TsBuilder::default();
+    b.section(SDT_PID, &sdt_section(1, 1, &[(1, "P", "S")]));
+    b.section(PAT_PID, &pat_section(1, &[(1, 0x1000)]));
+    b.section(
+        0x1000,
+        &pmt_section(
+            1,
+            0x100,
+            &[],
+            &[(STREAM_TYPE_METADATA, 0x100, id3_metadata_desc())],
+        ),
+    );
+    for (i, tag) in tags.iter().enumerate() {
+        b.pes(0x100, &pes_bytes(0xBD, Some(9000 * (i as i64 + 1)), None, tag));
+    }
+    b.bytes()
+}
+
+#[test]
+fn timed_id3_metadata_is_parsed() {
+    let tag1 = id3v24(&[
+        (b"TIT2", id3_text("First title")),
+        (b"TXXX", {
+            let mut v = vec![0x03];
+            v.extend_from_slice(b"com.apple.streaming.transportStreamTimestamp");
+            v.push(0);
+            v.extend_from_slice(b"1000");
+            v
+        }),
+        (
+            b"PRIV",
+            id3_priv(
+                "com.apple.streaming.transportStreamTimestamp",
+                &[0, 0, 0, 0, 0, 0, 0, 1],
+            ),
+        ),
+    ]);
+    let tag2 = id3v24(&[
+        (b"TIT2", id3_text("Second title")),
+        (
+            b"PRIV",
+            id3_priv(
+                "com.apple.streaming.transportStreamTimestamp",
+                &[0, 0, 0, 0, 0, 0, 0, 2],
+            ),
+        ),
+    ]);
+    let (ctx, _d, pkts) = demux_packets(&timed_id3_ts(&[tag1, tag2]));
+    assert_eq!(ctx.streams.len(), 1);
+    let st = &ctx.streams[0];
+    assert_eq!(st.codecpar.codec_id, AV_CODEC_ID_TIMED_ID3);
+    assert_eq!(st.codecpar.codec_type, AVMEDIA_TYPE_DATA);
+    // The two PES payloads are still emitted unchanged.
+    assert_eq!(pkts.len(), 2);
+    // av_dict_copy semantics: later tags overwrite existing keys.
+    let get = |k: &str| {
+        st.metadata
+            .iter()
+            .find(|(key, _)| key == k)
+            .map(|(_, v)| v.as_str())
+    };
+    assert_eq!(get("title"), Some("Second title"));
+    assert_eq!(
+        get("com.apple.streaming.transportStreamTimestamp"),
+        Some("1000")
+    );
+    assert_eq!(
+        get("id3v2_priv.com.apple.streaming.transportStreamTimestamp"),
+        Some("\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x02")
+    );
+    assert!(st.event_flags & AVSTREAM_EVENT_FLAG_METADATA_UPDATED != 0);
+}
+
+#[test]
+fn timed_id3_non_id3_payload_keeps_stream_metadata() {
+    // A payload without an ID3 header parses to an empty dictionary: the
+    // stream metadata is left untouched and no event flag is set.
+    let (ctx, _d, _pkts) = demux_packets(&timed_id3_ts(&[b"not an id3 tag".to_vec()]));
+    let st = &ctx.streams[0];
+    assert!(st.metadata.is_empty());
+    assert_eq!(st.event_flags & AVSTREAM_EVENT_FLAG_METADATA_UPDATED, 0);
+}
+
+#[test]
+fn wrap_33bit_timestamps_sub_offset() {
+    // First PTS ~1 s before the 33-bit wrap: the reference is established in
+    // the second half of the range -> SUB_OFFSET, so the first timestamp is
+    // corrected to a negative value and later ones continue from it.
+    let pre: i64 = 0x1_FFFF_FFFF - 90_000;
+    let post: i64 = 90_000;
+    let mut b = TsBuilder::default();
+    b.section(PAT_PID, &pat_section(1, &[(1, 0x1000)]));
+    b.section(0x1000, &pmt_section(1, 0x100, &[], &[(STREAM_TYPE_VIDEO_MPEG2, 0x100, Vec::new())]));
+    b.pes(0x100, &pes_bytes(0xE0, Some(pre), None, &[0x11; 20]));
+    b.pes(0x100, &pes_bytes(0xE0, Some(post), None, &[0x22; 20]));
+    let (_ctx, _d, pkts) = demux_packets(&b.bytes());
+    assert_eq!(pkts.len(), 2);
+    assert_eq!(pkts[0].pts, pre - (1 << 33));
+    assert_eq!(pkts[0].dts, pre - (1 << 33));
+    assert_eq!(pkts[1].pts, post);
+}
+
+#[test]
+fn wrap_33bit_timestamps_add_offset() {
+    // First PTS in the first half of the range -> ADD_OFFSET: a timestamp
+    // after the wrap point gets the full range added.
+    let first: i64 = 1 << 32;
+    let after_wrap: i64 = 1000;
+    let mut b = TsBuilder::default();
+    b.section(PAT_PID, &pat_section(1, &[(1, 0x1000)]));
+    b.section(0x1000, &pmt_section(1, 0x100, &[], &[(STREAM_TYPE_VIDEO_MPEG2, 0x100, Vec::new())]));
+    b.pes(0x100, &pes_bytes(0xE0, Some(first), None, &[0x11; 20]));
+    b.pes(0x100, &pes_bytes(0xE0, Some(after_wrap), None, &[0x22; 20]));
+    let (_ctx, _d, pkts) = demux_packets(&b.bytes());
+    assert_eq!(pkts.len(), 2);
+    assert_eq!(pkts[0].pts, first);
+    assert_eq!(pkts[1].pts, after_wrap + (1 << 33));
+}
+
+#[test]
+fn wrap_correction_can_be_disabled() {
+    let pre: i64 = 0x1_FFFF_FFFF - 90_000;
+    let mut b = TsBuilder::default();
+    b.section(PAT_PID, &pat_section(1, &[(1, 0x1000)]));
+    b.section(0x1000, &pmt_section(1, 0x100, &[], &[(STREAM_TYPE_VIDEO_MPEG2, 0x100, Vec::new())]));
+    b.pes(0x100, &pes_bytes(0xE0, Some(pre), None, &[0x11; 20]));
+    let mut d = MpegTsDemuxer::new();
+    d.set_correct_ts_overflow(false);
+    let mut ctx = AVFormatContext::new("test.ts");
+    let mut io = MemoryIo::from_slice(&b.bytes());
+    d.read_header(&mut ctx, &mut io).expect("read_header");
+    let p = d.read_packet(&mut ctx, &mut io).expect("packet");
+    assert_eq!(p.pts, pre);
+}
+
+
 
 #[test]
 fn probe_scores() {

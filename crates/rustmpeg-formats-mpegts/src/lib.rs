@@ -8,6 +8,10 @@
 //! - `libavformat/mpegtsenc.c` (muxer: PAT/PMT/SDT with CRC-32/MPEG-2,
 //!   PES header writing with PTS/DTS, PCR insertion, adaptation-field
 //!   stuffing, continuity counters, audio PES accumulation)
+//! - `libavformat/id3v2.c` timed-ID3 metadata (the frame/dictionary subset
+//!   that reaches stream metadata, in `demux/id3v2.rs`)
+//! - `libavformat/demux.c` timestamp wrap handling (`update_wrap_reference`,
+//!   `wrap_timestamp`)
 
 #![forbid(unsafe_code)]
 
