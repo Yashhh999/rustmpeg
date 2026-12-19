@@ -1,0 +1,4 @@
+[rc=1]
+[stderr]
+[wsvqa @ 00000223ab754cc0] Failed to read extradata of size 42
+C:\Users\gupta\AppData\Local\Temp\opencode\w228_fmt\wsvqa\wsvqa_short.vqa: Invalid data found when processing input

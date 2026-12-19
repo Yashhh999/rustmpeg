@@ -70,6 +70,9 @@
 //!
 //! Also LMLM4 (Linux Media Labs MPEG-4), Luodat CCTV DAT and MVR CCTV
 //! demuxers.
+//!
+//! Argonaut Games CVG (demux + mux), Westwood Studios VQA and Sierra VMD
+//! complete the batch.
 
 #![forbid(unsafe_code)]
 
@@ -85,6 +88,7 @@ pub mod apm;
 pub mod alp;
 pub mod apc;
 pub mod aptx;
+pub mod argo_cvg;
 pub mod afc;
 pub mod aea;
 pub mod ast;
@@ -185,6 +189,7 @@ pub mod sdx;
 pub mod segafilm;
 pub mod ser;
 pub mod sga;
+pub mod sierravmd;
 pub mod sol;
 pub mod sox;
 pub mod siff;
@@ -208,6 +213,7 @@ pub mod xvag;
 pub mod wavarc;
 pub mod wc3movie;
 pub mod westwood_aud;
+pub mod westwood_vqa;
 pub mod wsd;
 pub mod wve;
 pub mod xmd;
@@ -226,6 +232,7 @@ pub use apm::{ApmDemuxer, ApmMuxer};
 pub use alp::{AlpDemuxer, AlpMuxer, AlpType};
 pub use apc::ApcDemuxer;
 pub use aptx::{AptxDemuxer, AptxKind, AptxMuxer};
+pub use argo_cvg::{ArgoCvgDemuxer, ArgoCvgMuxer};
 pub use afc::AfcDemuxer;
 pub use aea::{AeaDemuxer, AeaMuxer};
 pub use ast::{AstDemuxer, AstMuxer};
@@ -320,6 +327,7 @@ pub use sdx::SdxDemuxer;
 pub use segafilm::SegafilmDemuxer;
 pub use ser::SerDemuxer;
 pub use sga::SgaDemuxer;
+pub use sierravmd::VmdDemuxer;
 pub use sol::SolDemuxer;
 pub use sox::{SoxDemuxer, SoxMuxer};
 pub use siff::SiffDemuxer;
@@ -343,6 +351,7 @@ pub use wady::WadyDemuxer;
 pub use wavarc::WavArcDemuxer;
 pub use wc3movie::Wc3Demuxer;
 pub use westwood_aud::{WsaudDemuxer, WsaudMuxer};
+pub use westwood_vqa::WsvqaDemuxer;
 pub use wsd::WsdDemuxer;
 pub use wve::WveDemuxer;
 pub use xmd::XmdDemuxer;

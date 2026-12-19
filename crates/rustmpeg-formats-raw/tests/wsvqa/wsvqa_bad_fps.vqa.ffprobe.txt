@@ -1,0 +1,4 @@
+[rc=1]
+[stderr]
+[wsvqa @ 000001b8152948c0] invalid fps: 0
+C:\Users\gupta\AppData\Local\Temp\opencode\w228_fmt\wsvqa\wsvqa_bad_fps.vqa: Invalid data found when processing input
