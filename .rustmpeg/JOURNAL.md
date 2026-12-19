@@ -3803,3 +3803,8 @@
 - Oracle: pce21.latm (real encoder output) matches ffprobe exactly (2.1, 22-byte extradata, all packets); a 10-channel height-extension ASC yields mask 0x2d03f; v1 SMC files (ascLen 16/24, PCE at bit 47) reproduce ffprobe rates/layouts/extradata. 16 + 14 + 23 tests green.
 - Traps: latmGetValue returns a value, not a length (ascLen 24 = 2-bit 0 + 8-bit 24); esize rounds ascLen up even if fewer bits were consumed; extradata refreshes only on rate/channel change; PCE alignment is relative to the ASC start (not byte-aligned in v1).
 - Limit: SBR output-rate timing still not modeled (core rate reported).
+
+## wave-257 - MMF: seekable write_trailer (2026-12-19)
+- AvioWriteSeek + MmfMuxer::write_trailer_seekable: the literal mmf_write_trailer (end_tag_be(awapos/atrpos/8), seek to atsqpos, write the Atsq sequence, seek back), gated on seekability like upstream; patch remains for forward-only sinks and both share atsq_sequence.
+- Oracle: all 12 ffmpeg 9.1 fixtures remux BYTE-IDENTICALLY through both trailer paths; a real 3 s stereo 8000 Hz MMF confirms Atsq varlength encoding (8b 00 for 1536) and byte-identical remux. 20 + 12 + 2 tests (verified in a clean-room workspace since rustmpeg-util was mid-edit).
+- Traps: end_tag_be(8) writes at offset 4 and ATR size is file_end - atrpos; Atsq reserves 16 bytes but writes <= 12; the stereo bit is <<7 in ATR but <<6 in Atsq; seeking back after Atsq is mandatory.
