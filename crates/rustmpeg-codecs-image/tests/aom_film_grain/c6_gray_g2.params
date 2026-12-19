@@ -1,0 +1,25 @@
+pix gray
+width 128
+height 96
+seed 45231
+subsampling_x 0
+subsampling_y 0
+chroma_scaling_from_luma 0
+scaling_shift 11
+ar_coeff_lag 3
+ar_coeff_shift 7
+grain_scale_shift 0
+overlap_flag 1
+limit_output_range 0
+color_range 2
+color_primaries 2
+color_trc 2
+color_space 2
+num_y_points 2
+y_point 0 0 96
+y_point 1 255 96
+ar_y 4 1 3 0 1 -3 8 -3 7 -23 1 -25 0 -10 6 -17 -4 53 36 5 -5 -17 8 66
+num_uv_points0 0
+ar_uv0 
+num_uv_points1 0
+ar_uv1 

@@ -108,6 +108,9 @@ pub mod aandcttab;
 pub mod dvdsub_parser;
 pub mod dvbsub_parser;
 pub mod dvd_nav_parser;
+pub mod elsdec;
+pub mod aom_film_grain;
+pub mod h274;
 
 mod inflate_safe;
 

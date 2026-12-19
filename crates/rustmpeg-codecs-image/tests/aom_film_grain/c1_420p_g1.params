@@ -1,0 +1,60 @@
+pix yuv420p
+width 128
+height 96
+seed 45231
+subsampling_x 1
+subsampling_y 1
+chroma_scaling_from_luma 0
+scaling_shift 11
+ar_coeff_lag 2
+ar_coeff_shift 8
+grain_scale_shift 0
+overlap_flag 0
+limit_output_range 1
+color_range 1
+color_primaries 2
+color_trc 2
+color_space 2
+num_y_points 14
+y_point 0 16 0
+y_point 1 25 136
+y_point 2 33 144
+y_point 3 41 160
+y_point 4 48 168
+y_point 5 56 136
+y_point 6 67 128
+y_point 7 82 144
+y_point 8 97 152
+y_point 9 113 144
+y_point 10 128 176
+y_point 11 143 168
+y_point 12 158 176
+y_point 13 178 184
+ar_y 0 0 -58 0 0 0 -76 100 -43 0 -51 82
+num_uv_points0 8
+uv_point0 0 16 0
+uv_point0 1 20 64
+uv_point0 2 28 88
+uv_point0 3 60 104
+uv_point0 4 90 136
+uv_point0 5 105 160
+uv_point0 6 134 168
+uv_point0 7 168 208
+ar_uv0 0 0 -49 0 0 0 -36 22 -30 0 -38 7 39
+uv_mult0 119
+uv_mult_luma0 64
+uv_offset0 -238
+num_uv_points1 9
+uv_point1 0 16 0
+uv_point1 1 28 96
+uv_point1 2 56 80
+uv_point1 3 66 96
+uv_point1 4 80 104
+uv_point1 5 108 96
+uv_point1 6 122 112
+uv_point1 7 137 112
+uv_point1 8 169 176
+ar_uv1 0 0 -47 0 0 0 -31 31 -25 0 -32 13 -100
+uv_mult1 101
+uv_mult_luma1 64
+uv_offset1 -202
