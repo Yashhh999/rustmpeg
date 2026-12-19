@@ -3637,3 +3637,7 @@
 ## wave-219 - formats: bethsoftvid/psxstr/segafilm demuxers (2026-12-19)
 - [DONE] 3 entries -> formats-raw. 11 fixtures vs ffprobe 9.1 (4 oracle tests).
 - Traps: bethsoftvid RLE counts code&0x7f with extra I-frame bytes; psxstr validates each sector and a bad one only zeroes the probe; segafilm swaps FDSC width/height and masks the top bit from pts while using it as the key flag.
+
+## wave-221 - codec-core batch 4: raw.c, rl.c, canopus.c (2026-12-19)
+- [DONE] 3 entries -> rustmpeg-codec-core. 9 oracle tests (tag table vs PixDesc, RL static store + per-q VLC digests, Canopus INFO vectors from compiled C).
+- Traps: duplicate raw tags mean first-match; RL index_run/max_level use different integer types per function and ff_rl_init never clears the store; canopus truncated tags read as TT because clamped reads return 0.

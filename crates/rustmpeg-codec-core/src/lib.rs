@@ -8,6 +8,7 @@
 
 pub mod avcodec;
 pub mod bsf;
+pub mod canopus;
 pub mod codec_desc;
 pub mod codec_id;
 pub mod codec_par;
@@ -19,6 +20,8 @@ pub mod options;
 pub mod packet;
 pub mod parser;
 pub mod profiles;
+pub mod raw;
+pub mod rl;
 pub mod traits;
 pub mod utils;
 

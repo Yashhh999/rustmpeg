@@ -3371,10 +3371,10 @@
    "c_file": "libavcodec/canopus.c",
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-codec-core/src/canopus.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-221: canopus.rs - the Canopus INFO tag parser. Oracle: a gcc harness with the verbatim body and real bytestream getters matched expected vectors (1000/1001 -> 1/1, field 0/1/2 -> TT/BB/PROGRESSIVE, truncated -> TT). Traps: bytestream2_get_le32 is unsigned assigned to int; short 0x18 tags return before FIEL; truncated tags read as TT because clamped reads return 0. Limit: aspect is an AVOption clamped 0..10 so negative reduced SARs cannot be stored."
   },
   {
    "c_file": "libavcodec/cavs.c",
@@ -11372,10 +11372,10 @@
    "c_file": "libavcodec/raw.c",
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-codec-core/src/raw.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-221: raw.rs - pixel-format tag tables (267 tags + sentinel), first-match lookup, MKTAG helpers. Oracle: every tag checked against the C-derived PixDesc table incl. aliases, plus known MKTAG values. Traps: duplicate tags mean first-match (yuv420p and yuvj420p both I420); PAL8's tag is MKTAG('P','A','L',8) with numeric 8."
   },
   {
    "c_file": "libavcodec/rawdec.c",
@@ -11831,10 +11831,10 @@
    "c_file": "libavcodec/rl.c",
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-codec-core/src/rl.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-221: rl.rs - ff_rl_init_level_run/ff_rl_init/ff_rl_init_vlc. Oracle: a gcc harness with the verbatim C bodies produced the 390-byte static_store and 32 per-q VLC digests. Traps: index_run is uint8 compared to int; max_level is uint8 in init_level_run but int8 in ff_rl_init; q=0 processed last with qmul=1/qadd=0; escape is idx == n with +192 when idx >= last; ff_rl_init never clears the store. Limit: the VLC-init return is a Result and out-of-range run/level (C UB) are skipped."
   },
   {
    "c_file": "libavcodec/rl2.c",
