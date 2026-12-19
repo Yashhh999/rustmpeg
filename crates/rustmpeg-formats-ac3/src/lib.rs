@@ -36,6 +36,81 @@
 //!   (the table itself lives in `libavcodec/ac3_channel_layout_tab.h`);
 //! * [`Ac3RtpPayloadContext`] - `libavformat/rtpdec_ac3.c`, the RFC 4184
 //!   AC-3 RTP payload depacketizer.
+//!
+//! # Port audit (`FFmpeg` release/9.1)
+//!
+//! Line-by-line audit of the AC-3 format-side sources and the libavcodec
+//! parser files they drive. "Ported" means the full observable behaviour of
+//! the C function is reproduced; "partial" lists exactly what is missing.
+//!
+//! ## `libavformat/ac3dec.c`
+//!
+//! | C | Rust | Status |
+//! |---|---|---|
+//! | `ac3_eac3_probe()` | `Ac3Demuxer::ac3_eac3_probe()` | ported: syncword scan from every byte, MPEG info-block skip, 8-byte swapped `buf3` window, CRC-16 chain, E-AC-3 codec latch, score tiers |
+//! | `ac3_probe()` | `Ac3Demuxer::probe_ac3_bytes()` (and `probe_bytes()` without the codec filter) | ported |
+//! | `eac3_probe()` | `Ac3Demuxer::probe_eac3_bytes()` | ported |
+//! | `ff_ac3_demuxer` | `Ac3Demuxer` | name/long name/probe/read-header/read-packet ported; `AVFMT_GENERIC_INDEX`, `extensions`, `priv_class` (`raw_packet_size`) and `raw_codec_id` have no field in `InputFormat` |
+//! | `ff_eac3_demuxer` | `Ac3Demuxer` + `probe_eac3_bytes()` | same; the separate registration and `extensions = "eac3,ec3"` are not modeled |
+//!
+//! ## `libavformat/eac3dec.c`
+//!
+//! Does not exist in release/9.1 (the E-AC-3 demuxer is `ff_eac3_demuxer` in
+//! `ac3dec.c`); nothing to port.
+//!
+//! ## `libavformat/ac3_channel_layout_tab.c`
+//!
+//! | C | Rust | Status |
+//! |---|---|---|
+//! | file body (only `#include "libavcodec/ac3_channel_layout_tab.h"`) | [`AC3_CHANNEL_LAYOUT_TAB`] | ported; the table is the `uint16_t` truncation of the `AV_CH_LAYOUT_*` constants, identical to `libavcodec/ac3_channel_layout_tab.h` |
+//!
+//! ## `libavformat/rtpdec_ac3.c`
+//!
+//! | C | Rust | Status |
+//! |---|---|---|
+//! | `ac3_close_context()` | `Ac3RtpPayloadContext::close()` | ported |
+//! | `ac3_handle_packet()` | `Ac3RtpPayloadContext::handle_packet()` | ported: payload header, complete-frame pass-through, first-fragment reset, continuation timestamp/frame-count checks, marker and last-frame checks, finalize |
+//! | `ff_ac3_dynamic_handler` | `Ac3RtpPayloadContext` | `parse_packet`/`close` ported; `enc_name`, `codec_type`, `codec_id`, `need_parsing`, `priv_data_size` registration is not modeled (no RTP registry in this workspace) |
+//!
+//! ## `libavcodec/aac_ac3_parser.c`
+//!
+//! | C | Rust | Status |
+//! |---|---|---|
+//! | `ff_aac_ac3_parse()` | `Ac3Demuxer::parse_spans()`, `analyze_span()`, `find_stream_info_state()`, `assign_timestamps()` | ported for the raw AC-3/E-AC-3 path: the `get_next` loop with `ac3_sync()` and `ff_combine_frame()` assembly; the `got_frame` block (`avctx->sample_rate`, E-AC-3 codec latch, layout update skipped for E-AC-3, `s1->duration`, bit-rate average); `compute_pkt_fields()`/`update_initial_durations()` duration back-fill. Not modeled: the `PARSER_FLAG_COMPLETE_FRAMES` branch (the raw demuxer sets only `PARSER_FLAG_USE_CODEC_TS`), `s1->key_frame`, and `audio_service_type`/karaoke (`AVCodecParameters` has no such field) |
+//! | `ff_ac3_parser` | parser simulation above | declaration metadata (codec list AC-3/E-AC-3, init/parse/close) modeled by the helpers |
+//!
+//! ## `libavcodec/ac3_parser.c`
+//!
+//! | C | Rust | Status |
+//! |---|---|---|
+//! | `ff_ac3_find_syncword()` | `Ac3Demuxer::find_syncword()` | ported |
+//! | `ac3_parse_header()` | - | not modeled: it only fills `AC3HeaderInfo` bsi fields (dialog norm, compression, mix levels, timecodes, alternate syntax) the raw demuxer never reads, and has no error returns |
+//! | `eac3_parse_header()` | `parse_hdr_inner()` | partial: reserved frame type / dependent substream rejection and the dependent channel-map popcount check are ported; the mixing and informational metadata (including `bitstream_mode`, which only feeds `audio_service_type`) are not modeled |
+//! | `ff_ac3_parse_header()` | `parse_hdr_inner()` / `HdrInfo` | partial: every field the demuxer exposes (`bitstream_id`, frame size, sample rate, channels, channel layout, bit rate, `num_blocks`, `frame_type`) and every reject path are ported; `crc1`, `sr_shift`, `ac3_bit_rate_code`, mix levels, downmix flags and `channel_map` are not stored |
+//! | `avpriv_ac3_parse_header()` | `parse_hdr_be()` | ported: errors map to `None`; the returned bit count is only checked for `< 0` by the parser |
+//! | `av_ac3_parse_header()` | `parse_hdr_inner()` with the 32-byte cap / 8-byte swapped window | ported |
+//! | `ac3_sync()` | `Ac3Demuxer::ac3_sync()` | ported, including the 54-bit `GetBitContext` window |
+//! | `ac3_parse_init()` | `AC3_HEADER_SIZE`, CRC table lookup, `ac3_sync()` | modeled |
+//!
+//! The raw demuxer's `read_header`/`read_packet` entry points come from
+//! `libavformat/rawdec.c` (`ff_raw_audio_read_header()`,
+//! `ff_raw_read_partial_packet()`); their effects are modeled by
+//! [`Ac3Demuxer::read_header`] / [`Ac3Demuxer::read_packet`].
+//!
+//! ## Known limits of the model
+//!
+//! * The probe sees the whole input, upstream only the probe buffer prefix;
+//!   the codec latch for `probe_eac3_bytes()`/`probe_ac3_bytes()` is exact,
+//!   the combined single-demuxer selection is the same for well-formed files.
+//! * One demuxer type stands in for the separate `ac3`/`eac3` registrations.
+//! * The probe-decoder simulation of `ac3_decode_frame()` only tracks
+//!   header-level success (a complete frame or a tail of at most 16 bytes);
+//!   error concealment, dependent-frame chaining and decoded sample values
+//!   are out of scope.
+//! * The dependent channel-map check is only reachable for `frame_type ==
+//!   DEPENDENT` frames with `substreamid == 0`; ffmpeg's encoder writes
+//!   dependent substreams with nonzero ids, so no oracle stream exists (unit
+//!   tested instead).
 
 #![forbid(unsafe_code)]
 
@@ -139,8 +214,38 @@ pub const AC3_CHANNEL_LAYOUT_TAB: [u16; 8] = [
     ch::FIVE_POINT_ZERO, // AC3_CHMODE_3F2R
 ];
 
+/// `AC3_HEADER_SIZE` (`ac3_parser.c`).
+const AC3_HEADER_SIZE: usize = 7;
+
 /// `eac3_blocks` (`ac3_parser.c`): numblkscod -> number of 256-sample blocks.
 const EAC3_BLOCKS: [i32; 4] = [1, 2, 3, 6];
+
+/// `EAC3_MAX_CHANNELS` (`ac3.h`).
+const EAC3_MAX_CHANNELS: u32 = 16;
+
+/// `ff_eac3_custom_channel_map_locations[i][1]` (`ac3tab.c`): the channel
+/// mask each dependent-substream channel-map bit adds. Values are the
+/// `AV_CH_*` masks (`libavutil/channel_layout.h`); `eac3_parse_header()`
+/// ORs them together and rejects a layout with more than
+/// [`EAC3_MAX_CHANNELS`] channels.
+const EAC3_CUSTOM_CHANNEL_MAP_LOCATIONS: [u64; 16] = [
+    1 << 0,                // AV_CH_FRONT_LEFT
+    1 << 2,                // AV_CH_FRONT_CENTER
+    1 << 1,                // AV_CH_FRONT_RIGHT
+    1 << 9,                // AV_CH_SIDE_LEFT
+    1 << 10,               // AV_CH_SIDE_RIGHT
+    (1 << 6) | (1 << 7),   // AV_CH_FRONT_LEFT_OF_CENTER | AV_CH_FRONT_RIGHT_OF_CENTER
+    (1 << 4) | (1 << 5),   // AV_CH_BACK_LEFT | AV_CH_BACK_RIGHT
+    1 << 8,                // AV_CH_BACK_CENTER
+    1 << 11,               // AV_CH_TOP_CENTER
+    (1 << 34) | (1 << 35), // AV_CH_SURROUND_DIRECT_LEFT | AV_CH_SURROUND_DIRECT_RIGHT
+    (1 << 32) | (1 << 33), // AV_CH_WIDE_LEFT | AV_CH_WIDE_RIGHT
+    (1 << 12) | (1 << 14), // AV_CH_TOP_FRONT_LEFT | AV_CH_TOP_FRONT_RIGHT
+    1 << 13,               // AV_CH_TOP_FRONT_CENTER
+    (1 << 15) | (1 << 17), // AV_CH_TOP_BACK_LEFT | AV_CH_TOP_BACK_RIGHT
+    1 << 36,               // AV_CH_LOW_FREQUENCY_2
+    1 << 3,                // AV_CH_LOW_FREQUENCY
+];
 
 /// `EAC3_FRAME_TYPE_DEPENDENT` (ac3.h).
 const EAC3_FRAME_TYPE_DEPENDENT: u32 = 1;
@@ -189,12 +294,18 @@ fn sync_at(data: &[u8], off: usize) -> Option<bool> {
 /// the fields this demuxer exposes are parsed.
 fn parse_hdr(d: &[u8]) -> Option<HdrInfo> {
     let swapped = d.len() >= 2 && d[0] == 0x77 && d[1] == 0x0B;
-    parse_hdr_inner(d, swapped)
+    parse_hdr_inner(d, swapped, usize::MAX)
 }
 
 /// [`parse_hdr`] with the 16-bit word order forced, like the probe's `buf3`
 /// swap path which decides once from the chain start.
-fn parse_hdr_inner(d: &[u8], swapped: bool) -> Option<HdrInfo> {
+///
+/// `bit_limit` caps how many bits may be read, mirroring the C callers whose
+/// `GetBitContext` spans only part of the buffer: `ac3_sync()` reads 54 bits,
+/// the probe's byte-swapped `buf3` header is 8 bytes and
+/// `av_ac3_parse_header()` copies at most 32. Reads past the limit return
+/// zero exactly like `get_bits()` over a zero-padded buffer.
+fn parse_hdr_inner(d: &[u8], swapped: bool, bit_limit: usize) -> Option<HdrInfo> {
     if d.len() < 7 {
         return None;
     }
@@ -209,15 +320,18 @@ fn parse_hdr_inner(d: &[u8], swapped: bool) -> Option<HdrInfo> {
         let mut v = 0u32;
         for i in 0..n {
             let p = bitpos + i;
-            let byte = if swapped {
+            let bit = if p >= bit_limit {
+                0
+            } else if swapped {
                 // byte-swapped stream: swap each 16-bit word first
                 let bp = p >> 3;
                 let w = bp & !1;
-                if (bp & 1) == 0 { raw(w + 1) } else { raw(w) }
+                let byte = if (bp & 1) == 0 { raw(w + 1) } else { raw(w) };
+                (byte >> (7 - (p & 7))) & 1
             } else {
-                raw(p >> 3)
+                (raw(p >> 3) >> (7 - (p & 7))) & 1
             };
-            v = (v << 1) | u32::from((byte >> (7 - (p & 7))) & 1);
+            v = (v << 1) | u32::from(bit);
         }
         v
     };
@@ -258,6 +372,32 @@ fn parse_hdr_inner(d: &[u8], swapped: bool) -> Option<HdrInfo> {
         let channel_mode = get(36, 3) as i32;
         let lfe_on = get(39, 1) != 0;
         let channels = CHANNELS_TAB[channel_mode as usize] + i32::from(lfe_on);
+
+        // eac3_parse_header(): volume control params, then the dependent
+        // stream channel map, whose combined layout must not exceed
+        // EAC3_MAX_CHANNELS channels (AC3_PARSE_ERROR_CHANNEL_MAP).
+        let mut p = 45;
+        for _ in 0..if channel_mode != 0 { 1 } else { 2 } {
+            p += 5; // dialog_normalization
+            let compression_exists = get(p, 1) != 0;
+            p += 1;
+            if compression_exists {
+                p += 8; // heavy_dynamic_range
+            }
+        }
+        if frame_type == EAC3_FRAME_TYPE_DEPENDENT && get(p, 1) != 0 {
+            let channel_map = get(p + 1, 16);
+            let mut layout = 0u64;
+            for (i, &mask) in EAC3_CUSTOM_CHANNEL_MAP_LOCATIONS.iter().enumerate() {
+                if channel_map & (1 << (EAC3_MAX_CHANNELS - 1 - i as u32)) != 0 {
+                    layout |= mask;
+                }
+            }
+            if layout.count_ones() > EAC3_MAX_CHANNELS {
+                return None;
+            }
+        }
+
         let bit_rate =
             (8 * frame_size as i64 * i64::from(sample_rate) / (i64::from(num_blocks) * 256)) as i32;
         return Some(HdrInfo {
@@ -318,7 +458,7 @@ fn parse_hdr_be(d: &[u8]) -> Option<HdrInfo> {
     if d.len() < 7 {
         return None;
     }
-    parse_hdr_inner(d, false)
+    parse_hdr_inner(d, false, usize::MAX)
 }
 
 /// `av_crc(AV_CRC_16_ANSI, 0, frame + 2, frame_size - 2) == 0` over one frame.
@@ -483,7 +623,19 @@ impl Ac3Demuxer {
                     }
                     buf2 += 16;
                 }
-                let Some(hdr) = parse_hdr_inner(&data[buf2..], chain_swapped) else {
+                let Some(hdr) = parse_hdr_inner(
+                    &data[buf2..],
+                    chain_swapped,
+                    if chain_swapped {
+                        // buf3 is filled from the first 8 bytes only before
+                        // the header parse; av_ac3_parse_header() reads it as
+                        // an 8-byte buffer.
+                        64
+                    } else {
+                        // av_ac3_parse_header(): size = FFMIN(32, end - buf2).
+                        (end - buf2).min(32) * 8
+                    },
+                ) else {
                     break;
                 };
                 if buf2 + hdr.frame_size > end {
@@ -566,7 +718,7 @@ impl Ac3Demuxer {
             tmp.swap(3, 4);
             tmp.swap(5, 6);
         }
-        let hdr = parse_hdr_inner(&tmp[1..], false)?;
+        let hdr = parse_hdr_inner(&tmp[1..], false, 54)?;
         let new_frame_start = hdr.frame_type != EAC3_FRAME_TYPE_DEPENDENT;
         let need_next_header = new_frame_start || hdr.frame_type != EAC3_FRAME_TYPE_AC3_CONVERT;
         Some((hdr.frame_size, new_frame_start, need_next_header))
@@ -643,7 +795,7 @@ impl Ac3Demuxer {
                 need_next = need_next_header;
                 // i is the index of the last header byte; the header starts
                 // AC3_HEADER_SIZE-1 bytes earlier.
-                let hdr_start = i as isize - 6;
+                let hdr_start = i as isize - (AC3_HEADER_SIZE as isize - 1);
                 remaining = frame_size;
                 if !new_frame_start || hdr_start <= 0 {
                     // pc->index is 0 here, so `pc->index + i <= 0` is `i <= 0`.
@@ -671,9 +823,10 @@ impl Ac3Demuxer {
             return SpanAnalysis::default();
         };
         // ac3_decode_frame() gives up when the syncword is not within the
-        // first 10 bytes; the parser's header walk also starts there.
+        // first 10 bytes. It then byte-swaps a 0x770B stream before parsing,
+        // which parse_hdr() detects from the syncword.
         let first_hdr = if off <= 10 {
-            parse_hdr_be(&buf[off..])
+            parse_hdr(&buf[off..])
         } else {
             None
         };
@@ -909,15 +1062,17 @@ impl InputFormat for Ac3Demuxer {
         st.codecpar.format = rustmpeg_util::AV_SAMPLE_FMT_FLTP;
         st.codecpar.bit_rate = bit_rate;
         st.duration = duration_ts;
-        st.time_base = rustmpeg_util::AVRational::new(1, 90000); // upstream raw-ac3 demuxer tb
+        st.time_base = rustmpeg_util::AVRational::new(1, 90000); // avformat_new_stream() input default
         st.start_time = 0;
 
         ctx.start_time = 0;
         // ic->bit_rate starts as the sum of the stream bit rates.
         ctx.bit_rate = bit_rate;
-        if duration_ts != rustmpeg_util::AV_NOPTS_VALUE {
-            // update_stream_timings(): format duration, then bit rate back
-            // from it as a double truncated to int64.
+        // update_stream_timings(): duration is only taken over when positive
+        // (`if (duration != INT64_MIN && duration > 0 && ic->duration ==
+        // AV_NOPTS_VALUE)`), then the format bit rate is derived from it as a
+        // double truncated to int64.
+        if duration_ts > 0 {
             ctx.duration = av_rescale_q(
                 duration_ts,
                 rustmpeg_util::AVRational::new(1, 90_000),
@@ -1153,6 +1308,13 @@ impl Ac3RtpPayloadContext {
         Self::default()
     }
 
+    /// `ac3_close_context()` (`rtpdec_ac3.c`): release the fragment buffer.
+    /// Called when the RTP stream is closed; a later continuation packet then
+    /// takes the "without a start fragment" path.
+    pub fn close(&mut self) {
+        self.fragment = None;
+    }
+
     /// Port of `ac3_handle_packet()` (`rtpdec_ac3.c`).
     ///
     /// `timestamp` is the RTP timestamp, in/out exactly like the C
@@ -1305,6 +1467,42 @@ mod tests {
         assert!(parse_hdr(&eac3_hdr(0, 0, 383, 3, 3, 2, 0)).is_none()); // sr_code2 3
     }
 
+    /// `eac3_parse_header()` volume control params then the dependent
+    /// channel map: the combined layout must not exceed `EAC3_MAX_CHANNELS`.
+    #[test]
+    fn eac3_dependent_channel_map_is_validated() {
+        // 16 channels exactly: map bits for FL, FC, FR, SL (4 channels) and
+        // the 2-channel entries 5, 6, 9, 10, 11, 13 (12 channels).
+        let sixteen = 0xF674u32;
+        let mut b = eac3_hdr(1, 0, 383, 0, 3, 7, 1);
+        put_bits(&mut b, 45, 5, 0); // dialog normalization
+        put_bits(&mut b, 50, 1, 0); // no compression
+        put_bits(&mut b, 51, 1, 1); // channel map present
+        put_bits(&mut b, 52, 16, sixteen);
+        assert!(parse_hdr(&b).is_some());
+
+        // One more channel: map bit 11 selects entry 4 (AV_CH_SIDE_RIGHT,
+        // one channel) -> 17 channels.
+        let mut b17 = b.clone();
+        put_bits(&mut b17, 52, 16, sixteen | (1 << 11));
+        assert!(parse_hdr(&b17).is_none());
+
+        // The channel map sits after the volume params: with the compression
+        // word present it moves 8 bits later and the same map is read
+        // correctly there.
+        let mut b = eac3_hdr(1, 0, 383, 0, 3, 7, 1);
+        put_bits(&mut b, 45, 5, 0);
+        put_bits(&mut b, 50, 1, 1); // compression exists
+        put_bits(&mut b, 51, 8, 0); // heavy dynamic range
+        put_bits(&mut b, 59, 1, 1); // channel map present
+        put_bits(&mut b, 60, 16, sixteen | (1 << 11));
+        assert!(parse_hdr(&b).is_none());
+
+        // ac3_sync() only sees 54 bits: the channel map present bit is past
+        // the limit and reads as zero, so nothing is rejected there.
+        assert!(parse_hdr_inner(&b17, false, 52).is_some());
+    }
+
     fn ac3_hdr(fsc: u32, sr_code: u32, acmod: u32, lfe: u32) -> Vec<u8> {
         let mut b = vec![0u8; 16];
         put_bits(&mut b, 0, 16, 0x0B77);
@@ -1412,6 +1610,34 @@ mod tests {
         let (durations, pts) = Ac3Demuxer::assign_timestamps(&[0, 0]);
         assert_eq!(durations, [0, 0]);
         assert_eq!(pts, [rustmpeg_util::AV_NOPTS_VALUE; 2]);
+    }
+
+    #[test]
+    fn rtp_close_drops_fragment() {
+        let mut c = Ac3RtpPayloadContext::new();
+        let mut ts = 5;
+        // Start a 2-fragment frame set.
+        assert_eq!(
+            c.handle_packet(&mut ts, &[0x01, 0x02, 1], 0).unwrap_err(),
+            AVERROR_EAGAIN
+        );
+        // ac3_close_context(): a continuation afterwards is "without a
+        // start fragment".
+        c.close();
+        assert_eq!(
+            c.handle_packet(&mut ts, &[0x03, 0x02, 2], RTP_FLAG_MARKER)
+                .unwrap_err(),
+            AVERROR_EAGAIN
+        );
+        // The context is reusable.
+        assert_eq!(
+            c.handle_packet(&mut ts, &[0x01, 0x02, 3], 0).unwrap_err(),
+            AVERROR_EAGAIN
+        );
+        let out = c
+            .handle_packet(&mut ts, &[0x03, 0x02, 4], RTP_FLAG_MARKER)
+            .unwrap();
+        assert_eq!(out.as_deref(), Some(&[3u8, 4][..]));
     }
 
     #[test]

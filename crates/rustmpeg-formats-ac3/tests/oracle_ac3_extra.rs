@@ -28,6 +28,10 @@
 //! the parser bit rates (256000 here, over all frames but the last), E-AC-3
 //! keeps the first frame's rate (192000), and the duration is estimated from
 //! the file size and that rate.
+//!
+//! `tests/ac3/swapped.ac3.hex` is every 16-bit word of `stereo.ac3` swapped
+//! (0x770B syncword). ffprobe 9.1 reports the same stream/format fields as for
+//! the unswapped file, and `ffmpeg -c copy` remuxes it byte-identically.
 
 #![allow(clippy::unreadable_literal)]
 
@@ -201,6 +205,35 @@ const FIXTURES: &[Fixture] = &[
             (1536, 17280, 2880, 6144),
         ],
     },
+    Fixture {
+        // Every 16-bit word of stereo.ac3 swapped (0x770B syncword). The
+        // probe and the parser's ac3_sync() detect the word order, but the
+        // parser's parameter block uses avpriv_ac3_parse_header() (big-endian
+        // only) so nothing ever commits; the probe decoder byte-swaps the
+        // frame before decoding, which leaves the same stream fields as
+        // stereo.ac3. ffprobe 9.1 reports identical values for the swapped
+        // file and the passthrough remux is byte-identical.
+        name: "swapped.ac3",
+        hex: "tests/ac3/swapped.ac3.hex",
+        format_name: "ac3",
+        format_long_name: "raw AC-3",
+        codec_id: AV_CODEC_ID_AC3,
+        sample_rate: 48000,
+        channels: 2,
+        layout_mask: 0x3,
+        bit_rate: 192000,
+        duration_ts: 20160,
+        duration_us: 224000,
+        packets: &[
+            (768, 0, 2880, 0),
+            (768, 2880, 2880, 768),
+            (768, 5760, 2880, 1536),
+            (768, 8640, 2880, 2304),
+            (768, 11520, 2880, 3072),
+            (768, 14400, 2880, 3840),
+            (768, 17280, 2880, 4608),
+        ],
+    },
 ];
 
 fn load_hex(path: &str) -> Vec<u8> {
@@ -332,6 +365,15 @@ fn oracle_ac3_vbr_bit_rate() {
 #[test]
 fn oracle_eac3_vbr_bit_rate() {
     check(&FIXTURES[5]);
+}
+
+/// Byte-swapped AC-3: the probe parser and the parser's sync search accept
+/// the 0x770B word order, the parameter block never commits, and the probe
+/// decoder byte-swaps before decoding. ffprobe 9.1 reports the same stream
+/// fields as for stereo.ac3 and `-c copy` remuxes the file unchanged.
+#[test]
+fn oracle_ac3_byte_swapped() {
+    check(&FIXTURES[6]);
 }
 
 /// Expected stream/format/context fields of a mixed-chain file.
