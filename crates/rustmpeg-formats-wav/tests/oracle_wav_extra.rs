@@ -31,6 +31,18 @@
 //! `data` (same RIFF size); ffprobe 9.1 reports the identical tags for it,
 //! which exercises the post-`data` header scan.
 //!
+//! `rf64/rf64_always.wav` is the same 64-sample payload written with
+//! `-rf64 always -fflags +bitexact`: RF64 header, 28-byte `ds64`
+//! (riff size 200, data size 128, sample count 64), `data` size
+//! `0xFFFFFFFF`. It is both a demux fixture and the byte-exact oracle for
+//! [`WavMuxer::patch_trailer`] (upstream `wav_write_trailer`).
+//!
+//! `xma2/xma2.wav` was assembled by hand (XMA2 chunk before `fmt `, version 3,
+//! one stream, 48 kHz, 960 samples, 2 channels, 36-byte extradata, 8 bytes of
+//! `data`); ffprobe 9.1 reports codec `xma2`, `time_base 1/48000`,
+//! `duration_ts 960`, `channels 2`, `extradata_size 36` and a single 8-byte
+//! packet at pos 88.
+//!
 //! Expected metadata below is ffprobe 9.1's `format_tags` output; packet
 //! tuples `(size, pts, dts, duration, pos)` are ffprobe's packet fields.
 //! `meta_generic.wav` is also the byte-exact mux oracle: our muxer + the
@@ -103,6 +115,13 @@ const FIXTURES: &[Fixture] = &[
         tags: &[("artist", "World"), ("title", "Hello")],
         // ds64 data size = 128, on-disk data size is 0xFFFFFFFF.
         packets: &[(128, 0, 0, 64, 120)],
+    },
+    Fixture {
+        name: "rf64_always.wav",
+        bytes: include_bytes!("rf64/rf64_always.wav"),
+        tags: &[],
+        // ds64 data size = 128, on-disk data size is 0xFFFFFFFF.
+        packets: &[(128, 0, 0, 64, 80)],
     },
     Fixture {
         name: "bext.wav",
@@ -490,4 +509,68 @@ fn demux_adtl_odd_label_padding() {
     assert_eq!(ctx.chapters.len(), 2);
     assert_eq!(ctx.chapters[0].metadata, vec![("title".to_string(), "Odd!".to_string())]);
     assert_eq!(ctx.chapters[1].metadata, vec![("title".to_string(), "Even".to_string())]);
+}
+
+/// RF64 muxer oracle: the `-rf64 always` header plus the
+/// `wav_write_trailer` ds64 rewrite must reproduce ffmpeg 9.1's file byte for
+/// byte (riff size 200, data size 128, sample count 64, data size field -1).
+#[test]
+fn mux_rf64_always_byte_identical_to_ffmpeg() {
+    let oracle = include_bytes!("rf64/rf64_always.wav");
+    let (data_off, _) = find_chunk(oracle, b"data").expect("data chunk");
+    // The on-disk data size is 0xFFFFFFFF; the payload runs to EOF.
+    let payload = &oracle[data_off..];
+
+    let mut ctx = AVFormatContext::new("out.wav");
+    {
+        let st = ctx.new_stream();
+        st.codecpar = AVCodecParameters::new(AVMEDIA_TYPE_AUDIO, AV_CODEC_ID_PCM_S16LE);
+        st.codecpar.codec_tag = 0x0001;
+        st.codecpar.sample_rate = 8000;
+        st.codecpar.ch_layout = ChannelLayout { mask: 0, nb_channels: 1 };
+        st.codecpar.block_align = 2;
+        st.codecpar.format = AV_SAMPLE_FMT_S16;
+        st.time_base = AVRational::new(1, 8000);
+    }
+
+    let mut io = MemoryIo::new_writable();
+    let mut mux = WavMuxer::new();
+    mux.set_rf64(rustmpeg_formats_wav::mux::RF64_ALWAYS);
+    mux.write_header(&mut ctx, &mut io).expect("write_header");
+
+    let mut pkt = AVPacket::new(payload);
+    pkt.pts = 0;
+    pkt.dts = 0;
+    pkt.duration = 64;
+    pkt.time_base = AVRational::new(1, 8000);
+    mux.write_packet(&mut ctx, &mut io, &pkt).expect("write_packet");
+
+    let mut out = io.into_bytes();
+    mux.patch_trailer(&mut out, &ctx.streams[0].codecpar, AVRational::new(1, 8000))
+        .expect("patch_trailer");
+    assert_eq!(out, oracle, "muxed RF64 WAV is not byte-identical to ffmpeg 9.1");
+}
+
+/// XMA2 oracle: hand-built XMA2-before-fmt file (see module docs) compared
+/// against ffprobe 9.1's stream fields and packet.
+#[test]
+fn demux_xma2_matches_ffprobe() {
+    let bytes = include_bytes!("xma2/xma2.wav");
+    let (mut ctx, mut demux, mut io) = demux(bytes);
+    {
+        let st = &ctx.streams[0];
+        assert_eq!(st.codecpar.codec_id, AV_CODEC_ID_XMA2, "codec");
+        assert_eq!(st.codecpar.sample_rate, 48000, "rate");
+        assert_eq!(st.codecpar.ch_layout.nb_channels, 2, "channels");
+        assert_eq!(st.codecpar.ch_layout.mask, 0, "layout unspecified");
+        assert_eq!(st.codecpar.block_align, 2048, "XMA block align");
+        assert_eq!(st.codecpar.extradata.len(), 36, "extradata = whole XMA2 tag");
+        assert_eq!(st.time_base, AVRational::new(1, 48000), "time base");
+        assert_eq!(st.duration, 960, "duration from the XMA2 tag");
+    }
+    let packets = read_packets(&mut demux, &mut ctx, &mut io);
+    // ffprobe: one packet size=8 pos=88 with no pts/duration (upstream
+    // wav_read_packet sets neither; this port reports the accumulated sample
+    // position 0 and a block-align duration of 0).
+    assert_eq!(packets, vec![(8, 0, 0, 0, 88)]);
 }

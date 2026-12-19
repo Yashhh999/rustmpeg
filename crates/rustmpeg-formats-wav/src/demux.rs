@@ -112,6 +112,22 @@ impl WavDemuxer {
         Ok(u64::from_le_bytes(b))
     }
 
+    fn read_u8(io: &mut dyn AvioRead) -> u8 {
+        let mut b = [0u8; 1];
+        match io.avio_read(&mut b) {
+            Ok(1) => b[0],
+            _ => 0, // avio_r8() at EOF returns 0 and latches eof_reached
+        }
+    }
+
+    fn read_u32_be(io: &mut dyn AvioRead) -> u32 {
+        let mut b = [0u8; 4];
+        let n = io.avio_read(&mut b).unwrap_or(0);
+        let mut v = [0u8; 4];
+        v[..n].copy_from_slice(&b[..n]);
+        u32::from_be_bytes(v) // avio_rb32(): short reads are zero padded
+    }
+
     fn skip(io: &mut dyn AvioRead, n: i64) -> Result<(), i32> {
         if n <= 0 {
             return Ok(());
@@ -243,6 +259,74 @@ impl WavDemuxer {
         // plain WAVEFORMATEX -- only WAVEFORMATEXTENSIBLE carries a mask.
         // (Consumers that need a mask derive av_channel_layout_default.)
         par.format = pcm_format_for(par.codec_id);
+        Ok(())
+    }
+
+    /// `ffio_read_size()`: read exactly `buf.len()` bytes; a short read is
+    /// `AVERROR_INVALIDDATA` (the C helper returns the underlying error when
+    /// negative, but `AVIOContext` short reads surface as EOF/0).
+    fn read_size(io: &mut dyn AvioRead, buf: &mut [u8]) -> Result<(), i32> {
+        match io.avio_read(buf) {
+            Ok(n) if n == buf.len() => Ok(()),
+            Err(e) if e != AVERROR_EOF => Err(e),
+            _ => Err(AVERROR_INVALIDDATA),
+        }
+    }
+
+    /// `wav_parse_xma2_tag()`: parse an `XMA2` chunk (Xbox 360 XMA2 WAV).
+    ///
+    /// Only the first `fmt `/`XMA2` tag seen is parsed (see the header loop),
+    /// so an `XMA2` chunk after `fmt ` is ignored exactly like upstream. The
+    /// whole payload is copied to the codec extradata (upstream seeks back and
+    /// calls `ff_get_extradata`).
+    fn parse_xma2(
+        io: &mut dyn AvioRead,
+        st: &mut rustmpeg_format_core::context::AVStream,
+        size: i64,
+    ) -> Result<(), i32> {
+        if size < 36 {
+            return Err(AVERROR_INVALIDDATA);
+        }
+        st.codecpar.codec_type = AVMEDIA_TYPE_AUDIO;
+        st.codecpar.codec_id = AV_CODEC_ID_XMA2;
+        // ffstream(st)->need_parsing = AVSTREAM_PARSE_FULL_RAW;
+        let version = Self::read_u8(io);
+        if version != 3 && version != 4 {
+            return Err(AVERROR_INVALIDDATA);
+        }
+        let num_streams = Self::read_u8(io);
+        if size != 32 + if version == 3 { 0 } else { 8 } + 4 * i64::from(num_streams) {
+            return Err(AVERROR_INVALIDDATA);
+        }
+        Self::skip(io, 10)?;
+        st.codecpar.sample_rate = Self::read_u32_be(io) as i32;
+        if version == 4 {
+            Self::skip(io, 8)?;
+        }
+        Self::skip(io, 4)?;
+        st.duration = i64::from(Self::read_u32_be(io));
+        Self::skip(io, 8)?;
+
+        let mut channels = 0i32;
+        for _ in 0..num_streams {
+            channels += i32::from(Self::read_u8(io));
+            Self::skip(io, 3)?;
+        }
+        st.codecpar.ch_layout = ChannelLayout {
+            mask: 0,
+            nb_channels: channels,
+        };
+
+        if st.codecpar.ch_layout.nb_channels <= 0 || st.codecpar.sample_rate <= 0 {
+            return Err(AVERROR_INVALIDDATA);
+        }
+        // avpriv_set_pts_info(st, 64, 1, sample_rate) is applied by the
+        // caller from the final codecpar (time_base = 1/sample_rate).
+
+        io.avio_seek(-size, 1)?;
+        let mut extra = vec![0u8; size as usize];
+        Self::read_size(io, &mut extra)?;
+        st.codecpar.extradata = extra;
         Ok(())
     }
 }
@@ -407,6 +491,7 @@ impl InputFormat for WavDemuxer {
         ctx.streams[st_idx].codecpar.codec_type = AVMEDIA_TYPE_AUDIO;
 
         let mut got_fmt = false;
+        let mut got_xma2 = false;
         let mut data_ofs: i64 = -1;
         let filesize = io.avio_size();
         loop {
@@ -429,11 +514,19 @@ impl InputFormat for WavDemuxer {
             let mut next_tag_ofs = data_pos + size + (size & 1);
             let tag4 = &tagb;
             if tag4 == b"fmt " {
-                // only the first 'fmt ' tag is parsed
-                if !got_fmt {
+                // only parse the first 'fmt ' tag found (unless XMA2 came first)
+                if !got_xma2 && !got_fmt {
                     self.parse_fmt(io, &mut ctx.streams[st_idx].codecpar, size, self.state.rifx)?;
                 }
+                // upstream warns when got_fmt was already set: "found more than one 'fmt ' tag"
                 got_fmt = true;
+            } else if tag4 == b"XMA2" {
+                // only parse the first 'XMA2' tag found
+                if !got_fmt && !got_xma2 {
+                    Self::parse_xma2(io, &mut ctx.streams[st_idx], size)?;
+                }
+                // upstream warns when got_xma2 was already set: "found more than one 'XMA2' tag"
+                got_xma2 = true;
             } else if tag4 == b"data" {
                 if rf64 || bw64 {
                     self.state.data_end = data_pos.saturating_add(data_size_ds64);
@@ -545,7 +638,7 @@ impl InputFormat for WavDemuxer {
                 break;
             }
         }
-        if !got_fmt {
+        if !got_fmt && !got_xma2 {
             return Err(AVERROR_INVALIDDATA);
         }
         if data_ofs < 0 {
@@ -555,8 +648,19 @@ impl InputFormat for WavDemuxer {
         // time_base = 1/sample_rate (avpriv_set_pts_info 64-bit ts)
         let sr = ctx.streams[st_idx].codecpar.sample_rate;
         ctx.streams[st_idx].time_base = AVRational::new(1, sr);
-        ctx.streams[st_idx].duration = sample_count_ds64;
+        // Upstream keeps `sample_count` (ds64/fact/heuristic) and only
+        // assigns it when non-zero; the XMA2 tag sets st->duration directly
+        // and must not be clobbered.
+        if sample_count_ds64 != 0 {
+            ctx.streams[st_idx].duration = sample_count_ds64;
+        }
         ctx.streams[st_idx].start_time = 0;
+        // XMA1/XMA2 packets are fixed 2048-byte blocks (wavdec.c).
+        if ctx.streams[st_idx].codecpar.codec_id == AV_CODEC_ID_XMA1
+            || ctx.streams[st_idx].codecpar.codec_id == AV_CODEC_ID_XMA2
+        {
+            ctx.streams[st_idx].codecpar.block_align = 2048;
+        }
         self.state.data_ofs = data_ofs;
         if self.state.data_end > filesize && filesize > 0 {
             self.state.data_end = filesize;
@@ -721,5 +825,152 @@ mod tests {
         assert_eq!(ff_wav_codec_get_id_full(0x0055, 0), AV_CODEC_ID_MP3);
         assert_eq!(ff_get_pcm_codec_id(0, false, false, !1), AV_CODEC_ID_NONE);
         assert_eq!(ff_get_pcm_codec_id(32, true, true, 0), AV_CODEC_ID_PCM_F32BE);
+    }
+
+    /// XMA2 chunk payload: `wav_parse_xma2_tag` layout for `version`
+    /// 3 (`32 + 4*streams`) or 4 (`40 + 4*streams`).
+    fn xma2_payload(version: u8, channels: &[u8]) -> Vec<u8> {
+        let mut p = Vec::new();
+        p.push(version);
+        p.push(channels.len() as u8);
+        p.extend_from_slice(&[0u8; 10]);
+        p.extend_from_slice(&48000u32.to_be_bytes());
+        if version == 4 {
+            p.extend_from_slice(&[0u8; 8]);
+        }
+        p.extend_from_slice(&[0u8; 4]);
+        p.extend_from_slice(&960u32.to_be_bytes());
+        p.extend_from_slice(&[0u8; 8]);
+        for &c in channels {
+            p.push(c);
+            p.extend_from_slice(&[0u8; 3]);
+        }
+        p
+    }
+
+    fn build_wav_with(extra: &[(&[u8; 4], &[u8])]) -> Vec<u8> {
+        let mut v = Vec::new();
+        v.extend_from_slice(b"RIFF");
+        v.extend_from_slice(&u32::MAX.to_le_bytes());
+        v.extend_from_slice(b"WAVE");
+        for (tag, payload) in extra {
+            v.extend_from_slice(*tag);
+            v.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+            v.extend_from_slice(payload);
+            if payload.len() & 1 != 0 {
+                v.push(0);
+            }
+        }
+        let mut fmt = Vec::new();
+        fmt.extend_from_slice(&1u16.to_le_bytes()); // PCM
+        fmt.extend_from_slice(&1u16.to_le_bytes()); // mono
+        fmt.extend_from_slice(&8000u32.to_le_bytes());
+        fmt.extend_from_slice(&16000u32.to_le_bytes());
+        fmt.extend_from_slice(&2u16.to_le_bytes());
+        fmt.extend_from_slice(&16u16.to_le_bytes());
+        v.extend_from_slice(b"fmt ");
+        v.extend_from_slice(&(fmt.len() as u32).to_le_bytes());
+        v.extend_from_slice(&fmt);
+        v.extend_from_slice(b"data");
+        v.extend_from_slice(&4u32.to_le_bytes());
+        v.extend_from_slice(&[0u8; 4]);
+        v
+    }
+
+    #[test]
+    fn xma2_before_fmt_sets_stream() {
+        let payload = xma2_payload(3, &[2]);
+        assert_eq!(payload.len(), 36);
+        let wav = build_wav_with(&[(b"XMA2", &payload)]);
+        let mut demux = WavDemuxer::new();
+        let mut ctx = AVFormatContext::new("x.wav");
+        let mut io = MemoryIo::from_slice(&wav);
+        demux.read_header(&mut ctx, &mut io).unwrap();
+        let st = &ctx.streams[0];
+        assert_eq!(st.codecpar.codec_id, AV_CODEC_ID_XMA2);
+        assert_eq!(st.codecpar.sample_rate, 48000);
+        assert_eq!(st.codecpar.ch_layout.nb_channels, 2);
+        assert_eq!(st.codecpar.block_align, 2048);
+        assert_eq!(st.codecpar.extradata, payload);
+        assert_eq!(st.duration, 960);
+        assert_eq!(st.time_base, AVRational::new(1, 48000));
+    }
+
+    #[test]
+    fn xma2_version4_sums_stream_channels() {
+        let payload = xma2_payload(4, &[1, 3]);
+        assert_eq!(payload.len(), 40 + 8);
+        let wav = build_wav_with(&[(b"XMA2", &payload)]);
+        let mut demux = WavDemuxer::new();
+        let mut ctx = AVFormatContext::new("x.wav");
+        let mut io = MemoryIo::from_slice(&wav);
+        demux.read_header(&mut ctx, &mut io).unwrap();
+        assert_eq!(ctx.streams[0].codecpar.codec_id, AV_CODEC_ID_XMA2);
+        assert_eq!(ctx.streams[0].codecpar.ch_layout.nb_channels, 4);
+        assert_eq!(ctx.streams[0].codecpar.sample_rate, 48000);
+    }
+
+    #[test]
+    fn xma2_after_fmt_is_ignored() {
+        // The first of fmt/XMA2 wins: a later XMA2 leaves the PCM stream alone.
+        let payload = xma2_payload(3, &[2]);
+        let mut v = Vec::new();
+        v.extend_from_slice(b"RIFF");
+        v.extend_from_slice(&u32::MAX.to_le_bytes());
+        v.extend_from_slice(b"WAVE");
+        let mut fmt = Vec::new();
+        fmt.extend_from_slice(&1u16.to_le_bytes());
+        fmt.extend_from_slice(&1u16.to_le_bytes());
+        fmt.extend_from_slice(&8000u32.to_le_bytes());
+        fmt.extend_from_slice(&16000u32.to_le_bytes());
+        fmt.extend_from_slice(&2u16.to_le_bytes());
+        fmt.extend_from_slice(&16u16.to_le_bytes());
+        v.extend_from_slice(b"fmt ");
+        v.extend_from_slice(&(fmt.len() as u32).to_le_bytes());
+        v.extend_from_slice(&fmt);
+        v.extend_from_slice(b"XMA2");
+        v.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+        v.extend_from_slice(&payload);
+        v.extend_from_slice(b"data");
+        v.extend_from_slice(&4u32.to_le_bytes());
+        v.extend_from_slice(&[0u8; 4]);
+        let mut demux = WavDemuxer::new();
+        let mut ctx = AVFormatContext::new("x.wav");
+        let mut io = MemoryIo::from_slice(&v);
+        demux.read_header(&mut ctx, &mut io).unwrap();
+        assert_eq!(ctx.streams[0].codecpar.codec_id, AV_CODEC_ID_PCM_S16LE);
+        assert_eq!(ctx.streams[0].codecpar.block_align, 2);
+        assert_eq!(ctx.streams[0].codecpar.sample_rate, 8000);
+    }
+
+    #[test]
+    fn xma2_invalid_payloads_are_invalid_data() {
+        let mut bad_version = xma2_payload(5, &[2]);
+        bad_version[0] = 5;
+        let cases: Vec<Vec<u8>> = vec![
+            // size < 36
+            xma2_payload(3, &[2])[..35].to_vec(),
+            // unsupported version (neither 3 nor 4)
+            bad_version,
+            // size mismatch: v3 payload with an extra stream byte
+            {
+                let mut p = xma2_payload(3, &[2]);
+                p.push(0);
+                p
+            },
+            // no channels
+            xma2_payload(3, &[0]),
+        ];
+        for payload in cases {
+            let wav = build_wav_with(&[(b"XMA2", &payload)]);
+            let mut demux = WavDemuxer::new();
+            let mut ctx = AVFormatContext::new("x.wav");
+            let mut io = MemoryIo::from_slice(&wav);
+            assert_eq!(
+                demux.read_header(&mut ctx, &mut io).unwrap_err(),
+                AVERROR_INVALIDDATA,
+                "payload {payload:?}"
+            );
+        }
     }
 }

@@ -3,12 +3,21 @@
 
 use crate::wav_tags::wav_codec_get_tag;
 use rustmpeg_codec_core::codec_id::*;
-use rustmpeg_format_core::avio::{AvioWrite, MemoryIo};
+use rustmpeg_format_core::avio::{AvioRead, AvioWrite, MemoryIo};
 use rustmpeg_format_core::context::{OutputFormat, AVFormatContext};
 use rustmpeg_util::intreadwrite::{av_wl16, av_wl32, av_wl64};
-use rustmpeg_util::{av_gcd, AV_NOPTS_VALUE, AVPacket};
+use rustmpeg_util::mathematics::av_rescale_q;
+use rustmpeg_util::{av_gcd, AVRational, AV_NOPTS_VALUE, AVPacket};
 
-/// `WAVMuxContext` subset (rf64 modes: NEVER=0 default per options table).
+/// `RF64_AUTO` (`wavenc.c`): write an RF64 header if the file grows large
+/// enough (or reserve the space with a `JUNK` chunk up front).
+pub const RF64_AUTO: i32 = -1;
+/// `RF64_NEVER` (muxer option default).
+pub const RF64_NEVER: i32 = 0;
+/// `RF64_ALWAYS`: always write an RF64 header.
+pub const RF64_ALWAYS: i32 = 1;
+
+/// `WAVMuxContext` subset.
 #[derive(Debug)]
 pub struct WavMuxState {
     pub data_pos: i64,
@@ -17,7 +26,8 @@ pub struct WavMuxState {
     pub minpts: i64,
     pub maxpts: i64,
     pub last_duration: i64,
-    pub rf64_always: bool,
+    /// `rf64` muxer option ([`RF64_AUTO`] / [`RF64_NEVER`] / [`RF64_ALWAYS`]).
+    pub rf64: i32,
     /// `write_bext` muxer option (default 0).
     pub write_bext: bool,
     done_header: bool,
@@ -38,7 +48,7 @@ impl Default for WavMuxState {
             minpts: i64::MAX,
             maxpts: 0,
             last_duration: 0,
-            rf64_always: false,
+            rf64: RF64_NEVER,
             write_bext: false,
             done_header: false,
         }
@@ -82,6 +92,12 @@ impl WavMuxer {
     /// broadcast-extension chunk from the format metadata.
     pub fn set_write_bext(&mut self, write_bext: bool) {
         self.state.write_bext = write_bext;
+    }
+
+    /// Set the `rf64` muxer option ([`RF64_AUTO`] / [`RF64_NEVER`] /
+    /// [`RF64_ALWAYS`], `-rf64`).
+    pub fn set_rf64(&mut self, mode: i32) {
+        self.state.rf64 = mode;
     }
 
     /// `ff_put_wav_header` core (returns header bytes written; -1 on unsupported tag).
@@ -197,6 +213,133 @@ impl WavMuxer {
         }
         Ok(hdrsize)
     }
+
+    /// Seekable-output port of `wav_write_trailer()` (`wavenc.c`): patch the
+    /// `data` chunk size, the RIFF size and, for RF64, rewrite the header and
+    /// the `ds64` chunk (and the `fact` sample count for non-PCM streams).
+    ///
+    /// The `AvioWrite` sink of [`OutputFormat::write_trailer`] cannot seek, so
+    /// callers with a backing store apply upstream's seek-and-patch sequence
+    /// to the finished buffer here. `par`/`time_base` are the audio stream's
+    /// codec parameters and time base (`s->streams[0]`).
+    ///
+    /// # Errors
+    /// Propagates the scratch buffer's IO errors (never in practice) and
+    /// [`WavMuxer::put_wav_header`]'s unsupported-codec error.
+    pub fn patch_trailer(
+        &self,
+        buf: &mut Vec<u8>,
+        par: &rustmpeg_codec_core::codec_par::AVCodecParameters,
+        time_base: AVRational,
+    ) -> Result<(), i32> {
+        let mut io = MemoryIo::new_writable();
+        io.avio_write(buf)?;
+        // data_size = avio_tell(pb) - wav->data;
+        let data_size = AvioWrite::avio_tell(&mut io) - self.state.data_pos;
+        if data_size < i64::from(u32::MAX) {
+            end_tag(&mut io, self.state.data_pos)?;
+        }
+
+        // update file size
+        let file_size = AvioWrite::avio_tell(&mut io);
+        let mut rf64 = self.state.rf64 == RF64_ALWAYS;
+        if !rf64 && self.state.rf64 == RF64_AUTO && file_size - 8 > i64::from(u32::MAX) {
+            rf64 = true;
+        } else if !rf64 && file_size - 8 <= i64::from(u32::MAX) {
+            io.avio_seek(4, 0)?;
+            wl32(&mut io, (file_size - 8) as u32)?;
+            io.avio_seek(file_size, 0)?;
+        } else if !rf64 {
+            // upstream: av_log(AV_LOG_ERROR, "Filesize ... invalid"), file
+            // left broken; the function still returns 0.
+        }
+        let number_of_samples = av_rescale_q(
+            self.state
+                .maxpts
+                .wrapping_sub(self.state.minpts)
+                .wrapping_add(self.state.last_duration),
+            time_base,
+            AVRational::new(1, par.sample_rate),
+        );
+
+        if par.codec_tag != 0x01 {
+            // Update num_samps in fact chunk
+            io.avio_seek(self.state.fact_pos, 0)?;
+            if rf64 || (self.state.rf64 == RF64_AUTO && number_of_samples > i64::from(u32::MAX)) {
+                rf64 = true;
+                wl32(&mut io, u32::MAX)?;
+            } else {
+                wl32(&mut io, number_of_samples as u32)?;
+                io.avio_seek(file_size, 0)?;
+            }
+        }
+
+        if rf64 {
+            // overwrite RIFF with RF64
+            io.avio_seek(0, 0)?;
+            io.avio_write(b"RF64")?;
+            wl32(&mut io, u32::MAX)?;
+
+            // write ds64 chunk (overwrite fmt + JUNK if rf64 == RF64_AUTO)
+            io.avio_seek(self.state.ds64_pos - 8, 0)?;
+            io.avio_write(b"ds64")?;
+            wl32(&mut io, 28)?; // ds64 chunk size
+            wl64(&mut io, (file_size - 8) as u64)?; // RF64 chunk size
+            wl64(&mut io, data_size as u64)?; // data chunk size
+            wl64(&mut io, number_of_samples as u64)?; // fact chunk number of samples
+            wl32(&mut io, 0)?; // number of table entries for non-'data' chunks
+
+            // rewrite fmt in its RF64 position after ds64
+            let pos = start_tag(&mut io, b"fmt ")?;
+            self.put_wav_header(&mut io, par)?;
+            end_tag(&mut io, pos)?;
+
+            // write -1 in data chunk size
+            io.avio_seek(self.state.data_pos - 4, 0)?;
+            wl32(&mut io, u32::MAX)?;
+
+            io.avio_seek(file_size, 0)?;
+        }
+        *buf = io.into_bytes();
+        Ok(())
+    }
+}
+
+/// `ff_start_tag()` (`riffenc.c`): tag + `-1` size placeholder, returns the
+/// position of the payload.
+fn start_tag(io: &mut MemoryIo, tag: &[u8; 4]) -> Result<i64, i32> {
+    io.avio_write(tag)?;
+    wl32(io, u32::MAX)?;
+    Ok(AvioWrite::avio_tell(io))
+}
+
+/// `ff_end_tag()` (`riffenc.c`): pad to even, patch the chunk size at
+/// `start - 4` with `pos - start` (`pos` taken before the pad byte), then seek
+/// to `FFALIGN(pos, 2)`.
+fn end_tag(io: &mut MemoryIo, start: i64) -> Result<(), i32> {
+    debug_assert_eq!(start & 1, 0);
+    let pos = AvioWrite::avio_tell(io);
+    if pos & 1 != 0 {
+        io.avio_write(&[0u8])?;
+    }
+    io.avio_seek(start - 4, 0)?;
+    wl32(io, (pos - start) as u32)?;
+    io.avio_seek((pos + 1) & !1, 0)?;
+    Ok(())
+}
+
+/// `avio_wl32()`.
+fn wl32(io: &mut MemoryIo, v: u32) -> Result<(), i32> {
+    let mut b = [0u8; 4];
+    av_wl32(&mut b, v);
+    io.avio_write(&b).map(|_| ())
+}
+
+/// `avio_wl64()`.
+fn wl64(io: &mut MemoryIo, v: u64) -> Result<(), i32> {
+    let mut b = [0u8; 8];
+    av_wl64(&mut b, v);
+    io.avio_write(&b).map(|_| ())
 }
 
 /// `av_get_bits_per_sample(codec_id)` subset (PCM codecs; else 0).
@@ -236,7 +379,7 @@ impl OutputFormat for WavMuxer {
         if ctx.streams[0].codecpar.codec_tag == 0 {
             ctx.streams[0].codecpar.codec_tag = wav_codec_get_tag(ctx.streams[0].codecpar.codec_id);
         }
-        if self.state.rf64_always {
+        if self.state.rf64 == RF64_ALWAYS {
             Self::write_fourcc(io, b"RF64")?;
             Self::write_u32(io, u32::MAX)?;
         } else {
@@ -244,7 +387,7 @@ impl OutputFormat for WavMuxer {
             Self::write_u32(io, u32::MAX)?;
         }
         Self::write_fourcc(io, b"WAVE")?;
-        if self.state.rf64_always {
+        if self.state.rf64 == RF64_ALWAYS {
             Self::write_fourcc(io, b"ds64")?;
             Self::write_u32(io, 28)?;
             self.state.ds64_pos = io.avio_tell();
@@ -302,11 +445,10 @@ impl OutputFormat for WavMuxer {
     }
 
     fn write_trailer(&mut self, _ctx: &mut AVFormatContext, io: &mut dyn AvioWrite) -> Result<(), i32> {
-        // Patching RIFF/data sizes requires seekable IO; the AvioWrite trait
-        // is write-only, so seekable muxing goes through `finish_seekable`
-        // in the CLI layer. Here: flush + report file size via tell.
+        // Patching RIFF/data/ds64 sizes requires seekable IO; the AvioWrite
+        // trait is write-only, so callers with a backing store apply
+        // upstream's trailer through [`WavMuxer::patch_trailer`]. Here: flush.
         io.avio_flush()?;
-        let _ = av_wl64;
         Ok(())
     }
 }
@@ -422,8 +564,7 @@ mod tests {
     }
 
     #[test]
-    fn demux_of_muxed_via_helper() {
-        // Use oracle-verified layout: hand-build canonical file, demux, remux header bytes equal for fmt chunk.
+    fn demux_of_muxed_via_helper() {        // Use oracle-verified layout: hand-build canonical file, demux, remux header bytes equal for fmt chunk.
         let mut io = MemoryIo::new_writable();
         let mux = WavMuxer::new();
         let mut par = AVCodecParameters::new(AVMEDIA_TYPE_AUDIO, AV_CODEC_ID_PCM_S16LE);
@@ -455,5 +596,35 @@ mod tests {
         assert_eq!(ctx.streams[0].codecpar.codec_id, AV_CODEC_ID_PCM_S16LE);
         let pkt = demux.read_packet(&mut ctx, &mut rio).unwrap();
         assert_eq!(pkt.data().len(), 4);
+    }
+
+    #[test]
+    fn patch_trailer_never_patches_riff_data_and_fact() {
+        // RIFF + WAVE + fact(4-byte placeholder) + data(8 bytes).
+        let mut buf = Vec::new();
+        buf.extend_from_slice(b"RIFF");
+        buf.extend_from_slice(&u32::MAX.to_le_bytes());
+        buf.extend_from_slice(b"WAVE");
+        buf.extend_from_slice(b"fact");
+        buf.extend_from_slice(&4u32.to_le_bytes());
+        buf.extend_from_slice(&0u32.to_le_bytes()); // sample count, patched
+        buf.extend_from_slice(b"data");
+        buf.extend_from_slice(&0u32.to_le_bytes());
+        buf.extend_from_slice(&[0u8; 8]);
+
+        let mut mux = WavMuxer::new();
+        mux.state.data_pos = 32;
+        mux.state.fact_pos = 20;
+        mux.state.minpts = 0;
+        mux.state.maxpts = 0;
+        mux.state.last_duration = 8;
+        let mut par = AVCodecParameters::new(AVMEDIA_TYPE_AUDIO, AV_CODEC_ID_MP3);
+        par.codec_tag = 0x0055;
+        par.sample_rate = 8000;
+        mux.patch_trailer(&mut buf, &par, AVRational::new(1, 8000))
+            .unwrap();
+        assert_eq!(&buf[4..8], &32u32.to_le_bytes(), "RIFF size = file size - 8");
+        assert_eq!(&buf[20..24], &8u32.to_le_bytes(), "fact sample count");
+        assert_eq!(&buf[28..32], &8u32.to_le_bytes(), "data size");
     }
 }

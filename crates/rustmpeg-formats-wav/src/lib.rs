@@ -6,8 +6,12 @@
 //! LIST/INFO metadata is read (`ff_read_riff_info`) and written
 //! (`ff_riff_write_info`) through the [`riff_info`] module; `bext` broadcast
 //! metadata through [`bext`]; `cue `/`adtl` chapters through [`chapters`].
-//! bext/peak/SMV/XMA2 decode paths are recognized-but-skipped streaming
-//! chunks (matches upstream's skip behavior for unknown chunks).
+//! The `XMA2` tag is parsed (`wav_parse_xma2_tag`) when it precedes `fmt `.
+//! The muxer's seekable trailer (`wav_write_trailer`: data/fact/RIFF sizes and
+//! the RF64 `ds64` rewrite) is [`mux::WavMuxer::patch_trailer`].
+//! peak/SMV0/SPDIF decode paths and `ID3 `/`id3 ` chunks are
+//! recognized-but-skipped streaming chunks (matches upstream's skip behavior
+//! for unknown chunks; this port has no ID3v2 module).
 
 #![forbid(unsafe_code)]
 
