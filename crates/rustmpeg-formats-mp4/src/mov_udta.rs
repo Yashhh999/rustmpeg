@@ -25,13 +25,20 @@
 //!   custom atom (`mov_read_custom`, iTunSMPB padding) are not parsed.
 //! * `XMP_` is only exported with `-export_xmp`, an option the demuxer does
 //!   not expose.
-//! * `chpl` chapters (`mov_read_chpl`) are not handled by the udta walker.
 //! * Values are decoded as UTF-8 with lossy replacement (the C code passes
 //!   the bytes through unchecked).
+//!
+//! It also carries the two `mov.c` helpers added in wave 212:
+//! [`mov_metadata_creation_time`] (`mvhd`/`mdhd` creation time with the
+//! pre-1970 heuristic and `ff_dict_set_timestamp` formatting) and
+//! [`mov_read_chpl`] (Nero chapter atom, including the
+//! [`avpriv_new_chapter`] id-replacement semantics from `demux_utils.c`).
 
+use rustmpeg_format_core::avformat::AVChapter;
 use rustmpeg_util::opt::{
     av_dict_get, av_dict_set, av_dict_set_int, AVDictionary, AV_DICT_APPEND, AV_DICT_DONT_OVERWRITE,
 };
+use rustmpeg_util::{AVRational, AV_NOPTS_VALUE};
 
 use crate::isom::ff_mov_lang_to_iso639;
 
@@ -286,6 +293,9 @@ pub struct UdtaState {
     pub meta_keys: Vec<Option<String>>,
     /// `meta_keys_count`.
     pub meta_keys_count: usize,
+    /// `FormatContextInternal.chapter_ids_monotonic` (demux_utils.c), kept
+    /// here because chapters are created while walking `udta`.
+    pub chapter_ids_monotonic: bool,
 }
 
 /// Bounded big-endian reader over one atom payload. Reads past the end
@@ -316,6 +326,18 @@ impl<'a> Cur<'a> {
     }
     fn rb32(&mut self) -> u32 {
         u32::from_be_bytes([self.r8(), self.r8(), self.r8(), self.r8()])
+    }
+    fn rb64(&mut self) -> u64 {
+        u64::from_be_bytes([
+            self.r8(),
+            self.r8(),
+            self.r8(),
+            self.r8(),
+            self.r8(),
+            self.r8(),
+            self.r8(),
+            self.r8(),
+        ])
     }
     fn rl32(&mut self) -> u32 {
         u32::from_le_bytes([self.r8(), self.r8(), self.r8(), self.r8()])
@@ -413,6 +435,186 @@ fn mov_metadata_gnre(cur: &mut Cur, key: &str, global: &mut Option<AVDictionary>
         Some(ID3V1_GENRE_STR[(genre - 1) as usize]),
         0,
     );
+}
+
+/// `ff_dict_set_timestamp()` (libavformat/utils.c): UTC
+/// `%Y-%m-%dT%H:%M:%S.%06dZ`.
+fn ff_dict_set_timestamp(metadata: &mut Option<AVDictionary>, key: &str, timestamp: i64) {
+    let microsecs = (timestamp % 1_000_000) as i32;
+    let seconds = timestamp / 1_000_000 - i64::from(microsecs < 0);
+    let buf = format_iso8601(seconds, microsecs + i32::from(microsecs < 0) * 1_000_000);
+    av_dict_set(metadata, Some(key), Some(&buf), 0);
+}
+
+/// `gmtime_r()` + `strftime("%Y-%m-%dT%H:%M:%S")` for a Unix second count
+/// (proleptic Gregorian calendar, days computed by the civil-from-days
+/// algorithm so years outside `time_t`'s common range also work).
+fn format_iso8601(seconds: i64, microsecs: i32) -> String {
+    let days = seconds.div_euclid(86_400);
+    let rem = seconds.rem_euclid(86_400);
+    let (year, month, day) = civil_from_days(days);
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}.{microsecs:06}Z",
+        rem / 3600,
+        (rem % 3600) / 60,
+        rem % 60,
+    )
+}
+
+/// Howard Hinnant's `civil_from_days`: days since 1970-01-01 -> (y, m, d).
+fn civil_from_days(z: i64) -> (i64, u32, u32) {
+    let z = z + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097; // [0, 146096]
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365; // [0, 399]
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100); // [0, 365]
+    let mp = (5 * doy + 2) / 153; // [0, 11]
+    let d = doy - (153 * mp + 2) / 5 + 1; // [1, 31]
+    let m = if mp < 10 { mp + 3 } else { mp - 9 }; // [1, 12]
+    (y + i64::from(m <= 2), m as u32, d as u32)
+}
+
+/// `mov_metadata_creation_time()` (mov.c 9.1): parse the 32/64-bit creation
+/// time of an `mvhd`/`mdhd` box at `pos` and store it as `creation_time`.
+/// Seconds are 1904-based (QuickTime epoch); version 0 values that look like
+/// Unix timestamps are shifted by the 1904/1970 offset first.
+pub fn mov_metadata_creation_time(
+    metadata: &mut Option<AVDictionary>,
+    data: &[u8],
+    pos: usize,
+    version: u8,
+) {
+    let mut cur = Cur::new(data, pos);
+    let mut time: i64;
+    if version == 1 {
+        time = cur.rb64() as i64;
+        cur.rb64(); // modification time
+        if time < 0 {
+            return;
+        }
+    } else {
+        time = i64::from(cur.rb32());
+        cur.rb32(); // modification time
+        if time > 0 && time < 2_082_844_800 {
+            // Detected creation time before 1970, parsing as unix timestamp.
+            time += 2_082_844_800;
+        }
+    }
+    if time != 0 {
+        time -= 2_082_844_800; // seconds between 1904-01-01 and Epoch
+        if time.wrapping_mul(1_000_000) / 1_000_000 != time {
+            return;
+        }
+        ff_dict_set_timestamp(metadata, "creation_time", time * 1_000_000);
+    }
+}
+
+/// `avpriv_new_chapter()` (libavformat/demux_utils.c): append a chapter, or
+/// replace the existing one with the same id (the replacement keeps its slot
+/// in the array, as upstream).
+pub fn avpriv_new_chapter(
+    chapters: &mut Vec<AVChapter>,
+    chapter_ids_monotonic: &mut bool,
+    id: i64,
+    time_base: AVRational,
+    start: i64,
+    end: i64,
+    title: Option<&str>,
+) {
+    if end != AV_NOPTS_VALUE && start > end {
+        return;
+    }
+
+    let mut chapter: Option<usize> = None;
+    if chapters.is_empty() {
+        *chapter_ids_monotonic = true;
+    } else if !*chapter_ids_monotonic || chapters[chapters.len() - 1].id >= id {
+        for (i, ch) in chapters.iter().enumerate() {
+            if ch.id == id {
+                chapter = Some(i);
+            }
+        }
+        if chapter.is_none() {
+            *chapter_ids_monotonic = false;
+        }
+    }
+
+    let idx = match chapter {
+        Some(i) => {
+            // av_dict_free(&chapter->metadata)
+            chapters[i].metadata.clear();
+            i
+        }
+        None => {
+            chapters.push(AVChapter::default());
+            chapters.len() - 1
+        }
+    };
+    let ch = &mut chapters[idx];
+    set_title(&mut ch.metadata, title);
+    ch.id = id;
+    ch.time_base = time_base;
+    ch.start = start;
+    ch.end = end;
+}
+
+/// `av_dict_set(&chapter->metadata, "title", title, 0)` over the crate's
+/// `Vec<(String, String)>` metadata representation: an existing entry keeps
+/// its slot and only its value changes; `None` deletes it.
+fn set_title(metadata: &mut Vec<(String, String)>, title: Option<&str>) {
+    let pos = metadata.iter().position(|(k, _)| k == "title");
+    match (pos, title) {
+        (Some(i), Some(t)) => metadata[i].1 = t.to_string(),
+        (Some(i), None) => {
+            metadata.remove(i);
+        }
+        (None, Some(t)) => metadata.push(("title".to_string(), t.to_string())),
+        (None, None) => {}
+    }
+}
+
+/// `mov_read_chpl()`: Nero chapter atom. `payload` is the box body
+/// (version/flags included).
+pub fn mov_read_chpl(state: &mut UdtaState, chapters: &mut Vec<AVChapter>, payload: &[u8]) {
+    // c->ignore_chapters is not modelled (no demuxer option).
+    if payload.len() < 5 {
+        return;
+    }
+    let mut atom_size = payload.len() as i64 - 5;
+    let mut cur = Cur::new(payload, 0);
+    let version = cur.r8();
+    cur.rb24();
+    if version != 0 {
+        cur.rb32(); // ???
+    }
+    let nb_chapters = cur.r8();
+    for i in 0..nb_chapters {
+        if atom_size < 9 {
+            return;
+        }
+        let start = cur.rb64() as i64;
+        let str_len = i64::from(cur.r8());
+        atom_size -= 9 + str_len;
+        if atom_size < 0 {
+            return;
+        }
+        let n = str_len as usize;
+        if cur.remaining() < n {
+            return; // ffio_read_size() failed
+        }
+        let title = String::from_utf8_lossy(&payload[cur.p..cur.p + n]).into_owned();
+        cur.p += n;
+        avpriv_new_chapter(
+            chapters,
+            &mut state.chapter_ids_monotonic,
+            i64::from(i),
+            AVRational::new(1, 10_000_000),
+            start,
+            AV_NOPTS_VALUE,
+            Some(&title),
+        );
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -778,6 +980,7 @@ struct Walker<'a> {
     state: &'a mut UdtaState,
     global: &'a mut Option<AVDictionary>,
     stream: &'a mut Option<AVDictionary>,
+    chapters: &'a mut Vec<AVChapter>,
     trak_index: i32,
     isom: bool,
 }
@@ -827,6 +1030,9 @@ impl Walker<'_> {
             {
                 mov_read_keys(self.state, &self.data[body..box_end])?;
                 handled = true;
+            } else if typ == *b"chpl" {
+                mov_read_chpl(self.state, self.chapters, &self.data[body..box_end]);
+                handled = true;
             }
 
             if !handled && (is_udta_child || is_ilst_child) {
@@ -866,6 +1072,8 @@ impl Walker<'_> {
 ///
 /// `stream` is the metadata dictionary of the track being parsed when
 /// called from a `trak`; `trak_index < 0` means global metadata.
+/// `chapters` receives `chpl` chapter entries.
+#[allow(clippy::too_many_arguments)]
 pub fn parse_udta(
     data: &[u8],
     start: usize,
@@ -873,6 +1081,7 @@ pub fn parse_udta(
     state: &mut UdtaState,
     global: &mut Option<AVDictionary>,
     stream: &mut Option<AVDictionary>,
+    chapters: &mut Vec<AVChapter>,
     trak_index: i32,
     isom: bool,
 ) -> Result<(), i32> {
@@ -881,6 +1090,7 @@ pub fn parse_udta(
         state,
         global,
         stream,
+        chapters,
         trak_index,
         isom,
     };
@@ -888,6 +1098,7 @@ pub fn parse_udta(
 }
 
 /// Parse a `meta` box payload (version/flags followed by boxes) at any level.
+#[allow(clippy::too_many_arguments)]
 pub fn parse_meta(
     data: &[u8],
     start: usize,
@@ -895,6 +1106,7 @@ pub fn parse_meta(
     state: &mut UdtaState,
     global: &mut Option<AVDictionary>,
     stream: &mut Option<AVDictionary>,
+    chapters: &mut Vec<AVChapter>,
     trak_index: i32,
     isom: bool,
 ) -> Result<(), i32> {
@@ -903,6 +1115,7 @@ pub fn parse_meta(
         state,
         global,
         stream,
+        chapters,
         trak_index,
         isom,
     };
@@ -996,6 +1209,7 @@ mod tests {
         let mut state = UdtaState::default();
         let mut global = None;
         let mut stream = None;
+        let mut chapters = Vec::new();
         parse_udta(
             &data,
             0,
@@ -1003,6 +1217,7 @@ mod tests {
             &mut state,
             &mut global,
             &mut stream,
+            &mut chapters,
             0, // inside a trak
             true,
         )
@@ -1033,6 +1248,7 @@ mod tests {
             found_hdlr_mdta: true,
             meta_keys: vec![None, Some("artist".to_string())],
             meta_keys_count: 2,
+            ..Default::default()
         }
     }
 
@@ -1129,5 +1345,163 @@ mod tests {
                 .as_deref(),
             Some("\u{10}\u{0}hi")
         );
+    }
+
+    /// Build a `chpl` payload: version, optional reserved word, chapters.
+    fn chpl_payload(version: u8, chapters: &[(u64, &[u8])]) -> Vec<u8> {
+        let mut out = vec![version, 0, 0, 0];
+        if version != 0 {
+            out.extend_from_slice(&[0; 4]);
+        }
+        out.push(chapters.len() as u8);
+        for &(start, title) in chapters {
+            out.extend_from_slice(&start.to_be_bytes());
+            out.push(title.len() as u8);
+            out.extend_from_slice(title);
+        }
+        out
+    }
+
+    #[test]
+    fn chpl_creates_chapters() {
+        let mut state = UdtaState::default();
+        let mut chapters = Vec::new();
+        let payload = chpl_payload(1, &[(0, b"Intro"), (15_000_000, b"Second")]);
+        mov_read_chpl(&mut state, &mut chapters, &payload);
+        assert_eq!(chapters.len(), 2);
+        assert_eq!(chapters[0].id, 0);
+        assert_eq!(chapters[0].time_base, AVRational::new(1, 10_000_000));
+        assert_eq!(chapters[0].start, 0);
+        assert_eq!(chapters[0].end, AV_NOPTS_VALUE);
+        assert_eq!(chapters[0].metadata[0].1, "Intro");
+        assert_eq!(chapters[1].id, 1);
+        assert_eq!(chapters[1].start, 15_000_000);
+        assert_eq!(chapters[1].metadata[0].1, "Second");
+    }
+
+    #[test]
+    fn chpl_duplicate_ids_replace() {
+        let mut state = UdtaState::default();
+        let mut chapters = Vec::new();
+        mov_read_chpl(&mut state, &mut chapters, &chpl_payload(0, &[(0, b"A")]));
+        assert!(state.chapter_ids_monotonic);
+        // A second chpl with id 0 replaces the first in place.
+        mov_read_chpl(&mut state, &mut chapters, &chpl_payload(0, &[(7, b"B")]));
+        assert_eq!(chapters.len(), 1);
+        assert_eq!(chapters[0].start, 7);
+        assert_eq!(chapters[0].metadata[0].1, "B");
+        // A higher id is appended while the ids stay monotonic.
+        avpriv_new_chapter(
+            &mut chapters,
+            &mut state.chapter_ids_monotonic,
+            2,
+            AVRational::new(1, 10_000_000),
+            9,
+            AV_NOPTS_VALUE,
+            Some("C"),
+        );
+        assert_eq!(chapters.len(), 2);
+        assert!(state.chapter_ids_monotonic);
+        // A lower id that is missing flips the flag and appends.
+        avpriv_new_chapter(
+            &mut chapters,
+            &mut state.chapter_ids_monotonic,
+            1,
+            AVRational::new(1, 10_000_000),
+            11,
+            AV_NOPTS_VALUE,
+            Some("D"),
+        );
+        assert_eq!(chapters.len(), 3);
+        assert!(!state.chapter_ids_monotonic);
+        assert_eq!(chapters[2].id, 1);
+    }
+
+    #[test]
+    fn chpl_truncated_is_ignored() {
+        let mut state = UdtaState::default();
+        let mut chapters = Vec::new();
+        // Two chapters declared, the second entry is cut before its start.
+        let mut payload = chpl_payload(0, &[(0, b"x")]);
+        payload[4] = 2; // nb_chapters
+        payload.extend_from_slice(&[0; 8]);
+        mov_read_chpl(&mut state, &mut chapters, &payload);
+        assert_eq!(chapters.len(), 1);
+
+        // version != 0: atom.size does not account for the extra 4 header
+        // bytes, so the size check can pass while ffio_read_size() fails.
+        let mut v1 = vec![1, 0, 0, 0, 0, 0, 0, 0, 1];
+        v1.extend_from_slice(&0u64.to_be_bytes());
+        v1.push(5); // title length
+        v1.extend_from_slice(b"ab");
+        let mut chapters2 = Vec::new();
+        mov_read_chpl(&mut state, &mut chapters2, &v1);
+        assert!(chapters2.is_empty());
+
+        // Shorter than version+flags+count.
+        mov_read_chpl(&mut state, &mut chapters, &[0, 0]);
+        assert_eq!(chapters.len(), 1);
+    }
+
+    #[test]
+    fn creation_time_formats_and_heuristics() {
+        let mut md: Option<AVDictionary> = None;
+        // 2021-03-04T05:06:07Z = 1614834367 Unix seconds; + 2082844800 for
+        // the 1904-based QuickTime epoch.
+        let qt = 1_614_834_367u64 + 2_082_844_800;
+        let mut boxv = Vec::new();
+        boxv.extend_from_slice(&(qt as u32).to_be_bytes());
+        boxv.extend_from_slice(&0u32.to_be_bytes()); // modification time
+        mov_metadata_creation_time(&mut md, &boxv, 0, 0);
+        assert_eq!(
+            md.as_ref()
+                .unwrap()
+                .get("creation_time", None, 0)
+                .unwrap()
+                .value
+                .as_deref(),
+            Some("2021-03-04T05:06:07.000000Z")
+        );
+
+        // Pre-1970 heuristic: a small value is assumed to be a Unix timestamp.
+        let mut unixish = Vec::new();
+        unixish.extend_from_slice(&1_000_000u32.to_be_bytes());
+        unixish.extend_from_slice(&0u32.to_be_bytes());
+        let mut md2: Option<AVDictionary> = None;
+        mov_metadata_creation_time(&mut md2, &unixish, 0, 0);
+        assert_eq!(
+            md2.as_ref()
+                .unwrap()
+                .get("creation_time", None, 0)
+                .unwrap()
+                .value
+                .as_deref(),
+            Some("1970-01-12T13:46:40.000000Z")
+        );
+
+        // Version 1: 64-bit seconds, negative rejected, modification skipped.
+        let mut v1 = Vec::new();
+        v1.extend_from_slice(&(2_082_844_800u64 + 86_400).to_be_bytes());
+        v1.extend_from_slice(&0u64.to_be_bytes());
+        v1.extend_from_slice(&[0; 16]);
+        let mut md3: Option<AVDictionary> = None;
+        mov_metadata_creation_time(&mut md3, &v1, 0, 1);
+        assert_eq!(
+            md3.unwrap().get("creation_time", None, 0).unwrap().value.as_deref(),
+            Some("1970-01-02T00:00:00.000000Z")
+        );
+        let mut neg = (-1i64).to_be_bytes().to_vec();
+        neg.extend_from_slice(&[0; 8]);
+        let mut md4: Option<AVDictionary> = None;
+        mov_metadata_creation_time(&mut md4, &neg, 0, 1);
+        assert!(md4.is_none());
+
+        // Zero time writes nothing.
+        let mut zero = Vec::new();
+        zero.extend_from_slice(&0u32.to_be_bytes());
+        zero.extend_from_slice(&0u32.to_be_bytes());
+        let mut md5: Option<AVDictionary> = None;
+        mov_metadata_creation_time(&mut md5, &zero, 0, 0);
+        assert!(md5.is_none());
     }
 }

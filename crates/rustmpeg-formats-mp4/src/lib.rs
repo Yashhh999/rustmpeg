@@ -2,8 +2,9 @@
 //! ftyp sniffing and brand metadata, moov/mvhd/trak/mdia/mdhd/hdlr/minf/stbl
 //! sample-table parsing (stsd/stts/stsc/stsz/stz2/stco/co64/stss), mdat
 //! packet extraction with correct DTS/PTS (composition offsets), AAC
-//! AudioSpecificConfig extradata from mp4a/esds, and `udta`/`meta`/`ilst`/
-//! `keys` metadata (global and per-track).
+//! AudioSpecificConfig extradata from mp4a/esds, `udta`/`meta`/`ilst`/
+//! `keys` metadata (global and per-track), `mvhd`/`mdhd` creation time and
+//! `chpl` chapter atoms.
 
 #![forbid(unsafe_code)]
 

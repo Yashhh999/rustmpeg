@@ -1,0 +1,8 @@
+format.major_brand=M4A 
+format.minor_version=512
+format.compatible_brands=M4A isomiso2
+format.creation_time=2034-05-07T07:08:09.000000Z
+format.encoder=Lavf63.16.100
+stream.0.creation_time=2034-05-07T07:08:09.000000Z
+stream.0.language=und
+stream.0.handler_name=SoundHandler

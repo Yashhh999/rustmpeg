@@ -16340,19 +16340,19 @@
    "c_file": "libavfilter/af_adrc.c",
    "library": "libavfilter",
    "target_crate": "rustmpeg-filter",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-filter/src/filters61.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-233: filter batch 61 (filters61.rs) - 10 oracle tests byte-exact with -cpuflags 0 -filter_threads 1. adrc: transfer (via the crate's av_expr), attack/release, channels; 256/512/1024 RDFT by rate with a SCALED forward RDFT (the scale is folded into fact[] like tx_template, not post-multiplied). var_values[f] = n*fx is a float product widened to double."
   },
   {
    "c_file": "libavfilter/af_adynamicequalizer.c",
    "library": "libavfilter",
    "target_crate": "rustmpeg-filter",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-filter/src/filters61.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-233: filter batch 61 (filters61.rs) - 10 oracle tests byte-exact with -cpuflags 0 -filter_threads 1. adynamicequalizer (with template): all 15 options, float/double instantiations, detection states, monotonic peak queue, adaptive threshold. Traps: ChannelContext is calloc-zeroed (lin_gain starts 0), LIN2LOG returns double even in float, LOG2LIN narrows before exp2f."
   },
   {
    "c_file": "libavfilter/af_adynamicsmooth.c",
@@ -16439,10 +16439,10 @@
    "c_file": "libavfilter/af_afreqshift.c",
    "library": "libavfilter",
    "target_crate": "rustmpeg-filter",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-filter/src/filters61.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-233: filter batch 61 (filters61.rs) - 10 oracle tests byte-exact with -cpuflags 0 -filter_threads 1. afreqshift + aphaseshift: shift/level/order; FLTP+DBLP. Traps: the float variant mixes double M_PI math with sinf/cosf while aphaseshift calls double cos/sin even in the float instantiation; ts = 1./sr is double then narrowed."
   },
   {
    "c_file": "libavfilter/af_afwtdn.c",
@@ -16745,10 +16745,10 @@
    "c_file": "libavfilter/af_channelmap.c",
    "library": "libavfilter",
    "target_crate": "rustmpeg-filter",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-filter/src/filters61.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-233: filter batch 61 (filters61.rs) - 10 oracle tests byte-exact with -cpuflags 0 -filter_threads 1. channelmap: map/channel_layout, all 7 mapping modes, duplicate-output and index checks; the port shares AVBuffer refcounts instead of copying planes."
   },
   {
    "c_file": "libavfilter/af_channelsplit.c",
@@ -17051,10 +17051,10 @@
    "c_file": "libavfilter/af_superequalizer.c",
    "library": "libavfilter",
    "target_crate": "rustmpeg-filter",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-filter/src/filters61.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-233: filter batch 61 (filters61.rs) - 10 oracle tests byte-exact with -cpuflags 0 -filter_threads 1. superequalizer: 1b..18b (0..20); 16384-point RDFT FIR with a Kaiser window. Trap: omega narrows to float before use, and izero uses libm pow (not powi)."
   },
   {
    "c_file": "libavfilter/af_surround.c",
@@ -24299,7 +24299,7 @@
    "rust_module": "rustmpeg-formats-mp4/src/demux.rs",
    "status": "DONE",
    "oracle": "KAT_PASS",
-   "notes": "wave-8 (AAC: steady-state RMS 0.024 vs oracle; short transitions known deviation)"
+   "notes": "wave-8 (AAC: steady-state RMS 0.024 vs oracle; short transitions known deviation) wave-233: creation_time parsing (mvhd/mdhd v0/v1 with the pre-1970 heuristic and UTC ff_dict_set_timestamp) and chpl chapters (Nero atom v0/v1 + avpriv_new_chapter id replacement) added to mov_udta.rs - 2 new oracle tests, crate total 103 green, exact against ffprobe for v0 (including the 2034 quirk), v1 and a real chpl m4a."
   },
   {
    "c_file": "libavformat/mov_chan.c",

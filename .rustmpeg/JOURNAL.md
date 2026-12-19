@@ -3695,3 +3695,13 @@
 - [DONE] libavformat/asfcrypt.c -> formats-asf/src/asfcrypt.rs (+ demuxer key wiring). 23 + 14 + 2 tests green.
 - Oracle: 130 vectors from a rebuilt release/9.1 C harness (des.c + rc4.c) match exactly; the keyed demuxer equals per-packet ff_asfcrypt_dec on a real ASF while timestamps/flags/pos are unchanged. The system ffmpeg CLI does not honor -decryption_key for ASF, so vectors came from the C logic.
 - Traps: rc4buff is uint64_t[8] read back natively; DES is in-place over the native packetkey while des.c is big-endian; keys 5/11 are not inverted; len < 16 restarts the key index per fragment.
+
+## wave-232 - Ogg seeking (2026-12-19)
+- [DONE] ogg_read_seek/ogg_read_timestamp -> formats-ogg/src/seek.rs wired through the literal seek.c port. 5 new tests; crate total 94 green.
+- Oracle: 18 seeks over 4 fixtures (chained Vorbis, Opus, VP8, Theora+Vorbis) - 107/107 packets match ffprobe -read_intervals on stream/pts/dts/duration/size/pos/key; both new fixtures remux byte-identically.
+- Traps: ffprobe -read_intervals resolves to a BACKWARD seek via unsigned distance; audio KEY flags come from compute_pkt_fields; keyframe_seek survives ogg_reset and read_packet then skips non-key video.
+
+## wave-233 - filters 61 + MP4 creation_time/chpl (2026-12-19)
+- [DONE] af_channelmap, af_afreqshift (afreqshift+aphaseshift), af_superequalizer, af_adynamicequalizer, af_adrc -> filters61.rs. 10 oracle tests byte-exact.
+- MP4: creation_time parsing (mvhd/mdhd, pre-1970 heuristic) and chpl chapters (with avpriv_new_chapter) added; 2 oracle tests match ffprobe exactly, crate total 103.
+- Traps: adrc needs a scaled RDFT folded into fact[]; adynamicequalizer's ChannelContext is calloc-zeroed; afreqshift mixes double constants with float trig; chpl version != 0 has an unaccounted 4-byte field.

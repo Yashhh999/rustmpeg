@@ -2,13 +2,17 @@
 
 use rustmpeg_codec_core::codec_id::*;
 use rustmpeg_codec_core::codec_par::ChannelLayout;
+use rustmpeg_format_core::avformat::AVChapter;
 use rustmpeg_format_core::avio::AvioRead;
 use rustmpeg_format_core::context::{AVFormatContext, InputFormat};
 use rustmpeg_util::opt::{av_dict_set, av_dict_set_int, AVDictionary};
 use rustmpeg_util::{AVPacket, AVRational, AVERROR_EOF, AVERROR_INVALIDDATA};
 
 use crate::isom::ff_mov_lang_to_iso639;
-use crate::mov_udta::{av_fourcc_make_string, mov_read_hdlr, parse_meta, parse_udta, UdtaState};
+use crate::mov_udta::{
+    av_fourcc_make_string, mov_metadata_creation_time, mov_read_hdlr, parse_meta, parse_udta,
+    UdtaState,
+};
 
 fn be32(d: &[u8], p: usize) -> u32 {
     u32::from_be_bytes(d[p..p + 4].try_into().unwrap())
@@ -106,6 +110,8 @@ pub struct MovDemuxer {
     isom: bool,
     /// `MOVContext` metadata-parser state (meta keys, hdlr mdta flag, ...).
     udta: UdtaState,
+    /// `AVFormatContext.chapters` created while walking `udta` (`chpl`).
+    chapters: Vec<AVChapter>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -132,6 +138,7 @@ impl MovDemuxer {
             metadata: None,
             isom: false,
             udta: UdtaState::default(),
+            chapters: Vec::new(),
         }
     }
 
@@ -389,6 +396,16 @@ impl MovDemuxer {
                         match &mb.typ {
                             b"mdhd" => {
                                 let ver = data[mb.start + mb.header];
+                                if ver <= 1 {
+                                    // mov_metadata_creation_time(): 4 bytes of
+                                    // version/flags precede the times.
+                                    mov_metadata_creation_time(
+                                        &mut track.metadata,
+                                        data,
+                                        mb.start + mb.header + 4,
+                                        ver,
+                                    );
+                                }
                                 let base = mb.start + mb.header + if ver == 1 { 20 } else { 12 };
                                 if base + 8 <= mend {
                                     track.timescale = be32(data, base) as i64;
@@ -465,6 +482,7 @@ impl MovDemuxer {
                         &mut self.udta,
                         &mut self.metadata,
                         &mut track.metadata,
+                        &mut self.chapters,
                         trak_index,
                         self.isom,
                     )?;
@@ -477,6 +495,7 @@ impl MovDemuxer {
                         &mut self.udta,
                         &mut self.metadata,
                         &mut track.metadata,
+                        &mut self.chapters,
                         trak_index,
                         self.isom,
                     )?;
@@ -1155,6 +1174,15 @@ impl InputFormat for MovDemuxer {
             match &b.typ {
                 b"mvhd" => {
                     let ver = data[b.start + b.header];
+                    if ver <= 1 {
+                        // mov_metadata_creation_time() into fc->metadata.
+                        mov_metadata_creation_time(
+                            &mut self.metadata,
+                            &data,
+                            b.start + b.header + 4,
+                            ver,
+                        );
+                    }
                     let base = b.start + b.header + if ver == 1 { 20 } else { 12 };
                     if base + 8 <= bend {
                         timescale = be32(&data, base) as i64;
@@ -1175,6 +1203,7 @@ impl InputFormat for MovDemuxer {
                         &mut self.udta,
                         &mut self.metadata,
                         &mut None,
+                        &mut self.chapters,
                         -1,
                         self.isom,
                     )?;
@@ -1187,6 +1216,7 @@ impl InputFormat for MovDemuxer {
                         &mut self.udta,
                         &mut self.metadata,
                         &mut None,
+                        &mut self.chapters,
                         -1,
                         self.isom,
                     )?;
@@ -1196,6 +1226,9 @@ impl InputFormat for MovDemuxer {
             q = bend;
         }
         ctx.metadata = self.metadata.clone();
+        // The walker fills the demuxer's chapter list; upstream writes
+        // straight into AVFormatContext.chapters.
+        ctx.chapters.append(&mut self.chapters);
         ctx.format_name = "mov,mp4,m4a,3gp,3g2,mj2".to_string();
         ctx.format_long_name = "QuickTime / MOV".to_string();
         for tr in &self.tracks {
