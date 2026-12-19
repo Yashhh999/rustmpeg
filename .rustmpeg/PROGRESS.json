@@ -27242,7 +27242,7 @@
    "rust_module": "crates/rustmpeg-formats-wavpack/src/lib.rs",
    "status": "DONE",
    "oracle": "KAT_PASS",
-   "notes": "Wave-20: demuxer (wvpk probe=100, block grouping to FINAL, pts=block_idx, APE-tag EOF bound)."
+   "notes": "Wave-20: demuxer (wvpk probe=100, block grouping to FINAL, pts=block_idx, APE-tag EOF bound). wave-217: WavPack metadata path - APEv2 tag reader/writer (apetag.rs) and ID3v1 reader (id3v1.rs) ported from apetag.c/utils.c/id3v1.c; the demuxer bounds audio by apetag_start and only falls back to ID3v1 when APE yields no metadata; write_trailer serializes metadata as APEv2. Verified in an isolated HEAD checkout (the live tree was transiently broken by another crate): 30 tests green. Oracle: tag dictionaries equal ffprobe exactly, re-serialized APE bytes are byte-identical to ffmpeg's, and full demux->mux->patch_samples remuxes are byte-identical for both tagged fixtures; ID3v1 fields match ffprobe. Traps: the APE footer size excludes the header, avio_get_str can consume size+1 for binary fields, and creation_time is canonicalized to .%06dZ. Limits: binary items (cover art) do not create attachment streams, strings are lossy UTF-8 / Latin-1."
   },
   {
    "c_file": "libavformat/wvedec.c",
@@ -27260,7 +27260,7 @@
    "rust_module": "crates/rustmpeg-formats-wavpack/src/lib.rs",
    "status": "DONE",
    "oracle": "PASS",
-   "notes": "wave-59: WavPack muxer: WvHeader/wv_parse_header (literal ff_wv_parse_header) + WavpackMuxer; trailer sample-count patch exposed as patch_samples (write-only AvioWrite); no APEv2 tags (no format metadata dict in port). Oracle: 3 remuxes byte-identical to ffmpeg 9.1 (mono16, stereo24, 5.1), streaming 0xFFFFFFFF total_samples restored byte-for-byte, invalid-packet and guard tests (6 tests)."
+   "notes": "wave-59: WavPack muxer: WvHeader/wv_parse_header (literal ff_wv_parse_header) + WavpackMuxer; trailer sample-count patch exposed as patch_samples (write-only AvioWrite); no APEv2 tags (no format metadata dict in port). Oracle: 3 remuxes byte-identical to ffmpeg 9.1 (mono16, stereo24, 5.1), streaming 0xFFFFFFFF total_samples restored byte-for-byte, invalid-packet and guard tests (6 tests). wave-217: WavPack metadata path - APEv2 tag reader/writer (apetag.rs) and ID3v1 reader (id3v1.rs) ported from apetag.c/utils.c/id3v1.c; the demuxer bounds audio by apetag_start and only falls back to ID3v1 when APE yields no metadata; write_trailer serializes metadata as APEv2. Verified in an isolated HEAD checkout (the live tree was transiently broken by another crate): 30 tests green. Oracle: tag dictionaries equal ffprobe exactly, re-serialized APE bytes are byte-identical to ffmpeg's, and full demux->mux->patch_samples remuxes are byte-identical for both tagged fixtures; ID3v1 fields match ffprobe. Traps: the APE footer size excludes the header, avio_get_str can consume size+1 for binary fields, and creation_time is canonicalized to .%06dZ. Limits: binary items (cover art) do not create attachment streams, strings are lossy UTF-8 / Latin-1."
   },
   {
    "c_file": "libavformat/xa.c",

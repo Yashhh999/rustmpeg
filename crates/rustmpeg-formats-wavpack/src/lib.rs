@@ -11,12 +11,22 @@
 //! sample count; the trailer update of the first block's total-samples
 //! field is exposed as `WavpackMuxer::patch_samples` because this port's
 //! `AvioWrite` cannot seek.
+//!
+//! Metadata (feature extension beyond the original wave-20/59 port): the
+//! trailing APEv2 tag is parsed into `AVFormatContext::metadata` and bounds
+//! the audio data (`apetag_start`), with the ID3v1 fallback of `wvdec.c`;
+//! the muxer writes an APEv2 tag from `AVFormatContext::metadata` in
+//! `write_trailer` like `wvenc.c`.  See [`apetag`] and [`id3v1`].
 
 #![forbid(unsafe_code)]
+
+pub mod apetag;
+pub mod id3v1;
 
 use rustmpeg_codec_core::codec_id::*;
 use rustmpeg_format_core::avio::{AvioRead, AvioWrite};
 use rustmpeg_format_core::context::{InputFormat, OutputFormat, AVFormatContext};
+use rustmpeg_util::opt::av_dict_count;
 use rustmpeg_util::{pkt_flag, AVPacket, AVERROR_EOF, AVERROR_INVALIDDATA, AV_NOPTS_VALUE};
 
 const WV_HEADER_SIZE: usize = 32;
@@ -115,23 +125,6 @@ fn default_layout_mask(channels: i32) -> u64 {
     }
 }
 
-/// APEv2 tag start offset (footer "APETAGEX" at EOF-32), usize::MAX if none.
-/// The footer size covers items+footer; a header copy (32B) precedes the
-/// items when present — audio ends before it.
-fn ape_tag_start(data: &[u8]) -> usize {
-    if data.len() >= 32 && &data[data.len() - 32..data.len() - 24] == b"APETAGEX" {
-        let size = rl32(data, data.len() - 32 + 12) as usize;
-        if size >= 32 && size <= data.len() {
-            let items_start = data.len() - size;
-            if items_start >= 32 && &data[items_start - 32..items_start - 24] == b"APETAGEX" {
-                return items_start - 32;
-            }
-            return items_start;
-        }
-    }
-    usize::MAX
-}
-
 #[derive(Debug, Default)]
 struct BlockInfo {
     rate: i64,
@@ -145,7 +138,8 @@ struct BlockInfo {
 pub struct WavpackDemuxer {
     data: Vec<u8>,
     pos: usize,
-    apetag_start: usize,
+    /// `WVContext.apetag_start`: 0 = no tag (upstream's sentinel).
+    apetag_start: i64,
     pending: Option<WvHeader>,
     pending_pos: usize,
     info: BlockInfo,
@@ -160,10 +154,14 @@ pub struct WavpackDemuxer {
 impl WavpackDemuxer {
     #[must_use]
     pub fn new() -> Self {
-        Self {
-            apetag_start: usize::MAX,
-            ..Default::default()
-        }
+        Self::default()
+    }
+
+    /// Offset of the trailing APEv2 tag (0 when there is none), as returned
+    /// by `ff_ape_parse_tag`.
+    #[must_use]
+    pub fn apetag_start(&self) -> i64 {
+        self.apetag_start
     }
 
     fn load_all(&mut self, io: &mut dyn AvioRead) -> Result<(), i32> {
@@ -186,7 +184,9 @@ impl WavpackDemuxer {
     /// Parse block header at `pos` (updates stream info on first parse).
     /// Returns (header, block_total_len).
     fn parse_block_at(&mut self, pos: usize) -> Result<(WvHeader, usize), i32> {
-        if pos >= self.apetag_start || pos + 32 > self.data.len() {
+        if (self.apetag_start != 0 && pos as i64 >= self.apetag_start)
+            || pos + 32 > self.data.len()
+        {
             return Err(AVERROR_EOF);
         }
         let data = &self.data[pos..];
@@ -320,7 +320,6 @@ impl InputFormat for WavpackDemuxer {
 
     fn read_header(&mut self, ctx: &mut AVFormatContext, io: &mut dyn AvioRead) -> Result<(), i32> {
         self.load_all(io)?;
-        self.apetag_start = ape_tag_start(&self.data);
         // first non-empty block
         let mut first: Option<WvHeader> = None;
         let mut probe_pos = 0usize;
@@ -333,6 +332,12 @@ impl InputFormat for WavpackDemuxer {
             }
         }
         let wh = first.ok_or(AVERROR_INVALIDDATA)?;
+        // wv_read_header: if seekable, ff_ape_parse_tag(s); if that produced
+        // no metadata, ff_id3v1_read(s).  This port always has the whole file.
+        self.apetag_start = apetag::ape_parse_tag(&self.data, &mut ctx.metadata);
+        if av_dict_count(ctx.metadata.as_ref()) == 0 {
+            id3v1::id3v1_read(&self.data, &mut ctx.metadata);
+        }
         self.pos = 0;
         self.block_parsed = true;
         let rate = self.info.rate;
@@ -387,7 +392,9 @@ impl InputFormat for WavpackDemuxer {
         let mut first_idx: u32 = 0;
         let mut last_samples: u32 = 0;
         loop {
-            if self.pos >= self.apetag_start || self.pos + 32 > self.data.len() {
+            if (self.apetag_start != 0 && self.pos as i64 >= self.apetag_start)
+                || self.pos + 32 > self.data.len()
+            {
                 if payload.is_empty() {
                     return Err(AVERROR_EOF);
                 }
@@ -442,9 +449,9 @@ impl InputFormat for WavpackDemuxer {
 /// as [`WavpackMuxer::patch_samples`] and applied by the caller to the
 /// finished buffer (the same pattern as `AuMuxer::patch_sizes`).
 ///
-/// `ff_ape_write_tag` is a no-op here: this port's `AVFormatContext` has no
-/// format-level metadata dictionary (stream metadata is not what upstream
-/// writes), so there is nothing to serialise into an APEv2 tag.
+/// `wv_write_trailer` also calls `ff_ape_write_tag(ctx)`: [`write_trailer`]
+/// serialises `AVFormatContext::metadata` as an APEv2 tag (see
+/// [`apetag::ape_write_tag`]) after the caller has patched the sample count.
 #[derive(Debug, Default)]
 pub struct WavpackMuxer {
     samples: u64,
@@ -509,9 +516,13 @@ impl OutputFormat for WavpackMuxer {
         Ok(())
     }
 
-    fn write_trailer(&mut self, _ctx: &mut AVFormatContext, _io: &mut dyn AvioWrite) -> Result<(), i32> {
-        // The seek-back patch is caller-applied (patch_samples); no APE tag
-        // is written (no format-level metadata in this port).
+    fn write_trailer(&mut self, ctx: &mut AVFormatContext, io: &mut dyn AvioWrite) -> Result<(), i32> {
+        // The seek-back patch is caller-applied (patch_samples); upstream
+        // then appends the APEv2 tag for the format metadata.
+        let tag = apetag::ape_write_tag(&mut ctx.metadata);
+        if !tag.is_empty() {
+            io.avio_write(&tag)?;
+        }
         Ok(())
     }
 }

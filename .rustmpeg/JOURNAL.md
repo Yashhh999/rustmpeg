@@ -3645,3 +3645,8 @@
 ## wave-221b - format-core batch 7: av1.c, avc.c, nal.c (2026-12-19)
 - [DONE] 3 entries -> rustmpeg-format-core (+ shared bits.rs). 15 oracle tests; avcC and av1C boxes are byte-identical to ffmpeg mp4 muxer output.
 - Traps: checked-mode bit reads zero-fill and clamp at size+8; se-golomb in u32; the av1c 4-byte case returns 0; ff_avc_decode_sps starts at profile_idc (callers pass sps+3).
+
+## wave-217 - WavPack: APEv2 tag reader/writer + ID3v1 (2026-12-19)
+- apetag.rs and id3v1.rs added to rustmpeg-formats-wavpack; metadata flows through the demuxer (apetag_start bounds audio; ID3v1 only if APE gave none) and the muxer trailer writes APEv2.
+- Oracle: dictionaries equal ffprobe, re-serialized APE bytes and full remuxes byte-identical to ffmpeg 9.1 for 2 tagged files; ID3v1 fields match. 30 tests green (verified in an isolated HEAD checkout because another crate was transiently broken).
+- Traps: APE footer size excludes the header; avio_get_str may consume size+1; creation_time canonicalizes to .%06dZ.
