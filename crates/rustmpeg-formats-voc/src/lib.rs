@@ -43,9 +43,11 @@
 //!   `libavformat/seek.c` port - is [`VocDemuxer::read_seek_frame`],
 //!   [`VocDemuxer::read_seek_file`] and [`VocDemuxer::read_seek_time`] (the
 //!   exact call ffprobe's `-read_intervals` makes); see the `seek` module.
-//! - `avpriv_set_pts_info(st, 64, 1, sample_rate)` also sets
-//!   `st.pts_wrap_bits = 64`; the demuxer mirrors that next to every
-//!   `time_base` assignment (an invalid rate is ignored, as upstream does).
+//! - `avpriv_set_pts_info(st, 64, 1, sample_rate)` reduces the time base
+//!   with `av_reduce(..., INT_MAX)` and also sets `st.pts_wrap_bits = 64`;
+//!   the demuxer mirrors that next to every `time_base` assignment (an
+//!   invalid rate is ignored, as upstream does). Streams start with
+//!   `avformat_new_stream`'s default `1/90000` time base and wrap bits 33.
 //! - `st.start_time` is set to 0 when the lazily-created stream appears
 //!   (`avformat_find_stream_info` would derive the same from packet 0).
 //! - The muxer writes no patch/sample-count fields: upstream `vocenc.c`
@@ -65,6 +67,65 @@
 //!   `sample_rate == 0` for the voice block; this port returns
 //!   `AVERROR(EINVAL)` instead. Negative rates are *not* rejected - they
 //!   take the same wrapping `int` arithmetic as upstream.
+//!
+//! ## Port audit (`FFmpeg` release/9.1)
+//!
+//! Every function of the four VOC files is accounted for:
+//!
+//! | Upstream (file) | Here | Status |
+//! | --- | --- | --- |
+//! | `ff_voc_codec_tags` (voc.c) | [`VOC_CODEC_TAGS`] | ported (data) |
+//! | `ff_voc_magic` (voc.c) | [`VOC_MAGIC`] | ported (data) |
+//! | `ff_voc_codec_tags_list` (voc.c) | [`VOC_CODEC_TAGS`] | not modelled: registration-time array, no runtime behaviour |
+//! | `ff_voc_get_packet` (`voc_packet.c`) | `VocDemuxer::get_packet` | ported |
+//! | `voc_probe` (vocdec.c) | [`VocDemuxer::probe_bytes`] | ported |
+//! | `voc_read_header` (vocdec.c) | `VocDemuxer::read_header` | ported |
+//! | `voc_read_packet` (vocdec.c) | `VocDemuxer::read_packet` | ported |
+//! | `voc_read_seek` (vocdec.c) | [`VocDemuxer::read_seek_flags`], `VocDemuxer::read_seek` | ported |
+//! | `voc_write_header` (vocenc.c) | `VocMuxer::write_header` | ported |
+//! | `voc_write_packet` (vocenc.c) | `VocMuxer::write_packet` | ported |
+//! | `voc_write_trailer` (vocenc.c) | `VocMuxer::write_trailer` | ported |
+//!
+//! Helpers those files call, ported in full or specialised to what VOC can
+//! reach:
+//!
+//! | Upstream | Here |
+//! | --- | --- |
+//! | `av_get_packet`/`append_packet_chunked` (utils.c) | `av_get_packet` |
+//! | `av_add_index_entry`/`ff_add_index_entry` (seek.c) | `VocDemuxer::add_index_entry` |
+//! | `ff_index_search_timestamp` (seek.c) | [`VocDemuxer::index_search_timestamp`] |
+//! | `avpriv_set_pts_info` (avformat.c) | `pts_info_time_base` and its two call sites |
+//! | `av_seek_frame`, `avformat_seek_file`, `seek_frame_generic`, `ff_read_frame_flush` (seek.c) | `seek` module (over `rustmpeg_format_core::seek`) |
+//! | `validate_codec_tag` (mux.c) | [`validate_codec_tag_strict`] |
+//! | `av_get_bits_per_sample`, `av_get_exact_bits_per_sample`, `av_get_audio_frame_duration2` (libavcodec) | [`av_get_bits_per_sample`], [`audio_frame_duration`] |
+//!
+//! Audit notes on the specialised helpers:
+//! - `av_get_packet` reads in one loop instead of `append_packet_chunked`'s
+//!   `SANE_CHUNK_SIZE` growth loop (same payload for VOC's bounded sizes),
+//!   keeps a partial payload when `avio_read` fails after some bytes, and
+//!   flags a short read `CORRUPT` only when the packet is non-empty
+//!   (`av_packet_unref` clears the flag on an empty packet).
+//! - `av_add_index_entry` relies on VOC entries always being keyframes with
+//!   `min_distance = 0`, so `ff_wrap_timestamp`/`is_relative` are no-ops
+//!   (timestamps start at 0, `pts_wrap_bits` is 64 after the first block) and
+//!   only the allocation-failure paths are not modelled.
+//! - `ff_index_search_timestamp`'s discard / non-keyframe loops are omitted:
+//!   every VOC entry is `AVINDEX_KEYFRAME` without `AVINDEX_DISCARD_FRAME`.
+//! - `avpriv_set_pts_info` uses the literal `av_reduce(..., INT_MAX)`; of the
+//!   fields it writes, the shared `AVStream` has `time_base` and
+//!   `pts_wrap_bits` (the decoder's `pkt_timebase` is outside this crate).
+//!   Stream creation mirrors `avformat_new_stream`'s default
+//!   `avpriv_set_pts_info(st, 33, 1, 90000)`.
+//! - `voc_read_header`'s `AVFMTCTX_NOHEADER` is modelled by lazy stream
+//!   creation (the shared context has no `ctx_flags`); `s->audio_codec_id`
+//!   and `s->strict_std_compliance` are the crate's
+//!   [`VocDemuxer::audio_codec_id`] and [`VocMuxer::strict_std_compliance`].
+//! - `pkt.duration`, the `KEY` flag and `st.start_time` model the
+//!   `compute_pkt_fields`/`avformat_find_stream_info` steps that run after the
+//!   demuxer in C.
+//! - The muxer does not model `init_muxer`'s `sample_rate <= 0` rejection
+//!   (the C rate arithmetic stays reachable for tests); `write_packet`
+//!   returns `AVERROR(EINVAL)` exactly where C would divide by zero.
 
 #![forbid(unsafe_code)]
 
@@ -82,7 +143,7 @@ use rustmpeg_format_core::context::{AVFormatContext, AVStream, InputFormat, Outp
 use rustmpeg_util::intreadwrite::{av_rl16, av_rl24, av_rl32, av_wl16, av_wl24, av_wl32};
 use rustmpeg_util::{
     AV_NOPTS_VALUE, AVERROR_EOF, AVERROR_INVALIDDATA, AVERROR_PATCHWELCOME, AVPacket, AVRational,
-    pkt_flag,
+    av_reduce, pkt_flag,
 };
 
 /// `AVPROBE_SCORE_MAX`.
@@ -265,6 +326,29 @@ pub fn audio_frame_duration(par: &AVCodecParameters, frame_bytes: usize) -> i64 
     0
 }
 
+/// `avpriv_set_pts_info()`'s new time base (`libavformat/avformat.c`):
+/// `av_reduce(num, den, INT_MAX)`, `None` when the reduced time base is
+/// invalid (upstream logs "Ignoring attempt to set invalid timebase" and
+/// returns without touching the stream). Callers assign the result plus their
+/// `pts_wrap_bits` to the stream on `Some`.
+///
+/// VOC calls it with `(pts_wrap_bits, 1, sample_rate)` where `sample_rate` is
+/// an `int` passed to the `unsigned` parameter: for a positive rate this is
+/// exactly `1/rate`; zero and negative rates reduce to an invalid time base,
+/// leaving the stream's default `1/90000` (set at stream creation) intact.
+#[must_use]
+fn pts_info_time_base(pts_num: u32, pts_den: u32) -> Option<AVRational> {
+    let (num, den, _exact) = av_reduce(
+        i64::from(pts_num),
+        i64::from(pts_den),
+        i64::from(i32::MAX),
+    );
+    if num <= 0 || den <= 0 {
+        return None;
+    }
+    Some(AVRational::new(num, den))
+}
+
 // ---------------------------------------------------------------- AVIO glue
 
 /// `avio_r8`: EOF (or a read error) yields 0, like upstream's byte reader.
@@ -318,8 +402,10 @@ fn avio_skip(io: &mut dyn AvioRead, n: i64) {
 ///
 /// Returns `(payload, pos, corrupt)`. A short read keeps the partial payload
 /// and flags it corrupt; a zero-byte read yields an empty payload (upstream
-/// returns 0 with an unref'd packet). Negative sizes are `AVERROR(EINVAL)`
-/// (`av_grow_packet`).
+/// returns 0 with an unref'd packet, which also clears the corrupt flag it
+/// set). A read error after some bytes keeps those bytes (`avio_read`
+/// reports a partial read as its length); with no bytes at all it is
+/// propagated. Negative sizes are `AVERROR(EINVAL)` (`av_grow_packet`).
 fn av_get_packet(io: &mut dyn AvioRead, size: i64) -> Result<(Vec<u8>, i64, bool), i32> {
     let pos = io.avio_tell();
     if size < 0 {
@@ -331,13 +417,20 @@ fn av_get_packet(io: &mut dyn AvioRead, size: i64) -> Result<(Vec<u8>, i64, bool
     let mut buf = vec![0u8; size as usize];
     let mut filled = 0usize;
     while filled < buf.len() {
-        let n = io.avio_read(&mut buf[filled..])?;
-        if n == 0 {
-            break;
+        match io.avio_read(&mut buf[filled..]) {
+            Ok(0) => break,
+            Ok(n) => filled += n,
+            Err(e) => {
+                if filled == 0 {
+                    return Err(e);
+                }
+                break;
+            }
         }
-        filled += n;
     }
-    let corrupt = filled < buf.len();
+    // append_packet_chunked flags a short read CORRUPT, but av_packet_unref()
+    // on an empty packet clears it again.
+    let corrupt = filled > 0 && filled < buf.len();
     buf.truncate(filled);
     Ok((buf, pos, corrupt))
 }
@@ -386,7 +479,10 @@ impl VocDemuxer {
         }
         let version = av_rl16(&buf[22..]);
         let check = av_rl16(&buf[24..]);
-        let expected = (!i32::from(version)).wrapping_add(0x1234) & 0xFFFF;
+        // C: `~version + 0x1234 != check` in `int` arithmetic. No 16-bit
+        // mask: for version > 0x1233 the expression is negative and can
+        // never equal the unsigned 16-bit check value.
+        let expected = (!i32::from(version)).wrapping_add(0x1234);
         if expected != i32::from(check) {
             return 10;
         }
@@ -434,11 +530,10 @@ impl VocDemuxer {
                         if sample_rate != 0 {
                             par.sample_rate = sample_rate;
                         }
-                        if par.sample_rate > 0 {
-                            // avpriv_set_pts_info(st, 64, 1, sample_rate):
-                            // time base plus the 64-bit pts wrap; invalid
-                            // rates are ignored (upstream returns early).
-                            st.time_base = AVRational::new(1, par.sample_rate);
+                        // avpriv_set_pts_info(st, 64, 1, par->sample_rate):
+                        // the rate is an int passed to an unsigned parameter.
+                        if let Some(tb) = pts_info_time_base(1, par.sample_rate as u32) {
+                            st.time_base = tb;
                             st.pts_wrap_bits = 64;
                         }
                         par.ch_layout.nb_channels = channels;
@@ -471,11 +566,9 @@ impl VocDemuxer {
                     }
                     if par.sample_rate == 0 {
                         par.sample_rate = avio_rl32(io) as i32;
-                        if par.sample_rate > 0 {
-                            // avpriv_set_pts_info(st, 64, 1, sample_rate):
-                            // time base plus the 64-bit pts wrap; invalid
-                            // rates are ignored (upstream returns early).
-                            st.time_base = AVRational::new(1, par.sample_rate);
+                        // avpriv_set_pts_info(st, 64, 1, par->sample_rate).
+                        if let Some(tb) = pts_info_time_base(1, par.sample_rate as u32) {
+                            st.time_base = tb;
                             st.pts_wrap_bits = 64;
                         }
                         par.bits_per_coded_sample = i32::from(avio_r8(io));
@@ -530,10 +623,21 @@ impl VocDemuxer {
         let size = self.remaining_size.min(max_size);
         self.remaining_size -= size;
 
-        let (data, pos, corrupt) = av_get_packet(io, size)?;
+        // Upstream assigns pkt->dts/pts, then advances voc->pts, even when
+        // av_get_packet() fails; only its return value is propagated.
+        let pts = self.pts;
+        let ret = av_get_packet(io, size);
+        let duration = audio_frame_duration(par, size as usize);
+        if duration > 0 && self.pts != AV_NOPTS_VALUE {
+            self.pts += duration;
+        } else {
+            self.pts = AV_NOPTS_VALUE;
+        }
+        let (data, pos, corrupt) = ret?;
+
         let mut pkt = AVPacket::new(&data);
-        pkt.dts = self.pts;
-        pkt.pts = self.pts;
+        pkt.dts = pts;
+        pkt.pts = pts;
         pkt.pos = pos;
         pkt.stream_index = st.index;
         pkt.time_base = st.time_base;
@@ -543,13 +647,6 @@ impl VocDemuxer {
         }
         // compute_pkt_fields fills the packet duration from the codecpar.
         pkt.duration = audio_frame_duration(par, data.len());
-
-        let duration = audio_frame_duration(par, size.max(0) as usize);
-        if duration > 0 && self.pts != AV_NOPTS_VALUE {
-            self.pts += duration;
-        } else {
-            self.pts = AV_NOPTS_VALUE;
-        }
         Ok(pkt)
     }
 
@@ -653,6 +750,13 @@ impl InputFormat for VocDemuxer {
         if ctx.streams.is_empty() {
             let st = ctx.new_stream();
             st.codecpar.codec_type = AVMEDIA_TYPE_AUDIO;
+            // avformat_new_stream() gives demuxer streams the MPEG-like
+            // default time base (avpriv_set_pts_info(st, 33, 1, 90000)); a
+            // block with an invalid sample rate leaves it untouched.
+            if let Some(tb) = pts_info_time_base(1, 90_000) {
+                st.time_base = tb;
+                st.pts_wrap_bits = 33;
+            }
             // avformat_find_stream_info sets start_time from the first
             // packet; the first VOC packet always has pts 0.
             st.start_time = 0;
@@ -901,6 +1005,41 @@ mod tests {
     }
 
     #[test]
+    fn probe_uses_c_int_arithmetic() {
+        // C compares `~version + 0x1234` (int) with the 16-bit check word:
+        // it can only match while the expression is non-negative.
+        let with = |version: u16, check: u16| {
+            let mut h = header_bytes();
+            h[22..24].copy_from_slice(&version.to_le_bytes());
+            h[24..26].copy_from_slice(&check.to_le_bytes());
+            VocDemuxer::probe_bytes(&h)
+        };
+        // 0x1233 is the last version with a non-negative expression (0).
+        assert_eq!(with(0x1233, 0), AVPROBE_SCORE_MAX);
+        // 0x1234 -> -1: the low 16 bits are 0xFFFF but the int is negative.
+        assert_eq!(with(0x1234, 0xFFFF), 10);
+        // 0xFFFF -> -60876, whose low 16 bits are 0x1234: no match in C.
+        assert_eq!(with(0xFFFF, 0x1234), 10);
+        assert_eq!(with(0x0114, 0x111F), AVPROBE_SCORE_MAX);
+    }
+
+    #[test]
+    fn pts_info_time_base_reduction() {
+        assert_eq!(pts_info_time_base(1, 8000), Some(AVRational::new(1, 8000)));
+        assert_eq!(
+            pts_info_time_base(1, i32::MAX as u32),
+            Some(AVRational::new(1, i32::MAX))
+        );
+        // 0 and -1 reduce to an invalid time base (0/1), -2^31 to 1/INT_MAX.
+        assert_eq!(pts_info_time_base(1, 0), None);
+        assert_eq!(pts_info_time_base(1, u32::MAX), None);
+        assert_eq!(
+            pts_info_time_base(1, 0x8000_0000),
+            Some(AVRational::new(1, i32::MAX))
+        );
+    }
+
+    #[test]
     fn codec_tags_roundtrip() {
         assert_eq!(voc_codec_get_id(0x00), AV_CODEC_ID_PCM_U8);
         assert_eq!(voc_codec_get_id(0x04), AV_CODEC_ID_PCM_S16LE);
@@ -1044,6 +1183,152 @@ mod tests {
         let mut io = MemoryIo::from_slice(&f);
         d.read_header(&mut ctx, &mut io).unwrap();
         assert_eq!(d.read_packet(&mut ctx, &mut io).unwrap_err(), -22);
+    }
+
+    #[test]
+    fn block9_invalid_sample_rates() {
+        // ffprobe 9.1 warnings for these files: "Ignoring attempt to set
+        // invalid timebase 0/1" for 0 and 0xFFFFFFFF, none for 0x80000000
+        // (av_reduce(1, 2^31) = 1/INT_MAX). The demuxer then fails with
+        // AVERROR_INVALIDDATA ("Invalid sample rate").
+        for (rate, tb) in [
+            (0u32, AVRational::new(1, 90_000)),
+            (0xFFFF_FFFF, AVRational::new(1, 90_000)),
+            (0x8000_0000, AVRational::new(1, i32::MAX)),
+        ] {
+            // One payload byte after the 12-byte header: remaining_size must
+            // stay nonzero so the loop reaches the sample-rate check (a
+            // header-only block would continue and hit EOF first).
+            let mut f = header_bytes();
+            f.extend_from_slice(&[voc_type::NEW_VOICE_DATA, 13, 0, 0]);
+            f.extend_from_slice(&rate.to_le_bytes());
+            f.extend_from_slice(&[8, 1, 4, 0, 0, 0, 0, 0, 0]);
+            let mut d = VocDemuxer::new();
+            let mut ctx = AVFormatContext::new("t.voc");
+            let mut io = MemoryIo::from_slice(&f);
+            d.read_header(&mut ctx, &mut io).unwrap();
+            assert_eq!(
+                d.read_packet(&mut ctx, &mut io).unwrap_err(),
+                AVERROR_INVALIDDATA,
+                "{rate:#x}"
+            );
+            assert_eq!(ctx.streams[0].time_base, tb, "{rate:#x}");
+        }
+    }
+
+    /// Memory IO whose `avio_read` delivers the bytes before `fail_at` and
+    /// then fails once (a protocol error in the middle of a buffered read);
+    /// after the error it behaves like EOF.
+    struct FailingIo {
+        data: Vec<u8>,
+        pos: usize,
+        fail_at: usize,
+        failed: bool,
+    }
+
+    impl FailingIo {
+        fn new(data: Vec<u8>, fail_at: usize) -> Self {
+            Self {
+                data,
+                pos: 0,
+                fail_at,
+                failed: false,
+            }
+        }
+    }
+
+    impl AvioRead for FailingIo {
+        fn avio_read(&mut self, buf: &mut [u8]) -> Result<usize, i32> {
+            if self.pos >= self.fail_at {
+                if !self.failed {
+                    self.failed = true;
+                    return Err(-5); // EIO
+                }
+                return Ok(0);
+            }
+            let n = buf
+                .len()
+                .min(self.fail_at - self.pos)
+                .min(self.data.len() - self.pos);
+            buf[..n].copy_from_slice(&self.data[self.pos..self.pos + n]);
+            self.pos += n;
+            Ok(n)
+        }
+
+        fn avio_read_line(&mut self, buf: &mut [u8]) -> Result<usize, i32> {
+            self.avio_read(buf)
+        }
+
+        fn avio_seek(&mut self, offset: i64, whence: i32) -> Result<i64, i32> {
+            let base = match whence {
+                0 => 0,
+                1 => self.pos as i64,
+                2 => self.data.len() as i64,
+                _ => return Err(-22),
+            };
+            let target = base + offset;
+            if target < 0 {
+                return Err(-22);
+            }
+            self.pos = target as usize;
+            Ok(target)
+        }
+
+        fn avio_tell(&mut self) -> i64 {
+            self.pos as i64
+        }
+
+        fn avio_size(&self) -> i64 {
+            self.data.len() as i64
+        }
+
+        fn avio_eof(&self) -> bool {
+            self.pos >= self.data.len()
+        }
+    }
+
+    /// A read error after some payload bytes keeps the partial payload
+    /// (`avio_read` reports a partial read as its length) and flags it
+    /// corrupt; the pts still advances by the requested size.
+    #[test]
+    fn read_error_keeps_partial_payload() {
+        let mut f = header_bytes();
+        f.extend_from_slice(&[voc_type::VOICE_DATA, 10, 0, 0, 131, 0]);
+        f.extend_from_slice(&[7u8; 10]);
+        f.push(voc_type::EOF);
+        // Fail after 4 payload bytes (header 26 + block header 4 + 2 + 4).
+        let mut io = FailingIo::new(f, 36);
+        let mut d = VocDemuxer::new();
+        let mut ctx = AVFormatContext::new("t.voc");
+        d.read_header(&mut ctx, &mut io).unwrap();
+        let p = d.read_packet(&mut ctx, &mut io).unwrap();
+        assert_eq!(p.data(), &[7u8; 4]);
+        assert_eq!(p.pts, 0);
+        assert_eq!(p.duration, 4);
+        assert_eq!(p.flags, pkt_flag::KEY | pkt_flag::CORRUPT);
+        // The next read indexes the advanced pts (the requested 8 payload
+        // bytes) and hits EOF.
+        assert_eq!(d.read_packet(&mut ctx, &mut io).unwrap_err(), AVERROR_EOF);
+        let ts: Vec<i64> = d.index_entries().iter().map(|e| e.timestamp).collect();
+        assert_eq!(ts, vec![0, 8]);
+    }
+
+    /// No payload byte at all: the IO error is propagated, but voc->pts is
+    /// still advanced by the requested size before returning, like upstream.
+    #[test]
+    fn read_error_still_advances_pts() {
+        let mut f = header_bytes();
+        f.extend_from_slice(&[voc_type::VOICE_DATA, 10, 0, 0, 131, 0]);
+        f.extend_from_slice(&[0u8; 10]);
+        let mut io = FailingIo::new(f, 32);
+        let mut d = VocDemuxer::new();
+        let mut ctx = AVFormatContext::new("t.voc");
+        d.read_header(&mut ctx, &mut io).unwrap();
+        assert_eq!(d.read_packet(&mut ctx, &mut io).unwrap_err(), -5);
+        // The next read's index entry is keyed by the advanced pts.
+        assert_eq!(d.read_packet(&mut ctx, &mut io).unwrap_err(), AVERROR_EOF);
+        let ts: Vec<i64> = d.index_entries().iter().map(|e| e.timestamp).collect();
+        assert_eq!(ts, vec![0, 8]);
     }
 
     #[test]

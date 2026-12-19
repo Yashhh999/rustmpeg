@@ -163,6 +163,21 @@ const FIXTURES: &[Fixture] = &[
         bit_rate: 512_000,
         packets: &[(300, 0, 75, 50)],
     },
+    Fixture {
+        // Block 1 with rate byte 255 -> avpriv_set_pts_info(64, 1, 1000000):
+        // the maximum block-1 sample rate. Hand-assembled and verified with
+        // ffprobe 9.1 (pcm_u8, 1000000 Hz, time_base 1/1000000); the remux
+        // is byte-identical.
+        name: "rate_1m.voc",
+        hex: "tests/voc_extra/rate_1m.voc.hex",
+        remux_hex: "tests/voc_extra/rate_1m.voc.hex",
+        codec_id: AV_CODEC_ID_PCM_U8,
+        sample_rate: 1_000_000,
+        channels: 1,
+        bits: 0,
+        bit_rate: 0,
+        packets: &[(4, 0, 4, 32)],
+    },
 ];
 
 fn load_hex(path: &str) -> Vec<u8> {
@@ -307,6 +322,11 @@ fn oracle_voc_extra_adpcm_ct() {
 #[test]
 fn oracle_voc_extra_extended_then_new() {
     check(&FIXTURES[7]);
+}
+
+#[test]
+fn oracle_voc_extra_rate_1m_block1() {
+    check(&FIXTURES[8]);
 }
 
 // ------------------------------------------------------------- seek flags

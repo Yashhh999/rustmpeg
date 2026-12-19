@@ -37,7 +37,7 @@ use rustmpeg_formats_voc::{
     FF_COMPLIANCE_EXPERIMENTAL, FF_COMPLIANCE_NORMAL, FF_COMPLIANCE_UNOFFICIAL, VocDemuxer,
     VocMuxer,
 };
-use rustmpeg_util::{AVERROR_INVALIDDATA, AVPacket};
+use rustmpeg_util::{AVERROR_INVALIDDATA, AVPacket, AVRational};
 
 fn load_hex(path: &str) -> Vec<u8> {
     let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{path}: {e}"));
@@ -136,6 +136,48 @@ fn oracle_compliance_unknown_tag_block1() {
     assert_eq!(p.pos, 32);
     // force_codec_ids() lives in the core, after the demuxer returns.
     assert_eq!(ctx.streams[0].codecpar.codec_id, AV_CODEC_ID_NONE);
+}
+
+/// Block 9 with sample rate `0x80000000`. `avpriv_set_pts_info(st, 64, 1,
+/// 2^31)` reduces to `1/INT_MAX` ("st:0 has too large timebase, reducing" in
+/// ffprobe 9.1, which reports `sample_rate=-2147483648` and
+/// `time_base=1/2147483647`), then `ff_voc_get_packet` fails with
+/// `AVERROR_INVALIDDATA` ("Invalid sample rate").
+#[test]
+fn oracle_compliance_block9_rate_int_min() {
+    let data = load_hex("tests/voc_compliance/block9_rate_int_min.voc.hex");
+    let mut d = VocDemuxer::new();
+    let mut ctx = AVFormatContext::new("rate.voc");
+    let mut io = MemoryIo::from_slice(&data);
+    d.read_header(&mut ctx, &mut io).unwrap();
+    assert_eq!(
+        d.read_packet(&mut ctx, &mut io).unwrap_err(),
+        AVERROR_INVALIDDATA
+    );
+    assert_eq!(ctx.streams[0].codecpar.sample_rate, i32::MIN);
+    assert_eq!(ctx.streams[0].time_base, AVRational::new(1, i32::MAX));
+}
+
+/// Block 9 with sample rate `0xFFFFFFFF` (-1 as `int`, `2^32-1` as the
+/// `unsigned` parameter). `av_reduce(1, 2^32-1, INT_MAX)` cannot represent the
+/// time base and yields `0/1`; ffprobe 9.1 logs "st:0 has too large timebase,
+/// reducing" and "Ignoring attempt to set invalid timebase 0/1", reports
+/// `sample_rate=-1` with the default `time_base=1/90000`, and the demuxer
+/// fails with `AVERROR_INVALIDDATA`.
+#[test]
+fn oracle_compliance_block9_rate_minus1() {
+    let data = load_hex("tests/voc_compliance/block9_rate_minus1.voc.hex");
+    let mut d = VocDemuxer::new();
+    let mut ctx = AVFormatContext::new("rate.voc");
+    let mut io = MemoryIo::from_slice(&data);
+    d.read_header(&mut ctx, &mut io).unwrap();
+    assert_eq!(
+        d.read_packet(&mut ctx, &mut io).unwrap_err(),
+        AVERROR_INVALIDDATA
+    );
+    assert_eq!(ctx.streams[0].codecpar.sample_rate, -1);
+    assert_eq!(ctx.streams[0].time_base, AVRational::new(1, 90_000));
+    assert_eq!(ctx.streams[0].pts_wrap_bits, 33);
 }
 
 #[test]

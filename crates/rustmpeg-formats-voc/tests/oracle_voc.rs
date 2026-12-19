@@ -361,6 +361,39 @@ fn oracle_voc_new_style_u8_stereo() {
     check(&FIXTURES[9]);
 }
 
+/// A truncated sound block: the block header declares 402 payload bytes but
+/// the file ends after 100. ffprobe 9.1 reports one packet `(size 100, pts 0,
+/// duration 100, pos 32, flags K_C)` - the short read keeps the partial
+/// payload and sets `AV_PKT_FLAG_CORRUPT` - then EOF. The demuxer's pts still
+/// advances by the requested 400 bytes, which is what the next index entry
+/// records.
+#[test]
+fn oracle_voc_truncated_payload_is_corrupt() {
+    let data = load_hex("tests/fixtures/truncated.voc.hex");
+    let mut ctx = AVFormatContext::new("truncated.voc");
+    let mut io = MemoryIo::from_slice(&data);
+    let mut demux = VocDemuxer::new();
+    demux.read_header(&mut ctx, &mut io).unwrap();
+
+    let p = demux.read_packet(&mut ctx, &mut io).unwrap();
+    assert_eq!(p.data().len(), 100);
+    assert_eq!(p.pts, 0);
+    assert_eq!(p.dts, 0);
+    assert_eq!(p.duration, 100);
+    assert_eq!(p.pos, 32);
+    assert_eq!(p.flags & pkt_flag::KEY, pkt_flag::KEY);
+    assert_eq!(p.flags & pkt_flag::CORRUPT, pkt_flag::CORRUPT);
+    assert_eq!(ctx.streams[0].codecpar.codec_id, AV_CODEC_ID_PCM_U8);
+    assert_eq!(ctx.streams[0].codecpar.sample_rate, 8000);
+
+    assert_eq!(
+        demux.read_packet(&mut ctx, &mut io).unwrap_err(),
+        AVERROR_EOF
+    );
+    let ts: Vec<i64> = demux.index_entries().iter().map(|e| e.timestamp).collect();
+    assert_eq!(ts, vec![0, 400]);
+}
+
 #[test]
 fn oracle_voc_seek_edge_cases() {
     let f = &FIXTURES[6]; // sbpro4: second packet has pts AV_NOPTS_VALUE
