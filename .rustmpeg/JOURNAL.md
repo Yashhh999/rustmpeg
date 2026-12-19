@@ -3650,3 +3650,9 @@
 - apetag.rs and id3v1.rs added to rustmpeg-formats-wavpack; metadata flows through the demuxer (apetag_start bounds audio; ID3v1 only if APE gave none) and the muxer trailer writes APEv2.
 - Oracle: dictionaries equal ffprobe, re-serialized APE bytes and full remuxes byte-identical to ffmpeg 9.1 for 2 tagged files; ID3v1 fields match. 30 tests green (verified in an isolated HEAD checkout because another crate was transiently broken).
 - Traps: APE footer size excludes the header; avio_get_str may consume size+1; creation_time canonicalizes to .%06dZ.
+
+## wave-223 - TTA seek, CAF esds, W64 max_size, video batch 19 (2026-12-19)
+- TTA: tta_read_seek + index search (7 tests, every frame timestamp matches ffprobe).
+- CAF: AAC kuki esds parsing via mov_esds/isom descriptor helpers (ffprobe fields all match).
+- W64: max_size option (ERANGE out of range, default packet size only when 0) - 4 ffprobe packet tables exact.
+- [DONE] eaidct.c, xvididct.c, smpte_436m.c, dvdsub.c -> codecs-video (8 tests, golden vectors from compiled C).

@@ -4685,10 +4685,10 @@
    "c_file": "libavcodec/dvdsub.c",
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-codecs-video/src/dvdsub_common.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-222: dvdsub_common.rs - DVD subtitle palette parser with strtoul-exact semantics. Oracle: 15 golden cases from compiled C. Traps: a failed strtoul leaves the end pointer at the input start; Windows unsigned long is 32-bit so overflow saturates at 0xFFFFFFFF; C hex escapes are greedy."
   },
   {
    "c_file": "libavcodec/dvdsub_parser.c",
@@ -4874,10 +4874,10 @@
    "c_file": "libavcodec/eaidct.c",
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-codecs-video/src/eaidct.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-222: eaidct.rs - EA 8x8 IDCT (shared by TGQ/TQI/MAD). Oracle: upstream C compiled with gcc, 403 golden cases, replayed by the test. Traps: the column pass transposes into an i16 temp; row output is av_clip_uint8(x >> 4); block[0] += 4 wraps as i16. Never-panic on short buffers."
   },
   {
    "c_file": "libavcodec/eamad.c",
@@ -12362,10 +12362,10 @@
    "c_file": "libavcodec/smpte_436m.c",
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-codecs-video/src/smpte_436m.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-222: smpte_436m.rs - ANC iterate/encode/validate + SMPTE 291M 8-bit payload codec + CTA-708 extraction. Oracle: 684 records from compiled C. Traps: payload capacity is ((0xFF+4+2)/3)*4 = 348; the 8-bit encoder zeroes the last 4 payload bytes before copying (overlap order matters); anc_packets_left is u16 vs int; needed_size is int arithmetic. Limit: 10-bit sample coding is PATCHWELCOME like upstream."
   },
   {
    "c_file": "libavcodec/snappy.c",
@@ -15584,10 +15584,10 @@
    "c_file": "libavcodec/xvididct.c",
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-codecs-video/src/xvididct.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-222: xvididct.rs - Xvid/Walken MPEG-4 IDCT (row/col butterflies, put/add/init). Oracle: 600 golden cases from compiled C. Traps: row arithmetic is intentionally unsigned-wrapping; MULT(c,x,n) = (int)((u32)c*x) >> n; the rows bitmask selects the 8/4/3-point column pass; a zero DC-only row returns early."
   },
   {
    "c_file": "libavcodec/xwd_parser.c",
@@ -22418,7 +22418,7 @@
    "rust_module": "rustmpeg-formats-caf/src/demux.rs",
    "status": "DONE",
    "oracle": "PASS",
-   "notes": "Wave-57b: Apple CAF demuxer (desc/chan/data/pakt/info/free/kuki ALAC+FLAC+Opus, packet table + variable packet index, skip-samples side data, read_seek). Oracle: 6 ffmpeg 9.1 fixtures stream/packet/metadata parity + byte-identical remux. AAC esds kuki parse not ported (raw extradata; documented)."
+   "notes": "Wave-57b: Apple CAF demuxer (desc/chan/data/pakt/info/free/kuki ALAC+FLAC+Opus, packet table + variable packet index, skip-samples side data, read_seek). Oracle: 6 ffmpeg 9.1 fixtures stream/packet/metadata parity + byte-identical remux. AAC esds kuki parse not ported (raw extradata; documented). wave-223: CAF kuki AAC esds parsing (previously raw extradata) - literal port of mov_esds.c + isom descriptor helpers (esds.rs). Oracle: a CAF wrapping ffmpeg's real AAC-LC esds cookie - ffprobe 9.1 fields (44.1 kHz stereo, extradata 5 bytes, 10 packets with sizes/pts/pos) all match, with the desc chunk deliberately wrong so the esds overrides are what is observed. Traps: ff_mov_read_esds stops after DecoderConfig (the caller skips the SL descriptor), object types 0x69/0x6b return before DecSpecific, ff_get_extradata clears on short read but a later parse failure keeps it, 0x40 appears twice in ff_mp4_obj_type (first wins). Limit: ffmpeg's CAF muxer refuses AAC, so the container is assembled by hand around real cookie bytes."
   },
   {
    "c_file": "libavformat/cafenc.c",
@@ -26756,7 +26756,7 @@
    "rust_module": "crates/rustmpeg-formats-tta/src/lib.rs",
    "status": "DONE",
    "oracle": "KAT_PASS",
-   "notes": "Wave-18: demuxer (header CRC, seek table, tb=1/sr); APEv2 tags via ffprobe_fmt tta_format_tags. Note: APE parse in demuxer (ff_ape_parse_tag metadata) not ported into ctx; ffprobe format tags cover banner/format parity."
+   "notes": "Wave-18: demuxer (header CRC, seek table, tb=1/sr); APEv2 tags via ffprobe_fmt tta_format_tags. Note: APE parse in demuxer (ff_ape_parse_tag metadata) not ported into ctx; ffprobe format tags cover banner/format parity. wave-223: TTA demuxer extension - tta_read_seek + ff_index_search_timestamp (flags 0, no BACKWARD; a timestamp inside a frame selects the next entry; by_bytes ignored like tta_read_seek). Oracle: real ffmpeg 9.1 tta_seek.tta - all 4 packets match ffprobe sequentially and after seeking to every frame timestamp, payloads equal the file slice at pos (7 tests). Frame timestamps are i*frame_size even for the last frame (duration last_frame_size). APEv2 tags remain unparsed (pre-existing deviation)."
   },
   {
    "c_file": "libavformat/ttaenc.c",
@@ -27053,7 +27053,7 @@
    "rust_module": "rustmpeg-formats-w64 (lib.rs)",
    "status": "DONE",
    "oracle": "PASS",
-   "notes": "wave-57c: Sony Wave64 demuxer + muxer: riff/wave/fmt/data GUIDs, 64-bit chunk sizes counting the 24-byte GUID+size header, absolute-position 8-byte alignment, WAVEFORMATEX/WAVEFORMATEXTENSIBLE parse+emit, PCM u8/s16/s24/s32/f32/f64 + a-law/mu-law tag map, fact duration, summarylist metadata (UTF-16LE, stream-0 convention), packet sizes from block_align, pcm_read_seek, muxer file-size (not size-8) quirk and trailer patch. Oracle: 11 unit + 10 ffmpeg 9.1 fixtures (mono16, stereo16 multipacket/seek, s24/s32 extensible, f32/f64/mulaw/alaw with fact, u8 with 7 pad bytes, long multipacket): probe, codecpar (tag/rate/channels/mask/bits/block_align/bitrate), time_base, packet size/pts/dts/dur/pos, EOF, seek; all 10 remux BYTE-IDENTICAL. Limits: duration only from fact (upstream w64_read_header has no data-size derivation), no LIST/INFO (only summarylist, demux-only; muxer writes no metadata), SPDIF/SMV/XMA2/bext/ID3/cue not represented, AvioRead always seekable, trailer patch caller-applied. Traps: data chunk size includes alignment padding (pad bytes demuxed as audio), RIFF size field = whole file size, chunk sizes include GUID header, tag1+8bit resolves PCM_U8 via the unsigned fallback, tag1 s24/s32 mux as extensible while tag3 f64 stays plain, data_ofs 0 is the no-data sentinel and a later data chunk overwrites it."
+   "notes": "wave-57c: Sony Wave64 demuxer + muxer: riff/wave/fmt/data GUIDs, 64-bit chunk sizes counting the 24-byte GUID+size header, absolute-position 8-byte alignment, WAVEFORMATEX/WAVEFORMATEXTENSIBLE parse+emit, PCM u8/s16/s24/s32/f32/f64 + a-law/mu-law tag map, fact duration, summarylist metadata (UTF-16LE, stream-0 convention), packet sizes from block_align, pcm_read_seek, muxer file-size (not size-8) quirk and trailer patch. Oracle: 11 unit + 10 ffmpeg 9.1 fixtures (mono16, stereo16 multipacket/seek, s24/s32 extensible, f32/f64/mulaw/alaw with fact, u8 with 7 pad bytes, long multipacket): probe, codecpar (tag/rate/channels/mask/bits/block_align/bitrate), time_base, packet size/pts/dts/dur/pos, EOF, seek; all 10 remux BYTE-IDENTICAL. Limits: duration only from fact (upstream w64_read_header has no data-size derivation), no LIST/INFO (only summarylist, demux-only; muxer writes no metadata), SPDIF/SMV/XMA2/bext/ID3/cue not represented, AvioRead always seekable, trailer patch caller-applied. Traps: data chunk size includes alignment padding (pad bytes demuxed as audio), RIFF size field = whole file size, chunk sizes include GUID header, tag1+8bit resolves PCM_U8 via the unsigned fallback, tag1 s24/s32 mux as extensible while tag3 f64 stays plain, data_ofs 0 is the no-data sentinel and a later data chunk overwrites it. wave-223: W64 demuxer extension - the max_size AVOption (int, default 0, range 0..1<<22) and set_max_size() from wavdec.c: out-of-range is AVERROR(ERANGE) (-34), and read_header derives the default packet size only when max_size is 0. Oracle: ffprobe 9.1 -max_size N packet tables (size/pts/duration/pos) match exactly for 4 fixtures at 100/1000 (max_size below block_align rounds up to a block multiple). Limits: exposed as a Rust setter (no AVOption system here); ignore_length remains unported."
   },
   {
    "c_file": "libavformat/wady.c",
