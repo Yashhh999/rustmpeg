@@ -4052,3 +4052,8 @@
 - read_header now models avformat_queue_attached_pictures after get_length (disposition, not AVDISCARD_ALL, non-empty), so cover art is the first packet from open exactly like av_read_frame; read_packet drains it through compute_pkt_fields.
 - Oracle: pic_vorbis.ogg and a new Opus+cover file match ffprobe from open (picture first with N/A timestamps at open, size 102/106, KEY, pos -1, payload md5 equal to attached_pic; the same picture gets duration 1 tick after a seek once r_frame_rate is known). 71 lib + 43 integration tests, exit 0.
 - Traps: queue after get_length; at open the picture drains before find_stream_info sets r_frame_rate (duration N/A); picture streams have no OggStream so FFStream state falls back to RELATIVE_TS_BASE/NOPTS; a seek flushes and requeues.
+
+## wave-305 - VOC audit complete (2026-12-20)
+- Audit table recorded in the crate docs. Fixes: voc_probe's int comparison (~version + 0x1234) so versions > 0x1233 score 10 not 100; avpriv_set_pts_info literal av_reduce + default 1/90000/wrap 33 at stream creation; av_get_packet keeps partial payload on error and only sets CORRUPT for non-empty short reads; ff_voc_get_packet captures pts/dts before advancing and advances pts even on failure.
+- Oracle: a truncated file matches ffprobe (K_C, next EOF, index pts advanced by the requested size); a 1 MHz file remuxes byte-identically; block-9 rates INT_MIN and -1 reproduce ffprobe's 1/INT_MAX and 1/90000 warnings then INVALIDDATA. 60 tests (was 51), exit 0.
+- Traps: a 12-byte block-9 header continues and hits EOF before the rate check; negative rates go through unsigned avpriv_set_pts_info (-1 -> invalid 0/1 keeps 1/90000, INT_MIN -> 1/INT_MAX); duration is from the payload but pts advances by the requested size.
