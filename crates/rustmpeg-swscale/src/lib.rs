@@ -36,7 +36,9 @@
 //!   inputs and outputs (including the ordered-dither writers), 16-bit
 //!   packed RGB inputs (rgb48/bgr48/rgba64/bgra64, both endiannesses), gray,
 //!   alpha sources (yuva420p -> rgba/bgra, packed RGB(A) -> alpha
-//!   destinations), 9-16 bit little/big-endian planar sources, and planar
+//!   destinations), 9-16 bit little/big-endian planar sources, 9-16-bit
+//!   semi-planar destinations (`yuv2p01xl1/lX/cX`, `yuv2nv12cX_16`), MSB
+//!   planar YUV destinations (`yuv2msbplane1/X`), and planar
 //!   RGB(A) outputs (`yuv2gbrp_full_X_c`, `yuv2gbrpmsb_full_X_c`,
 //!   `yuv2gbrp16_full_X_c`) with bilinear/bicubic/point filters, including
 //!   full-chroma-interpolation outputs and range conversion.

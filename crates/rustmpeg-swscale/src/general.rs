@@ -615,6 +615,20 @@ pub enum Out {
     Ya8,
 }
 
+/// Output writer family for planar YUV destinations, as selected by
+/// `ff_sws_init_output_funcs` (output.c).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PlanarWriter {
+    /// `yuv2plane1/X_c` (8, 9-14 and 16 bit).
+    Normal,
+    /// `yuv2msbplane1/X_c` / `yuv2p01xl1/lX/cX_c`: clip to the component
+    /// depth and shift the sample into place.
+    Shifted { out_shift: i32 },
+    /// `yuv2plane1_16_c` luma + `yuv2nv12cX_16_c` chroma (16-bit
+    /// semi-planar).
+    Semi16,
+}
+
 #[derive(Debug, Clone)]
 pub struct GeneralCtx {
     pub src_w: i32,
@@ -2185,13 +2199,45 @@ impl GeneralCtx {
             // grayf32 output (`yuv2plane1_float_c`) is not ported.
             return Err(SwsError(-22));
         }
-        if depth > 8
-            && (fmt::is_semi_planar_yuv(self.dst_fmt) || fmt::is_data_in_high_bits(self.dst_fmt))
-        {
-            // P010/P012/NV20 and the MSB-style planar writers (`yuv2p010l1/
-            // lX/cX`, `yuv2msbplane1/X`) are not ported.
+        let semi = fmt::is_semi_planar_yuv(self.dst_fmt);
+        let high = fmt::is_data_in_high_bits(self.dst_fmt);
+        let planar_yuv = fmt::is_planar_yuv(self.dst_fmt);
+        // Writer selection of `ff_sws_init_output_funcs`:
+        // - semi-planar 10/12-bit in the high bits -> `yuv2p01xl1/lX/cX`
+        //   (P010/P012/P210/P410/...), 16-bit -> `yuv2plane1_16` +
+        //   `yuv2nv12cX_16`, 10-bit in the low bits -> the same P01x writers
+        //   with a zero output shift (NV20);
+        // - planar MSB YUV (yuv444p10msb/12msb) -> `yuv2msbplane1/X`;
+        // - everything else planar/gray -> `yuv2plane1/X`.
+        let writer = if semi {
+            if depth <= 8 {
+                PlanarWriter::Normal
+            } else if depth == 16 {
+                PlanarWriter::Semi16
+            } else if high && (depth == 10 || depth == 12) {
+                PlanarWriter::Shifted {
+                    out_shift: 16 - depth,
+                }
+            } else if !high && depth == 10 {
+                PlanarWriter::Shifted { out_shift: 0 }
+            } else {
+                return Err(SwsError(-22));
+            }
+        } else if planar_yuv && high {
+            if depth == 10 || depth == 12 {
+                PlanarWriter::Shifted {
+                    out_shift: 16 - depth,
+                }
+            } else {
+                return Err(SwsError(-22));
+            }
+        } else if planar_yuv || (fmt::is_gray(self.dst_fmt) && !fmt::is_alpha(self.dst_fmt)) {
+            PlanarWriter::Normal
+        } else {
+            // Packed YUV / float gray / palette destinations have no ported
+            // general-graph writer.
             return Err(SwsError(-22));
-        }
+        };
         if !self.has_alpha && !dst.data[3].is_empty() {
             // `ff_swscale`: an alpha destination without an alpha source is
             // filled with the maximum value.
@@ -2220,12 +2266,27 @@ impl GeneralCtx {
             let row_len = self.dst_w as usize * bytes_per_sample;
             {
                 let dest = &mut dst.data[0][y as usize * row_stride..][..row_len];
-                if fsize == 1 {
-                    write_plane1(&lum_lines[first], dest, depth, dither, 0, be);
-                } else {
-                    let lines: Vec<&[i32]> =
-                        (0..fsize).map(|j| lum_lines[first + j].as_slice()).collect();
-                    write_plane_x(filter, &lines, dest, depth, dither, 0, be);
+                match writer {
+                    PlanarWriter::Shifted { out_shift } => {
+                        if fsize == 1 {
+                            write_plane1_shifted(
+                                &lum_lines[first], dest, depth, out_shift, be,
+                            );
+                        } else {
+                            let lines: Vec<&[i32]> =
+                                (0..fsize).map(|j| lum_lines[first + j].as_slice()).collect();
+                            write_plane_x_shifted(filter, &lines, dest, depth, out_shift, be);
+                        }
+                    }
+                    PlanarWriter::Normal | PlanarWriter::Semi16 => {
+                        if fsize == 1 {
+                            write_plane1(&lum_lines[first], dest, depth, dither, 0, be);
+                        } else {
+                            let lines: Vec<&[i32]> =
+                                (0..fsize).map(|j| lum_lines[first + j].as_slice()).collect();
+                            write_plane_x(filter, &lines, dest, depth, dither, 0, be);
+                        }
+                    }
                 }
             }
             if self.has_alpha && !dst.data[3].is_empty() {
@@ -2254,31 +2315,56 @@ impl GeneralCtx {
             let fsize = self.v_chr.size as usize;
             let filter = &self.v_chr.coeff[cy as usize * fsize..(cy as usize + 1) * fsize];
             let dither = self.dither_row(cy);
-            if fmt::is_semi_planar_yuv(self.dst_fmt) {
-                // `yuv2nv12cX_c`: interleave U/V into plane 1 with the
-                // chroma dither (U at i&7, V at (i+3)&7).
-                let swapped = fmt::is_swapped_chroma(self.dst_fmt);
-                let row_stride = dst.stride[1] as usize;
-                let row_len = 2 * self.chr_dst_w as usize;
-                let dest = &mut dst.data[1][cy as usize * row_stride..][..row_len];
-                for i in 0..self.chr_dst_w as usize {
-                    let mut u: i32 = (dither[i & 7] as i32) << 12;
-                    let mut v: i32 = (dither[(i + 3) & 7] as i32) << 12;
-                    for j in 0..fsize {
-                        u = u.wrapping_add(
-                            chr_u[first + j][i].wrapping_mul(filter[j] as i32),
-                        );
-                        v = v.wrapping_add(
-                            chr_v[first + j][i].wrapping_mul(filter[j] as i32),
-                        );
+            if semi {
+                match writer {
+                    PlanarWriter::Normal => {
+                        // `yuv2nv12cX_c`: interleave U/V into plane 1 with
+                        // the chroma dither (U at i&7, V at (i+3)&7).
+                        let swapped = fmt::is_swapped_chroma(self.dst_fmt);
+                        let row_stride = dst.stride[1] as usize;
+                        let row_len = 2 * self.chr_dst_w as usize;
+                        let dest = &mut dst.data[1][cy as usize * row_stride..][..row_len];
+                        for i in 0..self.chr_dst_w as usize {
+                            let mut u: i32 = (dither[i & 7] as i32) << 12;
+                            let mut v: i32 = (dither[(i + 3) & 7] as i32) << 12;
+                            for j in 0..fsize {
+                                u = u.wrapping_add(
+                                    chr_u[first + j][i].wrapping_mul(filter[j] as i32),
+                                );
+                                v = v.wrapping_add(
+                                    chr_v[first + j][i].wrapping_mul(filter[j] as i32),
+                                );
+                            }
+                            let (ub, vb) = (av_clip_uint8(u >> 19), av_clip_uint8(v >> 19));
+                            if swapped {
+                                dest[2 * i] = vb;
+                                dest[2 * i + 1] = ub;
+                            } else {
+                                dest[2 * i] = ub;
+                                dest[2 * i + 1] = vb;
+                            }
+                        }
                     }
-                    let (ub, vb) = (av_clip_uint8(u >> 19), av_clip_uint8(v >> 19));
-                    if swapped {
-                        dest[2 * i] = vb;
-                        dest[2 * i + 1] = ub;
-                    } else {
-                        dest[2 * i] = ub;
-                        dest[2 * i + 1] = vb;
+                    PlanarWriter::Semi16 => {
+                        let row_stride = dst.stride[1] as usize;
+                        let row_len = 4 * self.chr_dst_w as usize;
+                        let dest = &mut dst.data[1][cy as usize * row_stride..][..row_len];
+                        let us: Vec<&[i32]> =
+                            (0..fsize).map(|j| chr_u[first + j].as_slice()).collect();
+                        let vs: Vec<&[i32]> =
+                            (0..fsize).map(|j| chr_v[first + j].as_slice()).collect();
+                        write_chroma16(filter, &us, &vs, dest, be);
+                    }
+                    PlanarWriter::Shifted { out_shift } => {
+                        // `yuv2p01xcX_c`: U at 2*i, V at 2*i+1, no dither.
+                        let row_stride = dst.stride[1] as usize;
+                        let row_len = 4 * self.chr_dst_w as usize;
+                        let dest = &mut dst.data[1][cy as usize * row_stride..][..row_len];
+                        let us: Vec<&[i32]> =
+                            (0..fsize).map(|j| chr_u[first + j].as_slice()).collect();
+                        let vs: Vec<&[i32]> =
+                            (0..fsize).map(|j| chr_v[first + j].as_slice()).collect();
+                        write_chroma_x_shifted(filter, &us, &vs, dest, depth, out_shift, be);
                     }
                 }
                 continue;
@@ -2288,12 +2374,25 @@ impl GeneralCtx {
                 let row_stride = dst.stride[plane] as usize;
                 let row_len = self.chr_dst_w as usize * bytes_per_sample;
                 let dest = &mut dst.data[plane][cy as usize * row_stride..][..row_len];
-                if fsize == 1 {
-                    write_plane1(&lines[first], dest, depth, dither, off, be);
-                } else {
-                    let ls: Vec<&[i32]> =
-                        (0..fsize).map(|j| lines[first + j].as_slice()).collect();
-                    write_plane_x(filter, &ls, dest, depth, dither, off, be);
+                match writer {
+                    PlanarWriter::Shifted { out_shift } => {
+                        if fsize == 1 {
+                            write_plane1_shifted(&lines[first], dest, depth, out_shift, be);
+                        } else {
+                            let ls: Vec<&[i32]> =
+                                (0..fsize).map(|j| lines[first + j].as_slice()).collect();
+                            write_plane_x_shifted(filter, &ls, dest, depth, out_shift, be);
+                        }
+                    }
+                    PlanarWriter::Normal | PlanarWriter::Semi16 => {
+                        if fsize == 1 {
+                            write_plane1(&lines[first], dest, depth, dither, off, be);
+                        } else {
+                            let ls: Vec<&[i32]> =
+                                (0..fsize).map(|j| lines[first + j].as_slice()).collect();
+                            write_plane_x(filter, &ls, dest, depth, dither, off, be);
+                        }
+                    }
                 }
             }
         }
@@ -3537,6 +3636,101 @@ fn write_yuv422(dest: &mut [u8], pos: usize, target: PackedYuv, y1: i32, u: i32,
         if pos + k < dest.len() {
             dest[pos + k] = val as u8;
         }
+    }
+}
+
+/// `output_pixel` of the MSB / semi-planar writers: clip the shifted value to
+/// `depth` bits, then move the sample to its final position (`out_shift` is
+/// `16 - depth` for the MSB and P01x formats, 0 for NV20).
+fn write16_shifted(dest: &mut [u8], idx: usize, val: i32, depth: i32, out_shift: i32, be: bool) {
+    let out = (clip_uintp2(val, depth) << out_shift) as u16;
+    let bytes = if be { out.to_be_bytes() } else { out.to_le_bytes() };
+    dest[2 * idx..2 * idx + 2].copy_from_slice(&bytes);
+}
+
+/// `yuv2msbplane1_10_c_template` / `yuv2p01xl1_c`: one sample per pixel,
+/// clipped to `depth` bits and left-shifted by `out_shift`.
+pub fn write_plane1_shifted(
+    src: &[i32],
+    dest: &mut [u8],
+    depth: i32,
+    out_shift: i32,
+    be: bool,
+) {
+    let shift = 15 - depth;
+    for i in 0..dest.len() / 2 {
+        let val = (src[i] as i16 as i32) + (1 << (shift - 1));
+        write16_shifted(dest, i, val >> shift, depth, out_shift, be);
+    }
+}
+
+/// `yuv2msbplaneX_10_c_template` / `yuv2p01xlX_c`: filtered sample, clipped
+/// to `depth` bits and left-shifted by `out_shift`.
+pub fn write_plane_x_shifted(
+    filter: &[i16],
+    src: &[&[i32]],
+    dest: &mut [u8],
+    depth: i32,
+    out_shift: i32,
+    be: bool,
+) {
+    let shift = 11 + 16 - depth;
+    for i in 0..dest.len() / 2 {
+        let mut val: i32 = 1 << (shift - 1);
+        for (j, line) in src.iter().enumerate() {
+            val = val.wrapping_add((line[i] as i16 as i32).wrapping_mul(filter[j] as i32));
+        }
+        write16_shifted(dest, i, val >> shift, depth, out_shift, be);
+    }
+}
+
+/// `yuv2p01xcX_c`: interleaved U/V chroma of a semi-planar destination
+/// (P010/P012/NV20). The chroma dither is ignored upstream.
+pub fn write_chroma_x_shifted(
+    filter: &[i16],
+    u: &[&[i32]],
+    v: &[&[i32]],
+    dest: &mut [u8],
+    depth: i32,
+    out_shift: i32,
+    be: bool,
+) {
+    let shift = 11 + 16 - depth;
+    for i in 0..dest.len() / 4 {
+        let mut uu: i32 = 1 << (shift - 1);
+        let mut vv: i32 = 1 << (shift - 1);
+        for (j, line) in u.iter().enumerate() {
+            uu = uu.wrapping_add((line[i] as i16 as i32).wrapping_mul(filter[j] as i32));
+        }
+        for (j, line) in v.iter().enumerate() {
+            vv = vv.wrapping_add((line[i] as i16 as i32).wrapping_mul(filter[j] as i32));
+        }
+        write16_shifted(dest, 2 * i, uu >> shift, depth, out_shift, be);
+        write16_shifted(dest, 2 * i + 1, vv >> shift, depth, out_shift, be);
+    }
+}
+
+/// `yuv2nv12cX_16_c_template`: 16-bit interleaved U/V chroma of a
+/// semi-planar destination (P016/P216/P416).
+pub fn write_chroma16(filter: &[i16], u: &[&[i32]], v: &[&[i32]], dest: &mut [u8], be: bool) {
+    for i in 0..dest.len() / 4 {
+        let mut uu: i32 = (1 << 14) - 0x4000_0000;
+        let mut vv: i32 = uu;
+        for (j, line) in u.iter().enumerate() {
+            uu = uu.wrapping_add(line[i].wrapping_mul(filter[j] as i32));
+        }
+        for (j, line) in v.iter().enumerate() {
+            vv = vv.wrapping_add(line[i].wrapping_mul(filter[j] as i32));
+        }
+        let out_u = (0x8000i32.wrapping_add(av_clip_int16(uu >> 15) as i32)) as u16;
+        let out_v = (0x8000i32.wrapping_add(av_clip_int16(vv >> 15) as i32)) as u16;
+        let (bu, bv) = if be {
+            (out_u.to_be_bytes(), out_v.to_be_bytes())
+        } else {
+            (out_u.to_le_bytes(), out_v.to_le_bytes())
+        };
+        dest[4 * i..4 * i + 2].copy_from_slice(&bu);
+        dest[4 * i + 2..4 * i + 4].copy_from_slice(&bv);
     }
 }
 

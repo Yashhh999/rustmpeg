@@ -209,3 +209,69 @@ fn unported_planar_rgb_formats_return_an_error() {
         }
     }
 }
+
+/// Build an `AVFrame` of zeroed planes with tight linesizes.
+fn zero_frame(fmt: i32, w: i32, h: i32) -> AVFrame {
+    let linesizes = av_image_fill_linesizes(fmt, w).unwrap();
+    let sizes = av_image_fill_plane_sizes(fmt, h, &linesizes).unwrap();
+    let mut frame = AVFrame::new();
+    frame.width = w;
+    frame.height = h;
+    frame.format = fmt;
+    for p in 0..4 {
+        frame.linesize[p] = linesizes[p];
+        if sizes[p] > 0 {
+            frame.buf[p] = Some(AVBuffer::from_bytes(&vec![0u8; sizes[p] as usize]));
+            frame.data_offset[p] = 0;
+        }
+    }
+    frame
+}
+
+#[test]
+fn msb_and_semi_planar_output_paths_are_ported() {
+    // Every MSB planar YUV / 9-16-bit semi-planar destination must go through
+    // the general graph instead of being rejected (output.c
+    // yuv2msbplane*/yuv2p01x*/yuv2nv12cX_16). Scaling keeps the test on the
+    // general graph rather than an unscaled wrapper.
+    let src_fmt = fmt_by_name("yuv420p");
+    let src = zero_frame(src_fmt, 16, 12);
+    for name in [
+        "yuv444p10msble",
+        "yuv444p10msbbe",
+        "yuv444p12msble",
+        "yuv444p12msbbe",
+        "p010le",
+        "p010be",
+        "p012le",
+        "p012be",
+        "nv20le",
+        "nv20be",
+        "p016le",
+        "p016be",
+        "p210le",
+        "p410le",
+        "p216le",
+    ] {
+        let dst_fmt = fmt_by_name(name);
+        let ctx = SwsContext::new(16, 12, src_fmt, 20, 18, dst_fmt, 4);
+        match sws_scale_frame(&src, &ctx) {
+            Ok(_) => {}
+            Err(e) => panic!("{name}: converter error {}", e.code()),
+        }
+    }
+}
+
+#[test]
+fn float_gray_output_returns_an_error() {
+    // `yuv2plane1_float_c` is not ported: grayf32 destinations are rejected.
+    let src_fmt = fmt_by_name("yuv420p");
+    let src = zero_frame(src_fmt, 16, 12);
+    for name in ["grayf32le", "grayf32be"] {
+        let ctx = SwsContext::new(16, 12, src_fmt, 20, 18, fmt_by_name(name), 4);
+        match sws_scale_frame(&src, &ctx) {
+            Err(e) => assert_eq!(e.code(), -22, "{name}"),
+            Ok(_) => panic!("{name}: expected an error"),
+        }
+    }
+}

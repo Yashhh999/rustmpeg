@@ -189,6 +189,19 @@ general-graph planar YUV output at 9-14 bit):
 | `yuva420p_to_yuva420p10le/16le_80x60_bicubic`, `yuv420p_to_yuva420p10le_80x60_bicubic`, `gbrap16le/10le_to_yuva420p10le_80x60_bicubic`, `gbrapf32le_to_yuva420p10le_80x60_bicubic` | 9-14-bit output with the alpha plane (`yuv420p_to_yuva420p10le` exercises the maximum-value alpha fill) |
 | `gbrp10le_to_yuv420p10le/16le_80x60_bicubic`, `rgb24_to_yuv420p10le_80x60_bicubic`, `rgb24_to_yuv444p10le` | combined high-depth input and 9-14-bit output |
 
+Newer additions (the sixth wave - MSB planar YUV and 9-16-bit semi-planar
+output):
+
+| fixture | path exercised |
+| --- | --- |
+| `yuv444p_to_yuv444p10msble_80x48`, `yuv444p_to_yuv444p10msbbe_80x48` | `yuv2msbplane1_10` (LE/BE) |
+| `yuv420p_to_yuv444p{10,12}msb{le,be}_80x60_bicubic`, `yuv420p_to_yuv444p12msble_37x23_bicubic` | `yuv2msbplaneX_10/12` (LE/BE, odd width/height) |
+| `yuv420p_to_p010le_80x48`, `yuv420p_to_p010be_80x60_bicubic`, `yuv422p_to_p010le_80x60_bicubic`, `yuv420p10le_to_p010le_80x60_bicubic` | `yuv2p010l1/lX/cX` (P010 semi-planar, LE/BE, 8- and 10-bit sources) |
+| `yuv420p_to_p012le_80x60_bicubic`, `yuv420p_to_p012be_80x48` | `yuv2p012l1/lX/cX` |
+| `yuv420p_to_nv20le_80x60_bicubic`, `yuv422p_to_nv20be_80x48` | `yuv2nv20l1/lX/cX` (10 bits in the low bits of 16-bit words) |
+| `yuv420p_to_p016le_80x60_bicubic`, `yuv420p_to_p016be_80x48`, `yuv422p_to_p016le_80x48` | `yuv2plane1/X_16` + `yuv2nv12cX_16` (P016, LE/BE) |
+| `yuv444p_to_p410le_80x60_bicubic`, `yuv422p_to_p210le_80x48`, `yuv422p_to_p216le_80x60_bicubic` | the same P01x/16-bit writers for 4:4:4 and 4:2:2 semi-planar destinations |
+
 ## Limits
 
 * Planar RGB(A) as general-graph *input* is ported for 8-bit GBRP/GBRAP
@@ -208,9 +221,13 @@ general-graph planar YUV output at 9-14 bit):
   `dst_w % 8 == 2` tail.
 * Planar YUV output is ported for 8, 9-14 and 16 bit, both endiannesses,
   through the general graph (`yuv2plane1/X_10_c_template`,
-  `yuv2plane1/X_16_c_template`). Semi-planar 9-16-bit destinations
-  (P010/P012/NV20) and the MSB-style planar writers (`yuv2msbplane*`) are
-  not ported and are rejected with an error, as is float gray output.
+  `yuv2plane1/X_16_c_template`), including the 9-16-bit semi-planar
+  destinations (`yuv2p01xl1/lX/cX` for P010/P012/NV20/P210/P410/...,
+  `yuv2nv12cX_16` for P016/P216/P416) and the MSB-style planar YUV writers
+  (`yuv2msbplane1/X` for yuv444p10msb/12msb). Float gray output
+  (`yuv2plane1_float_c`) is not ported and is rejected, as are the remaining
+  packed-YUV general-graph destinations (Y210/Y212/Y216, XV30/XV36/XV48,
+  AYUV64, YA16, ...), whose writers are not implemented.
 * The YA8 kernels inside `palToRgbWrapper`/`palToGbrpWrapper` are
   unreachable in 9.1 (`usePal` does not list YA8); YA8 is handled by the
   general graph instead, with fixtures above.
