@@ -5,6 +5,7 @@
 
 pub mod caf;
 pub mod demux;
+pub mod esds;
 pub mod mux;
 
 pub use demux::{CafDemuxer, CafDemuxState};

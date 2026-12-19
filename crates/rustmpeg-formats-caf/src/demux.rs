@@ -4,11 +4,10 @@
 //!
 //! Scope notes:
 //! - `desc`/`chan`/`data`/`pakt`/`info`/`free` chunk handling and
-//!   packets/seeking are ported verbatim. `kuki` supports ALAC old/new
+//!   packets/seeking are ported verbatim. `kuki` supports AAC `esds`
+//!   cookies (via [`crate::esds`], a port of `mov_esds.c`), ALAC old/new
 //!   style cookies, FLAC dfLa cookies, Opus synthetic OpusHead, and raw
-//!   extradata fallthrough; AAC `esds` parsing is NOT implemented (the
-//!   esds atom is stored as raw extradata, which is a documented
-//!   divergence from upstream's `ff_mov_read_esds`).
+//!   extradata fallthrough.
 //! - `info` entries are exposed on stream 0's metadata list (no
 //!   format-level metadata dictionary in this port).
 //! - Variable-size packet tables: the pakt index is stored (pos,
@@ -240,12 +239,19 @@ impl CafDemuxer {
         }
         let codec_id = ctx.streams[0].codecpar.codec_id;
         if codec_id == AV_CODEC_ID_AAC {
-            // Upstream parses an MP4 esds atom (ff_mov_read_esds). Not
-            // ported: keep the raw cookie bytes as extradata.
-            let n = size as usize;
-            let mut extra = vec![0u8; n];
-            read_exact(io, &mut extra)?;
-            ctx.streams[0].codecpar.extradata = extra;
+            // The magic cookie format for AAC is an mp4 esds atom. The lavc
+            // AAC decoder requires the data from the codec specific
+            // description as extradata input.
+            let strt = io.avio_tell();
+            crate::esds::ff_mov_read_esds(io, &mut ctx.streams[0].codecpar);
+            let skip_len = size - (io.avio_tell() - strt);
+            if skip_len < 0
+                || ctx.streams[0].codecpar.extradata.is_empty()
+                || ctx.streams[0].codecpar.codec_id != AV_CODEC_ID_AAC
+            {
+                return Err(AVERROR_INVALIDDATA);
+            }
+            skip(io, skip_len)?;
         } else if codec_id == AV_CODEC_ID_ALAC {
             const ALAC_PREAMBLE: usize = 12;
             const ALAC_HEADER: usize = 36;
@@ -906,5 +912,82 @@ mod tests {
         let mut io = MemoryIo::from_slice(&v);
         d.read_header(&mut ctx, &mut io).unwrap();
         assert_eq!(ctx.streams[0].metadata, vec![("title".to_string(), "hello".to_string())]);
+    }
+
+    /// CAF with an AAC `desc` and the given `kuki` cookie payload.
+    fn build_caf_aac_kuki(kuki: &[u8]) -> Vec<u8> {
+        let mut v = Vec::new();
+        v.extend_from_slice(b"caff");
+        v.extend_from_slice(&1u16.to_be_bytes());
+        v.extend_from_slice(&0u16.to_be_bytes());
+        v.extend_from_slice(b"desc");
+        v.extend_from_slice(&32u64.to_be_bytes());
+        v.extend_from_slice(&(8000u32 as f64).to_bits().to_be_bytes());
+        v.extend_from_slice(b"aac ");
+        v.extend_from_slice(&0u32.to_be_bytes()); // flags
+        v.extend_from_slice(&2u32.to_be_bytes()); // bytes per packet
+        v.extend_from_slice(&1u32.to_be_bytes()); // frames per packet
+        v.extend_from_slice(&2u32.to_be_bytes()); // channels
+        v.extend_from_slice(&0u32.to_be_bytes()); // bits
+        v.extend_from_slice(b"kuki");
+        v.extend_from_slice(&(kuki.len() as u64).to_be_bytes());
+        v.extend_from_slice(kuki);
+        v.extend_from_slice(b"data");
+        v.extend_from_slice(&8u64.to_be_bytes());
+        v.extend_from_slice(&0u32.to_be_bytes());
+        v.extend_from_slice(&[0, 0, 0, 0]);
+        v
+    }
+
+    /// `esds` cookie with the given object type and a 2-byte
+    /// AudioSpecificConfig (AAC-LC 44.1 kHz stereo).
+    fn esds_cookie(object_type: u8) -> Vec<u8> {
+        let mut v = vec![0u8; 4];
+        v.extend_from_slice(&[3, 0x03, 0x00, 0x01, 0x00]);
+        v.extend_from_slice(&[4, 0x0d]);
+        v.extend_from_slice(&[object_type, 0x15, 0, 0, 0, 0, 1, 0x77, 0, 0, 0, 0xbb, 0xe0]);
+        v.extend_from_slice(&[5, 0x02, 0x12, 0x10]);
+        v
+    }
+
+    #[test]
+    fn aac_esds_kuki_updates_parameters() {
+        let f = build_caf_aac_kuki(&esds_cookie(0x40));
+        let mut d = CafDemuxer::new();
+        let mut ctx = AVFormatContext::new("a.caf");
+        let mut io = MemoryIo::from_slice(&f);
+        d.read_header(&mut ctx, &mut io).unwrap();
+        let par = &ctx.streams[0].codecpar;
+        assert_eq!(par.codec_id, AV_CODEC_ID_AAC);
+        assert_eq!(par.extradata, vec![0x12, 0x10]);
+        assert_eq!(par.sample_rate, 44100);
+        assert_eq!(par.ch_layout.nb_channels, 2);
+        assert_eq!(par.ch_layout.mask, 0);
+        assert_eq!(par.frame_size, 1024);
+    }
+
+    #[test]
+    fn aac_kuki_with_non_aac_object_type_is_rejected() {
+        // 0x69 maps to MP3 and deliberately leaves the specific config
+        // unread, so the CAF AAC cookie check fails.
+        let f = build_caf_aac_kuki(&esds_cookie(0x69));
+        let mut d = CafDemuxer::new();
+        let mut ctx = AVFormatContext::new("a.caf");
+        let mut io = MemoryIo::from_slice(&f);
+        assert_eq!(d.read_header(&mut ctx, &mut io).unwrap_err(), AVERROR_INVALIDDATA);
+    }
+
+    #[test]
+    fn aac_kuki_without_specific_config_is_rejected() {
+        let mut cookie = vec![0u8; 4];
+        cookie.extend_from_slice(&[3, 0x03, 0x00, 0x01, 0x00]);
+        cookie.extend_from_slice(&[4, 0x0d]);
+        cookie.extend_from_slice(&[0x40, 0x15, 0, 0, 0, 0, 1, 0x77, 0, 0, 0xbb, 0xe0]);
+        cookie.extend_from_slice(&[6, 0x01, 0x02]); // SL descriptor, no DecSpecific
+        let f = build_caf_aac_kuki(&cookie);
+        let mut d = CafDemuxer::new();
+        let mut ctx = AVFormatContext::new("a.caf");
+        let mut io = MemoryIo::from_slice(&f);
+        assert_eq!(d.read_header(&mut ctx, &mut io).unwrap_err(), AVERROR_INVALIDDATA);
     }
 }

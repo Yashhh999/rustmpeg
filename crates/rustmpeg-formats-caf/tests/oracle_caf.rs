@@ -235,3 +235,63 @@ fn oracle_mono_s8() {
 fn oracle_metadata_info() {
     check_fixture(&FIXTURES[5]);
 }
+
+/// AAC-in-CAF `kuki` esds cookie. ffmpeg's CAF muxer refuses AAC
+/// (`AVERROR_PATCHWELCOME` in cafenc.c), so the container is assembled around
+/// the genuine esds atom content that ffmpeg 9.1 writes when muxing AAC into
+/// an m4a. The `desc` chunk deliberately disagrees with the cookie
+/// (8000 Hz, mono, variable frames) so the esds-derived overrides are
+/// observable.
+///
+/// Oracle (ffprobe 9.1 on this exact file):
+///   codec_name=aac profile=LC sample_rate=44100 channels=2
+///   channel_layout=stereo codec_tag=0x20636161 initial_padding=0
+///   time_base=1/44100 duration_ts=10240 nb_frames=10240
+///   nb_read_packets=10 extradata_size=5
+///   packets: 10, sizes 148 89 126 92 100 105 113 121 256 246,
+///   pts 0 1024 ... 9216, duration 1024, pos 195 343 432 558 650 750 855
+///   968 1089 1345.
+///
+/// `channel_layout=stereo`, `profile=LC` and `seek_preroll=1024` are set by
+/// `avformat_find_stream_info`/the AAC decoder, not by the demuxer: the raw
+/// demuxer state (asserted below) is `mask=0, nb_channels=2`.
+#[test]
+fn oracle_aac_esds_kuki() {
+    let data = std::fs::read("tests/fixtures/aac_esds.caf").unwrap();
+    assert_eq!(CafDemuxer::probe_bytes(&data), 100);
+
+    let mut d = CafDemuxer::new();
+    let mut ctx = AVFormatContext::new("aac_esds.caf");
+    let mut io = MemoryIo::from_slice(&data);
+    d.read_header(&mut ctx, &mut io).unwrap();
+    assert_eq!(ctx.streams.len(), 1);
+    let st = &ctx.streams[0];
+    assert_eq!(st.codecpar.codec_id, AV_CODEC_ID_AAC);
+    assert_eq!(st.codecpar.codec_tag, 0x2063_6161); // 'aac '
+    assert_eq!(st.codecpar.sample_rate, 44100); // desc says 8000
+    assert_eq!(st.codecpar.ch_layout.nb_channels, 2); // desc says 1
+    assert_eq!(st.codecpar.ch_layout.mask, 0); // AV_CHANNEL_ORDER_UNSPEC
+    assert_eq!(st.codecpar.bits_per_coded_sample, 0);
+    assert_eq!(st.codecpar.block_align, 0);
+    assert_eq!(st.codecpar.frame_size, 1024); // from the AudioSpecificConfig
+    assert_eq!(st.codecpar.bit_rate, 0); // data_size/duration ratio is 0
+    assert_eq!(st.codecpar.initial_padding, 0);
+    assert_eq!(st.codecpar.extradata, vec![0x12, 0x10, 0x56, 0xe5, 0x00]);
+    assert_eq!(st.time_base, AVRational::new(1, 44100));
+    assert_eq!(st.start_time, 0);
+    assert_eq!(st.duration, 10240);
+    assert_eq!(st.nb_frames, 10240);
+
+    const SIZES: [usize; 10] = [148, 89, 126, 92, 100, 105, 113, 121, 256, 246];
+    const POS: [i64; 10] = [195, 343, 432, 558, 650, 750, 855, 968, 1089, 1345];
+    for (i, (&size, &pos)) in SIZES.iter().zip(POS.iter()).enumerate() {
+        let p = d.read_packet(&mut ctx, &mut io).unwrap();
+        assert_eq!(p.data().len(), size, "packet {i} size");
+        assert_eq!(p.pts, 1024 * i as i64, "packet {i} pts");
+        assert_eq!(p.dts, 1024 * i as i64, "packet {i} dts");
+        assert_eq!(p.duration, 1024, "packet {i} duration");
+        assert_eq!(p.pos, pos, "packet {i} pos");
+        assert_eq!(p.stream_index, 0);
+    }
+    assert_eq!(d.read_packet(&mut ctx, &mut io).unwrap_err(), AVERROR_EOF);
+}
