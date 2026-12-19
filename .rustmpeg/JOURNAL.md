@@ -4102,3 +4102,7 @@
 - Oracle: 6 new MKV/WebM fixtures match ffprobe exactly on stream fields and every packet (incl. AAC/Opus priming timestamps), Cues seek matches the linear tail, byte seek resyncs, remux roundtrips. 84 tests green.
 - Traps: segment_start is the Segment payload start; BlockGroup is always non-simple; DiscardPadding/BlockReference are plain ints while EBML lace sizes are signed vints; lace-size bytes count against the payload; pkt->pos is the payload start; overlapping subtitles clear the KEY flag; unknown-length clusters must end at the next level-1 element.
 - Cross-crate note: the CLI still applies its old AAC-priming/block-event workarounds, so one CLI oracle (flat_packet_side_data_matches_oracle) double-shifts timestamps now. Documented in the audit; the CLI fix is handled separately.
+
+## wave-315 - CLI: stop double-applying Matroska AAC priming (2026-12-20)
+- The Matroska demuxer now applies priming/discard itself (wave-314 audit), so the CLI workaround that shifted AAC timestamps by -1024 samples was removed; only the initial-padding Skip Samples side data is still attached on the first packet (demux.c's start_skip_samples path, with a 1024 fallback for AAC). PacketInfo::from_packet now carries AV_PKT_DATA_SKIP_SAMPLES (packet side type 11, not the frame 9) through to ffprobe output.
+- cli_ffprobe_flat_oracle is back to 6/6 (packet pts/dts -23/0/23 and skip/discard side data all match ffprobe 9.1).
