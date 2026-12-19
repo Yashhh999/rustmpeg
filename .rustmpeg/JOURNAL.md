@@ -3951,3 +3951,8 @@
 ## wave-284 - libavutil registry reconciliation (2026-12-20)
 - All 19 remaining PENDING libavutil entries were classified: 17 were already ported under another name (log2_tab, refstruct, slicethread, threadmessage, time, timecode_internal, timestamp, tx + 3 templates, utils, version, video_enc_params, video_hint, xga_font_data) and are now marked DONE with their modules/oracles; hwcontext.c and vulkan.c are documented as not feasible in a safe-Rust clean-room port and stay PENDING with notes.
 - Result: libavutil has no truly-pending portable C file left.
+
+## wave-285 - SIMD batch 6: no-rnd xy2 half-pel + AVX2 luma range conversion (2026-12-20)
+- hpeldsp put/avg_no_rnd_pixels_xy2 ((a+b+c+d+1)>>2, optional pavgb into dst) and range_convert lum_range_to/from_jpeg8 (pmaddwd/paddd/psrad 14) as AVX2 intrinsics with scalar references and dispatch. 16 + 11 + 11 + 11 + 13 + 10 + 10 tests, exit 0.
+- Traps: pmaddwd treats the coefficient as signed i16 while C uses uint16 (equal for coeff < 0x8000, true for all FFmpeg coefficients); packssdw SATURATES while C truncates, so the AVX2 path sign-extends before packing to be C-exact (the one documented deviation from the literal asm); paddd wraps where C is UB.
+- Limits: only 8-bit luma range conversion (16-bit uses a logical vs arithmetic shift difference); AVX2 half-pel needs len >= 32. yuv2rgb was rejected (9.1 has no AVX2 instantiation there).
