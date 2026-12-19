@@ -4037,3 +4037,8 @@
 - Chr 8-bit and lum/chr 16-bit range conversion (to/from JPEG) ported as AVX2 intrinsics with independent i64/i128 oracles and dispatch. Every AVX2 kernel in range_convert.asm is now ported. 19 + 11+11+11+13+10+10+20 tests; AVX2 active; a pshufd 0xd8->0x1b mutation makes 8 tests fail (reverted).
 - Traps: packssdw saturates but C truncates (sign-extend before packing); pmaddwd/pmuldq read coefficients signed while C uses unsigned; the 16-bit asm uses logical psrlq 18 where C shifts int64_t arithmetically (they agree in the kept dword - explicitly tested); pshufd/punpck reorder inside lanes.
 - Limits: coeff < 0x8000 (8-bit) / 0x80000000 (16-bit) - true for all FFmpeg coefficients; chroma takes two equal-length slices; AVX2 only above 16/8 samples.
+
+## wave-302 - filter batch 64: asoftclip + asupercut family (2026-12-20)
+- [DONE] af_asoftclip.c (asoftclip) and af_asupercut.c (asupercut/asubcut/asuperpass/asuperstop) -> filters64.rs. 8 unit + 15 byte-exact oracle tests.
+- Traps: asoftclip computes gain in double then narrows (factor is a float division), FLTP coefficients narrow per lowpass, two 2*MAX_OVERSAMPLE state frames with pointer offset 2*(oversample-1), in-place only when writable and oversample 1 (then nb_samples /= oversample); asupercut's level multiply mixes float*double and biquads narrow to f32 in FLTP; cutoff 20000 is both default and minimum; bypass at w0 >= 0.5; av_clipf maps NaN to amin.
+- Limit: type=erf is implemented but not oracle-tested (UCRT erff is not reproducible); everything else is byte-exact.
