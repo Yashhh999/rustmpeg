@@ -19,8 +19,9 @@
 //!   (`OggVP8` identification/comment headers, granule packing) and Speex
 //!   (identification header with `extra_headers` zeroed + VorbisComment).
 //!
-//! Not ported (documented scope): chapters in Vorbis comments (the core
-//! context has no `AVChapter`), and seeking (Ogg output is sequential).
+//! Not ported (documented scope): seeking (Ogg output is sequential).
+//! Chapters are written into the comment header only for the Opus mapping,
+//! exactly like `oggenc.c` (the Vorbis/Theora builder passes no chapters).
 use rustmpeg_codec_core::codec_id::{
     AV_CODEC_ID_FLAC, AV_CODEC_ID_OPUS, AV_CODEC_ID_SPEEX, AV_CODEC_ID_THEORA, AV_CODEC_ID_VORBIS,
     AV_CODEC_ID_VP8, AVMEDIA_TYPE_AUDIO,
@@ -185,18 +186,23 @@ fn bitexact_serial(oggstream: &OggStreamContext, seed: u32) -> u32 {
 }
 
 /// `ogg_write_vorbiscomment`: `offset` reserved bytes (for the codec magic),
-/// the comment body, then an optional framing bit.
+/// the comment body, then an optional framing bit. `chapters` is the
+/// `AVChapter` list of the format context (only the Opus mapping passes it,
+/// exactly like `oggenc.c`).
 pub(crate) fn write_vorbiscomment(
     offset: usize,
     bitexact: bool,
     meta: &[(String, String)],
     framing_bit: bool,
+    chapters: &[rustmpeg_format_core::avformat::AVChapter],
 ) -> Vec<u8> {
     let vendor = if bitexact { "ffmpeg" } else { LIBAVFORMAT_IDENT };
-    let size = offset + vorbiscomment::comment_length(meta, vendor) + usize::from(framing_bit);
+    let size = offset
+        + vorbiscomment::comment_length(meta, vendor, chapters)
+        + usize::from(framing_bit);
     let mut out = vec![0u8; offset];
     out.reserve(size - offset);
-    vorbiscomment::write_comment(&mut out, meta, vendor);
+    vorbiscomment::write_comment(&mut out, meta, vendor, chapters);
     if framing_bit {
         out.push(1);
     }
@@ -247,7 +253,7 @@ fn build_flac_headers(
     oggstream.header[0] = Some(h);
 
     // second packet: VorbisComment
-    let mut p = write_vorbiscomment(4, bitexact, meta, false);
+    let mut p = write_vorbiscomment(4, bitexact, meta, false, &[]);
     oggstream.header_len[1] = p.len();
     p[0] = 0x84; // last metadata block and vorbis comment
     let len = (oggstream.header_len[1] - 4) as u32;
@@ -263,6 +269,7 @@ fn build_opus_headers(
     oggstream: &mut OggStreamContext,
     bitexact: bool,
     meta: &[(String, String)],
+    chapters: &[rustmpeg_format_core::avformat::AVChapter],
 ) -> Result<(), i32> {
     if par.extradata.len() < OPUS_HEADER_SIZE {
         return Err(AVERROR_INVALIDDATA);
@@ -273,7 +280,7 @@ fn build_opus_headers(
     oggstream.header[0] = Some(par.extradata.clone());
 
     // second packet: VorbisComment
-    let mut p = write_vorbiscomment(8, bitexact, meta, false);
+    let mut p = write_vorbiscomment(8, bitexact, meta, false, chapters);
     oggstream.header_len[1] = p.len();
     p[..8].copy_from_slice(b"OpusTags");
     oggstream.header[1] = Some(p);
@@ -304,7 +311,7 @@ fn build_xiph_headers(
     oggstream.header[2] = Some(headers[2][..lens[2]].to_vec());
     oggstream.header_len[2] = lens[2];
 
-    let mut p = write_vorbiscomment(7, bitexact, &st.metadata, framing_bit);
+    let mut p = write_vorbiscomment(7, bitexact, &st.metadata, framing_bit, &[]);
     oggstream.header_len[1] = p.len();
     p[0] = header_type;
     p[1..7].copy_from_slice(cstr);
@@ -426,7 +433,13 @@ impl OggMuxer {
                     )?;
                 }
                 AV_CODEC_ID_OPUS => {
-                    build_opus_headers(&st.codecpar, &mut oggstream, bitexact, &st.metadata)?;
+                    build_opus_headers(
+                        &st.codecpar,
+                        &mut oggstream,
+                        bitexact,
+                        &st.metadata,
+                        &ctx.chapters,
+                    )?;
                 }
                 AV_CODEC_ID_VP8 => {
                     crate::vp8::build_vp8_headers(st, &mut oggstream, bitexact)?;

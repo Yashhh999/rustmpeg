@@ -46,6 +46,15 @@
 //!   `METADATA_BLOCK_PICTURE` comments become attached-picture streams
 //!   (`src/picture.rs`, called from every Ogg mapping that parses Vorbis
 //!   comments).
+//! - `libavformat/replaygain.c` through `rustmpeg-format-core`: the Vorbis
+//!   comment header exports the ReplayGain tags (`ff_replaygain_export`) as
+//!   per-stream `OggStream::replaygain` (the local `AVCodecParameters` has no
+//!   `coded_side_data`, where upstream attaches `AV_PKT_DATA_REPLAYGAIN`).
+//! - `ogm_chapter()` (`oggparsevorbis.c`) + `avpriv_new_chapter()`
+//!   (`demux_utils.c`): `CHAPTERxxx`/`CHAPTERxxxNAME` comments become
+//!   `AVFormatContext.chapters` (`src/chapter.rs`), and the VorbisComment
+//!   writer emits the chapter trailer for the Opus mapping
+//!   (`ff_vorbiscomment_write`, exactly where `oggenc.c` passes chapters).
 //!
 //! The old FLAC (`\177FLAC` with the Ogg mapping of the pre-standard
 //! encapsulation) codec is not registered; such streams are skipped exactly
@@ -54,6 +63,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod chapter;
 pub mod codecs;
 pub mod demux;
 pub mod dirac;

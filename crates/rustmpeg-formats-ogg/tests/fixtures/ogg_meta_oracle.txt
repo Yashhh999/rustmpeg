@@ -1,0 +1,60 @@
+# Ogg ReplayGain + OGM chapter oracle, captured with the Gyan FFmpeg/ffprobe 9.1.
+#
+# Fixture generation (embedded as .hex):
+#   ffmpeg -f lavfi -i sine=frequency=440:sample_rate=44100:duration=0.5 \
+#          -ac 1 -c:a libvorbis \
+#          -metadata "REPLAYGAIN_TRACK_GAIN=-7.23 dB" \
+#          -metadata REPLAYGAIN_TRACK_PEAK=0.5 \
+#          -metadata "REPLAYGAIN_ALBUM_GAIN=-6.50 dB" \
+#          -metadata REPLAYGAIN_ALBUM_PEAK=0.9 \
+#          -metadata CHAPTER001=00:00:00.000 -metadata CHAPTER001NAME=Intro \
+#          -metadata CHAPTER002=00:00:00.200 -metadata CHAPTER002NAME=Middle \
+#          -metadata CHAPTER003=00:00:00.400 -metadata CHAPTER003NAME=Outro \
+#          -f ogg meta_vorbis.ogg
+#   ffmpeg -i meta_vorbis.ogg -c:a libopus -b:a 64k meta_opus.ogg
+#
+# Oracle commands:
+#   ffprobe -show_streams -show_chapters meta_vorbis.ogg
+#   ffmpeg -i <fixture> -map 0 -c copy -fflags +bitexact -serial_offset 0 \
+#          -f ogg out.ogg    (REMUX md5/size)
+#
+# Record format:
+#   FILE|name
+#   STREAM|index|codec|type|sample_rate|channels|time_base|start_pts|
+#          duration_ts|extradata_size|side_data
+#   TAG|key=value                  (stream metadata, in ffprobe order)
+#   CHAPTER|id|time_base|start|end|title
+#   REMUX|md5|size
+#   END
+#
+# CHAPTER `end` is the value ffprobe reports after avformat_find_stream_info
+# runs compute_chapters_end(); the demuxer itself stores AV_NOPTS_VALUE.
+# STREAM side_data is the ffprobe SIDE_DATA record: the Vorbis mapping
+# exports ReplayGain (ff_replaygain_export in vorbis_header), the Opus
+# mapping does not export it (only ff_vorbis_comment runs there).
+# The Vorbis REMUX drops the chapters: oggenc.c passes chapters only to the
+# Opus comment builder. The Opus REMUX keeps them.
+FILE|name=meta_vorbis.ogg.hex
+STREAM|index=0|codec=vorbis|type=audio|sample_rate=44100|channels=1|time_base=1/44100|start_pts=0|duration_ts=22050|extradata_size=3251|side_data=Replay Gain
+TAG|encoder=Lavc63.24.100 libvorbis
+TAG|REPLAYGAIN_TRACK_GAIN=-7.23 dB
+TAG|REPLAYGAIN_TRACK_PEAK=0.5
+TAG|REPLAYGAIN_ALBUM_GAIN=-6.50 dB
+TAG|REPLAYGAIN_ALBUM_PEAK=0.9
+CHAPTER|id=1|time_base=1/1000|start=0|end=200|title=Intro
+CHAPTER|id=2|time_base=1/1000|start=200|end=400|title=Middle
+CHAPTER|id=3|time_base=1/1000|start=400|end=500|title=Outro
+REMUX|md5=53a49c1d66e67240024cca4270843314|size=4469
+END
+FILE|name=meta_opus.ogg.hex
+STREAM|index=0|codec=opus|type=audio|sample_rate=48000|channels=1|time_base=1/48000|start_pts=0|duration_ts=24173|extradata_size=19|side_data=
+TAG|encoder=Lavc63.24.100 libopus
+TAG|REPLAYGAIN_TRACK_GAIN=-7.23 dB
+TAG|REPLAYGAIN_TRACK_PEAK=0.5
+TAG|REPLAYGAIN_ALBUM_GAIN=-6.50 dB
+TAG|REPLAYGAIN_ALBUM_PEAK=0.9
+CHAPTER|id=0|time_base=1/1000|start=0|end=200|title=Intro
+CHAPTER|id=1|time_base=1/1000|start=200|end=400|title=Middle
+CHAPTER|id=2|time_base=1/1000|start=400|end=504|title=Outro
+REMUX|md5=a2f9ff8a035ad05e1e20af469e9c0354|size=5710
+END

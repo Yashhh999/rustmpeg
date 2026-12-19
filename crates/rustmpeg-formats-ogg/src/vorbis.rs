@@ -3,6 +3,8 @@
 
 use rustmpeg_codec_core::codec_id::{AVMEDIA_TYPE_AUDIO, AV_CODEC_ID_VORBIS};
 use rustmpeg_format_core::context::{AVFormatContext, AVStream};
+use rustmpeg_format_core::replaygain::ff_replaygain_export;
+use rustmpeg_util::opt::{av_dict_set, AVDictionary};
 use rustmpeg_util::{AVERROR_INVALIDDATA, AVERROR_PATCHWELCOME, AV_NOPTS_VALUE};
 
 use crate::codecs::CodecPrivate;
@@ -390,6 +392,18 @@ fn vorbis_parse_header(st: &mut AVStream, packet: &[u8]) -> Result<i32, i32> {
     Ok(1)
 }
 
+/// The stream metadata as an `AVDictionary`, the form
+/// `ff_replaygain_export()` takes (the crate-wide metadata stand-in is a
+/// `Vec<(String, String)>`). Insertion order matches the vector; an
+/// `AVDictionary` is NULL when empty, hence `None`.
+fn metadata_dictionary(meta: &[(String, String)]) -> Option<AVDictionary> {
+    let mut dict = None;
+    for (key, value) in meta {
+        av_dict_set(&mut dict, Some(key), Some(value), 0);
+    }
+    dict
+}
+
 /// Pack `AVDictionary`-style metadata into the binary form used by
 /// `AV_PKT_DATA_STRINGS_METADATA` (key\0value\0 pairs).
 #[must_use]
@@ -460,7 +474,6 @@ pub fn vorbis_header(
     idx: usize,
 ) -> Result<i32, i32> {
     let os = &mut d.streams[idx];
-    let st = &mut ctx.streams[idx];
 
     if os.private.is_none() {
         os.private = Some(CodecPrivate::Vorbis(VorbisPrivate::default()));
@@ -492,6 +505,7 @@ pub fn vorbis_header(
         Some(os.buf[os.pstart..os.pstart + os.psize].to_vec());
 
     if pkt_type == 1 {
+        let st = &mut ctx.streams[idx];
         return vorbis_parse_header(st, &os.buf[os.pstart..os.pstart + os.psize]);
     }
 
@@ -502,6 +516,16 @@ pub fn vorbis_header(
             return Err(AVERROR_INVALIDDATA);
         };
         if updated && pdata.len[1] > 10 {
+            // ff_replaygain_export(st, st->metadata): upstream attaches an
+            // AV_PKT_DATA_REPLAYGAIN coded side-data entry to the stream.
+            // The local AVCodecParameters has no coded_side_data, so the
+            // payload is kept on the Ogg stream (like the FLAC demuxer's
+            // `replaygain` field). The C error return is only ENOMEM, which
+            // cannot happen in Rust.
+            let dict = metadata_dictionary(&ctx.streams[idx].metadata);
+            if let Some(rg) = ff_replaygain_export(dict.as_ref()) {
+                os.replaygain = Some(rg);
+            }
             let new_len = 7 + 4 + read_le32(&pdata.packet[1].as_ref().unwrap()[7..]) as usize + 4 + 1;
             if new_len >= 16 && new_len < psize {
                 let c = pdata.packet[1].as_mut().unwrap();
@@ -518,6 +542,7 @@ pub fn vorbis_header(
         }
         let extradata = fixup_vorbis_headers(pdata)?;
         pdata.vp = VorbisParseContext::init(&extradata);
+        let st = &mut ctx.streams[idx];
         st.codecpar.extradata = extradata;
         if pdata.vp.is_none() {
             st.codecpar.extradata.clear();

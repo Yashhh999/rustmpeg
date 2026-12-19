@@ -249,7 +249,7 @@ pub fn build_vp8_headers(
 
     // Optional second packet: VorbisComment.
     if !st.metadata.is_empty() {
-        let mut p = crate::mux::write_vorbiscomment(7, bitexact, &st.metadata, false);
+        let mut p = crate::mux::write_vorbiscomment(7, bitexact, &st.metadata, false, &[]);
         oggstream.header_len[1] = p.len();
         p[..7].copy_from_slice(b"OVP80\x02\x20");
         oggstream.header[1] = Some(p);
@@ -364,7 +364,7 @@ mod tests {
         let mut pkt = vec![0x4f];
         pkt.extend_from_slice(b"VP80");
         pkt.extend_from_slice(&[2, 0x20]);
-        vorbiscomment::write_comment(&mut pkt, &[("title".into(), "t".into())], "vendor");
+        vorbiscomment::write_comment(&mut pkt, &[("title".into(), "t".into())], "vendor", &[]);
         let (mut d, mut ctx) = demux_with_packet(&pkt);
         assert_eq!(vp8_header(&mut d, &mut ctx, 0).unwrap(), 1);
         assert_eq!(ctx.streams[0].metadata, vec![("title".to_string(), "t".to_string())]);

@@ -349,7 +349,7 @@ pub fn build_speex_headers(
     oggstream.header[0] = Some(h);
 
     // second packet: VorbisComment (offset 0, no framing bit)
-    let p = crate::mux::write_vorbiscomment(0, bitexact, meta, false);
+    let p = crate::mux::write_vorbiscomment(0, bitexact, meta, false, &[]);
     oggstream.header_len[1] = p.len();
     oggstream.header[1] = Some(p);
 
@@ -474,6 +474,7 @@ mod tests {
             &mut comment,
             &[("artist".to_string(), "oracle".to_string())],
             "Encoded with Speex 1.2.1",
+            &[],
         );
         {
             let os = &mut d.streams[0];
@@ -627,6 +628,7 @@ mod tests {
             &mut expected,
             &[("title".to_string(), "t".to_string())],
             "ffmpeg",
+            &[],
         );
         assert_eq!(p[1].2, expected);
     }

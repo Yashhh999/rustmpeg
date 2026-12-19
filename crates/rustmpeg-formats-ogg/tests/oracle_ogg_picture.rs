@@ -412,8 +412,9 @@ fn parse_without_picture_support_keeps_the_tag() {
     let block = picture_block(b"image/png", b"", b"data");
     let entry = picture_entry(&block);
     let c = comment_block(&[&entry]);
+    let mut ctx = AVFormatContext::new("pic.ogg");
     let mut meta = Vec::new();
-    assert_eq!(vorbiscomment::parse_comment(&c, &mut meta), Ok(1));
+    assert_eq!(vorbiscomment::parse_comment(&mut ctx, &c, &mut meta), Ok(1));
     assert_eq!(meta.len(), 1);
     assert_eq!(meta[0].0, "METADATA_BLOCK_PICTURE");
 }

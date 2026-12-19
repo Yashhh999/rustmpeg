@@ -646,6 +646,7 @@ mod tests {
             &mut comment,
             &[("title".to_string(), "ogm".to_string())],
             "vendor",
+            &[],
         );
         p.extend_from_slice(&comment);
         p.push(1); // framing

@@ -77,6 +77,10 @@ pub struct OggStream {
     pub new_extradata: Option<Vec<u8>>,
     pub new_extradata_size: usize,
     pub private: Option<CodecPrivate>,
+    /// `AVStream.codecpar.coded_side_data` entry of type
+    /// `AV_PKT_DATA_REPLAYGAIN` (`ff_replaygain_export`): the local
+    /// `AVCodecParameters` has no coded side data, so it is kept here.
+    pub replaygain: Option<rustmpeg_format_core::replaygain::AVReplayGain>,
     /// Generic timestamp layer state (`FFStream.cur_dts`/`first_dts`),
     /// used to interpolate PTS for packets the container leaves untimed.
     pub cur_dts: i64,
@@ -129,6 +133,7 @@ impl Default for OggStream {
             new_extradata: None,
             new_extradata_size: 0,
             private: None,
+            replaygain: None,
             cur_dts: RELATIVE_TS_BASE,
             first_dts: AV_NOPTS_VALUE,
         }
