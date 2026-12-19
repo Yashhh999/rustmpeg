@@ -3728,3 +3728,7 @@
 - [DONE] hpeldsp y2 and no_rnd_x2 put/avg + pixelutils sad 8x8/16x16/32x32 as AVX2 intrinsics with scalar fallback: 11 oracle tests (exhaustive byte pairs, constant-plane SAD, canaries).
 - MMF: avpriv_set_pts_info (pts_wrap_bits 64), av_get_packet CORRUPT on short reads, AVIO_SEEKABLE gate with 0xffffffff placeholders, init_muxer stream constraints, output format descriptor. 17+12+2 tests; 12 file fixtures remux byte-identically.
 - Traps: ff_start_tag writes 0xffffffff (seekable fixtures masked it); ATR size covers Atsq+Awa+audio; MAX_ONE_OF_EACH rejects data/attachment streams too.
+
+## wave-242 - FLAC demuxer metadata blocks (2026-12-19)
+- flacdec.c metadata switch completed: VORBIS_COMMENT (tags, base64 picture, chapters, channel mask, replaygain), CUESHEET chapters, SEEKTABLE index + read_seek, STREAMINFO validation. 41+1+6+12 tests green; existing byte-identical mux oracle untouched.
+- Traps: the audio stream must exist before metadata (picture order); PICTURE before STREAMINFO is legal but VORBIS_COMMENT is not; the seek placeholder sits at index 0 shifted by the metadata head; CUESHEET yields tracks-1 chapters.
