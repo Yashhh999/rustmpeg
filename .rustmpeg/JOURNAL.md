@@ -3752,3 +3752,8 @@
 - 432 fixtures now BYTE-EXACT (21 added): MSB planar YUV 10/12 (LE/BE), P010/P012/P210/P410, NV20, P016/P216/P416, with PlanarWriter selection mirroring ff_sws_init_output_funcs. 25 unit + 4 oracle tests.
 - Traps: writer choice follows component depth, not the descriptor shift (10-bit semi-planar uses shift 6, 12-bit 4, NV20 0; P016 mixes yuv2plane16 luma with yuv2nv12cX16 chroma); yuv2p01xcX ignores chroma dither and does not honour isSwappedChroma; 10-bit/MSB templates truncate the source to int16 while 16-bit ones wrap int32 sums; NV20 is 4:2:2.
 - Remaining: half-float/32-bit int planar RGB input, float gray output, dither tails, odd packed tails, remaining packed-YUV destinations, cross-endian rgb wrapper.
+
+## wave-247 - MPEG-PS: PCM demux/mux + VobSub + read_dts (2026-12-19)
+- [DONE] pcmdec.c and pcmenc.c ported (plus the pcm.c helpers again inside formats-mpegps), and mpeg.c completed with the VobSub demuxer and mpegps_read_dts. Final suite EXIT=0 (37 unit + 6 mux + 11 demux + 1 mpegvideo + 4 pcm + 4 vobsub oracle tests).
+- Oracle: 10 raw PCM formats demux/mux/seek against ffprobe and ffmpeg; VobSub .idx/.sub streams, packets, md5 and queue seek semantics match ffprobe; read_dts matches the oracle.
+- Traps: the no-bitrate packet-size fallback does not apply av_log2 (block_align 3 -> 4095); 9.1 raw PCM options are -sample_rate/-ch_layout and raw comparison needs +nofillin+noparse; VobSub alt: only affects later streams and header extradata stops at the first id:/alt:; AVPacket::default() here zeroes pts/dts/pos unlike av_packet_alloc.
