@@ -23741,7 +23741,7 @@
    "rust_module": "rustmpeg-formats-ivf/src/lib.rs (IvfDemuxer)",
    "status": "DONE",
    "oracle": "PASS",
-   "notes": "wave-60: IVF demuxer: probe DKIF+version0+headerlen32 (score 98), fourcc exact then case-insensitive, den-before-num time base, nb_frames duration, zero rate INVALIDDATA, 12-byte frame headers (size u32le, raw i64 pts), pos at frame header, negative size -22, zero-size frames skipped, truncated payload CORRUPT partial packet, sticky EOF. KEY flags emulate the parser stage (VP8 tag bit 0, VP9 profile-dependent, AV1 needs sequence-header state). Oracle: VP8/VP9/AV1 IVF fixtures match ffprobe 9.1 and remux is byte-identical."
+   "notes": "wave-60: IVF demuxer: probe DKIF+version0+headerlen32 (score 98), fourcc exact then case-insensitive, den-before-num time base, nb_frames duration, zero rate INVALIDDATA, 12-byte frame headers (size u32le, raw i64 pts), pos at frame header, negative size -22, zero-size frames skipped, truncated payload CORRUPT partial packet, sticky EOF. KEY flags emulate the parser stage (VP8 tag bit 0, VP9 profile-dependent, AV1 needs sequence-header state). Oracle: VP8/VP9/AV1 IVF fixtures match ffprobe 9.1 and remux is byte-identical. wave-225: IVF extension - the demuxer codec_tag list is the FULL ff_codec_bmp_tags table (457 entries / 146 codec ids, upstream order) with exact-match then case-insensitive lookup. Oracle: H264/h264/XVID/vp80/HEVC headers resolve like ffmpeg (HEVC is NOT recognized), vp8_lowercase.ivf packets match ffprobe (sizes/pts/pos/flags) and its remux is BYTE-IDENTICAL to ffmpeg 9.1 (1820 bytes). Traps: duplicates exist in the table (first match wins), MKTAG(0,0,0,0) maps to RAWVIDEO because rawvideo precedes the terminator, the unofficial HEVC table is not consulted. Limit: the muxer still writes only VP80/VP90/AV01."
   },
   {
    "c_file": "libavformat/ivfenc.c",
@@ -26430,9 +26430,9 @@
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
    "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-225: auenc.rs - literal port of the AU test tool (12-row case matrix, mux/demux cases, exact printf lines) into formats-au. Oracle: all 10 accepted rows produce byte-identical 112-byte AU buffers and demux back to matching tag/bps/bit_rate/duration; 4 real ffmpeg G.726LE files demux like ffprobe and our 32-byte mux header is byte-identical to ffmpeg's. 2 rows rejected exactly (bps=1; bps=0 with bit_rate=0). Traps: rejections write nothing; the header is always 32 bytes (8 NUL annotation bytes); patched size = file_size - header_size. Limit: no G.726 encoding, so 2-channel real-file checks are header-only."
   },
   {
    "c_file": "libavformat/tests/codecstring.c",

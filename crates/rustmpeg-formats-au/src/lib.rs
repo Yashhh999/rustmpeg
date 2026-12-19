@@ -20,6 +20,8 @@
 
 #![forbid(unsafe_code)]
 
+pub mod auenc;
+
 use rustmpeg_codec_core::codec_id::*;
 use rustmpeg_format_core::avio::{AvioRead, AvioWrite};
 use rustmpeg_format_core::context::{InputFormat, OutputFormat, AVFormatContext};

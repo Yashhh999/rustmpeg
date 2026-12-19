@@ -3661,3 +3661,7 @@
 - [DONE] ac3_channel_layout_tab.c, rtpdec_ac3.c -> formats-ac3. 15 tests (7 unit + 8 oracle). The layout table had 2/2 and 5.0 as back channels; now side, matching ffprobe (5.1(side)).
 - Also fixed E-AC-3 header fidelity: sr_code 3 half rate via sr_code2, numblkscod, bit_rate formula, sample-exact duration, and a literal ac3_eac3_probe.
 - Traps: the probe word-swap decision persists per chain; codec_id persists across chains; a first fragment sets last_frame so a 2-fragment frame announces nr_frames 2.
+
+## wave-225 - IVF full codec_tag table + AU test tool (2026-12-19)
+- IVF: the demuxer now uses the full ff_codec_bmp_tags table (457 entries) with exact then case-insensitive lookup; vp8_lowercase remux byte-identical to ffmpeg (16+4+3 tests green).
+- [DONE] libavformat/tests/auenc.c -> formats-au (auenc.rs). All 10 accepted AU rows byte-identical and ffprobe-matching, 4 real G.726LE files match, 2 rows rejected exactly (12+5 tests green).
