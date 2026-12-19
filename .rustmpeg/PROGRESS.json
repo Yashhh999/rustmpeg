@@ -22586,10 +22586,10 @@
    "c_file": "libavformat/data_uri.c",
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-format-core/src/data_uri.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-208: data_uri.rs - DataContext open/read/close with base64 and option parsing + an AvioRead adapter. Oracle: unit tests vs the C reference + ffprobe on a data:audio/wav;base64 URI (format_name=wav; invalid content type/base64 rejected by both). Traps: av_strstart failure is ignored (a URI without data: still parses); ;base and ;BASE64 enable base64 but ;base64x does not; the payload stops at the first NUL; data_read returns AVERROR_EOF, not 0. Limit: not registered in UrlProtocolRegistry (URLPrivData is a closed enum)."
   },
   {
    "c_file": "libavformat/dauddec.c",
@@ -25880,10 +25880,10 @@
    "c_file": "libavformat/s337m.c",
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-format-core/src/s337m.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-208: s337m.rs - SMPTE 337M demuxer (probe, offset/codec, read_packet) with ff_spdif_bswap_buf16 embedded in-place. Oracle: unit tests vs the C reference + ffprobe on 4 synthetic bursts (format_name=s337m, probe_score=51, codec_name=dolby_e). Traps: probe reads up to 6 bytes past the buffer (zero padding modelled); the 20-bit marker compares masked bits; data_size shifts only for the 20-bit variant and data_type only for 20/24-bit; avio_r8 sign-extends AVERROR_EOF into the u64 marker state; a partial av_get_packet read maps to AVERROR_EOF."
   },
   {
    "c_file": "libavformat/sacddec.c",
@@ -25925,10 +25925,10 @@
    "c_file": "libavformat/sauce.c",
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-format-core/src/sauce.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-208: sauce.rs - SAUCE metadata reader (metadata, width/height rules, 64*n+5 comment block, fsize accounting). Oracle: 8 unit tests vs exact C reference + `ffprobe -f bin` on a SAUCE-tagged file (title/artist/publisher/date/encoder and width=80). Traps: the datatype && filetype guard means datatype 6 with filetype 0 does nothing; comments only consumed when COMNT is exactly 64n+5 bytes; fsize wraps unsigned; got_width NULL avoids touching streams[0]."
   },
   {
    "c_file": "libavformat/sbcdec.c",

@@ -3606,3 +3606,7 @@
 - [DONE] cook_parser.c, ftr_parser.c, latm_parser.c -> codecs-audio. 10 tests: FTR re-splits exactly for 9 chunkings, COOK/FTR parsed packets decode sample-exactly, LATM packet sizes byte-exact.
 - Traps: FTR processes the current byte when skip hits 0 without split; LATM sets state to u32::MAX after a frame and flushes at EOF; COOK's duration is sticky.
 - Note: `cargo test --lib` for the audio crate currently fails to compile from a pre-existing glob ambiguity (AVMEDIA_TYPE_AUDIO exported twice) in unrelated modules - the integration suite is green.
+
+## wave-208 - format-core batch 5: sauce.c, data_uri.c, s337m.c (2026-12-19)
+- [DONE] 3 entries -> rustmpeg-format-core. 19 oracle tests vs the exact C reference plus ffprobe CLI checks (SAUCE tags, data: URI, SMPTE 337M probe 51 / dolby_e).
+- Traps: the SAUCE datatype&&filetype guard and exact 64n+5 comment size; data_uri ignores a missing data: prefix and ;base64x is not base64; s337m probe reads past the buffer and sign-extends EOF into its marker state.
