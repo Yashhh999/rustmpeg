@@ -3815,3 +3815,9 @@
 - Oracle: pic_vorbis.ogg matches ffprobe exactly (2 streams, png 16x16 attached_pic, picture md5 equal to ffmpeg extraction, 19 audio packets) and seek intervals match -read_intervals. 103 tests green (verified in a clean worktree; the picture remux is rejected by the muxer exactly like ffmpeg).
 - Traps: ffprobe prints the picture as a packet through the generic queue, not the demuxer; the picture stream is NOT in the Ogg stream table (never assume equal lengths); parse_picture must add no tag but =0 must keep it.
 - Limits: OGM chapters stay metadata; ReplayGain in the Vorbis header path unported; picture queueing on seek not modelled.
+
+## wave-259 - subtitles: MPSUB + AQTitle demuxers (2026-12-19)
+- mpsub.rs and aqtitle.rs (incl. the subfps option) ported into formats-subs with the shared text helpers and SubQueue. 117 tests green (validated in a scratch copy while rustmpeg-util was mid-edit).
+- Oracle: 10 fixtures (MPSUB TIME/25/negative/9-digit/CRLF/bad FORMAT; AQTitle merged multiline/CRLF/decreasing marker/no marker) match ffprobe 9.1 exactly on every packet field, time base and start_time NOPTS, plus queue-seek and byte-seek ENOSYS.
+- Traps: MPSUB's read_chunk stops at the second line break (an unseparated timestamp is swallowed into the previous payload), fractions normalize to exactly 7 digits with int GCD truncation; AQTitle keeps the frame value across non-marker lines and joins merged lines with \n.
+- Limit: both are demux-only upstream (no mux oracle).
