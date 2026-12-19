@@ -720,6 +720,62 @@ fn write_chapter(
     Ok(())
 }
 
+/// `ff_id3v2_start`: write the 10-byte tag header and reset the running
+/// length (the C function always sets `id3->len = 0`, even on a reused
+/// context).
+pub fn id3v2_start(
+    id3: &mut Id3v2EncContext,
+    out: &mut Vec<u8>,
+    id3v2_version: i32,
+    magic: &[u8],
+) {
+    id3.version = id3v2_version;
+    id3.len = 0;
+
+    wb32(
+        out,
+        mkbetag(magic[0], magic[1], magic[2], id3v2_version as u8),
+    );
+    w8(out, 0);
+    w8(out, 0); /* flags */
+
+    /* reserve space for size */
+    id3.size_pos = out.len() as i64;
+    wb32(out, 0);
+}
+
+/// `ff_id3v2_finish`: append (at least 10 bytes of) padding and patch the
+/// syncsafe tag size in the reserved header field.
+pub fn id3v2_finish(id3: &mut Id3v2EncContext, out: &mut Vec<u8>, padding_bytes: i32) {
+    let mut padding = padding_bytes;
+    if padding < 0 {
+        padding = 10;
+    }
+    // The ID3v2.3 specification states that 28 bits are used to represent
+    // the size of the whole tag; clip to the upper limit minus the current
+    // size. The minimum of 10 is an arbitrary amount of padding at the end
+    // of the tag to fix cover art display with some software.
+    padding = av_clip(padding, 10, 268_435_455i32.wrapping_sub(id3.len));
+    if padding > 0 {
+        out.resize(out.len() + padding as usize, 0);
+    }
+    id3.len = id3.len.wrapping_add(padding);
+
+    let pos = id3.size_pos as usize;
+    let size = id3.len;
+    let encoded = [
+        (size >> 21) as u8 & 0x7f,
+        (size >> 14) as u8 & 0x7f,
+        (size >> 7) as u8 & 0x7f,
+        size as u8 & 0x7f,
+    ];
+    // The C code seeks back to size_pos; a caller that discarded the header
+    // would make the seek fail (no panic in this port).
+    if pos + 4 <= out.len() {
+        out[pos..pos + 4].copy_from_slice(&encoded);
+    }
+}
+
 /// `ID3v2` tag writer (`ID3v2EncContext` + the `AVIOContext` it writes to).
 #[derive(Debug, Clone)]
 pub struct Id3v2Writer {
@@ -732,23 +788,9 @@ impl Id3v2Writer {
     #[must_use]
     pub fn start(id3v2_version: i32, magic: &[u8]) -> Self {
         let mut buf = Vec::new();
-        wb32(
-            &mut buf,
-            mkbetag(magic[0], magic[1], magic[2], id3v2_version as u8),
-        );
-        w8(&mut buf, 0);
-        w8(&mut buf, 0); /* flags */
-        let size_pos = buf.len() as i64;
-        // reserve space for size
-        wb32(&mut buf, 0);
-        Self {
-            id3: Id3v2EncContext {
-                version: id3v2_version,
-                size_pos,
-                len: 0,
-            },
-            buf,
-        }
+        let mut id3 = Id3v2EncContext::default();
+        id3v2_start(&mut id3, &mut buf, id3v2_version, magic);
+        Self { id3, buf }
     }
 
     /// `ff_id3v2_write_metadata` (global metadata + `CTOC`/`CHAP` chapters).
@@ -840,29 +882,7 @@ impl Id3v2Writer {
     /// `ff_id3v2_finish`: append (at least 10 bytes of) padding and patch the
     /// syncsafe tag size in the reserved header field.
     pub fn finish(&mut self, padding_bytes: i32) {
-        let mut padding = padding_bytes;
-        if padding < 0 {
-            padding = 10;
-        }
-        // The ID3v2.3 specification states that 28 bits are used to represent
-        // the size of the whole tag; clip to the upper limit minus the current
-        // size. The minimum of 10 is an arbitrary amount of padding at the end
-        // of the tag to fix cover art display with some software.
-        padding = av_clip(padding, 10, 268_435_455i32.wrapping_sub(self.id3.len));
-        if padding > 0 {
-            self.buf.resize(self.buf.len() + padding as usize, 0);
-        }
-        self.id3.len = self.id3.len.wrapping_add(padding);
-
-        let pos = self.id3.size_pos as usize;
-        let size = self.id3.len;
-        let encoded = [
-            (size >> 21) as u8 & 0x7f,
-            (size >> 14) as u8 & 0x7f,
-            (size >> 7) as u8 & 0x7f,
-            size as u8 & 0x7f,
-        ];
-        self.buf[pos..pos + 4].copy_from_slice(&encoded);
+        id3v2_finish(&mut self.id3, &mut self.buf, padding_bytes);
     }
 
     #[must_use]

@@ -3,7 +3,14 @@
 //! split on the header frame_size (upstream hands the bitstream parser
 //! 1024-byte chunks; our frame-split model matches the resulting packets).
 //! Xing/Info tag parsing supplies frame count, duration and LAME
-//! gapless padding (initial_padding).
+//! gapless padding (`initial_padding`); VBRI tags and Apple iTunSMPB comments
+//! supply the same information when no LAME extension is present.
+//!
+//! Documented limits (all from `mp3dec.c`): the Xing TOC is skipped but not
+//! turned into index entries and `read_seek`/`mp3_sync` is not implemented
+//! (the local `InputFormat` has no index plumbing into `AVStream`); ReplayGain
+//! from the LAME extension is not exported; ID3v1 tags at the end of the file
+//! are not read (ID3v2 metadata is parsed for iTunSMPB only).
 
 #![forbid(unsafe_code)]
 
@@ -195,9 +202,24 @@ pub fn probe_bytes(data: &[u8]) -> i32 {
     }
 }
 
-/// Xing/Info tag on the first frame:
-/// (found, frame count, stream bytes, start_pad, end_pad).
-fn parse_info_tag(data: &[u8], frame_off: usize, h: &Hdr) -> (bool, u64, u64, i64, i64) {
+/// Parsed Xing/Info/VBRI information (`MP3DecContext` fields filled by
+/// `mp3_parse_info_tag` / `mp3_parse_vbri_tag`).
+#[derive(Debug, Default, Clone, Copy)]
+struct VbrTag {
+    found: bool,
+    /// Xing "Info" tag: constant bitrate file.
+    is_cbr: bool,
+    frames: u64,
+    header_filesize: u64,
+    start_pad: i64,
+    end_pad: i64,
+    /// The 9-byte encoder string starts with LAME/Lavf/Lavc, so the delay
+    /// fields are meaningful (`sti->start_skip_samples` was set upstream).
+    lame: bool,
+}
+
+/// Xing/Info tag on the first frame.
+fn parse_info_tag(data: &[u8], frame_off: usize, h: &Hdr) -> VbrTag {
     // xing_offtbl[lsf==1][mono]
     let off = match (h.lsf == 1, h.channels == 1) {
         (false, false) => 32,
@@ -207,22 +229,34 @@ fn parse_info_tag(data: &[u8], frame_off: usize, h: &Hdr) -> (bool, u64, u64, i6
     };
     let p = frame_off + 4 + off;
     if p + 4 > data.len() || (&data[p..p + 4] != b"Xing" && &data[p..p + 4] != b"Info") {
-        return (false, 0, 0, 0, 0);
+        return VbrTag::default();
     }
+    let mut t = VbrTag {
+        found: true,
+        is_cbr: &data[p..p + 4] == b"Info",
+        ..VbrTag::default()
+    };
     let mut q = p + 4;
-    let flags = rb32(data, q);
+    // avio_rb32 past EOF yields the zero padding upstream.
+    let rb = |o: usize| -> u32 {
+        if o + 4 <= data.len() {
+            rb32(data, o)
+        } else {
+            0
+        }
+    };
+    let flags = rb(q);
     q += 4;
-    let mut frames = 0u64;
-    let mut fsize = 0u64;
     if flags & 0x01 != 0 {
-        frames = rb32(data, q) as u64;
+        t.frames = rb(q) as u64;
         q += 4;
     }
     if flags & 0x02 != 0 {
-        fsize = rb32(data, q) as u64;
+        t.header_filesize = rb(q) as u64;
         q += 4;
     }
     if flags & 0x04 != 0 {
+        // TOC: 100 bytes (read_xing_toc fills the index; no index here)
         q += 100;
     }
     if flags & 0x08 != 0 {
@@ -231,19 +265,108 @@ fn parse_info_tag(data: &[u8], frame_off: usize, h: &Hdr) -> (bool, u64, u64, i6
     // LAME extension: 9-byte version, rev, lowpass, peak(4), rgain(2+2),
     // flags, abr, delays(3: start_pad<<12 | end_pad), misc, gain, preset(2),
     // musiclen(4), musiccrc(2), infocrc(2)
-    let (mut start_pad, mut end_pad) = (0i64, 0i64);
     if q + 9 <= data.len() {
         let ver = &data[q..q + 9];
-        if ver.starts_with(b"LAME") || ver.starts_with(b"Lavf") || ver.starts_with(b"Lavc") {
+        t.lame = ver.starts_with(b"LAME") || ver.starts_with(b"Lavf") || ver.starts_with(b"Lavc");
+        if t.lame {
             let dpos = q + 9 + 1 + 1 + 4 + 2 + 2 + 1 + 1;
             if dpos + 3 <= data.len() {
-                let v = ((data[dpos] as u32) << 16) | ((data[dpos + 1] as u32) << 8) | data[dpos + 2] as u32;
-                start_pad = (v >> 12) as i64;
-                end_pad = (v & 4095) as i64;
+                let v = ((data[dpos] as u32) << 16)
+                    | ((data[dpos + 1] as u32) << 8)
+                    | data[dpos + 2] as u32;
+                t.start_pad = (v >> 12) as i64;
+                t.end_pad = (v & 4095) as i64;
             }
         }
     }
-    (true, frames, fsize, start_pad, end_pad)
+    t
+}
+
+/// `mp3_parse_vbri_tag`: VBRI header 32 bytes after the MPEG header.
+/// Returns (stream bytes, frame count).
+fn parse_vbri_tag(data: &[u8], base: usize) -> Option<(u64, u64)> {
+    let p = base + 4 + 32;
+    if p + 18 > data.len() || &data[p..p + 4] != b"VBRI" {
+        return None;
+    }
+    let version = u16::from_be_bytes([data[p + 4], data[p + 5]]);
+    if version != 1 {
+        return None;
+    }
+    // skip delay (2) and quality (2)
+    let header_filesize = rb32(data, p + 10) as u64;
+    let frames = rb32(data, p + 14) as u64;
+    Some((header_filesize, frames))
+}
+
+/// `find_itunes_smpb`: a COMM language key, a TXXX description key, or the
+/// bare key (files remuxed by older versions).
+fn find_itunes_smpb(metadata: &[(String, String)]) -> Option<&str> {
+    const COMMENT: &str = "comment-iTunSMPB";
+    for (k, v) in metadata {
+        if let Some(lang) = k.strip_prefix(COMMENT) {
+            // und and xxx come without a suffix, the rest as a three letter one.
+            if lang.is_empty() || (lang.starts_with('-') && lang.len() == 4) {
+                return Some(v);
+            }
+        }
+    }
+    metadata
+        .iter()
+        .find(|(k, _)| k == "iTunSMPB")
+        .map(|(_, v)| v.as_str())
+}
+
+/// One `%16llx` conversion of C `sscanf` in its plain form (no sign or `0x`
+/// prefix, which the tag format never uses): skip whitespace, at most 16 hex
+/// digits. Returns (value, position after the field).
+fn scan_hex16(b: &[u8], mut i: usize) -> Option<(u64, usize)> {
+    while i < b.len() && b[i].is_ascii_whitespace() {
+        i += 1;
+    }
+    let mut v: u64 = 0;
+    let mut n = 0usize;
+    while i < b.len() && n < 16 && b[i].is_ascii_hexdigit() {
+        v = v.wrapping_mul(16).wrapping_add(u64::from((b[i] as char).to_digit(16).unwrap()));
+        i += 1;
+        n += 1;
+    }
+    if n == 0 {
+        return None;
+    }
+    Some((v, i))
+}
+
+/// `ff_itunes_parse_smpb`: reserved, priming, remainder, samples as four hex
+/// fields; a field cut short at 16 digits and counts over 2^40 are rejected.
+fn itunes_parse_smpb(value: &str) -> Option<(i64, i64, i64)> {
+    const SMPB_MAX_SAMPLES: u64 = 1 << 40;
+    let b = value.as_bytes();
+    let mut i = 0usize;
+    let mut vals = [0u64; 4];
+    for v in &mut vals {
+        let (val, end) = scan_hex16(b, i)?;
+        if end < b.len() && b[end].is_ascii_hexdigit() {
+            return None;
+        }
+        *v = val;
+        i = end;
+    }
+    let [_, p, r, s] = vals;
+    if p > SMPB_MAX_SAMPLES || r > SMPB_MAX_SAMPLES || s > SMPB_MAX_SAMPLES {
+        return None;
+    }
+    Some((p as i64, r as i64, s as i64))
+}
+
+/// Leading ID3v2 metadata (the framework hands upstream `s->metadata` from
+/// `si->id3v2_meta` before `read_header`; this port parses the leading tag).
+/// `id3v2_parse_priv_dict` is not applied: `mp3_read_header` only sees the
+/// metadata dictionary, the PRIV payload is merged later.
+fn leading_id3v2_metadata(data: &[u8]) -> crate::id3v2::Metadata {
+    use rustmpeg_format_core::avio::MemoryIo;
+    let mut io = MemoryIo::from_slice(data);
+    crate::id3v2::id3v2_read_dict(&mut io, crate::id3v2::ID3V2_DEFAULT_MAGIC).metadata
 }
 
 /// CRC-validated Xing/Info "encoder" version string, if present.
@@ -388,18 +511,71 @@ impl InputFormat for Mp3Demuxer {
             _ => AV_CODEC_ID_MP3,
         };
 
-        // Xing/Info (layer 3 only, upstream mp3_parse_vbr_tags)
-        let (xing_found, xing_frames, _xing_bytes, start_pad, end_pad) = if h.layer == 3 {
-            parse_info_tag(&self.data, off, &h)
-        } else {
-            (false, 0, 0, 0, 0)
-        };
-        // Upstream seeks past the VBR tag frame: it is not delivered as a packet.
-        if xing_found {
-            self.pos = off + h.frame_size;
+        // mp3_parse_vbr_tags: Xing/Info, VBRI and iTunSMPB all live on the
+        // first frame right after the ID3v2 tag (the demuxer may resync over
+        // junk later, but the tag parse uses that first header).
+        let mut vbr = VbrTag::default();
+        let mut xing_enc = None;
+        let mut itunes: Option<(i64, i64, i64)> = None;
+        if h.layer == 3 {
+            if let Some(h0) = self.frame_at(start0) {
+                vbr = parse_info_tag(&self.data, start0, &h0);
+                if vbr.found {
+                    // invalid concatenated file detection: a file larger
+                    // than the Xing-declared size by >1/16 drops the frame
+                    // count and falls back to the bitrate estimate.
+                    let fsize = (self.data.len() - start0) as u64;
+                    if fsize != 0 && vbr.header_filesize != 0 {
+                        let min = fsize.min(vbr.header_filesize);
+                        let delta = fsize.max(vbr.header_filesize) - min;
+                        if fsize > vbr.header_filesize && delta > min >> 4 {
+                            vbr.frames = 0;
+                        }
+                    }
+                    xing_enc = xing_encoder_tag(&self.data, start0, &h0);
+                }
+                if let Some((filesize, frames)) = parse_vbri_tag(&self.data, start0) {
+                    vbr.header_filesize = filesize;
+                    vbr.frames = frames;
+                }
+                // A LAME extension already described the padding, else the
+                // Apple comment (iTunSMPB) carries priming/remainder/samples.
+                if !vbr.lame && start0 > 0 {
+                    let md = leading_id3v2_metadata(&self.data[..start0]);
+                    if let Some(value) = find_itunes_smpb(&md) {
+                        if let Some((priming, remainder, samples)) = itunes_parse_smpb(value) {
+                            if priming <= 16384
+                                && samples != 0
+                                && (vbr.frames == 0
+                                    || priming + samples + remainder
+                                        == vbr.frames as i64 * h0.spf as i64)
+                            {
+                                itunes = Some((priming, remainder, samples));
+                            }
+                        }
+                    }
+                }
+                // Skip the VBR tag frame when it carried frame/size info.
+                if vbr.frames != 0 || vbr.header_filesize != 0 {
+                    self.pos = start0 + h0.frame_size;
+                }
+            }
         }
-        let initial_padding = if start_pad > 0 || end_pad > 0 {
-            (start_pad + MP3_DECODER_DELAY) as i32
+        let initial_padding = if let Some((priming, _, _)) = itunes {
+            // Contrary to the LAME tag, the priming count covers the
+            // decoder delay.
+            priming as i32
+        } else if vbr.lame && (vbr.start_pad > 0 || vbr.end_pad > 0) {
+            (vbr.start_pad + MP3_DECODER_DELAY) as i32
+        } else {
+            0
+        };
+        let trailing_padding = if let Some((_, remainder, _)) = itunes {
+            remainder as i32
+        } else if vbr.lame {
+            // Parser discard on the last packet: end_pad minus decoder delay
+            // (first_discard = -end_pad + MP3_DECODER_DELAY + frames*spf).
+            (vbr.end_pad - MP3_DECODER_DELAY).max(0) as i32
         } else {
             0
         };
@@ -409,15 +585,19 @@ impl InputFormat for Mp3Demuxer {
             (samples as i128 * TB_DEN as i128 / h.sample_rate.max(1) as i128) as i64
         };
 
-        // duration: Xing frame count when present, else filesize/bitrate
+        // duration: VBR tag frame count when present, else filesize/bitrate
         // estimate (upstream estimate_timings_from_bitrate: single rescale
         // from bytes to stream tb, no intermediate sample truncation)
         let mut dur_samples: i64 = 0;
         let mut dur_tb_est: i64 = 0;
-        if xing_frames > 0 {
-            dur_samples = xing_frames as i64 * h.spf as i64 - start_pad - end_pad;
+        if let Some((_, _, samples)) = itunes {
+            dur_samples = samples;
+        } else if vbr.frames > 0 {
+            dur_samples = vbr.frames as i64 * h.spf as i64 - vbr.start_pad - vbr.end_pad;
         } else if h.bit_rate > 0 {
-            let audio_bytes = (self.data.len() - off) as i128;
+            // estimate_timings_from_bitrate over the bytes left after the
+            // header (the VBR tag frame is already skipped above).
+            let audio_bytes = self.data.len().saturating_sub(self.pos) as i128;
             let br = h.bit_rate as i128;
             dur_tb_est = ((audio_bytes * 8 * TB_DEN as i128 + br / 2) / br) as i64;
             dur_samples = (dur_tb_est as i128 * h.sample_rate as i128 / TB_DEN as i128) as i64;
@@ -435,8 +615,6 @@ impl InputFormat for Mp3Demuxer {
         } else {
             0
         };
-        // Xing CRC-validated stream "encoder" tag (LAME/Lavf/Lavc info tag)
-        let xing_enc = xing_encoder_tag(&self.data, off, &h);
         {
             let st = ctx.new_stream();
             st.codecpar.codec_type = AVMEDIA_TYPE_AUDIO;
@@ -446,10 +624,16 @@ impl InputFormat for Mp3Demuxer {
             st.codecpar.ch_layout.mask = if h.channels == 1 { 0x4 } else { 0x3 };
             st.codecpar.format = rustmpeg_util::AV_SAMPLE_FMT_FLTP;
             st.codecpar.bit_rate = h.bit_rate as i64;
+            // VBR bitrate from the Xing/VBRI stream size (upstream only sets
+            // it for non-CBR files with a known byte count).
+            if vbr.header_filesize > 0 && !vbr.is_cbr && vbr.frames > 0 {
+                let den = vbr.frames as i128 * h.spf as i128;
+                st.codecpar.bit_rate = ((vbr.header_filesize as i128 * 8 * h.sample_rate as i128
+                    + den / 2)
+                    / den) as i64;
+            }
             st.codecpar.initial_padding = initial_padding;
-            // Parser discard on the last packet: end_pad minus decoder delay
-            // (first_discard = -end_pad + MP3_DECODER_DELAY + frames*spf).
-            st.codecpar.trailing_padding = (end_pad - MP3_DECODER_DELAY).max(0) as i32;
+            st.codecpar.trailing_padding = trailing_padding;
             st.codecpar.frame_size = h.spf;
             st.time_base = tb;
             st.start_time = st_start;
@@ -470,10 +654,11 @@ impl InputFormat for Mp3Demuxer {
             ctx.duration = ((dur_tb_est as i128 * 1_000_000 + TB_DEN as i128 / 2) / TB_DEN as i128) as i64;
         } else if dur_samples > 0 {
             ctx.duration = ((dur_samples as i128 * 1_000_000 + sr / 2) / sr) as i64;
-            // overall bitrate: filesize * 8 / duration (upstream estimate)
-            if ctx.duration > 0 {
-                ctx.bit_rate = (self.data.len() as i128 * 8 * 1_000_000 / ctx.duration as i128) as i64;
-            }
+        }
+        // overall bitrate: filesize * 8 / duration (upstream
+        // update_stream_timings)
+        if ctx.duration > 0 {
+            ctx.bit_rate = (self.data.len() as i128 * 8 * 1_000_000 / ctx.duration as i128) as i64;
         }
         self.started = true;
         Ok(())
@@ -581,5 +766,61 @@ mod tests {
         assert_eq!(h.frame_size, (128_000 * 144) / 44100);
         assert_eq!(h.spf, 1152);
         assert_eq!(h.channels, 2);
+    }
+
+    #[test]
+    fn itunes_smpb_parse() {
+        // reserved priming remainder samples
+        assert_eq!(
+            itunes_parse_smpb(" 00000000 00000840 000001C0 000000000001F40"),
+            Some((0x840, 0x1C0, 0x1F40))
+        );
+        assert_eq!(itunes_parse_smpb("0 0 0 0"), Some((0, 0, 0)));
+        assert_eq!(itunes_parse_smpb("0\t0\n0 0"), Some((0, 0, 0)));
+        // four conversions required
+        assert_eq!(itunes_parse_smpb("0 0 0"), None);
+        assert_eq!(itunes_parse_smpb(""), None);
+        // counts are capped at 2^40 (inclusive)
+        assert_eq!(
+            itunes_parse_smpb("0 0 0 10000000000"),
+            Some((0, 0, 1 << 40))
+        );
+        assert_eq!(itunes_parse_smpb("0 0 0 10000000001"), None);
+        assert_eq!(itunes_parse_smpb("0 10000000001 0 0"), None);
+        // a 17th digit would shift every following field
+        assert_eq!(itunes_parse_smpb("00000000000000001 0 0 0"), None);
+        assert_eq!(itunes_parse_smpb("garbage"), None);
+    }
+
+    #[test]
+    fn itunes_smpb_lookup_keys() {
+        let md = |k: &str| vec![(k.to_string(), "v".to_string())];
+        assert_eq!(find_itunes_smpb(&md("iTunSMPB")), Some("v"));
+        assert_eq!(find_itunes_smpb(&md("comment-iTunSMPB")), Some("v"));
+        assert_eq!(find_itunes_smpb(&md("comment-iTunSMPB-eng")), Some("v"));
+        assert_eq!(find_itunes_smpb(&md("comment-iTunSMPB-xy")), None);
+        assert_eq!(find_itunes_smpb(&md("title")), None);
+        // the first matching key wins in dictionary order
+        let both = vec![
+            ("comment-iTunSMPB-eng".to_string(), "a".to_string()),
+            ("iTunSMPB".to_string(), "b".to_string()),
+        ];
+        assert_eq!(find_itunes_smpb(&both), Some("a"));
+    }
+
+    #[test]
+    fn vbri_tag_fields() {
+        // one MPEG1 layer III frame header + VBRI at base + 36
+        let mut data = vec![0u8; 4 + 32 + 18];
+        data[0..4].copy_from_slice(&0xFFFB_9000u32.to_be_bytes());
+        let p = 4 + 32;
+        data[p..p + 4].copy_from_slice(b"VBRI");
+        data[p + 4..p + 6].copy_from_slice(&1u16.to_be_bytes());
+        data[p + 10..p + 14].copy_from_slice(&12345u32.to_be_bytes());
+        data[p + 14..p + 18].copy_from_slice(&67u32.to_be_bytes());
+        assert_eq!(parse_vbri_tag(&data, 0), Some((12345, 67)));
+        // wrong version is ignored
+        data[p + 4..p + 6].copy_from_slice(&2u16.to_be_bytes());
+        assert_eq!(parse_vbri_tag(&data, 0), None);
     }
 }
