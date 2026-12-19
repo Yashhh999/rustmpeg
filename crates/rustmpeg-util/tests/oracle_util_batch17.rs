@@ -779,9 +779,9 @@ fn slicethread_runs_every_job_once() {
                     );
                     assert_eq!(stats.calls.load(Ordering::SeqCst), nb_jobs as i32);
                     assert_eq!(stats.bad_params.load(Ordering::SeqCst), 0);
-                    for j in 0..nb_jobs {
+                    for (j, count) in stats.counts.iter().enumerate().take(nb_jobs) {
                         assert_eq!(
-                            stats.counts[j].load(Ordering::SeqCst),
+                            count.load(Ordering::SeqCst),
                             1,
                             "job {j} jobs={nb_jobs} threads={nb_threads} main={has_main} exec_main={execute_main}"
                         );

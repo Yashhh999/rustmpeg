@@ -291,8 +291,7 @@ impl<P> AVSliceThread<P> {
             nb_workers -= 1;
         }
 
-        for i in 0..nb_workers {
-            let worker = &self.workers[i];
+        for worker in self.workers.iter().take(nb_workers) {
             let mut state = lock(&worker.sync.state);
             state.done = false;
             worker.sync.cond.notify_one();
