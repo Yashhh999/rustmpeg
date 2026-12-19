@@ -185,6 +185,28 @@ fn seek_by_timestamp_and_flag_semantics() {
     demux.read_seek(&mut ctx, &mut io, 41, true).unwrap();
     assert_eq!(demux.current_frame(), 3);
 
+    // The full flags entry point honours AVSEEK_FLAG_BACKWARD exactly like
+    // av_index_search_timestamp: last entry with pts <= target.
+    use rustmpeg_format_core::avio::{AVSEEK_FLAG_ANY, AVSEEK_FLAG_BACKWARD};
+    demux
+        .read_seek_flags(&mut io, 41, AVSEEK_FLAG_BACKWARD)
+        .unwrap();
+    assert_eq!(demux.current_frame(), 2);
+    demux
+        .read_seek_flags(&mut io, 40, AVSEEK_FLAG_BACKWARD)
+        .unwrap();
+    assert_eq!(demux.current_frame(), 2);
+    // ANY does not change the keyframe-only index search.
+    demux
+        .read_seek_flags(&mut io, 41, AVSEEK_FLAG_BACKWARD | AVSEEK_FLAG_ANY)
+        .unwrap();
+    assert_eq!(demux.current_frame(), 2);
+    // BACKWARD below the first timestamp returns -1 (m == a == -1).
+    assert_eq!(
+        demux.read_seek_flags(&mut io, -5, AVSEEK_FLAG_BACKWARD),
+        Err(-1)
+    );
+
     demux.read_seek(&mut ctx, &mut io, 0, false).unwrap();
     assert_eq!(demux.current_frame(), 0);
 

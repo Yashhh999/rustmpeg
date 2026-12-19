@@ -9,7 +9,7 @@
 //! `pkt->pos` is left at -1 like upstream `ape_read_packet`.
 
 use rustmpeg_codec_core::codec_id::{AVMEDIA_TYPE_AUDIO, AV_CODEC_ID_APE};
-use rustmpeg_format_core::avio::AvioRead;
+use rustmpeg_format_core::avio::{AvioRead, AVSEEK_FLAG_BACKWARD, AVSEEK_FLAG_BYTE};
 use rustmpeg_format_core::context::{InputFormat, AVFormatContext, AV_TIME_BASE_Q};
 use rustmpeg_util::{
     av_rescale_q, mktag, pkt_flag, AVPacket, AVRational, AVERROR_EOF, AVERROR_INVALIDDATA,
@@ -458,23 +458,32 @@ impl ApeDemuxer {
         Ok(pkt)
     }
 
-    fn read_seek_impl(
-        &mut self,
-        _ctx: &mut AVFormatContext,
-        io: &mut dyn AvioRead,
-        ts: i64,
-        _by_bytes: bool,
-    ) -> Result<(), i32> {
-        // ape_read_seek ignores AVSEEK_FLAG_BYTE and searches the index by
-        // timestamp; av_seek_frame passes flags without BACKWARD for the
-        // common case, so the first entry with pts >= ts wins.
-        let index = index_search_timestamp(&self.frames, ts, false);
+    fn read_seek_impl(&mut self, io: &mut dyn AvioRead, ts: i64, flags: i32) -> Result<(), i32> {
+        // ape_read_seek: av_index_search_timestamp(st, timestamp, flags).
+        // AVSEEK_FLAG_BACKWARD selects the last entry with pts <= ts, without
+        // it the first entry with pts >= ts; AVSEEK_FLAG_BYTE/ANY/FRAME do not
+        // affect the search (the index holds timestamp keyframes only).
+        let index = index_search_timestamp(&self.frames, ts, flags & AVSEEK_FLAG_BACKWARD != 0);
         if index < 0 {
             return Err(-1);
         }
         io.avio_seek(self.frames[index as usize].pos, 0)?;
         self.currentframe = index as usize;
         Ok(())
+    }
+
+    /// `ape_read_seek()` with the full `AVSEEK_FLAG_*` set. The
+    /// [`InputFormat`] trait only forwards `by_bytes`, so this entry point
+    /// exists to honour `AVSEEK_FLAG_BACKWARD` (upstream passes `flags`
+    /// straight to `av_index_search_timestamp`). The single APE stream is
+    /// implied, so no `stream_index` is needed.
+    pub fn read_seek_flags(
+        &mut self,
+        io: &mut dyn AvioRead,
+        ts: i64,
+        flags: i32,
+    ) -> Result<(), i32> {
+        self.read_seek_impl(io, ts, flags)
     }
 }
 
@@ -538,11 +547,13 @@ impl InputFormat for ApeDemuxer {
 
     fn read_seek(
         &mut self,
-        ctx: &mut AVFormatContext,
+        _ctx: &mut AVFormatContext,
         io: &mut dyn AvioRead,
         ts: i64,
         by_bytes: bool,
     ) -> Result<(), i32> {
-        self.read_seek_impl(ctx, io, ts, by_bytes)
+        // The trait folds the seek flags into `by_bytes`; AVSEEK_FLAG_BYTE
+        // does not change ape_read_seek's timestamp index search.
+        self.read_seek_impl(io, ts, if by_bytes { AVSEEK_FLAG_BYTE } else { 0 })
     }
 }

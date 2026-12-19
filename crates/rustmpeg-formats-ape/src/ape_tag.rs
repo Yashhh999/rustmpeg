@@ -12,10 +12,19 @@
 //! The same text fields are also returned through [`ApeTagFields`] so the
 //! demuxer can keep exposing them on `ApeDemuxer::tags()`.
 //!
+//! [`ape_write_tag`] is the literal port of `ff_ape_write_tag`: it serialises
+//! `AVFormatContext::metadata` as an APEv2 tag (header + items + footer) into
+//! an [`AvioWrite`], after canonicalising `creation_time` exactly like
+//! `ff_standardize_creation_time` (see [`crate::mux::ApeMuxer`] for the
+//! minimal muxer path that calls it from `write_trailer`).
+//!
 //! # Documented limits
 //!
-//! * `ff_ape_write_tag` (the tag *writer*, only used by muxers) is not ported
-//!   here: the repository has no APE muxer.
+//! * The `avio_write` calls inside `ff_ape_write_tag` return `void` in C
+//!   (errors are latched in the AVIOContext); the Rust port propagates the
+//!   first [`AvioWrite`] error instead.
+//! * `strftime("%Y")`/`gmtime_r` are reimplemented for the proleptic Gregorian
+//!   calendar; years before 0 or outside `i32` seconds are not exercised.
 //! * `AVDictionary` values are Rust `String`s, so a non-UTF-8 filename stored
 //!   in a binary tag field is converted lossily (upstream keeps raw bytes).
 //!   Extension matching is done on the raw bytes, exactly like C.
@@ -40,11 +49,11 @@ use rustmpeg_codec_core::codec_id::{
     AV_CODEC_ID_WBMP, AV_CODEC_ID_WEBP, AV_CODEC_ID_XBM, AV_CODEC_ID_XFACE, AV_CODEC_ID_XPM,
     AV_CODEC_ID_XWD,
 };
-use rustmpeg_format_core::avio::AvioRead;
+use rustmpeg_format_core::avio::{AvioRead, AvioWrite};
 use rustmpeg_format_core::context::{disposition, AVFormatContext, AVStream};
 use rustmpeg_util::error::{AVERROR_EOF, AVERROR_INVALIDDATA};
-use rustmpeg_util::opt::av_dict_set;
-use rustmpeg_util::{pkt_flag, AVPacket, AVRational};
+use rustmpeg_util::opt::{av_dict_get, av_dict_set, AVDictionary};
+use rustmpeg_util::{av_parse_time, pkt_flag, AVPacket, AVRational};
 
 use crate::bytes::ByteReader;
 
@@ -402,4 +411,153 @@ pub fn ape_tag_fields(metadata: Option<&rustmpeg_util::opt::AVDictionary>) -> Ap
                 .collect()
         })
         .unwrap_or_default()
+}
+
+// ---------------------------------------------------------------------------
+// Tag writer (`ff_ape_write_tag`)
+// ---------------------------------------------------------------------------
+
+/// `avio_wl32()` into a byte buffer.
+fn wl32(out: &mut Vec<u8>, v: u32) {
+    out.extend_from_slice(&v.to_le_bytes());
+}
+
+/// `strlen()` view of a Rust string: the C string ends at the first NUL.
+fn c_str(s: &str) -> &str {
+    match s.find('\0') {
+        Some(n) => &s[..n],
+        None => s,
+    }
+}
+
+/// `string_is_ascii()`: every byte of the NUL-terminated string is printable
+/// ASCII (`0x20..=0x7e`).
+fn string_is_ascii(s: &str) -> bool {
+    s.bytes().all(|b| (0x20..=0x7e).contains(&b))
+}
+
+/// Days since 1970-01-01 -> (year, month, day) (Howard Hinnant's algorithm,
+/// the proleptic Gregorian calendar `gmtime_r` uses).
+fn civil_from_days(days: i64) -> (i64, u32, u32) {
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097; // [0, 146096]
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365; // [0, 399]
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100); // [0, 365]
+    let mp = (5 * doy + 2) / 153; // [0, 11]
+    let d = doy - (153 * mp + 2) / 5 + 1; // [1, 31]
+    let m = if mp < 10 { mp + 3 } else { mp - 9 }; // [1, 12]
+    (if m <= 2 { y + 1 } else { y }, m as u32, d as u32)
+}
+
+/// `gmtime_r()` fields for a Unix second count.
+fn gmtime(seconds: i64) -> (i64, u32, u32, u32, u32, u32) {
+    let days = seconds.div_euclid(86_400);
+    let secs = seconds.rem_euclid(86_400);
+    let (y, m, d) = civil_from_days(days);
+    (
+        y,
+        m,
+        d,
+        (secs / 3600) as u32,
+        ((secs % 3600) / 60) as u32,
+        (secs % 60) as u32,
+    )
+}
+
+/// `ff_dict_set_timestamp()` (libavformat/utils.c): write the timestamp as
+/// `%Y-%m-%dT%H:%M:%S.%06dZ` (the `(+ (microsecs<0)*1000000)` fixup is
+/// upstream's).
+fn set_timestamp(metadata: &mut Option<AVDictionary>, key: &str, timestamp: i64) -> i32 {
+    let microsecs = (timestamp % 1_000_000) as i32;
+    let seconds = timestamp / 1_000_000 - i64::from(microsecs < 0);
+    let (y, mo, d, h, mi, s) = gmtime(seconds);
+    let year = if y < 0 {
+        format!("-{:04}", -y)
+    } else {
+        format!("{y:04}")
+    };
+    let mut text = format!("{year}-{mo:02}-{d:02}T{h:02}:{mi:02}:{s:02}");
+    let usec = microsecs + i32::from(microsecs < 0) * 1_000_000;
+    text.push_str(&format!(".{usec:06}Z"));
+    av_dict_set(metadata, Some(key), Some(&text), 0)
+}
+
+/// `ff_parse_creation_time_metadata()` + `ff_standardize_creation_time()`:
+/// re-format an existing `creation_time` value as ISO-8601. Returns 0 when
+/// absent (no timestamp is invented), the `av_parse_time` error on a bad
+/// value, or the `av_dict_set` result.
+fn standardize_creation_time(metadata: &mut Option<AVDictionary>) -> i32 {
+    let Some(dict) = metadata.as_ref() else {
+        return 0;
+    };
+    let Some(entry) = av_dict_get(Some(dict), "creation_time", None, 0) else {
+        return 0;
+    };
+    let value = entry.value.clone().unwrap_or_default();
+    let mut timestamp = 0i64;
+    let ret = av_parse_time(&mut timestamp, &value, false);
+    if ret < 0 {
+        return ret;
+    }
+    set_timestamp(metadata, "creation_time", timestamp)
+}
+
+/// Port of `ff_ape_write_tag()`: serialise `ctx.metadata` as an APEv2 tag
+/// (32-byte header + items + 32-byte footer) into `io`.
+///
+/// Like the C function this is called from the WavPack/TTA muxer trailers
+/// (there is no upstream APE muxer), `creation_time` is first canonicalised
+/// in place, non-ASCII keys are skipped, and nothing is written when the
+/// dictionary is empty or every key was skipped.
+///
+/// # Errors
+/// Returns the error code reported by `io` when writing the tag bytes fails.
+pub fn ape_write_tag(ctx: &mut AVFormatContext, io: &mut dyn AvioWrite) -> Result<(), i32> {
+    // ff_standardize_creation_time(s): the writer ignores the result.
+    let _ = standardize_creation_time(&mut ctx.metadata);
+
+    let mut items: Vec<u8> = Vec::new();
+    let mut count: u32 = 0;
+    if let Some(dict) = ctx.metadata.as_ref() {
+        for e in dict.entries() {
+            let key = c_str(&e.key);
+            if !string_is_ascii(key) {
+                continue; // "Non ASCII keys are not allowed"
+            }
+            let value = c_str(e.value.as_deref().unwrap_or(""));
+            wl32(&mut items, value.len() as u32); // value length
+            wl32(&mut items, 0); // item flags
+            items.extend_from_slice(key.as_bytes());
+            items.push(0); // avio_put_str
+            items.extend_from_slice(value.as_bytes());
+            count += 1;
+        }
+    }
+    if count == 0 {
+        return Ok(());
+    }
+
+    let size = items.len() as u32 + APE_TAG_FOOTER_BYTES as u32;
+
+    // header
+    io.avio_write(APE_TAG_PREAMBLE)?; // id
+    io.avio_write(&APE_TAG_VERSION.to_le_bytes())?; // version
+    io.avio_write(&size.to_le_bytes())?;
+    io.avio_write(&count.to_le_bytes())?;
+    // flags
+    io.avio_write(&(APE_TAG_FLAG_CONTAINS_HEADER | APE_TAG_FLAG_IS_HEADER).to_le_bytes())?;
+    io.avio_write(&[0u8; 8])?; // reserved
+
+    io.avio_write(&items)?;
+
+    // footer
+    io.avio_write(APE_TAG_PREAMBLE)?; // id
+    io.avio_write(&APE_TAG_VERSION.to_le_bytes())?; // version
+    io.avio_write(&size.to_le_bytes())?; // size
+    io.avio_write(&count.to_le_bytes())?; // tag count
+    io.avio_write(&APE_TAG_FLAG_CONTAINS_HEADER.to_le_bytes())?; // flags
+    io.avio_write(&[0u8; 8])?; // reserved
+    Ok(())
 }
