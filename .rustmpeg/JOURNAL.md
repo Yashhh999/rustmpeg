@@ -3915,3 +3915,10 @@
 - [DONE] avf_ahistogram.c, avf_showspatial.c, avf_showvolume.c, avf_showwaves.c, af_afwtdn.c -> filters63.rs. 22 oracle tests byte-exact + 5 option-table unit tests (298 lib total).
 - Traps: ahistogram mixes double trig with float operands and truncates float->u8; showwaves scale drawing wraps u8; av_clipf NaN semantics; showvolume/ahistogram keep persistent in-place pictures and draw on the writable clone; afwtdn's in-place conv_down aliasing is modelled by copy (equivalent since the read cursor stays ahead).
 - Limits: showspatial reuses the pow2 FFT (non-pow2 win_size rejected); afwtdn's first-frame read-before-buffer is clamped to 0; activate() pull model via FIFOs + drain().
+
+## wave-278 - MXF err_detect/DAR, Matroska TAGS, FSB/HXVS/IDCIN, DSF ID3v2, MP3 extras (2026-12-20)
+- MXF: AV_EF_EXPLODE on OPAtom-no-index + display aspect ratio (49 tests, exit 0).
+- Matroska: TAGS demux + mux (language tables, chapter tags, DURATION Void patch) - ffprobe reads our tags back exactly.
+- formats-raw: FSB, HXVS, IDCIN demuxers (23 fixtures vs ffprobe).
+- DSF/IFF: ID3v2 parsing (APIC streams, chapters) with the AIFF-audited port.
+- MP3: VBRI/iTunSMPB/Xing extras (61 tests).
