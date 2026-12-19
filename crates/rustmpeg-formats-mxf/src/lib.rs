@@ -7,8 +7,8 @@
 //! descriptors, index table segments, essence container data), codec
 //! parameter mapping for the UL tables in [`mxf`], edit-unit/index-table
 //! decoding, packet extraction (frame- and clip-wrapped, D-10 AES3,
-//! S436M/EIA-608, encrypted triplets without a key), seeking, probing and
-//! the upstream error paths.
+//! S436M/EIA-608, encrypted triplets with a caller-supplied AES key), seeking,
+//! probing and the upstream error paths.
 //!
 //! The muxer port ([`mxfenc`]) provides the `mxf` (OP1a), `mxf_opatom` and
 //! `mxf_d10` variants, the header partition with primer pack and metadata
@@ -39,10 +39,11 @@
 //!   exposed through [`mxfdec::MxfDemuxer::metadata`] and taken by the muxer
 //!   from [`mxfenc::MxfMuxer::metadata`]. Language conversion uses the
 //!   ISO 639-2/B pass-through (the avlanguage table is not ported).
-//! - The AES decryption key (`AVFormatContext.key`) is not plumbed, so
-//!   encrypted triplets follow the upstream no-key path (`aesc` absent).
-//! - `error_recognition`/`AV_EF_EXPLODE` and the `discard` stream flag are
-//!   not part of the API (defaults).
+//! - `AVFormatContext.key`/`keylen` have no local field: the AES key for
+//!   encrypted triplets is supplied with
+//!   [`mxfdec::MxfDemuxer::set_decryption_key`]; without it the upstream
+//!   no-key path (`aesc` absent) is followed.
+//! - `error_recognition`/`AV_EF_EXPLODE` is not part of the API (defaults).
 //! - Bitstream filters are not part of the muxer API (`pcm_rechunk`,
 //!   `eia608_to_smpte436m`, `h264_mp4toannexb`): callers hand over packets
 //!   already in the shape the filters would produce.

@@ -526,5 +526,25 @@ fn run_demux_quietly(data: &[u8]) -> Option<usize> {
     Some(n)
 }
 
+/// `AVDISCARD_ALL` on every stream skips essence in `mxf_read_packet`
+/// (`if (s->streams[index]->discard == AVDISCARD_ALL) goto skip;`).
+#[test]
+fn discard_all_skips_essence() {
+    use rustmpeg_format_core::context::discard;
+    let fx = &FIXTURES[0];
+    let mut d = MxfDemuxer::new();
+    let mut ctx = AVFormatContext::new("in.mxf");
+    let mut io = MemoryIo::from_slice(fx.data);
+    d.read_header(&mut ctx, &mut io).expect("read_header");
+    for st in &mut ctx.streams {
+        st.discard = discard::ALL;
+    }
+    assert_eq!(d.read_packet(&mut ctx, &mut io).err(), Some(AVERROR_EOF));
+
+    // The same file with the default discard still yields packets.
+    let (_, _, pkts) = demux_all(fx.data);
+    assert!(!pkts.is_empty());
+}
+
 
 

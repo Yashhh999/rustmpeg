@@ -12,16 +12,18 @@
 //! data. Mastering-display and content-light metadata (upstream
 //! `coded_side_data`) are exposed as typed per-stream values instead:
 //! [`MxfDemuxer::stream_mastering_display`] / [`MxfDemuxer::stream_content_light`].
+//! `AVFormatContext.key` is likewise not a context field; the AES key for
+//! encrypted triplets is passed with [`MxfDemuxer::set_decryption_key`].
 
 use rustmpeg_codec_core::codec_id::*;
 use rustmpeg_codec_core::codec_par::field_order;
 use rustmpeg_format_core::avio::AvioRead;
-use rustmpeg_format_core::context::{AVFormatContext, AVStream, InputFormat};
+use rustmpeg_format_core::context::{discard, AVFormatContext, AVStream, InputFormat};
 use rustmpeg_util::mathematics::{av_rescale, av_rescale_q};
 use rustmpeg_util::rational::av_mul_q;
 use rustmpeg_util::{
-    av_clip, av_sat_add64, av_sat_sub64, AVERROR_EOF, AVERROR_INVALIDDATA, AVERROR_PATCHWELCOME,
-    AVPacket, AVRational, AV_NOPTS_VALUE,
+    av_aes_alloc, av_aes_crypt_inplace, av_aes_init, av_clip, av_sat_add64, av_sat_sub64, AVPacket,
+    AVRational, AVERROR_EOF, AVERROR_INVALIDDATA, AVERROR_PATCHWELCOME, AV_NOPTS_VALUE,
 };
 
 use crate::hdr::{
@@ -684,6 +686,10 @@ pub struct MxfDemuxer {
     pub metadata: Vec<(String, String)>,
     /// `eia608_extract` private option (default 0).
     pub eia608_extract: bool,
+    /// `AVFormatContext.key` (16-byte AES key, unset when `None`). The local
+    /// format context has no key field, so it is supplied with
+    /// [`MxfDemuxer::set_decryption_key`].
+    decryption_key: Option<[u8; 16]>,
     /// `st->priv_data` for each stream: index into `groups.tracks`.
     stream_tracks: Vec<Option<usize>>,
     /// Per-stream `AV_PKT_DATA_MASTERING_DISPLAY_METADATA`
@@ -721,10 +727,24 @@ impl MxfDemuxer {
             index_tables: Vec::new(),
             metadata: Vec::new(),
             eia608_extract: false,
+            decryption_key: None,
             stream_tracks: Vec::new(),
             stream_mastering_display: Vec::new(),
             stream_content_light: Vec::new(),
         }
+    }
+
+    /// Supplies the 16-byte AES key used to decrypt encrypted triplets -
+    /// the local stand-in for `AVFormatContext.key`/`keylen` (the C demuxer
+    /// reads them with `-cryptokey`). Upstream only uses the key when its
+    /// length is exactly 16 bytes, which is the only length accepted here.
+    pub fn set_decryption_key(&mut self, key: [u8; 16]) {
+        self.decryption_key = Some(key);
+    }
+
+    /// Clears the decryption key (the upstream `s->key = NULL` state).
+    pub fn clear_decryption_key(&mut self) {
+        self.decryption_key = None;
     }
 
     // -- strong reference resolution --------------------------------------
@@ -4018,9 +4038,9 @@ impl MxfDemuxer {
         Ok(AVPacket::new(&data))
     }
 
-    /// `mxf_decrypt_triplet`. The AES decryption key (`s->key`) has no
-    /// equivalent in this API, so `aesc` is always absent: exactly the
-    /// upstream behavior when no key is supplied.
+    /// `mxf_decrypt_triplet`. The AES key is `AVFormatContext.key` upstream;
+    /// here it comes from [`MxfDemuxer::set_decryption_key`] (without a key
+    /// `aesc` is absent, exactly the upstream no-key behavior).
     fn mxf_decrypt_triplet(
         &mut self,
         ctx: &AVFormatContext,
@@ -4031,6 +4051,15 @@ impl MxfDemuxer {
             0x43, 0x48, 0x55, 0x4b, 0x43, 0x48, 0x55, 0x4b, 0x43, 0x48, 0x55, 0x4b, 0x43, 0x48,
             0x55, 0x4b,
         ];
+        // if (!mxf->aesc && s->key && s->keylen == 16) { mxf->aesc = av_aes_alloc();
+        //   av_aes_init(mxf->aesc, s->key, 128, 1); }
+        // The C code caches this in MXFContext; a fresh context per triplet is
+        // the same cipher state.
+        let mut aesc = self.decryption_key.map(|key| {
+            let mut a = av_aes_alloc();
+            av_aes_init(&mut a, &key, 128, 1);
+            a
+        });
         let end = avio_tell(io) + klv.length as i64;
         // crypto context
         let mut llen = 0;
@@ -4068,7 +4097,9 @@ impl MxfDemuxer {
         let _ = avio_read(io, &mut ivec);
         let mut tmpbuf = [0u8; 16];
         ffio_read_size(io, &mut tmpbuf)?;
-        // mxf->aesc is never initialized without a key.
+        if let Some(a) = aesc.as_mut() {
+            av_aes_crypt_inplace(a, &mut tmpbuf, 1, Some(&mut ivec), true);
+        }
         if tmpbuf != CHECKV {
             // upstream: "probably incorrect decryption key"
         }
@@ -4077,6 +4108,16 @@ impl MxfDemuxer {
         let mut data = av_get_packet(io, i64::from(size as i32))?;
         if (data.len() as u64) < plaintext_size {
             return Err(AVERROR_INVALIDDATA);
+        }
+        let encrypted = (data.len() as u64) - plaintext_size;
+        if let Some(a) = aesc.as_mut() {
+            av_aes_crypt_inplace(
+                a,
+                &mut data[plaintext_size as usize..],
+                (encrypted >> 4) as usize,
+                Some(&mut ivec),
+                true,
+            );
         }
         // av_shrink_packet takes an int; orig_size is uint64_t in C.
         av_shrink_packet(&mut data, orig_size as i32);
@@ -4135,6 +4176,12 @@ impl MxfDemuxer {
                     continue;
                 }
                 let st_idx = index as usize;
+                // if (s->streams[index]->discard == AVDISCARD_ALL) goto skip;
+                if ctx.streams[st_idx].discard == discard::ALL {
+                    avio_skip(io, max_data_size);
+                    self.current_klv_data = None;
+                    continue;
+                }
                 let track_wrapping = self.stream_tracks[st_idx]
                     .map(|t| self.groups.tracks[t].wrapping)
                     .unwrap_or(WrappingScheme::Unknown);
