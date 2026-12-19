@@ -6,16 +6,22 @@
 //! ffmpeg -f lavfi -i testsrc2=size=64x48:rate=25 -t 0.2 -c:v libvpx      -f ivf vp8.ivf
 //! ffmpeg -f lavfi -i testsrc2=size=64x48:rate=25 -t 0.2 -c:v libvpx-vp9  -f ivf vp9.ivf
 //! ffmpeg -f lavfi -i testsrc2=size=64x48:rate=25 -t 0.2 -c:v libaom-av1  -f ivf av1.ivf
+//! ffmpeg -f lavfi -i testsrc2=size=64x48:rate=25 -frames:v 1 \
+//!        -c:v libaom-av1 -still-picture 1 -f ivf av1_still.ivf
 //! ffmpeg -i <in>.ivf -c copy -fflags +bitexact -f ivf <in>.ref.ivf
 //! ```
 //!
 //! `ffprobe -show_streams -show_format -show_packets -show_data` 9.1 reports
-//! (per fixture, all three identical except sizes/pos):
+//! (vp8/vp9/av1 identical except sizes/pos):
 //! - format: ivf "On2 IVF", probe_score=98, duration=0.200000
 //! - stream 0: video, codec vp8/vp9/av1, tag VP80/VP90/AV01, 64x48,
 //!   time_base 1/25, r_frame_rate 25/1, avg_frame_rate 0/0, start_pts 0,
 //!   duration_ts 5, nb_frames 5
 //! - packets: pts=dts=0..4, duration=1, flags K__ then ___; sizes/pos below.
+//!
+//! `av1_still.ivf` is a single-frame still picture whose sequence header has
+//! `reduced_still_picture_header = 1` (ffprobe: 64x48, 1/25, nb_frames 1, one
+//! packet size 349 pos 32 duration 1 flags K__). Its remux is byte-identical.
 //!
 //! `r_frame_rate`, `start_pts` and the format duration come from
 //! `avformat_find_stream_info`/`estimate_timings`, not from `ivfdec.c`, so
@@ -36,6 +42,8 @@ struct Fixture {
     ref_hex: &'static str,
     codec_id: i32,
     codec_tag: u32,
+    /// ffprobe `nb_frames` / stream `duration_ts`.
+    nb_frames: i64,
     /// ffprobe packet sizes.
     sizes: &'static [usize],
     /// ffprobe packet `pos`.
@@ -51,6 +59,7 @@ const FIXTURES: &[Fixture] = &[
         ref_hex: "tests/fixtures/vp8.ref.ivf.hex",
         codec_id: AV_CODEC_ID_VP8,
         codec_tag: u32::from_le_bytes(*b"VP80"),
+        nb_frames: 5,
         sizes: &[1626, 18, 18, 48, 18],
         pos: &[32, 1670, 1700, 1730, 1790],
         keys: &[true, false, false, false, false],
@@ -61,6 +70,7 @@ const FIXTURES: &[Fixture] = &[
         ref_hex: "tests/fixtures/vp9.ref.ivf.hex",
         codec_id: AV_CODEC_ID_VP9,
         codec_tag: u32::from_le_bytes(*b"VP90"),
+        nb_frames: 5,
         sizes: &[1150, 15, 15, 45, 15],
         pos: &[32, 1194, 1221, 1248, 1305],
         keys: &[true, false, false, false, false],
@@ -71,9 +81,26 @@ const FIXTURES: &[Fixture] = &[
         ref_hex: "tests/fixtures/av1.ref.ivf.hex",
         codec_id: AV_CODEC_ID_AV1,
         codec_tag: u32::from_le_bytes(*b"AV01"),
+        nb_frames: 5,
         sizes: &[422, 103, 5, 23, 23],
         pos: &[32, 466, 581, 598, 633],
         keys: &[true, false, false, false, false],
+    },
+    // Single still picture: libaom emits `reduced_still_picture_header = 1`,
+    // for which show_existing_frame/show_frame are inferred (always a shown
+    // KEY frame). Generated with:
+    // ffmpeg -f lavfi -i testsrc2=size=64x48:rate=25 -frames:v 1 \
+    //        -c:v libaom-av1 -still-picture 1 -f ivf av1_still.ivf
+    Fixture {
+        name: "av1_still.ivf",
+        hex: "tests/fixtures/av1_still.ivf.hex",
+        ref_hex: "tests/fixtures/av1_still.ref.ivf.hex",
+        codec_id: AV_CODEC_ID_AV1,
+        codec_tag: u32::from_le_bytes(*b"AV01"),
+        nb_frames: 1,
+        sizes: &[349],
+        pos: &[32],
+        keys: &[true],
     },
 ];
 
@@ -155,8 +182,8 @@ fn check(f: &Fixture) {
         f.name
     );
     assert_eq!(st.time_base, AVRational::new(1, 25), "{} time_base", f.name);
-    assert_eq!(st.nb_frames, 5, "{} nb_frames", f.name);
-    assert_eq!(st.duration, 5, "{} duration_ts", f.name);
+    assert_eq!(st.nb_frames, f.nb_frames, "{} nb_frames", f.name);
+    assert_eq!(st.duration, f.nb_frames, "{} duration_ts", f.name);
     // Not set by ivfdec.c: filled by avformat_find_stream_info upstream.
     assert_eq!(st.start_time, AV_NOPTS_VALUE, "{} start_time", f.name);
     assert_eq!(
@@ -221,8 +248,11 @@ fn check(f: &Fixture) {
         u32::MAX
     );
     mux.patch_frame_count(&mut bytes);
-    assert_eq!(u32::from_le_bytes(bytes[24..28].try_into().unwrap()), 5);
-    assert_eq!(mux.frame_cnt, 5);
+    assert_eq!(
+        u32::from_le_bytes(bytes[24..28].try_into().unwrap()),
+        f.nb_frames as u32
+    );
+    assert_eq!(mux.frame_cnt, f.nb_frames as u32);
     assert_eq!(
         bytes,
         ref_data,
@@ -261,6 +291,61 @@ fn oracle_vp9() {
 #[test]
 fn oracle_av1() {
     check(&FIXTURES[2]);
+}
+
+#[test]
+fn oracle_av1_still_reduced_header() {
+    check(&FIXTURES[3]);
+}
+
+/// `avpriv_set_pts_info` reduces the header time base (`av_reduce`, INT_MAX
+/// bound) and sets `pts_wrap_bits = 64`. ffprobe 9.1 on the VP8 fixture with
+/// bytes 16..24 patched to den=50, num=2 reports `time_base=1/25` and the same
+/// packet list; remuxing is byte-identical to the 1/25 reference.
+#[test]
+fn oracle_time_base_reduction() {
+    let mut data = load_hex(FIXTURES[0].hex);
+    data[16..20].copy_from_slice(&50u32.to_le_bytes());
+    data[20..24].copy_from_slice(&2u32.to_le_bytes());
+    let ref_data = load_hex(FIXTURES[0].ref_hex);
+
+    let mut d = IvfDemuxer::new();
+    let mut ctx = AVFormatContext::new("tb.ivf");
+    let mut io = MemoryIo::from_slice(&data);
+    d.read_header(&mut ctx, &mut io).unwrap();
+    assert_eq!(ctx.streams[0].time_base, AVRational::new(1, 25));
+    assert_eq!(ctx.streams[0].pts_wrap_bits, 64);
+    let packets = drain(&mut d, &mut ctx, &mut io);
+    assert_eq!(packets.len(), FIXTURES[0].sizes.len());
+    for (i, p) in packets.iter().enumerate() {
+        assert_eq!(p.size(), FIXTURES[0].sizes[i]);
+        assert_eq!(p.pts, i as i64);
+        assert_eq!(p.duration, 1);
+    }
+
+    let mut mctx = AVFormatContext::new("out.ivf");
+    {
+        let st = mctx.new_stream();
+        st.codecpar.codec_id = FIXTURES[0].codec_id;
+        st.codecpar.width = 64;
+        st.codecpar.height = 48;
+        st.time_base = ctx.streams[0].time_base;
+    }
+    let mut mux = IvfMuxer::new();
+    let mut out = MemoryIo::new_writable();
+    mux.write_header(&mut mctx, &mut out).unwrap();
+    for p in &packets {
+        mux.write_packet(&mut mctx, &mut out, p).unwrap();
+    }
+    mux.write_trailer(&mut mctx, &mut out).unwrap();
+    let mut bytes = out.into_bytes();
+    mux.patch_frame_count(&mut bytes);
+    assert_eq!(
+        bytes,
+        ref_data,
+        "{}",
+        diff_report("tb2_50.ivf", &bytes, &ref_data)
+    );
 }
 
 /// Deterministic LCG for corrupt-input sweeps.

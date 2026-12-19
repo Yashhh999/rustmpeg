@@ -26,6 +26,90 @@
 //!   `AvioWrite` is write-only this is exposed as
 //!   [`IvfMuxer::patch_frame_count`] on the finished buffer, following the
 //!   other write-only muxers in this workspace.
+//!
+//! ## Upstream audit (release/9.1)
+//!
+//! Line-by-line audit of `libavformat/ivfdec.c` and `libavformat/ivfenc.c`.
+//! "ported" means the upstream behaviour is implemented (the right column
+//! names the Rust item); "n/a" means a declaration field that the workspace
+//! traits ([`InputFormat`] / [`OutputFormat`]) do not carry.
+//!
+//! ### `ivfdec.c`
+//!
+//! | upstream | status | this crate |
+//! |---|---|---|
+//! | `probe` | ported | [`IvfDemuxer::probe_bytes`] (`InputFormat::probe`) |
+//! | `read_header` | ported | [`IvfDemuxer::read_header`] + `set_pts_info` (`avpriv_set_pts_info`: `av_reduce` + `pts_wrap_bits = 64`) |
+//! | `read_packet` | ported | [`IvfDemuxer::read_packet`] + `read_payload` (`av_get_packet`/`append_packet_chunked`) + `ParserState` (parser-derived flags) |
+//! | `ff_ivf_demuxer` | ported | `impl InputFormat for IvfDemuxer`; `codec_tag` list = [`FF_CODEC_BMP_TAGS`] in `codec_tags.rs` |
+//! | `ff_ivf_demuxer.p.flags = AVFMT_GENERIC_INDEX` | n/a | no flags slot on [`InputFormat`]; the index entries are added by demux.c, outside this crate |
+//!
+//! ### `ivfenc.c`
+//!
+//! | upstream | status | this crate |
+//! |---|---|---|
+//! | `IVFEncContext` | ported | [`IvfMuxer`] (`frame_cnt`, `last_pts`, `last_pkt_duration`) |
+//! | `ivf_init` | ported (codec validation) | [`IvfMuxer::write_header`] rejects anything but VP8/VP9/AV1 with `EINVAL`; the `vp9_superframe` / `av1_metadata` bitstream-filter insertion is a generic pipeline stage (rustmpeg-bsf provides both), see the scope note above |
+//! | `ivf_write_header` | ported | [`IvfMuxer::write_header`] |
+//! | `ivf_write_packet` | ported | [`IvfMuxer::write_packet`] |
+//! | `ivf_write_trailer` | ported | [`IvfMuxer::write_trailer`] + [`IvfMuxer::patch_frame_count`] (seek-back needs a seekable writer) |
+//! | `codec_ivf_tags` | ported | [`ivf_codec_get_tag`] |
+//! | `ff_ivf_muxer` | ported | `impl OutputFormat for IvfMuxer` |
+//! | `ff_ivf_muxer` extensions / audio / video / subtitle hints / `FF_OFMT_FLAG_MAX_ONE_OF_EACH` | n/a | no fields on [`OutputFormat`] |
+//!
+//! ### Generic helpers relied upon
+//!
+//! | upstream | status | this crate |
+//! |---|---|---|
+//! | `ff_codec_get_id` | ported | [`ivf_codec_get_id`] (exact pass, then case-insensitive) |
+//! | `avio_rl16/32/64` | ported | `read_rl16` / `read_rl32` / `read_lenient` (short read = zero fill) |
+//! | `avio_skip` | ported | `skip_lenient` (seek, else consume bytes) |
+//! | `avpriv_set_pts_info` | ported | `set_pts_info` |
+//! | `av_get_packet` / `append_packet_chunked` | ported | `read_payload` (`AV_PKT_FLAG_CORRUPT` on short reads) |
+//! | `ff_read_packet` / `read_frame_internal` / `parse_packet` | emulated | `ParserState` for VP8/VP9/AV1 (`PARSER_FLAG_COMPLETE_FRAMES`: payload unchanged, only `AV_PKT_FLAG_KEY`) |
+//! | `compute_pkt_fields` | partial | `dts = pts` and the packet duration from the time base; see limits |
+//! | `compute_frame_duration` | partial | `frame_duration` (assumes `r_frame_rate = 1/time_base`) |
+//! | `update_initial_timestamps` | not modelled | see limits |
+//!
+//! ### Documented limits
+//!
+//! - Only VP8/VP9/AV1 parsers are emulated. Other codecs get no parser-derived
+//!   `AV_PKT_FLAG_KEY` and no parser side data.
+//! - The AV1 emulation covers the sequence-header fields up to
+//!   `frame_id_numbers_present_flag` and the frame-header prefix deciding
+//!   keyframe status (`show_existing_frame`, `display_frame_id`, `frame_type`,
+//!   `show_frame`), including `reduced_still_picture_header`,
+//!   `frame_presentation_time` skipping and `spatial_id > 0` units. It does not
+//!   emulate the full CBS validation (reference-frame validity, tile data,
+//!   later sequence-header fields).
+//! - `compute_pkt_fields` state (cur_dts interpolation for `AV_NOPTS_VALUE`
+//!   timestamps, `start_time`, `RELATIVE_TS_BASE` stripping) is not modelled;
+//!   a NOPTS timestamp stays NOPTS (ffmpeg would fill it from `cur_dts`).
+//! - Zero-size frames are always skipped. Upstream skips them only when a
+//!   parser exists; for a parserless codec it returns an empty packet with
+//!   `pos = -13`.
+//! - Packet duration mirrors `compute_frame_duration` with
+//!   `r_frame_rate = 1/time_base`. For a time-base denominator >= 1000 the
+//!   probe-window packets are reported by ffprobe with duration 0 (the frame
+//!   rate is not known yet during `avformat_find_stream_info`).
+//! - `pkt.time_base` is filled from the stream as a workspace convenience;
+//!   `ivfdec.c` does not set it. `ctx.format_name` / `format_long_name` are
+//!   likewise set here although upstream fills them in the framework.
+//!
+//! ### Traps
+//!
+//! - The header stores the time base den first, then num; the muxer writes it
+//!   the same way.
+//! - `read_header` never validates magic/version/header size (only `probe`
+//!   does), and the 4-byte "unused" field is skipped without seeking back.
+//! - The frame count in the header is written as `0xFFFFFFFF` and patched at
+//!   offset 24 after muxing.
+//! - The frame size is read as `u32` and used as `int`: values >= 2^31 are
+//!   `EINVAL` from `av_grow_packet`.
+//! - `pkt.pos` is the position of the 12-byte frame header
+//!   (`av_get_packet`'s tell minus 12).
+//! - The demuxer fourcc is resolved against the whole RIFF BMP tag table,
+//!   not just the three IVF tags.
 
 #![forbid(unsafe_code)]
 
@@ -35,9 +119,9 @@ use rustmpeg_codec_core::codec_id::{
     AV_CODEC_ID_AV1, AV_CODEC_ID_NONE, AV_CODEC_ID_VP8, AV_CODEC_ID_VP9, AVMEDIA_TYPE_VIDEO,
 };
 use rustmpeg_format_core::avio::{AvioRead, AvioWrite};
-use rustmpeg_format_core::context::{AVFormatContext, InputFormat, OutputFormat};
+use rustmpeg_format_core::context::{AVFormatContext, AVStream, InputFormat, OutputFormat};
 use rustmpeg_util::intreadwrite::{av_rl16, av_rl32, av_rl64, av_wl16, av_wl32, av_wl64};
-use rustmpeg_util::{AVERROR_EOF, AVERROR_INVALIDDATA, AVPacket, AVRational, pkt_flag};
+use rustmpeg_util::{AVERROR_EOF, AVERROR_INVALIDDATA, AVPacket, AVRational, av_reduce, pkt_flag};
 
 pub use codec_tags::FF_CODEC_BMP_TAGS;
 
@@ -127,6 +211,17 @@ fn read_rl32(io: &mut dyn AvioRead) -> u32 {
     av_rl32(&b)
 }
 
+/// `avio_skip(io, n)` = `avio_seek(io, n, SEEK_CUR)`, return value ignored.
+/// A buffered `AVIOContext` satisfies a small forward skip from its buffer
+/// even when the underlying IO is not seekable, so fall back to consuming
+/// bytes when the seek callback refuses.
+fn skip_lenient(io: &mut dyn AvioRead, n: usize) {
+    if io.avio_seek(n as i64, 1 /* SEEK_CUR */).is_err() {
+        let mut b = [0u8; 4];
+        let _ = read_lenient(io, &mut b[..n]);
+    }
+}
+
 /// `AV_PICTURE_TYPE_*` values used by the parser state machine.
 const PICT_TYPE_I: i32 = 1;
 const PICT_TYPE_P: i32 = 2;
@@ -190,8 +285,13 @@ impl<'a> BitReader<'a> {
 /// AV1 sequence-header state needed by the frame header prefix.
 #[derive(Debug, Clone, Copy)]
 struct Av1Seq {
+    reduced_still_picture_header: bool,
     frame_id_numbers_present: bool,
     id_len: u32,
+    /// Bits of `frame_presentation_time` read before `display_frame_id` on a
+    /// show-existing frame (`decoder_model_info_present_flag &&
+    /// !timing_info.equal_picture_interval`); 0 when absent.
+    frame_presentation_time_len: u32,
 }
 
 /// Parse the AV1 sequence header up to `frame_id_numbers_present_flag`
@@ -203,66 +303,81 @@ fn parse_av1_seq_header(payload: &[u8]) -> Option<Av1Seq> {
     let reduced = br.f(1)? != 0;
     let mut decoder_model_info_present = 0u32;
     let mut buffer_delay_length_minus_1 = 0u32;
+    let mut frame_presentation_time_length_minus_1 = 0u32;
+    let mut equal_picture_interval = false;
     if reduced {
         // timing_info_present = decoder_model_info_present =
         // initial_display_delay_present = 0, operating_points_cnt_minus_1 = 0,
-        // operating_point_idc[0] = 0.
+        // operating_point_idc[0] = 0; frame_id_numbers_present_flag is
+        // inferred 0.
         br.f(5)?; // seq_level_idx[0]
-    } else {
-        let timing_info_present = br.f(1)?;
-        if timing_info_present != 0 {
-            br.f(32)?; // num_units_in_display_tick
-            br.f(32)?; // time_scale
-            if br.f(1)? != 0 {
-                br.uvlc()?; // num_ticks_per_picture_minus_1
-            }
-            decoder_model_info_present = br.f(1)?;
-            if decoder_model_info_present != 0 {
-                buffer_delay_length_minus_1 = br.f(5)?;
-                br.f(32)?; // num_units_in_decoding_tick
-                br.f(5)?; // buffer_removal_time_length_minus_1
-                br.f(5)?; // frame_presentation_time_length_minus_1
-            }
-        }
-        let initial_display_delay_present = br.f(1)?;
-        let operating_points_cnt_minus_1 = br.f(5)?;
-        for _ in 0..=operating_points_cnt_minus_1 {
-            br.f(12)?; // operating_point_idc
-            let seq_level_idx = br.f(5)?;
-            if seq_level_idx > 7 {
-                br.f(1)?; // seq_tier
-            }
-            if decoder_model_info_present != 0 && br.f(1)? != 0 {
-                let n = buffer_delay_length_minus_1 + 1;
-                br.f(n)?; // decoder_buffer_delay
-                br.f(n)?; // encoder_buffer_delay
-                br.f(1)?; // low_delay_mode_flag
-            }
-            if initial_display_delay_present != 0 && br.f(1)? != 0 {
-                br.f(4)?; // initial_display_delay_minus_1
-            }
-        }
-        let width_bits = br.f(4)? + 1;
-        let height_bits = br.f(4)? + 1;
-        br.f(width_bits)?; // max_frame_width_minus_1
-        br.f(height_bits)?; // max_frame_height_minus_1
-        if br.f(1)? != 0 {
-            // frame_id_numbers_present_flag
-            let delta_frame_id_length_minus_2 = br.f(4)?;
-            let additional_frame_id_length_minus_1 = br.f(3)?;
-            return Some(Av1Seq {
-                frame_id_numbers_present: true,
-                id_len: delta_frame_id_length_minus_2 + additional_frame_id_length_minus_1 + 3,
-            });
-        }
         return Some(Av1Seq {
+            reduced_still_picture_header: true,
             frame_id_numbers_present: false,
             id_len: 0,
+            frame_presentation_time_len: 0,
+        });
+    }
+    let timing_info_present = br.f(1)?;
+    if timing_info_present != 0 {
+        br.f(32)?; // num_units_in_display_tick
+        br.f(32)?; // time_scale
+        if br.f(1)? != 0 {
+            equal_picture_interval = true;
+            br.uvlc()?; // num_ticks_per_picture_minus_1
+        }
+        decoder_model_info_present = br.f(1)?;
+        if decoder_model_info_present != 0 {
+            buffer_delay_length_minus_1 = br.f(5)?;
+            br.f(32)?; // num_units_in_decoding_tick
+            br.f(5)?; // buffer_removal_time_length_minus_1
+            frame_presentation_time_length_minus_1 = br.f(5)?;
+        }
+    }
+    let initial_display_delay_present = br.f(1)?;
+    let operating_points_cnt_minus_1 = br.f(5)?;
+    for _ in 0..=operating_points_cnt_minus_1 {
+        br.f(12)?; // operating_point_idc
+        let seq_level_idx = br.f(5)?;
+        if seq_level_idx > 7 {
+            br.f(1)?; // seq_tier
+        }
+        if decoder_model_info_present != 0 && br.f(1)? != 0 {
+            let n = buffer_delay_length_minus_1 + 1;
+            br.f(n)?; // decoder_buffer_delay
+            br.f(n)?; // encoder_buffer_delay
+            br.f(1)?; // low_delay_mode_flag
+        }
+        if initial_display_delay_present != 0 && br.f(1)? != 0 {
+            br.f(4)?; // initial_display_delay_minus_1
+        }
+    }
+    let width_bits = br.f(4)? + 1;
+    let height_bits = br.f(4)? + 1;
+    br.f(width_bits)?; // max_frame_width_minus_1
+    br.f(height_bits)?; // max_frame_height_minus_1
+    let frame_presentation_time_len = if decoder_model_info_present != 0 && !equal_picture_interval
+    {
+        frame_presentation_time_length_minus_1 + 1
+    } else {
+        0
+    };
+    if br.f(1)? != 0 {
+        // frame_id_numbers_present_flag
+        let delta_frame_id_length_minus_2 = br.f(4)?;
+        let additional_frame_id_length_minus_1 = br.f(3)?;
+        return Some(Av1Seq {
+            reduced_still_picture_header: false,
+            frame_id_numbers_present: true,
+            id_len: delta_frame_id_length_minus_2 + additional_frame_id_length_minus_1 + 3,
+            frame_presentation_time_len,
         });
     }
     Some(Av1Seq {
+        reduced_still_picture_header: false,
         frame_id_numbers_present: false,
         id_len: 0,
+        frame_presentation_time_len,
     })
 }
 
@@ -270,9 +385,17 @@ fn parse_av1_seq_header(payload: &[u8]) -> Option<Av1Seq> {
 /// `None` = the parser would not have produced a shown frame here.
 fn parse_av1_frame_key(payload: &[u8], seq: Av1Seq) -> Option<bool> {
     let mut br = BitReader::new(payload, true);
+    if seq.reduced_still_picture_header {
+        // show_existing_frame = 0, frame_type = KEY and show_frame = 1 are
+        // inferred in reduced still picture mode.
+        return Some(true);
+    }
     let show_existing = br.f(1)?;
     if show_existing != 0 {
         br.f(3)?; // frame_to_show_map_idx
+        if seq.frame_presentation_time_len > 0 {
+            br.f(seq.frame_presentation_time_len)?; // frame_presentation_time
+        }
         if seq.frame_id_numbers_present {
             br.f(seq.id_len)?; // display_frame_id
         }
@@ -351,16 +474,21 @@ impl ParserState {
             let hdr = data[pos];
             pos += 1;
             if hdr & 0x80 != 0 {
-                break; // forbidden bit
+                break; // obu_forbidden_bit
+            }
+            if hdr & 0x01 != 0 {
+                break; // obu_reserved_1bit must be 0
             }
             let obu_type = (hdr >> 3) & 0x0F;
             let extension = hdr & 0x04 != 0;
             let has_size = hdr & 0x02 != 0;
+            let mut spatial_id = 0u32;
             if extension {
                 if pos >= data.len() {
                     break;
                 }
-                pos += 1; // temporal_id/spatial_id
+                spatial_id = u32::from((data[pos] >> 3) & 0x03);
+                pos += 1; // temporal_id/spatial_id/reserved
             }
             let size = if has_size {
                 let Some((v, n)) = read_leb128(&data[pos..]) else {
@@ -385,6 +513,10 @@ impl ParserState {
                 }
                 3 | 6 => {
                     // OBU_FRAME_HEADER / OBU_FRAME
+                    // `if (obu->header.spatial_id > 0) continue;`
+                    if spatial_id > 0 {
+                        continue;
+                    }
                     if let Some(seq) = self.av1_seq {
                         if let Some(key) = parse_av1_frame_key(payload, seq) {
                             key_frame = i32::from(key);
@@ -455,6 +587,20 @@ fn frame_duration(ctx: &AVFormatContext) -> i64 {
     if tb.num > 0 && tb.den > 0 { 1 } else { 0 }
 }
 
+/// `avpriv_set_pts_info(st, pts_wrap_bits, pts_num, pts_den)`
+/// (libavformat/avformat.c): reduce the time base with `av_reduce` bounded by
+/// `INT_MAX`, ignore it when the result is invalid, otherwise set
+/// `AVStream.time_base` and `AVStream.pts_wrap_bits`
+/// (`AVCodecContext.pkt_timebase` has no local analogue here).
+fn set_pts_info(st: &mut AVStream, pts_wrap_bits: i32, pts_num: u32, pts_den: u32) {
+    let (num, den, _) = av_reduce(i64::from(pts_num), i64::from(pts_den), i64::from(i32::MAX));
+    if num <= 0 || den <= 0 {
+        return;
+    }
+    st.time_base = AVRational::new(num, den);
+    st.pts_wrap_bits = pts_wrap_bits;
+}
+
 /// IVF demuxer (`ff_ivf_demuxer`).
 #[derive(Debug, Default)]
 pub struct IvfDemuxer {
@@ -509,12 +655,11 @@ impl InputFormat for IvfDemuxer {
         let codec_id = ivf_codec_get_id(codec_tag);
         let width = read_rl16(io) as i32;
         let height = read_rl16(io) as i32;
-        let time_base_den = read_rl32(io) as i32;
-        let time_base_num = read_rl32(io) as i32;
+        let time_base_den = read_rl32(io);
+        let time_base_num = read_rl32(io);
         let nb_frames = read_rl32(io) as i64;
-        let pos = io.avio_tell();
         // avio_skip(s->pb, 4): return value ignored.
-        let _ = io.avio_seek(pos.saturating_add(4), 0);
+        skip_lenient(io, 4);
 
         let st = &mut ctx.streams[0];
         st.codecpar.codec_type = AVMEDIA_TYPE_VIDEO;
@@ -530,7 +675,7 @@ impl InputFormat for IvfDemuxer {
             return Err(AVERROR_INVALIDDATA);
         }
         // avpriv_set_pts_info(st, 64, time_base.num, time_base.den).
-        st.time_base = AVRational::new(time_base_num, time_base_den);
+        set_pts_info(st, 64, time_base_num, time_base_den);
 
         ctx.format_name = "ivf".to_string();
         ctx.format_long_name = "On2 IVF".to_string();
@@ -992,6 +1137,98 @@ mod tests {
         let mut io = MemoryIo::from_slice(&data);
         d.read_header(&mut ctx, &mut io).unwrap();
         assert_eq!(d.read_packet(&mut ctx, &mut io).unwrap_err(), -22);
+    }
+
+    #[test]
+    fn header_time_base_reduced_and_pts_wrap_bits() {
+        // avpriv_set_pts_info reduces 2/50 to 1/25 (av_reduce, INT_MAX bound)
+        // and sets pts_wrap_bits = 64.
+        let data = mk_header(b"VP90", 320, 240, 50, 2, 5);
+        let mut d = IvfDemuxer::new();
+        let mut ctx = AVFormatContext::new("t.ivf");
+        let mut io = MemoryIo::from_slice(&data);
+        d.read_header(&mut ctx, &mut io).unwrap();
+        let st = &ctx.streams[0];
+        assert_eq!(st.time_base, AVRational::new(1, 25));
+        assert_eq!(st.pts_wrap_bits, 64);
+    }
+
+    /// `AvioRead` without a seek callback (`AVIOContext.seek == NULL`).
+    struct NonSeekableIo {
+        inner: MemoryIo,
+    }
+
+    impl AvioRead for NonSeekableIo {
+        fn avio_read(&mut self, buf: &mut [u8]) -> Result<usize, i32> {
+            self.inner.avio_read(buf)
+        }
+        fn avio_read_line(&mut self, buf: &mut [u8]) -> Result<usize, i32> {
+            self.inner.avio_read_line(buf)
+        }
+        fn avio_seek(&mut self, _offset: i64, _whence: i32) -> Result<i64, i32> {
+            Err(-32) // AVERROR(EPIPE)
+        }
+        fn avio_tell(&mut self) -> i64 {
+            AvioRead::avio_tell(&mut self.inner)
+        }
+        fn avio_size(&self) -> i64 {
+            self.inner.avio_size()
+        }
+        fn avio_eof(&self) -> bool {
+            self.inner.avio_eof()
+        }
+    }
+
+    #[test]
+    fn header_skip_falls_back_to_reading_without_seek() {
+        // avio_skip(pb, 4) must consume the unused field even when the IO
+        // cannot seek: a non-seekable AVIOContext satisfies the skip from its
+        // read buffer.
+        let mut data = mk_header(b"VP80", 64, 48, 25, 1, 1);
+        data.extend_from_slice(&mk_frame(&[0x10, 0x02, 0x00, 0xAA], 0));
+        let mut d = IvfDemuxer::new();
+        let mut ctx = AVFormatContext::new("t.ivf");
+        let mut io = NonSeekableIo {
+            inner: MemoryIo::from_slice(&data),
+        };
+        d.read_header(&mut ctx, &mut io).unwrap();
+        assert_eq!(ctx.streams[0].time_base, AVRational::new(1, 25));
+        let p = d.read_packet(&mut ctx, &mut io).unwrap();
+        assert_eq!(p.data(), &[0x10, 0x02, 0x00, 0xAA]);
+        assert_eq!(p.pts, 0);
+        assert_eq!(p.pos, 32);
+        assert_eq!(d.read_packet(&mut ctx, &mut io).unwrap_err(), AVERROR_EOF);
+    }
+
+    #[test]
+    fn av1_reduced_still_picture_header_is_key() {
+        // Sequence header: seq_profile 0, still_picture 1,
+        // reduced_still_picture_header 1, seq_level_idx[0] 0.
+        // Frame OBU payload 0x40: in reduced mode show_existing_frame and
+        // show_frame are inferred, so the frame is a shown KEY frame.
+        let data = [0x0A, 0x02, 0x18, 0x00, 0x32, 0x01, 0x40];
+        let mut st = ParserState::default();
+        assert!(st.av1_key(&data));
+    }
+
+    #[test]
+    fn av1_spatial_layer_obus_are_ignored() {
+        // Same reduced sequence header, then a FRAME OBU with
+        // obu_extension_flag set and spatial_id = 1 (extension byte 0x08).
+        // The parser skips units with spatial_id > 0.
+        let data = [0x0A, 0x02, 0x18, 0x00, 0x36, 0x08, 0x01, 0x20];
+        let mut st = ParserState::default();
+        assert!(!st.av1_key(&data));
+    }
+
+    #[test]
+    fn av1_reserved_obu_bit_stops_parsing() {
+        // 0x0B = SEQUENCE_HEADER OBU with obu_reserved_1bit set: the CBS
+        // parse fails, so no sequence header is stored and the frame cannot
+        // be classified.
+        let data = [0x0B, 0x02, 0x18, 0x00, 0x32, 0x01, 0x20];
+        let mut st = ParserState::default();
+        assert!(!st.av1_key(&data));
     }
 
     #[test]
