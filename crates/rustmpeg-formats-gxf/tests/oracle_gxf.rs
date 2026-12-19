@@ -14,6 +14,10 @@
 //! ffmpeg -i raw.gxf -c copy -f gxf fixture.gxf
 //! # ... and the fixture is a remux fixed point:
 //! ffmpeg -i fixture.gxf -c copy -f gxf check.gxf   # check.gxf == fixture.gxf
+//! # creation_time (the demuxer does not recover it, so the oracle test
+//! # supplies it again; output path after the last '/' must match):
+//! ffmpeg -i raw.gxf -c copy -metadata creation_time=2020-01-01T00:00:00Z -f gxf gxf_creation_time.gxf
+//! ffmpeg -i in/gxf_creation_time.gxf -c copy -metadata creation_time=2020-01-01T00:00:00Z -f gxf chk/gxf_creation_time.gxf
 //! ```
 //!
 //! Expected stream values below are ffprobe 9.1 output for those files (the
@@ -36,7 +40,7 @@ use rustmpeg_codec_core::codec_id::*;
 use rustmpeg_format_core::avio::MemoryIo;
 use rustmpeg_format_core::context::{AVFormatContext, InputFormat, OutputFormat};
 use rustmpeg_formats_gxf::{GxfDemuxer, GxfInterleaver, GxfMuxer};
-use rustmpeg_util::{AVPacket, AVRational, AV_NOPTS_VALUE, AVERROR_EOF};
+use rustmpeg_util::{av_dict_set, AVPacket, AVRational, AV_NOPTS_VALUE, AVERROR_EOF};
 
 /// One expected `AVStream` as far as the GXF demuxer fills it.
 #[derive(Clone, Copy)]
@@ -105,6 +109,9 @@ struct Fixture {
     /// GXF demuxer itself never sets but `gxfenc` writes into its MPEG
     /// auxiliary data (`Br`); 0 when the oracle muxer saw none.
     video_bit_rate: i64,
+    /// `creation_time` metadata handed to the muxer (the GXF demuxer, like
+    /// upstream, does not recover it from the UMF packet).
+    creation_time: Option<&'static str>,
     streams: &'static [StreamExpect],
     packets: &'static [Pkt],
     timecode: Option<&'static str>,
@@ -123,6 +130,7 @@ const FIXTURES: &[Fixture] = &[
             StreamExpect::new(AVMEDIA_TYPE_DATA, AV_CODEC_ID_NONE, AVRational::new(1001, 60000)).timing(0, 4),
         ],
         packets: &[(0, 5300, 0, 4796), (0, 288, 2, 10128)],
+        creation_time: None,
         timecode: Some("00:00:00:00"),
         timecode_at_mark_in: Some("00:00:00:00"),
         timecode_at_mark_out: Some("00:00:00:02"),
@@ -137,6 +145,7 @@ const FIXTURES: &[Fixture] = &[
             StreamExpect::new(AVMEDIA_TYPE_DATA, AV_CODEC_ID_NONE, AVRational::new(1, 50)).timing(0, 4),
         ],
         packets: &[(0, 6348, 0, 4796), (0, 344, 2, 11176)],
+        creation_time: None,
         timecode: Some("00:00:00:00"),
         timecode_at_mark_in: Some("00:00:00:00"),
         timecode_at_mark_out: Some("00:00:00:02"),
@@ -151,6 +160,7 @@ const FIXTURES: &[Fixture] = &[
             StreamExpect::new(AVMEDIA_TYPE_DATA, AV_CODEC_ID_NONE, AVRational::new(1001, 60000)).timing(0, 4),
         ],
         packets: &[(0, 2248, 0, 4692), (0, 2248, 2, 6972)],
+        creation_time: None,
         timecode: Some("00:00:00:00"),
         timecode_at_mark_in: Some("00:00:00:00"),
         timecode_at_mark_out: Some("00:00:00:02"),
@@ -165,6 +175,7 @@ const FIXTURES: &[Fixture] = &[
             StreamExpect::new(AVMEDIA_TYPE_DATA, AV_CODEC_ID_NONE, AVRational::new(1001, 60000)).timing(0, 4),
         ],
         packets: &[(0, 5196, 0, 4804), (0, 184, 2, 10032)],
+        creation_time: None,
         timecode: Some("00:00:00:00"),
         timecode_at_mark_in: Some("00:00:00:00"),
         timecode_at_mark_out: Some("00:00:00:02"),
@@ -181,6 +192,7 @@ const FIXTURES: &[Fixture] = &[
             StreamExpect::new(AVMEDIA_TYPE_UNKNOWN, AV_CODEC_ID_NONE, AVRational::new(1, 100)).timing(0, 0),
         ],
         packets: &[(0, 65536, 0, 4724)],
+        creation_time: None,
         timecode: None,
         timecode_at_mark_in: Some("00:00:00:00"),
         timecode_at_mark_out: Some("00:00:00:00"),
@@ -203,6 +215,7 @@ const FIXTURES: &[Fixture] = &[
             (0, 288, 2, 75920),
             (0, 288, 4, 76240),
         ],
+        creation_time: None,
         timecode: Some("00:00:00:00"),
         timecode_at_mark_in: Some("00:00:00:00"),
         timecode_at_mark_out: Some("00:00:00:03"),
@@ -217,9 +230,28 @@ const FIXTURES: &[Fixture] = &[
             StreamExpect::new(AVMEDIA_TYPE_DATA, AV_CODEC_ID_NONE, AVRational::new(1001, 60000)).timing(0, 4),
         ],
         packets: &[(0, 5300, 0, 4800), (0, 288, 2, 10132)],
+        creation_time: None,
         timecode: Some("01:02:03:04"),
         timecode_at_mark_in: Some("01:02:03:04"),
         timecode_at_mark_out: Some("01:02:03:06"),
+    },
+    Fixture {
+        // `ffmpeg -i raw.gxf -c copy -metadata creation_time=2020-01-01T00:00:00Z -f gxf gxf_creation_time.gxf`
+        // (then a fixed-point remux with the same -metadata; the GXF demuxer
+        // does not recover creation_time, so the oracle test supplies it).
+        name: "gxf_creation_time.gxf",
+        hex: "tests/fixtures/gxf_creation_time.gxf.hex",
+        height: 480,
+        video_bit_rate: 0,
+        creation_time: Some("2020-01-01T00:00:00Z"),
+        streams: &[
+            StreamExpect::new(AVMEDIA_TYPE_VIDEO, AV_CODEC_ID_MPEG2VIDEO, AVRational::new(1001, 60000)).timing(0, 4),
+            StreamExpect::new(AVMEDIA_TYPE_DATA, AV_CODEC_ID_NONE, AVRational::new(1001, 60000)).timing(0, 4),
+        ],
+        packets: &[(0, 5300, 0, 4804), (0, 288, 2, 10136)],
+        timecode: Some("00:00:00:00"),
+        timecode_at_mark_in: Some("00:00:00:00"),
+        timecode_at_mark_out: Some("00:00:00:02"),
     },
 ];
 
@@ -288,12 +320,18 @@ fn mux_context(f: &Fixture, ctx: &AVFormatContext) -> AVFormatContext {
 }
 
 /// Re-mux the demuxed packets and return the finished (patched) bytes.
-fn remux(f: &Fixture, ctx: &AVFormatContext, demux: &GxfDemuxer, packets: &[AVPacket]) -> Vec<u8> {
+fn remux(f: &Fixture, ctx: &AVFormatContext, packets: &[AVPacket]) -> Vec<u8> {
     let mut mctx = mux_context(f, ctx);
+    // ffmpeg copies input metadata to the output context: the muxer reads
+    // "timecode" from it (upstream's primary source) and "creation_time"
+    // through ff_parse_creation_time_metadata. The GXF demuxer does not
+    // recover creation_time from the UMF packet, so it comes from the
+    // fixture description.
+    mctx.metadata = ctx.metadata.clone();
+    if let Some(ct) = f.creation_time {
+        av_dict_set(&mut mctx.metadata, Some("creation_time"), Some(ct), 0);
+    }
     let mut mux = GxfMuxer::new();
-    // AVFormatContext has no container metadata: hand over the demuxer's
-    // timecode field (upstream reads s->metadata["timecode"]).
-    mux.timecode = demux.timecode.clone();
     let mut out = MemoryIo::new_writable();
     mux.write_header(&mut mctx, &mut out)
         .unwrap_or_else(|e| panic!("{} mux header: {e}", f.name));
@@ -322,6 +360,7 @@ fn check(f: &Fixture) {
         assert_eq!(st.codecpar.codec_type, exp.codec_type, "{} st {i} type", f.name);
         assert_eq!(st.codecpar.codec_id, exp.codec_id, "{} st {i} codec", f.name);
         assert_eq!(st.time_base, exp.time_base, "{} st {i} tb", f.name);
+        assert_eq!(st.pts_wrap_bits, 32, "{} st {i} pts_wrap_bits", f.name);
         assert_eq!(st.start_time, exp.start_time, "{} st {i} start", f.name);
         assert_eq!(st.duration, exp.duration, "{} st {i} duration", f.name);
         assert_eq!(st.codecpar.sample_rate, exp.sample_rate, "{} st {i} rate", f.name);
@@ -334,7 +373,28 @@ fn check(f: &Fixture) {
         assert_eq!(st.codecpar.block_align, exp.block_align, "{} st {i} block_align", f.name);
     }
 
-    // --- timecode metadata stand-ins
+    // --- timecode metadata: the demuxer fills AVFormatContext.metadata
+    // exactly like upstream's add_timecode_metadata calls; the mirror fields
+    // agree.
+    let meta = |key: &str| {
+        ctx.metadata
+            .as_ref()
+            .and_then(|m| m.get(key, None, 0))
+            .and_then(|e| e.value.clone())
+    };
+    assert_eq!(meta("timecode").as_deref(), f.timecode, "{} metadata timecode", f.name);
+    assert_eq!(
+        meta("timecode_at_mark_in").as_deref(),
+        f.timecode_at_mark_in,
+        "{} metadata timecode_at_mark_in",
+        f.name
+    );
+    assert_eq!(
+        meta("timecode_at_mark_out").as_deref(),
+        f.timecode_at_mark_out,
+        "{} metadata timecode_at_mark_out",
+        f.name
+    );
     assert_eq!(demux.timecode.as_deref(), f.timecode, "{} timecode", f.name);
     assert_eq!(
         demux.timecode_at_mark_in.as_deref(),
@@ -366,7 +426,7 @@ fn check(f: &Fixture) {
     }
 
     // --- mux; each fixture is a remux fixed point of the oracle
-    let bytes = remux(f, &ctx, &demux, &packets);
+    let bytes = remux(f, &ctx, &packets);
     assert!(bytes == data, "{}", diff_report(f.name, &bytes, &data));
 }
 
@@ -403,6 +463,11 @@ fn oracle_gxf_audio_video() {
 #[test]
 fn oracle_gxf_timecode() {
     check(&FIXTURES[6]);
+}
+
+#[test]
+fn oracle_gxf_creation_time() {
+    check(&FIXTURES[7]);
 }
 
 #[test]
@@ -445,6 +510,9 @@ fn oracle_gxf_interleave() {
         let mut mctx = mux_context(f, &ctx);
         let mut mux = GxfMuxer::new();
         mux.timecode = dmx.timecode.clone();
+        if let Some(ct) = f.creation_time {
+            av_dict_set(&mut mctx.metadata, Some("creation_time"), Some(ct), 0);
+        }
         let mut out = MemoryIo::new_writable();
         mux.write_header(&mut mctx, &mut out).unwrap();
         let mut il = GxfInterleaver::new(&mux.streams, mux.time_base);

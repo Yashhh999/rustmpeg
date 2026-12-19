@@ -26,15 +26,18 @@
 //! - A clean end of file yields `AVERROR_EOF`; a truncated or garbage tail
 //!   makes `parse_packet_header` fail and yields `AVERROR_INVALIDDATA`, like
 //!   upstream (whose `eof_reached` handling depends on the IO layer).
-//! - `AVFormatContext` has no container-level `metadata` dictionary. The
-//!   demuxer exposes the timecode strings upstream stores there as
-//!   [`GxfDemuxer::timecode`], [`GxfDemuxer::timecode_at_mark_in`] and
-//!   [`GxfDemuxer::timecode_at_mark_out`]; the muxer reads them back from
-//!   [`GxfMuxer::timecode`] (upstream's `s->metadata` "timecode" entry) or,
-//!   like upstream's fallback, from the first stream's metadata. The
-//!   `creation_time` metadata is [`GxfMuxer::creation_time`] (already parsed
-//!   to a timestamp; 0 by default, which is what `ff_parse_creation_time_metadata`
-//!   yields when the key is absent).
+//! - Container metadata (`AVFormatContext.metadata`) is used exactly like
+//!   upstream: the demuxer sets "timecode" (from the material's timecode
+//!   track aux data), "timecode_at_mark_in" and "timecode_at_mark_out" (from
+//!   the UMF packet) via `add_timecode_metadata`; the muxer reads "timecode"
+//!   from it (`av_dict_get(s->metadata, ...)`, falling back to the first
+//!   video stream's metadata) and "creation_time" through a literal port of
+//!   `ff_parse_creation_time_metadata` (`av_parse_time`, seconds).
+//!   [`GxfDemuxer::timecode`], [`GxfDemuxer::timecode_at_mark_in`],
+//!   [`GxfDemuxer::timecode_at_mark_out`] and [`GxfMuxer::timecode`] mirror
+//!   those entries for callers that do not carry a context;
+//!   [`GxfMuxer::creation_time`] is the parsed timestamp (seconds, 0 when no
+//!   metadata key is present) used by the UMF material description.
 //! - The FLT index is attached to stream 0 upstream (`AVStream.internal`).
 //!   This repo's `AVStream` has no index storage, so [`GxfDemuxer`] keeps the
 //!   same `AVIndexEntry` list itself ([`GxfIndexEntry`]) and uses it for
@@ -43,10 +46,12 @@
 //!   by `avformat_find_stream_info`; the [`InputFormat`] trait has no such
 //!   hook, so it is exposed as [`GxfDemuxer::read_timestamp`] instead (the
 //!   same `gxf_resync_media` work `read_seek` uses).
-//! - `read_seek` has no stream index in this repo's trait: upstream's
-//!   `stream_index` is assumed to be 0 (the only stream that ever gets
-//!   index entries). `ts` is in stream 0's time base, exactly like the
-//!   `timestamp` argument of `gxf_seek` after `av_seek_frame` converted it.
+//! - `read_seek` has no stream index in this repo's trait, so it delegates
+//!   to [`GxfDemuxer::seek_stream`] with stream 0 (the only stream that ever
+//!   gets index entries); `seek_stream` is `gxf_seek` including its
+//!   `stream_index` argument (used only for that stream's `start_time`).
+//!   `ts` is in the stream's time base, exactly like the `timestamp`
+//!   argument of `gxf_seek` after `av_seek_frame` converted it.
 //! - The muxer's output `AVIOContext` upstream is seekable and `gxfenc.c`
 //!   rewrites the map/FLT/UMF packets in `gxf_write_trailer`. This repo's
 //!   `AvioWrite` is forward-only, so (like the MMF/AU/AVI muxers) the
@@ -72,9 +77,12 @@
 //!   at most `GXF_SAMPLES_PER_FRAME` samples (the demuxer's packets already
 //!   are), and the audio media packet is padded to
 //!   `GXF_AUDIO_PACKET_SIZE` bytes exactly like `gxfenc.c`.
-//! - `AVStream` here has no `need_parsing`, `priv_data` codec context or
-//!   `pts_wrap_*`; `avpriv_set_pts_info` is ported as its `av_reduce` +
-//!   validity check (so `time_base` is bit-exact).
+//! - `AVStream` here has no `need_parsing` or `priv_data` codec context;
+//!   `avpriv_set_pts_info` is ported as its `av_reduce` + validity check plus
+//!   the `pts_wrap_bits` assignment (32 for demuxed streams, 64 for muxed
+//!   ones), so `time_base` and `pts_wrap_bits` are bit-exact (the
+//!   `pts_wrap_reference`/`pts_wrap_behavior` fields it does not touch are
+//!   not modelled).
 //! - The `gxf` muxer rejects non-seekable output upstream; `AvioWrite` has no
 //!   seekability flag, and the deferred-patch design works on a forward-only
 //!   writer, so no such check is performed.
@@ -103,9 +111,10 @@ use rustmpeg_format_core::context::{flags, AVFormatContext, AVStream, InputForma
 use rustmpeg_util::intreadwrite::{
     av_rb16, av_rb32, av_rl32, av_rl64, av_wb16, av_wb24, av_wb32, av_wl16, av_wl32, av_wl64,
 };
+use rustmpeg_util::parseutils::av_parse_time;
 use rustmpeg_util::{
-    av_log2, av_reduce, av_rescale_q, av_rescale_rnd, AvRounding, AVPacket, AVRational,
-    AV_NOPTS_VALUE, AVERROR_EOF, AVERROR_INVALIDDATA,
+    av_dict_get, av_dict_set, av_log2, av_reduce, av_rescale_q, av_rescale_rnd, AvRounding,
+    AVDictionary, AVPacket, AVRational, AV_NOPTS_VALUE, AVERROR_EOF, AVERROR_INVALIDDATA,
 };
 
 /// `AVPROBE_SCORE_MAX`.
@@ -315,14 +324,16 @@ fn skip(io: &mut dyn AvioRead, n: i64) {
     }
 }
 
-/// `avpriv_set_pts_info(st, bits, num, den)` without the wrap fields:
-/// `av_reduce` bounded by `INT_MAX`, ignoring invalid time bases.
-fn set_pts_info(st: &mut AVStream, pts_num: i32, pts_den: i32) {
+/// `avpriv_set_pts_info(st, pts_wrap_bits, num, den)`: `av_reduce` bounded by
+/// `INT_MAX`, ignoring invalid time bases; on success the stream time base
+/// and `pts_wrap_bits` are set (`avctx->pkt_timebase` has no local analogue).
+fn set_pts_info(st: &mut AVStream, pts_wrap_bits: i32, pts_num: i32, pts_den: i32) {
     let (num, den, _) = av_reduce(i64::from(pts_num), i64::from(pts_den), i64::from(i32::MAX));
     if num <= 0 || den <= 0 {
         return;
     }
     st.time_base = AVRational::new(num, den);
+    st.pts_wrap_bits = pts_wrap_bits;
 }
 
 /// `av_get_bits_per_sample` subset: only the codecs GXF carries. The GXF
@@ -572,16 +583,18 @@ fn get_sindex(ctx: &mut AVFormatContext, id: i32, format: i32) -> i32 {
 }
 
 /// GXF demuxer state: `priv_data` (`struct gxf_stream_info`), stream 0's FLT
-/// index, and the timecode metadata stand-ins.
+/// index, and mirrors of the container metadata entries.
 #[derive(Debug, Default)]
 pub struct GxfDemuxer {
     pub si: GxfStreamInfo,
     index: Vec<GxfIndexEntry>,
-    /// `timecode` from the material's timecode track aux data.
+    /// Mirror of the `"timecode"` metadata entry (material timecode track
+    /// aux data); `None` when upstream's `add_timecode_metadata` would not
+    /// set it.
     pub timecode: Option<String>,
-    /// `timecode_at_mark_in` from the UMF packet.
+    /// Mirror of the `"timecode_at_mark_in"` metadata entry (UMF packet).
     pub timecode_at_mark_in: Option<String>,
-    /// `timecode_at_mark_out` from the UMF packet.
+    /// Mirror of the `"timecode_at_mark_out"` metadata entry (UMF packet).
     pub timecode_at_mark_out: Option<String>,
 }
 
@@ -887,14 +900,15 @@ impl InputFormat for GxfDemuxer {
             }
             track_id &= 0x3f;
             gxf_track_tags(io, &mut track_len, &mut self.si);
-            // timecode tracks
+            // check for timecode tracks
             if track_type == 7 || track_type == 8 || track_type == 24 {
                 let tc = add_timecode_metadata(
                     self.si.track_aux_data as u32,
                     self.si.fields_per_frame,
                 );
-                if tc.is_some() {
-                    self.timecode = tc;
+                if let Some(tc) = tc {
+                    av_dict_set(&mut ctx.metadata, Some("timecode"), Some(&tc), 0);
+                    self.timecode = Some(tc);
                 }
             }
             skip(io, i64::from(track_len));
@@ -941,10 +955,26 @@ impl InputFormat for GxfDemuxer {
                 if len >= 0x18 {
                     len -= 0x18;
                     skip(io, 0x10);
-                    self.timecode_at_mark_in =
-                        add_timecode_metadata(rl32(io), self.si.fields_per_frame);
-                    self.timecode_at_mark_out =
-                        add_timecode_metadata(rl32(io), self.si.fields_per_frame);
+                    let mark_in = add_timecode_metadata(rl32(io), self.si.fields_per_frame);
+                    let mark_out = add_timecode_metadata(rl32(io), self.si.fields_per_frame);
+                    if let Some(tc) = &mark_in {
+                        av_dict_set(
+                            &mut ctx.metadata,
+                            Some("timecode_at_mark_in"),
+                            Some(tc),
+                            0,
+                        );
+                    }
+                    if let Some(tc) = &mark_out {
+                        av_dict_set(
+                            &mut ctx.metadata,
+                            Some("timecode_at_mark_out"),
+                            Some(tc),
+                            0,
+                        );
+                    }
+                    self.timecode_at_mark_in = mark_in;
+                    self.timecode_at_mark_out = mark_out;
                 }
             }
         }
@@ -956,7 +986,7 @@ impl InputFormat for GxfDemuxer {
             main_timebase = AVRational::new(1001, 60000);
         }
         for st in &mut ctx.streams {
-            set_pts_info(st, main_timebase.num, main_timebase.den);
+            set_pts_info(st, 32, main_timebase.num, main_timebase.den);
         }
         Ok(())
     }
@@ -1048,12 +1078,40 @@ impl InputFormat for GxfDemuxer {
         _by_bytes: bool,
     ) -> Result<(), i32> {
         // gxf_seek (AVSEEK_FLAG_BYTE is handled by av_seek_frame before the
-        // demuxer's read_seek is reached, so it never arrives here).
-        if ctx.streams.is_empty() {
-            return Err(-22); // AVERROR(EINVAL): no stream 0 to seek in
+        // demuxer's read_seek is reached, so it never arrives here). The
+        // trait carries no stream index; upstream's `stream_index` is only
+        // used for its `start_time`, so 0 is used here and callers that know
+        // the target stream can call [`GxfDemuxer::seek_stream`] directly.
+        self.seek_stream(ctx, io, 0, ts)
+    }
+}
+
+impl GxfDemuxer {
+    /// `gxf_seek(s, stream_index, timestamp, flags)` with the stream index
+    /// the [`InputFormat::read_seek`] trait does not carry. `timestamp` is in
+    /// `stream_index`'s time base (what `av_seek_frame` passes after
+    /// rescaling); upstream ignores `flags` (the index search always uses
+    /// `AVSEEK_FLAG_ANY | AVSEEK_FLAG_BACKWARD`). An out-of-range stream index
+    /// returns `AVERROR(EINVAL)` instead of indexing out of bounds.
+    ///
+    /// # Errors
+    ///
+    /// `AVERROR(EINVAL)` for an unknown stream index, the IO error when the
+    /// seek fails, or -1 when no index entry / media packet close enough to
+    /// `timestamp` is found (upstream's `return -1`).
+    pub fn seek_stream(
+        &mut self,
+        ctx: &mut AVFormatContext,
+        io: &mut dyn AvioRead,
+        stream_index: usize,
+        timestamp: i64,
+    ) -> Result<(), i32> {
+        // gxf_seek
+        if stream_index >= ctx.streams.len() {
+            return Err(-22); // AVERROR(EINVAL)
         }
-        let start_time = ctx.streams[0].start_time;
-        let mut timestamp = ts;
+        let start_time = ctx.streams[stream_index].start_time;
+        let mut timestamp = timestamp;
         if timestamp < start_time {
             timestamp = start_time;
         }
@@ -1304,10 +1362,12 @@ pub struct GxfMuxer {
     pub packet_count: u32,
     pub tc: GxfTimecode,
     pub streams: Vec<GxfStreamContext>,
-    /// Stand-in for `s->metadata` "timecode" (AVFormatContext has no
-    /// container metadata dictionary).
+    /// Fallback for the container metadata "timecode" entry: consulted when
+    /// `AVFormatContext.metadata` lacks it, before the video stream metadata
+    /// (upstream's second source).
     pub timecode: Option<String>,
-    /// Stand-in for the parsed `creation_time` metadata (Unix timestamp).
+    /// Parsed `creation_time` in seconds: the metadata value when present
+    /// (`ff_parse_creation_time_metadata`), else the value the caller set.
     pub creation_time: i64,
     flt_pos: i64,
     umf_pos: i64,
@@ -1941,6 +2001,37 @@ fn copy_region(buf: &mut [u8], off: i64, data: &[u8]) {
     }
 }
 
+/// `ff_parse_creation_time_metadata` (`libavformat/mux_utils.c`): parse the
+/// `creation_time` container metadata entry with `av_parse_time(..., 0)` and,
+/// with `return_seconds`, store whole seconds. `timestamp` is only set on
+/// success; returns 1 when parsed, 0 when the key is absent and the negative
+/// `AVERROR` on a parse error. A dictionary entry without a value has no C
+/// equivalent that survives `av_dict_set(..., 0)`, so it is treated as absent.
+fn parse_creation_time_metadata(
+    metadata: Option<&AVDictionary>,
+    timestamp: &mut i64,
+    return_seconds: bool,
+) -> i32 {
+    let Some(entry) = av_dict_get(metadata, "creation_time", None, 0) else {
+        return 0;
+    };
+    let Some(value) = entry.value.as_deref() else {
+        return 0;
+    };
+    let mut parsed_timestamp = 0i64;
+    let ret = av_parse_time(&mut parsed_timestamp, value, false);
+    if ret >= 0 {
+        *timestamp = if return_seconds {
+            parsed_timestamp / 1_000_000
+        } else {
+            parsed_timestamp
+        };
+        1
+    } else {
+        ret
+    }
+}
+
 impl OutputFormat for GxfMuxer {
     fn name(&self) -> &'static str {
         "gxf"
@@ -1983,7 +2074,20 @@ impl OutputFormat for GxfMuxer {
         let mut tracks = [0u8; 255];
         let mut media_info: i32 = 0;
         let mut video_index: Option<usize> = None;
-        let mut tcr: Option<String> = self.timecode.clone();
+        // `av_dict_get(s->metadata, "timecode", NULL, 0)`: the local
+        // `timecode` field is kept as a fallback for callers without a
+        // context metadata dictionary.
+        let mut tcr: Option<String> =
+            av_dict_get(ctx.metadata.as_ref(), "timecode", None, 0)
+                .and_then(|e| e.value.clone())
+                .or_else(|| self.timecode.clone());
+
+        // ff_parse_creation_time_metadata(s, &timestamp, 1): a parsed
+        // metadata value wins; the field is the stand-in when the key is
+        // absent (or unparsable, which upstream only warns about).
+        let mut timestamp = self.creation_time;
+        let _ = parse_creation_time_metadata(ctx.metadata.as_ref(), &mut timestamp, true);
+        self.creation_time = timestamp;
 
         for i in 0..ctx.streams.len() {
             let mut sc = GxfStreamContext {
@@ -2009,7 +2113,7 @@ impl OutputFormat for GxfMuxer {
                 // outside this crate (see the crate docs).
                 sc.track_type = 2;
                 sc.sample_rate = ctx.streams[i].codecpar.sample_rate as u32;
-                set_pts_info(&mut ctx.streams[i], 1, sc.sample_rate as i32);
+                set_pts_info(&mut ctx.streams[i], 64, 1, sc.sample_rate as i32);
                 sc.sample_size = 16;
                 sc.frame_rate_index = -2;
                 sc.lines_index = -2;
@@ -2041,14 +2145,17 @@ impl OutputFormat for GxfMuxer {
                     return Err(-22);
                 }
                 if tcr.is_none() {
+                    // av_dict_get(st->metadata, "timecode", ...) is
+                    // case-insensitive unless AV_DICT_MATCH_CASE is set.
                     tcr = ctx.streams[i]
                         .metadata
                         .iter()
-                        .find(|(k, _)| k == "timecode")
+                        .find(|(k, _)| k.eq_ignore_ascii_case("timecode"))
                         .map(|(_, v)| v.clone());
                 }
                 set_pts_info(
                     &mut ctx.streams[i],
+                    64,
                     self.time_base.num,
                     self.time_base.den,
                 );
@@ -2498,6 +2605,21 @@ mod tests {
         w.data
     }
 
+    /// A UMF packet long enough for the fps attribute and the two mark
+    /// timecodes (`0x39` + `0x18` bytes of payload).
+    fn umf_packet(fps: u32, mark_in: u32, mark_out: u32) -> Vec<u8> {
+        let mut w = BufWriter::new();
+        write_packet_header(&mut w, pkt_type::UMF);
+        w.write(&[0u8; 5]); // preamble
+        w.write(&[0u8; 0x30]); // payload description
+        w.wl32(fps);
+        w.write(&[0u8; 0x10]);
+        w.wl32(mark_in);
+        w.wl32(mark_out);
+        w.update_packet_size(0);
+        w.data
+    }
+
     fn eos_packet() -> Vec<u8> {
         let mut w = BufWriter::new();
         write_packet_header(&mut w, pkt_type::EOS);
@@ -2764,6 +2886,21 @@ mod tests {
         assert_eq!(p.data(), &[1u8; 16]);
         // a timestamp past the end finds no packet -> -1
         assert_eq!(d.read_seek(&mut ctx, &mut io, 1000, false).unwrap_err(), -1);
+        // gxf_seek uses the *target stream's* start_time: with start_time 3
+        // the request for field 0 is clamped to 3, and resync lands on the
+        // last media packet (field 2, within the 4-field tolerance).
+        ctx.new_stream();
+        ctx.streams[1].start_time = 3;
+        d.seek_stream(&mut ctx, &mut io, 1, 0).unwrap();
+        let p = d.read_packet(&mut ctx, &mut io).unwrap();
+        assert_eq!(p.dts, 2);
+        // Stream 0 (start_time 0) is not clamped and lands on field 0.
+        d.seek_stream(&mut ctx, &mut io, 0, 0).unwrap();
+        let p = d.read_packet(&mut ctx, &mut io).unwrap();
+        assert_eq!(p.dts, 0);
+        // Out-of-range stream indexes are rejected instead of indexing out
+        // of bounds.
+        assert_eq!(d.seek_stream(&mut ctx, &mut io, 2, 0).unwrap_err(), -22);
         // no streams -> EINVAL
         let mut d2 = GxfDemuxer::new();
         let mut ctx2 = AVFormatContext::new("t.gxf");
@@ -3127,6 +3264,33 @@ mod tests {
     }
 
     #[test]
+    fn pts_wrap_bits_follow_avpriv_set_pts_info() {
+        // Demuxer: avpriv_set_pts_info(st, 32, ...) -> 32 (the AVStream
+        // default is 33).
+        let map = map_packet(&[(0x8b, 0xc0, 0, vec![])], &[]);
+        let f = file(&[map, empty_umf_packet()]);
+        let mut d = GxfDemuxer::new();
+        let mut ctx = AVFormatContext::new("t.gxf");
+        let mut io = MemoryIo::from_slice(&f);
+        d.read_header(&mut ctx, &mut io).unwrap();
+        assert_eq!(ctx.streams[0].pts_wrap_bits, 32);
+        assert_eq!(ctx.streams[0].time_base, AVRational::new(1001, 60000));
+
+        // Muxer: 64 bits for video and audio.
+        let mut ctx = video_ctx("out.gxf", 480, AV_CODEC_ID_MPEG2VIDEO);
+        let mut mux = GxfMuxer::new();
+        let mut io = MemoryIo::new_writable();
+        mux.write_header(&mut ctx, &mut io).unwrap();
+        assert_eq!(ctx.streams[0].pts_wrap_bits, 64);
+        let mut ctx = audio_ctx("out.gxf", 48000, 1);
+        let mut mux = GxfMuxer::new();
+        let mut io = MemoryIo::new_writable();
+        mux.write_header(&mut ctx, &mut io).unwrap();
+        assert_eq!(ctx.streams[0].pts_wrap_bits, 64);
+        assert_eq!(ctx.streams[0].time_base, AVRational::new(1, 48000));
+    }
+
+    #[test]
     fn mux_timecode() {
         let mut tc = GxfTimecode::default();
         GxfMuxer::init_timecode(&mut tc, "01:02:03:04", 2).unwrap();
@@ -3149,6 +3313,92 @@ mod tests {
         let bytes = mux_all(&mut ctx, &mut mux, &[&[0u8; 4]]);
         let word = gxf_timecode(0, 1, 1, 2, 3, 8).to_le_bytes();
         assert!(bytes.windows(4).any(|w| w == word), "timecode aux word not found");
+    }
+
+    #[test]
+    fn demux_populates_container_metadata() {
+        // timecode track (type 7) with 2 fields per frame and an aux word.
+        let mut tags = vec![track_tag::FPF, 4, 0, 0, 0, 2];
+        tags.extend_from_slice(&[track_tag::AUX, 8]);
+        tags.extend_from_slice(&0x0102_0308u64.to_le_bytes());
+        let map = map_packet(&[(0x87, 0xc0, 0, tags)], &[]);
+        let umf = umf_packet(0x80, 0x0102_030A, 0x0102_0310);
+        let f = file(&[map, umf, eos_packet()]);
+        let mut d = GxfDemuxer::new();
+        let mut ctx = AVFormatContext::new("t.gxf");
+        let mut io = MemoryIo::from_slice(&f);
+        d.read_header(&mut ctx, &mut io).unwrap();
+        let meta = ctx.metadata.as_ref().expect("metadata");
+        let get = |k: &str| {
+            meta.get(k, None, 0)
+                .and_then(|e| e.value.clone())
+        };
+        assert_eq!(get("timecode").as_deref(), Some("01:02:03:04"));
+        assert_eq!(get("timecode_at_mark_in").as_deref(), Some("01:02:03:05"));
+        assert_eq!(get("timecode_at_mark_out").as_deref(), Some("01:02:03:08"));
+        // The mirror fields agree with the dictionary.
+        assert_eq!(d.timecode.as_deref(), Some("01:02:03:04"));
+        assert_eq!(d.timecode_at_mark_in.as_deref(), Some("01:02:03:05"));
+        assert_eq!(d.timecode_at_mark_out.as_deref(), Some("01:02:03:08"));
+
+        // An invalid timecode (bit 31) sets nothing, like upstream's
+        // add_timecode_metadata returning 0 early.
+        let mut tags = vec![track_tag::AUX, 8];
+        tags.extend_from_slice(&0x8102_0308u64.to_le_bytes());
+        let map = map_packet(&[(0x87, 0xc0, 0, tags)], &[]);
+        let f = file(&[map, empty_umf_packet(), eos_packet()]);
+        let mut d = GxfDemuxer::new();
+        let mut ctx = AVFormatContext::new("t.gxf");
+        let mut io = MemoryIo::from_slice(&f);
+        d.read_header(&mut ctx, &mut io).unwrap();
+        assert!(ctx.metadata.is_none());
+        assert_eq!(d.timecode, None);
+    }
+
+    #[test]
+    fn mux_reads_container_metadata() {
+        let mut ctx = video_ctx("out.gxf", 480, AV_CODEC_ID_MPEG2VIDEO);
+        av_dict_set(&mut ctx.metadata, Some("timecode"), Some("01:02:03;04"), 0);
+        av_dict_set(
+            &mut ctx.metadata,
+            Some("creation_time"),
+            Some("2020-01-01T00:00:00Z"),
+            0,
+        );
+        let mut mux = GxfMuxer::new();
+        // The metadata timecode takes precedence over the fallback field.
+        mux.timecode = Some("00:00:00:00".into());
+        let bytes = mux_all(&mut ctx, &mut mux, &[&[0u8; 4]]);
+        let word = gxf_timecode(0, 1, 1, 2, 3, 8).to_le_bytes();
+        assert!(bytes.windows(4).any(|w| w == word), "timecode aux word not found");
+        // ff_parse_creation_time_metadata(..., 1): microseconds / 1000000.
+        assert_eq!(mux.creation_time, 1_577_836_800);
+        let umf = mux.umf_packet();
+        let ts = 1_577_836_800u64.to_le_bytes();
+        assert_eq!(umf.windows(8).filter(|w| *w == ts).count(), 2); // mod + creation time
+    }
+
+    #[test]
+    fn mux_metadata_fallbacks() {
+        // An unparsable creation_time leaves the timestamp unchanged
+        // (upstream only logs a warning) ...
+        let mut ctx = video_ctx("out.gxf", 480, AV_CODEC_ID_MPEG2VIDEO);
+        av_dict_set(&mut ctx.metadata, Some("creation_time"), Some("garbage"), 0);
+        let mut mux = GxfMuxer::new();
+        mux.creation_time = 123;
+        let _ = mux_all(&mut ctx, &mut mux, &[&[0u8; 4]]);
+        assert_eq!(mux.creation_time, 123);
+
+        // ... and the video stream's metadata (case-insensitively, like
+        // av_dict_get without AV_DICT_MATCH_CASE) supplies the timecode.
+        let mut ctx = video_ctx("out.gxf", 480, AV_CODEC_ID_MPEG2VIDEO);
+        ctx.streams[0]
+            .metadata
+            .push(("TimeCode".into(), "00:00:01:02".into()));
+        let mut mux = GxfMuxer::new();
+        let bytes = mux_all(&mut ctx, &mut mux, &[&[0u8; 4]]);
+        let word = gxf_timecode(0, 0, 0, 0, 1, 4).to_le_bytes(); // fields == 2
+        assert!(bytes.windows(4).any(|w| w == word), "stream timecode not used");
     }
 
     #[test]
