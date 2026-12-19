@@ -3856,3 +3856,9 @@
 - Mux/demux metadata now lives in the format-level dictionary (with ff_standardize_creation_time), av_get_bits_per_sample uses the full codec table, info strings use avio_get_str semantics, kuki bound includes padding, read_packet mirrors append_packet_chunked (short = CORRUPT, zero = EOF), esds fills like avio_read, read_seek maps failure to -1, bit_rate is assigned even at rate 0, and the muxer follows caf_write_init order, nb_frames and pakt-safe data patching with wrapping trailer math.
 - Oracle: 2 new real ffmpeg fixtures (ALAC 8 kHz mono with a 192-sample skip tail; ADPCM_MS) match ffprobe exactly and remux BYTE-IDENTICALLY, as do all 6 pre-existing fixtures. 21 + 9 tests green.
 - Traps: AVStream.duration defaults to NOPTS (fixed-packet CAF never sets it); ffmpeg writes pakt.mNumberPackets = 0 for fixed streams (the demuxer reconstructs it); the data size must not be patched to the final file length when pakt is appended; the old-style ALAC cookie already is an alac atom header while the 24-byte one must be re-wrapped.
+
+## wave-267 - MMF audit complete (2026-12-20)
+- Full 9.1 mmf.c audit: every function is ported (probe, header, packet, rate, write header/trailer, put_varlength, end_tag_be, registrations) and 9.1 has no muxer AVOptions, extra chunks or sequence variants. Documented in the crate.
+- audio_frame_duration now delegates to the full av_get_audio_frame_duration2 port (ADPCM_YAMAHA = exact bits 4), frame_bytes truncates to i32.
+- Oracle: upstream FATE vector reproduced exactly (22611 bytes, MD5 643fadf7..., CRC 0x8dea1388) and 10 new fixtures remux byte-identically through both trailer paths; seek file/ANY/errors covered. 23 + 22 + 2 tests.
+- Traps: put_varlength always writes 2 bytes (16512 encodes like 128); ATR size spans Atsq+Awa; pipe output keeps Awa ffffffff/CORRUPT short packet.
