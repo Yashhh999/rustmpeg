@@ -30,18 +30,22 @@
 //!   `avformat_seek_file(s, -1, -INT64_MAX, ts, INT64_MAX, 0)` it resolves the
 //!   default stream with `av_find_default_stream_index` and seeks backwards;
 //!   `by_bytes` is the `AVSEEK_FLAG_BYTE` path (`seek_frame_byte`).
-//! * `av_seek_frame`'s `avformat_queue_attached_pictures` step has no
-//!   equivalent in the local context (no queued-picture packet list) and is
-//!   not modelled.
+//! * `av_seek_frame`'s `avformat_queue_attached_pictures` step is modelled:
+//!   after a successful seek the attached pictures are queued (with the
+//!   per-stream `cur_dts`/`first_dts` `avpriv_update_cur_dts` left) and
+//!   [`crate::demux::OggDemuxer::read_packet`] drains them through the
+//!   `compute_pkt_fields()` port of `rustmpeg-format-core`, exactly like
+//!   `av_read_frame`. This is what makes the first post-seek packet of a file
+//!   with cover art the picture packet with interpolated timestamps.
 //! * The generic index that `av_read_frame` builds for
 //!   `AVFMT_GENERIC_INDEX` formats is not modelled by the local demux
 //!   driver, so the search starts from an empty index (`ff_gen_search`
 //!   interpolates from `data_offset`). ffprobe's `read_intervals` seek has
 //!   index entries from `avformat_find_stream_info`; the oracle tests show
 //!   the landing position is the same without them.
-//! * `InputFormat::read_seek` does not flush the caller's packet queues
-//!   (`ff_read_frame_flush`'s queue part); the demuxer state is reset, and
-//!   the local CLI calls it before reading or after draining.
+//! * `InputFormat::read_seek` clears the queued attached-picture packets (the
+//!   queue part of `ff_read_frame_flush`) before seeking; the demuxer state
+//!   is reset, and the local CLI calls it before reading or after draining.
 //!
 //! # Interval seeking (`avformat_seek_file`)
 //!
@@ -59,19 +63,35 @@
 //! `return -1`), `AVERROR(EINVAL)` for an out-of-range stream index, and the
 //! negative code of the seek itself when every attempt fails.
 
-use rustmpeg_format_core::avio::{AVSEEK_FLAG_ANY, AVSEEK_FLAG_BACKWARD, AvioRead};
+use rustmpeg_format_core::avio::{
+    AVSEEK_FLAG_ANY, AVSEEK_FLAG_BACKWARD, AVSEEK_FLAG_BYTE, AvioRead,
+};
 use rustmpeg_format_core::context::AVFormatContext;
+use rustmpeg_format_core::demux::{DemuxContext, DemuxStream, compute_pkt_fields};
 use rustmpeg_format_core::format::{
     AVFMT_GENERIC_INDEX, AVFMT_NOBINSEARCH, AVFMT_TS_DISCONT, media_type,
 };
 use rustmpeg_format_core::seek::{
     SeekCaps, SeekContext, SeekFormat, SeekIo, SeekStream, av_find_default_stream_index,
-    avformat_seek_file, ff_seek_frame_binary,
+    av_seek_frame, avformat_seek_file, ff_seek_frame_binary,
 };
-use rustmpeg_util::{AV_NOPTS_VALUE, av_rescale_q, pkt_flag};
+use rustmpeg_util::{AV_NOPTS_VALUE, AVPacket, av_rescale_q, pkt_flag};
 
 use crate::codecs::CodecKind;
-use crate::demux::{OGG_FLAG_BOS, OGG_FLAG_EOS, OggDemuxer};
+use crate::demux::{OGG_FLAG_BOS, OGG_FLAG_EOS, OggDemuxer, RELATIVE_TS_BASE};
+
+/// One packet queued by the `av_seek_frame` wrapper
+/// (`avformat_queue_attached_pictures`) together with the `FFStream` state
+/// `compute_pkt_fields()` reads and updates when `av_read_frame` drains it.
+#[derive(Debug, Clone)]
+pub struct QueuedPacket {
+    /// The referenced `AVStream.attached_pic` packet.
+    pub pkt: AVPacket,
+    /// `FFStream.cur_dts` of the packet's stream at queue time.
+    pub cur_dts: i64,
+    /// `FFStream.first_dts` of the packet's stream at queue time.
+    pub first_dts: i64,
+}
 
 /// `SeekIo` over an `AvioRead` (the C demuxer reaches `s->pb` directly).
 struct AvioSeek<'a> {
@@ -196,7 +216,7 @@ impl SeekFormat for OggSeekFormat<'_> {
 
     fn read_seek(
         &mut self,
-        _s: &mut SeekContext,
+        s: &mut SeekContext,
         io: &mut dyn SeekIo,
         stream_index: i32,
         timestamp: i64,
@@ -205,7 +225,7 @@ impl SeekFormat for OggSeekFormat<'_> {
         let mut avio = SeekIoAvio::new(io);
         match self
             .demux
-            .read_seek_stream(self.ctx, &mut avio, stream_index, timestamp, flags)
+            .ogg_read_seek(s, self.ctx, &mut avio, stream_index, timestamp, flags)
         {
             Ok(()) => 0,
             Err(e) => e,
@@ -306,6 +326,22 @@ impl OggDemuxer {
         timestamp: i64,
         flags: i32,
     ) -> Result<(), i32> {
+        let mut sc = self.seek_context(ctx);
+        self.ogg_read_seek(&mut sc, ctx, io, stream_index, timestamp, flags)
+    }
+
+    /// The body of `ogg_read_seek` over the [`SeekContext`] of the caller
+    /// (the wrapper's, so `avpriv_update_cur_dts` lands where `seek.c` reads
+    /// it).
+    fn ogg_read_seek(
+        &mut self,
+        sc: &mut SeekContext,
+        ctx: &mut AVFormatContext,
+        io: &mut dyn AvioRead,
+        stream_index: i32,
+        timestamp: i64,
+        flags: i32,
+    ) -> Result<(), i32> {
         assert!(stream_index >= 0 && (stream_index as usize) < self.streams.len());
         // Ensure everything is reset even when seeking via the generated
         // index.
@@ -319,12 +355,11 @@ impl OggDemuxer {
             self.streams[stream_index as usize].keyframe_seek = 1;
         }
 
-        let mut sc = self.seek_context(ctx);
         let ret = {
             let mut io_adapter = AvioSeek { io };
             let mut fmt = OggSeekFormat { demux: self, ctx };
             ff_seek_frame_binary(
-                &mut sc,
+                sc,
                 stream_index,
                 timestamp,
                 flags,
@@ -334,19 +369,23 @@ impl OggDemuxer {
         };
 
         self.reset(io);
-        // ff_seek_frame_binary ends with ff_read_frame_flush() +
-        // avpriv_update_cur_dts(); copy the per-stream decode state back into
-        // the Ogg streams (FFStream and ogg_stream are merged here).
-        for (i, os) in self.streams.iter_mut().enumerate() {
-            if let Some(ss) = sc.streams.get(i) {
-                os.cur_dts = ss.cur_dts;
-            }
-        }
+        self.copy_cur_dts(sc);
         if ret < 0 {
             self.streams[stream_index as usize].keyframe_seek = 0;
             Err(ret)
         } else {
             Ok(())
+        }
+    }
+
+    /// ff_seek_frame_binary ends with ff_read_frame_flush() +
+    /// avpriv_update_cur_dts(); copy the per-stream decode state back into
+    /// the Ogg streams (FFStream and ogg_stream are merged here).
+    fn copy_cur_dts(&mut self, sc: &SeekContext) {
+        for (i, os) in self.streams.iter_mut().enumerate() {
+            if let Some(ss) = sc.streams.get(i) {
+                os.cur_dts = ss.cur_dts;
+            }
         }
     }
 
@@ -389,46 +428,65 @@ impl OggDemuxer {
         ts: i64,
         by_bytes: bool,
     ) -> Result<(), i32> {
-        if by_bytes {
-            // seek_frame_byte(): clamp to the payload and seek. The C code
-            // sets io_repositioned; ogg_read_packet then resets on the next
-            // read. Resetting here leaves the same demuxer state.
-            let pos_min = self.data_offset;
-            let pos_max = io.avio_size().wrapping_sub(1);
-            let pos = if ts < pos_min {
-                pos_min
-            } else if ts > pos_max {
-                pos_max
-            } else {
-                ts
-            };
-            let _ = io.avio_seek(pos, 0);
-            self.reset(io);
-            return Ok(());
-        }
-
-        if ctx.streams.is_empty() {
-            return Err(-1);
-        }
-        let sc = self.seek_context(ctx);
-        let default = av_find_default_stream_index(&sc);
-        if default < 0 {
-            return Err(-1);
-        }
-        // av_seek_frame(s, -1, ts, flags) rescales the AV_TIME_BASE
-        // timestamp into the default stream's time base. The local caller
-        // already expressed it in stream 0's time base, so convert from
-        // there; with one stream (the usual Ogg case) this is the identity.
-        let ts = if default == 0 {
-            ts
+        let mut sc = self.seek_context(ctx);
+        let (stream_index, timestamp, flags) = if by_bytes {
+            // av_seek_frame(s, -1, pos, AVSEEK_FLAG_BYTE): seek_frame_internal
+            // flushes, seek_frame_byte() clamps to the payload and seeks.
+            // ff_read_frame_flush() drops the packets queued by a previous
+            // seek.
+            self.packet_queue.clear();
+            (-1, ts, AVSEEK_FLAG_BYTE)
         } else {
-            av_rescale_q(
-                ts,
-                ctx.streams[0].time_base,
-                ctx.streams[default as usize].time_base,
+            if ctx.streams.is_empty() {
+                return Err(-1);
+            }
+            let default = av_find_default_stream_index(&sc);
+            if default < 0 {
+                return Err(-1);
+            }
+            // ff_read_frame_flush() drops the packets queued by a previous
+            // seek (av_seek_frame only reaches it once a stream is chosen).
+            self.packet_queue.clear();
+            // av_seek_frame(s, -1, ts, flags) rescales the AV_TIME_BASE
+            // timestamp into the default stream's time base. The local caller
+            // already expressed it in stream 0's time base, so convert from
+            // there; with one stream (the usual Ogg case) this is the identity.
+            let ts = if default == 0 {
+                ts
+            } else {
+                av_rescale_q(
+                    ts,
+                    ctx.streams[0].time_base,
+                    ctx.streams[default as usize].time_base,
+                )
+            };
+            (default, ts, AVSEEK_FLAG_BACKWARD)
+        };
+
+        let ret = {
+            let mut io_adapter = AvioSeek { io };
+            let mut fmt = OggSeekFormat { demux: self, ctx };
+            av_seek_frame(
+                &mut sc,
+                stream_index,
+                timestamp,
+                flags,
+                &mut io_adapter,
+                &mut fmt,
             )
         };
-        self.read_seek_stream(ctx, io, default, ts, AVSEEK_FLAG_BACKWARD)
+        if ret < 0 {
+            return Err(ret);
+        }
+        if sc.io_repositioned {
+            // ogg_read_packet() resets when s->io_repositioned is set; do it
+            // here since no packet is read in between.
+            self.reset(io);
+        }
+        self.copy_cur_dts(&sc);
+        // av_seek_frame() queued the attached pictures on success.
+        self.queue_attached_pictures(&sc);
+        Ok(())
     }
 
     /// `avformat_seek_file()`: seek to `ts` constrained to
@@ -454,6 +512,20 @@ impl OggDemuxer {
         max_ts: i64,
         flags: i32,
     ) -> Result<(), i32> {
+        // avformat_seek_file() validates before touching any state: an
+        // invalid call does not flush the packets queued by a previous seek.
+        if min_ts > ts || max_ts < ts {
+            return Err(-1);
+        }
+        if stream_index < -1 || stream_index >= ctx.streams.len() as i32 {
+            return Err(-22);
+        }
+        if stream_index >= 0 || !ctx.streams.is_empty() {
+            // ff_read_frame_flush() drops the packets queued by a previous
+            // seek (av_seek_frame() flushes once it has a stream to seek).
+            self.packet_queue.clear();
+        }
+
         let mut sc = self.seek_context(ctx);
         let ret = {
             let mut io_adapter = AvioSeek { io };
@@ -469,6 +541,89 @@ impl OggDemuxer {
                 &mut fmt,
             )
         };
-        if ret < 0 { Err(ret) } else { Ok(()) }
+        if ret < 0 {
+            return Err(ret);
+        }
+        // The last successful av_seek_frame() inside avformat_seek_file()
+        // queued the attached pictures (each attempt starts with
+        // ff_read_frame_flush, so only its buffer survives).
+        self.queue_attached_pictures(&sc);
+        Ok(())
+    }
+
+    /// Move the packets the `av_seek_frame` wrapper queued
+    /// (`SeekContext::raw_packet_buffer`) into [`OggDemuxer::packet_queue`],
+    /// remembering the stream state `compute_pkt_fields()` will read.
+    fn queue_attached_pictures(&mut self, sc: &SeekContext) {
+        for pkt in &sc.raw_packet_buffer {
+            let idx = pkt.stream_index.max(0) as usize;
+            let (cur_dts, first_dts) = sc
+                .streams
+                .get(idx)
+                .map_or((RELATIVE_TS_BASE, AV_NOPTS_VALUE), |st| {
+                    (st.cur_dts, st.first_dts)
+                });
+            self.packet_queue.push_back(QueuedPacket {
+                pkt: pkt.clone(),
+                cur_dts,
+                first_dts,
+            });
+        }
+    }
+
+    /// Drain one packet queued by a seek through the `compute_pkt_fields()`
+    /// port - what `av_read_frame()` does with `raw_packet_buffer` entries
+    /// before returning them (no parser, so `pc == NULL`).
+    ///
+    /// The packet's stream state (`cur_dts`/`first_dts`/`start_time`) is
+    /// carried in the queue entry and propagated to later packets of the same
+    /// stream. Only attached pictures are ever queued, i.e. still-image video
+    /// streams, so `avctx->has_b_frames` is 0 and no packet list is pending.
+    pub(crate) fn read_queued_packet(&mut self, ctx: &mut AVFormatContext) -> Option<AVPacket> {
+        let mut q = self.packet_queue.pop_front()?;
+        let idx = q.pkt.stream_index.max(0) as usize;
+        if idx >= ctx.streams.len() {
+            return Some(q.pkt);
+        }
+
+        let mut dc = DemuxContext::new();
+        dc.flags = ctx.flags;
+        dc.iformat_name.clone_from(&ctx.format_name);
+        dc.iformat_flags = AVFMT_GENERIC_INDEX | AVFMT_TS_DISCONT | AVFMT_NOBINSEARCH;
+        for (i, st) in ctx.streams.iter().enumerate() {
+            let mut ds = DemuxStream::new(i as i32);
+            ds.id = st.id;
+            ds.codecpar = st.codecpar.clone();
+            ds.time_base = st.time_base;
+            ds.start_time = st.start_time;
+            ds.r_frame_rate = st.r_frame_rate;
+            ds.avg_frame_rate = st.avg_frame_rate;
+            ds.pts_wrap_bits = st.pts_wrap_bits;
+            ds.avctx.framerate = st.codec_framerate;
+            ds.avctx.par = st.codecpar.clone();
+            if i == idx {
+                ds.cur_dts = q.cur_dts;
+                ds.first_dts = q.first_dts;
+            }
+            dc.streams.push(ds);
+        }
+
+        compute_pkt_fields(
+            &mut dc,
+            idx,
+            None,
+            &mut q.pkt,
+            AV_NOPTS_VALUE,
+            AV_NOPTS_VALUE,
+        );
+
+        ctx.streams[idx].start_time = dc.streams[idx].start_time;
+        for later in &mut self.packet_queue {
+            if later.pkt.stream_index == q.pkt.stream_index {
+                later.cur_dts = dc.streams[idx].cur_dts;
+                later.first_dts = dc.streams[idx].first_dts;
+            }
+        }
+        Some(q.pkt)
     }
 }

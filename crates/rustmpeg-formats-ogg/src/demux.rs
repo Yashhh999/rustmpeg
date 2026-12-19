@@ -6,6 +6,8 @@
 //! save/restore duration probe. Seeking (`ogg_read_seek` /
 //! `ogg_read_timestamp`) lives in [`crate::seek`].
 
+use std::collections::VecDeque;
+
 use rustmpeg_codec_core::codec_id::*;
 use rustmpeg_format_core::avio::AvioRead;
 use rustmpeg_format_core::context::{flags, InputFormat, AVFormatContext};
@@ -16,6 +18,7 @@ use rustmpeg_util::{
 };
 
 use crate::codecs::{self, CodecKind, CodecPrivate};
+use crate::seek::QueuedPacket;
 
 /// `MAX_PAGE_SIZE` (oggdec.c): largest Ogg page including header+segments.
 pub const MAX_PAGE_SIZE: usize = 65307;
@@ -171,6 +174,10 @@ pub struct OggDemuxer {
     page_pos: i64,
     pub(crate) data_offset: i64,
     state: Option<Box<OggState>>,
+    /// Packets queued by the `av_seek_frame` wrapper
+    /// (`avformat_queue_attached_pictures`), returned by [`Self::read_packet`]
+    /// before any demuxed packet - the `raw_packet_buffer` of `av_read_frame`.
+    pub(crate) packet_queue: VecDeque<QueuedPacket>,
 }
 
 impl Default for OggDemuxer {
@@ -189,6 +196,7 @@ impl OggDemuxer {
             page_pos: -1,
             data_offset: 0,
             state: None,
+            packet_queue: VecDeque::new(),
         }
     }
 
@@ -899,6 +907,11 @@ impl InputFormat for OggDemuxer {
         ctx: &mut AVFormatContext,
         io: &mut dyn AvioRead,
     ) -> Result<AVPacket, i32> {
+        // av_read_frame(): the raw packet buffer (attached pictures queued by
+        // a seek) is drained before the demuxer's read_packet is called.
+        if let Some(pkt) = self.read_queued_packet(ctx) {
+            return Ok(pkt);
+        }
         loop {
             let mut idx = -1i32;
             let (mut pstart, mut psize, mut fpos) = (0i32, 0i32, 0i64);

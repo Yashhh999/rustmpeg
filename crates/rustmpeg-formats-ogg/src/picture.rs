@@ -19,7 +19,7 @@ use rustmpeg_format_core::context::{AVFormatContext, disposition};
 use rustmpeg_formats_flac::picture::{
     ID3V2_PICTURE_TYPES, PictureParseOptions, parse_picture_payload,
 };
-use rustmpeg_util::AVPacket;
+use rustmpeg_util::{AVPacket, AVRational};
 
 /// `ff_flac_parse_picture(s, &pict, pict_size, 0)`'s stream handling.
 ///
@@ -42,6 +42,9 @@ pub fn parse_picture(ctx: &mut AVFormatContext, buf: &[u8]) -> Result<usize, i32
     // ff_add_attached_pic(s, NULL, NULL, &data, 0): new stream, disposition,
     // video codec type and the picture packet (stream index + key flag).
     let st = ctx.new_stream();
+    // avformat_new_stream() default for input formats:
+    // avpriv_set_pts_info(st, 33, 1, 90000).
+    st.time_base = AVRational::new(1, 90000);
     st.disposition |= disposition::ATTACHED_PIC;
     st.codecpar.codec_type = AVMEDIA_TYPE_VIDEO;
     let mut pkt = AVPacket::new(&pic.data);

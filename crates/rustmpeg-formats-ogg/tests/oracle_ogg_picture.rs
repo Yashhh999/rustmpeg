@@ -371,8 +371,9 @@ fn stream_comment_marks_metadata_updated() {
 
 #[test]
 fn seek_with_attached_picture_stream() {
-    // The extra AVStream (no matching Ogg stream) must not disturb seeking:
-    // the default stream is still the audio one and packets flow after it.
+    // av_seek_frame() queues attached pictures (avformat_queue_attached_pictures)
+    // and av_read_frame returns them before any demuxed packet; the extra
+    // AVStream (no matching Ogg stream) must not disturb the seek itself.
     let data = fixture_bytes("pic_vorbis.ogg.hex");
     let mut io = MemoryIo::from_slice(&data);
     let mut demux = OggDemuxer::new();
@@ -380,7 +381,115 @@ fn seek_with_attached_picture_stream() {
     demux.read_header(&mut ctx, &mut io).unwrap();
     demux.read_seek(&mut ctx, &mut io, 4_410, false).unwrap();
     let p = demux.read_packet(&mut ctx, &mut io).unwrap();
+    assert_eq!(p.stream_index, 1, "queued picture comes first");
+    assert_eq!(p.size(), 102);
+    let p = demux.read_packet(&mut ctx, &mut io).unwrap();
     assert_eq!(p.stream_index, 0);
+}
+
+/// One packet of the post-seek oracle (`PKT|stream|pts|dts|duration|size|pos|flags`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct SeekPkt {
+    stream: i32,
+    pts: i64,
+    dts: i64,
+    duration: i64,
+    size: usize,
+    pos: i64,
+    key: bool,
+}
+
+/// `(fixture name, target ts in AV_TIME_BASE, expected packets)`.
+fn load_seek_oracle() -> (String, i64, Vec<SeekPkt>) {
+    let text = std::fs::read_to_string(fixture_dir().join("ogg_picture_seek_oracle.txt"))
+        .expect("seek oracle text");
+    let mut name = String::new();
+    let mut ts = 0i64;
+    let mut packets = Vec::new();
+    for line in text.lines() {
+        if line.is_empty() || line.starts_with('#') || line == "END" {
+            continue;
+        }
+        let f: Vec<&str> = line.split('|').collect();
+        match f[0] {
+            "FILE" => name = f[1].to_string(),
+            "SEEK" => ts = f[1].parse().expect("seek ts"),
+            "PKT" => packets.push(SeekPkt {
+                stream: f[1].parse().expect("stream"),
+                pts: f[2].parse().expect("pts"),
+                dts: f[3].parse().expect("dts"),
+                duration: f[4].parse().expect("duration"),
+                size: f[5].parse().expect("size"),
+                pos: f[6].parse().expect("pos"),
+                key: f[7].starts_with('K'),
+            }),
+            other => panic!("unknown seek oracle record {other}"),
+        }
+    }
+    (name, ts, packets)
+}
+
+#[test]
+fn seek_file_queues_attached_picture_like_ffprobe() {
+    // ffprobe -read_intervals 1.5% calls
+    //   avformat_seek_file(s, -1, -INT64_MAX, 1500000, INT64_MAX, 0)
+    // then reads packets with av_read_frame. The first packet is the queued
+    // attached picture: pts/dts interpolated from the landing cur_dts and
+    // duration from r_frame_rate, exactly as compute_pkt_fields() does.
+    let (name, ts, expected) = load_seek_oracle();
+    assert_eq!(name, "pic_seek.ogg.hex");
+    let data = fixture_bytes(&name);
+
+    let mut io = MemoryIo::from_slice(&data);
+    let mut demux = OggDemuxer::new();
+    let mut ctx = AVFormatContext::new("pic_seek.ogg");
+    demux.read_header(&mut ctx, &mut io).unwrap();
+
+    // avformat_find_stream_info(): a video stream without r_frame_rate gets
+    // the inverse of its time base when the codec framerate is unknown.
+    for st in &mut ctx.streams {
+        if st.codecpar.codec_type == AVMEDIA_TYPE_VIDEO
+            && st.r_frame_rate.num == 0
+            && st.codec_framerate.num == 0
+        {
+            st.r_frame_rate = st.time_base.inv_q();
+        }
+    }
+
+    demux
+        .read_seek_file(&mut ctx, &mut io, -1, -i64::MAX, ts, i64::MAX, 0)
+        .unwrap_or_else(|e| panic!("seek file to {ts} us failed with {e}"));
+
+    let mut ours = Vec::new();
+    let mut first_md5 = String::new();
+    while ours.len() < expected.len() {
+        let p = demux
+            .read_packet(&mut ctx, &mut io)
+            .unwrap_or_else(|e| panic!("packet {} failed with {e}", ours.len()));
+        if ours.is_empty() {
+            first_md5 = md5_hex(p.data());
+        }
+        let audio = ctx.streams[p.stream_index as usize].codecpar.codec_type == AVMEDIA_TYPE_AUDIO;
+        ours.push(SeekPkt {
+            stream: p.stream_index,
+            pts: p.pts,
+            dts: p.dts,
+            duration: p.duration,
+            size: p.size(),
+            pos: p.pos,
+            key: p.flags & pkt_flag::KEY != 0 || audio,
+        });
+    }
+    for (i, (a, b)) in ours.iter().zip(expected.iter()).enumerate() {
+        assert_eq!(a, b, "packet {i}");
+    }
+
+    // The queued packet is the stream's attached picture itself.
+    let pic = ctx.streams[1].attached_pic.as_ref().expect("attached pic");
+    assert_eq!(ours[0].stream, 1);
+    assert_eq!(ours[0].size, pic.size());
+    assert_eq!(ours[0].pos, -1, "attached pic has no byte position");
+    assert_eq!(first_md5, md5_hex(pic.data()), "picture payload");
 }
 
 #[test]
