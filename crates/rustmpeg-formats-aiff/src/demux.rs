@@ -597,6 +597,15 @@ impl InputFormat for AiffDemuxer {
         Ok(pkt)
     }
 
+    /// `read_seek = ff_pcm_read_seek` (`libavformat/pcm.c`) for time-based
+    /// seeks; `data_offset` is the sound data start (upstream sets
+    /// `ffformatcontext(s)->data_offset` to the first packet position). The
+    /// local `InputFormat` callback has no `AVSEEK_FLAG_*` argument, so the
+    /// PCM seek runs with `flags = 0` (round up).
+    ///
+    /// `by_bytes` is the framework's `AVSEEK_FLAG_BYTE` path (`seek.c` handles
+    /// it before calling `read_seek` upstream): seek relative to the sound
+    /// data start, block-aligned, as before.
     fn read_seek(
         &mut self,
         ctx: &mut AVFormatContext,
@@ -604,28 +613,24 @@ impl InputFormat for AiffDemuxer {
         ts: i64,
         by_bytes: bool,
     ) -> Result<(), i32> {
-        if ctx.streams.is_empty() {
-            return Err(-22);
+        if by_bytes {
+            let st = ctx.streams.first().ok_or(-22)?;
+            let ba = i64::from(st.codecpar.block_align);
+            if ba <= 0 {
+                return Err(-22);
+            }
+            let aligned = (ts.max(0) / ba) * ba;
+            let target = self.state.data_start.saturating_add(aligned);
+            if target > self.state.data_end {
+                return Err(-22);
+            }
+            io.avio_seek(target, 0)?;
+            self.state.pts_accum = (aligned / ba) * i64::from(self.state.block_duration);
+            return Ok(());
         }
-        let st = &ctx.streams[0];
-        let ba = i64::from(st.codecpar.block_align);
-        if ba <= 0 {
-            return Err(-22);
-        }
-        let ts = ts.max(0);
-        let byte_pos = if by_bytes {
-            ts
-        } else {
-            ts.saturating_mul(ba)
-        };
-        let aligned = (byte_pos / ba) * ba;
-        let target = self.state.data_start + aligned;
-        if target < self.state.data_start || target > self.state.data_end {
-            return Err(-22);
-        }
-        io.avio_seek(target, 0)?;
-        self.state.pts_accum =
-            (aligned / ba) * i64::from(self.state.block_duration);
+        let cur_dts =
+            crate::pcm::ff_pcm_read_seek(ctx, io, 0, ts, 0, self.state.data_start)?;
+        self.state.pts_accum = cur_dts;
         Ok(())
     }
 }

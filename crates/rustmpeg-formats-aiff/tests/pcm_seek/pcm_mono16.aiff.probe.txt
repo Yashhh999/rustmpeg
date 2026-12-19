@@ -1,0 +1,7 @@
+codec_name=pcm_s16be
+codec_tag_string=[0][0][0][0]
+sample_rate=8000
+channels=1
+bits_per_sample=16
+duration_ts=800
+bit_rate=128000

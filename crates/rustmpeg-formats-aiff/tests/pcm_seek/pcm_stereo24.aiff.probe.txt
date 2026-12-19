@@ -1,0 +1,7 @@
+codec_name=pcm_s24be
+codec_tag_string=[0][0][0][0]
+sample_rate=44100
+channels=2
+bits_per_sample=24
+duration_ts=8820
+bit_rate=2116800

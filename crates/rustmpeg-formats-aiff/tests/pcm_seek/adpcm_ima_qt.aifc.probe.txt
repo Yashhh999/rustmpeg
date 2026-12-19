@@ -1,0 +1,7 @@
+codec_name=adpcm_ima_qt
+codec_tag_string=ima4
+sample_rate=8000
+channels=1
+bits_per_sample=4
+duration_ts=832
+bit_rate=34000

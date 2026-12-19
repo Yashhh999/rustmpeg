@@ -3673,3 +3673,8 @@
 ## wave-227 - util batch 16: reverse/side_data/stereo3d/tdrdi (2026-12-19)
 - [DONE] 4 entries -> rustmpeg-util. 8 oracle tests against a release/9.1 libavutil.a.
 - Traps: num_ref_displays is uint8_t (256 truncates to 0); side_data_desc(-1) casts unsigned; AVStereo3D is 36 bytes and AV3DReferenceDisplay 12 with num_sample_shift at 10; sd_props has non-obvious flag combinations.
+
+## wave-228 - AIFF: literal pcm.c read_seek (2026-12-19)
+- [DONE] libavformat/pcm.c -> formats-aiff/src/pcm.rs (ff_pcm_default_packet_size/read_packet/read_seek); the AIFF demuxer now delegates its time seek to it.
+- Oracle: 4 real AIFF/AIFC files - stream params and every packet match ffprobe, per-packet PTS seeks land exactly, mid-block seeks round up (ADPCM 1->64, BACKWARD rounds down) and the overflow guard returns -1. 13 + 6 + 4 tests green.
+- Traps: rounding only differs for block_duration != 1; byte_rate prefers bit_rate>>3; i64::MIN from av_rescale_rnd is kept wrapping.

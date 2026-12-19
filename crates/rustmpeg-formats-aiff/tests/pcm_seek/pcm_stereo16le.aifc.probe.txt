@@ -1,0 +1,7 @@
+codec_name=pcm_s16le
+codec_tag_string=sowt
+sample_rate=8000
+channels=2
+bits_per_sample=16
+duration_ts=800
+bit_rate=256000

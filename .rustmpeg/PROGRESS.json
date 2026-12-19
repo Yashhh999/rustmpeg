@@ -24962,10 +24962,10 @@
    "c_file": "libavformat/pcm.c",
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-formats-aiff/src/pcm.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-228: pcm.rs - ff_pcm_default_packet_size, ff_pcm_read_packet and ff_pcm_read_seek ported literally (av_rescale_rnd UP/DOWN rounding, bit_rate>>3 vs block_align*rate fallback, INT64_MAX overflow guards); the AIFF demuxer's read_seek now delegates to it. Oracle: 4 real ffmpeg 9.1 AIFF/AIFC files - stream params and every packet match ffprobe, seeking to each packet PTS re-reads exactly that packet, a mid-block seek rounds UP (ADPCM 1->64) while BACKWARD rounds down, and the overflow guard returns -1. Traps: rounding differs only when block_duration != 1; byte_rate prefers bit_rate>>3; av_rescale_rnd's i64::MIN is kept wrapping like C. Limit: read_seek has no flags so the demuxer passes 0 (flags-aware behavior tested directly)."
   },
   {
    "c_file": "libavformat/pcmdec.c",
