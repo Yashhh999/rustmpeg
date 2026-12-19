@@ -15,12 +15,12 @@
 use rustmpeg_codec_core::codec_id::*;
 use rustmpeg_codec_core::codec_par::{AVCodecParameters, ChannelLayout};
 use rustmpeg_format_core::avio::{AvioRead, MemoryIo};
-use rustmpeg_format_core::context::{InputFormat, OutputFormat, AVFormatContext};
+use rustmpeg_format_core::context::{AVFormatContext, InputFormat, OutputFormat};
 use rustmpeg_formats_caf::caf::layout_masks;
 use rustmpeg_formats_caf::{CafDemuxer, CafMuxer};
 use rustmpeg_util::{
-    AVERROR_EOF, AVERROR_INVALIDDATA, AV_CHANNEL_ORDER_CUSTOM, AV_CHANNEL_ORDER_NATIVE,
-    AV_CHANNEL_ORDER_UNSPEC, AV_NOPTS_VALUE, AVPacket, AVRational,
+    AV_CHANNEL_ORDER_CUSTOM, AV_CHANNEL_ORDER_NATIVE, AV_CHANNEL_ORDER_UNSPEC, AV_NOPTS_VALUE,
+    AVERROR_EOF, AVERROR_INVALIDDATA, AVPacket, AVRational,
 };
 
 struct Fixture {
@@ -208,6 +208,26 @@ const FIXTURES: &[Fixture] = &[
         last_skip: Some((0, 144)),
         metadata: &[ENCODER_TAG],
     },
+    Fixture {
+        // 4.0 = FL+FR+FC+BC: layout tag 115/4 on both sides.
+        name: "four_zero.caf",
+        path: "tests/fixtures/four_zero.caf",
+        codec_id: AV_CODEC_ID_PCM_S16BE,
+        codec_tag: 0x6D63706C, // lpcm
+        sample_rate: 8000,
+        channels: 4,
+        mask: layout_masks::FOUR_POINT_ZERO,
+        bits: 16,
+        block_align: 8,
+        frame_size: 0,
+        bit_rate: 512000,
+        nb_frames: 400,
+        duration: rustmpeg_util::AV_NOPTS_VALUE,
+        extradata: &[],
+        packets: &[(3200, 400)],
+        last_skip: None,
+        metadata: &[ENCODER_TAG],
+    },
 ];
 
 fn check_fixture(f: &Fixture) {
@@ -225,15 +245,28 @@ fn check_fixture(f: &Fixture) {
         assert_eq!(st.codecpar.codec_id, f.codec_id, "{} codec", f.name);
         assert_eq!(st.codecpar.codec_tag, f.codec_tag, "{} tag", f.name);
         assert_eq!(st.codecpar.sample_rate, f.sample_rate, "{} rate", f.name);
-        assert_eq!(st.codecpar.ch_layout.nb_channels, f.channels, "{} ch", f.name);
+        assert_eq!(
+            st.codecpar.ch_layout.nb_channels, f.channels,
+            "{} ch",
+            f.name
+        );
         assert_eq!(st.codecpar.ch_layout.mask, f.mask, "{} mask", f.name);
         assert_eq!(st.codecpar.bits_per_coded_sample, f.bits, "{} bits", f.name);
         assert_eq!(st.codecpar.block_align, f.block_align, "{} ba", f.name);
-        assert_eq!(st.codecpar.frame_size, f.frame_size, "{} frame size", f.name);
+        assert_eq!(
+            st.codecpar.frame_size, f.frame_size,
+            "{} frame size",
+            f.name
+        );
         assert_eq!(st.codecpar.bit_rate, f.bit_rate, "{} br", f.name);
         assert_eq!(st.nb_frames, f.nb_frames, "{} nb_frames", f.name);
         assert_eq!(st.duration, f.duration, "{} duration", f.name);
-        assert_eq!(st.time_base, AVRational::new(1, f.sample_rate), "{} tb", f.name);
+        assert_eq!(
+            st.time_base,
+            AVRational::new(1, f.sample_rate),
+            "{} tb",
+            f.name
+        );
         assert_eq!(st.codecpar.extradata, f.extradata, "{} extradata", f.name);
         assert!(st.metadata.is_empty(), "{} stream metadata", f.name);
     }
@@ -245,7 +278,10 @@ fn check_fixture(f: &Fixture) {
             value: Some((*v).to_string()),
         })
         .collect();
-    let md = ctx.metadata.as_ref().unwrap_or_else(|| panic!("{} metadata", f.name));
+    let md = ctx
+        .metadata
+        .as_ref()
+        .unwrap_or_else(|| panic!("{} metadata", f.name));
     assert_eq!(md.entries(), expected_md.as_slice(), "{} metadata", f.name);
 
     let mut pkts = Vec::new();
@@ -365,6 +401,35 @@ fn oracle_alac_kuki_pakt() {
 #[test]
 fn oracle_adpcm_ms() {
     check_fixture(&FIXTURES[7]);
+}
+
+#[test]
+fn oracle_four_zero() {
+    check_fixture(&FIXTURES[8]);
+}
+
+/// Layout tag 126/8 (`MPEG_7_1_A`) has a non-canonical channel order
+/// (FL,FR,FC,LFE,SL,SR,FLC,FRC), so the layout stays CUSTOM and the mask is
+/// empty. ffprobe 9.1 prints
+/// "8 channels (FL+FR+FC+LFE+SL+SR+FLC+FRC)" for this fixture.
+#[test]
+fn oracle_chan_tag_seven_one_wide() {
+    let data = std::fs::read("tests/fixtures/seven_one_wide.caf").unwrap();
+    let mut d = CafDemuxer::new();
+    let mut ctx = AVFormatContext::new("seven_one_wide.caf");
+    let mut io = MemoryIo::from_slice(&data);
+    d.read_header(&mut ctx, &mut io).unwrap();
+    assert_eq!(
+        ctx.streams[0].codecpar.ch_layout,
+        ChannelLayout {
+            mask: 0,
+            nb_channels: 8
+        }
+    );
+    let l = d.state().chan_layout.as_ref().unwrap();
+    assert_eq!(l.order, AV_CHANNEL_ORDER_CUSTOM);
+    let ids: Vec<i32> = l.map.iter().map(|c| c.id).collect();
+    assert_eq!(ids, vec![0, 1, 2, 3, 9, 10, 6, 7]);
 }
 
 /// AAC-in-CAF `kuki` esds cookie. ffmpeg's CAF muxer refuses AAC
@@ -649,6 +714,95 @@ fn oracle_chan_descriptions() {
         d.read_header(&mut ctx, &mut io).unwrap_err(),
         AVERROR_INVALIDDATA
     );
+}
+
+/// `chan` layout tags against the complete `mov_ch_layout_map` (the earlier
+/// port only knew the tags `ff_mov_write_chan` can emit). The fixtures are
+/// handcrafted `desc` + `chan` + `data` files; ffprobe 9.1 prints:
+///   chan_tag_aac6.caf      -> 6 channels (FC+FL+FR+SL+SR+BC)
+///   chan_tag_ambisonic.caf -> 4 channels (AMBI0+AMBI3+AMBI1+AMBI2)
+///   chan_tag_bitmap.caf    -> stereo
+///   chan_tag_tmh.caf       -> 16 channels (FL+FR+FC+TFC+SDL+SDR+SL+SR+TFL+TFR+WL+WR+UNK+BC+LFE+LFE2)
+///   chan_tag_smpte.caf     -> 8 channels (FL+FR+FC+LFE+SL+SR+DL+DR)
+#[test]
+fn oracle_chan_layout_tags() {
+    fn read(name: &str) -> (ChannelLayout, Option<rustmpeg_util::AVChannelLayout>) {
+        let data = std::fs::read(format!("tests/fixtures/{name}")).unwrap();
+        let mut d = CafDemuxer::new();
+        let mut ctx = AVFormatContext::new(name);
+        let mut io = MemoryIo::from_slice(&data);
+        d.read_header(&mut ctx, &mut io).unwrap();
+        let par = ctx.streams[0].codecpar.ch_layout;
+        let full = d.state().chan_layout.clone();
+        (par, full)
+    }
+
+    let (par, full) = read("chan_tag_aac6.caf");
+    assert_eq!(
+        par,
+        ChannelLayout {
+            mask: 0,
+            nb_channels: 6
+        }
+    );
+    let l = full.unwrap();
+    assert_eq!(l.order, AV_CHANNEL_ORDER_CUSTOM);
+    let ids: Vec<i32> = l.map.iter().map(|c| c.id).collect();
+    assert_eq!(ids, vec![2, 0, 1, 9, 10, 8]);
+
+    let (par, full) = read("chan_tag_ambisonic.caf");
+    assert_eq!(
+        par,
+        ChannelLayout {
+            mask: 0,
+            nb_channels: 4
+        }
+    );
+    let l = full.unwrap();
+    assert_eq!(l.order, AV_CHANNEL_ORDER_CUSTOM);
+    let ids: Vec<i32> = l.map.iter().map(|c| c.id).collect();
+    assert_eq!(ids, vec![1024, 1027, 1025, 1026]);
+
+    // A bitmap sets the codecpar layout directly; no full layout is kept.
+    let (par, full) = read("chan_tag_bitmap.caf");
+    assert_eq!(
+        par,
+        ChannelLayout {
+            mask: layout_masks::STEREO,
+            nb_channels: 2
+        }
+    );
+    assert!(full.is_none());
+
+    // AV_CHAN_NONE map entries become AV_CHAN_UNKNOWN.
+    let (par, full) = read("chan_tag_tmh.caf");
+    assert_eq!(
+        par,
+        ChannelLayout {
+            mask: 0,
+            nb_channels: 16
+        }
+    );
+    let l = full.unwrap();
+    assert_eq!(l.order, AV_CHANNEL_ORDER_CUSTOM);
+    let ids: Vec<i32> = l.map.iter().map(|c| c.id).collect();
+    assert_eq!(
+        ids,
+        vec![0, 1, 2, 13, 33, 34, 9, 10, 12, 14, 31, 32, 0x300, 8, 3, 35]
+    );
+
+    // Ascending channel ids retype to a native layout.
+    let (par, full) = read("chan_tag_smpte.caf");
+    assert_eq!(
+        par,
+        ChannelLayout {
+            mask: 0x6000_060F,
+            nb_channels: 8
+        }
+    );
+    let l = full.unwrap();
+    assert_eq!(l.order, AV_CHANNEL_ORDER_NATIVE);
+    assert_eq!(l.mask, 0x6000_060F);
 }
 
 /// A non-canonical description order stays `AV_CHANNEL_ORDER_CUSTOM`, which

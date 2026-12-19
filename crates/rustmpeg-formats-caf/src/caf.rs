@@ -2,6 +2,10 @@
 //! `mov_chan.c`/`isom.c`/`riffdec.c` needed by the CAF demuxer/muxer.
 
 use rustmpeg_codec_core::codec_id::*;
+use rustmpeg_util::{
+    AV_CHAN_NONE, AV_CHAN_UNKNOWN, AV_CHAN_UNUSED, AV_CHANNEL_LAYOUT_RETYPE_FLAG_CANONICAL,
+    AV_CHANNEL_ORDER_CUSTOM, AVChannelLayout,
+};
 
 /// Pack four fourcc bytes as a big-endian u32 (`MKBETAG`).
 #[must_use]
@@ -93,10 +97,18 @@ pub fn ff_get_pcm_codec_id(bps_in: i32, flt: bool, be: bool, sflags: i32) -> i32
     if flt {
         return match bps_in {
             32 => {
-                if be { AV_CODEC_ID_PCM_F32BE } else { AV_CODEC_ID_PCM_F32LE }
+                if be {
+                    AV_CODEC_ID_PCM_F32BE
+                } else {
+                    AV_CODEC_ID_PCM_F32LE
+                }
             }
             64 => {
-                if be { AV_CODEC_ID_PCM_F64BE } else { AV_CODEC_ID_PCM_F64LE }
+                if be {
+                    AV_CODEC_ID_PCM_F64BE
+                } else {
+                    AV_CODEC_ID_PCM_F64LE
+                }
             }
             _ => AV_CODEC_ID_NONE,
         };
@@ -105,10 +117,34 @@ pub fn ff_get_pcm_codec_id(bps_in: i32, flt: bool, be: bool, sflags: i32) -> i32
     if sflags & (1 << (bps - 1)) != 0 {
         return match bps {
             1 => AV_CODEC_ID_PCM_S8,
-            2 => if be { AV_CODEC_ID_PCM_S16BE } else { AV_CODEC_ID_PCM_S16LE },
-            3 => if be { AV_CODEC_ID_PCM_S24BE } else { AV_CODEC_ID_PCM_S24LE },
-            4 => if be { AV_CODEC_ID_PCM_S32BE } else { AV_CODEC_ID_PCM_S32LE },
-            8 => if be { AV_CODEC_ID_PCM_S64BE } else { AV_CODEC_ID_PCM_S64LE },
+            2 => {
+                if be {
+                    AV_CODEC_ID_PCM_S16BE
+                } else {
+                    AV_CODEC_ID_PCM_S16LE
+                }
+            }
+            3 => {
+                if be {
+                    AV_CODEC_ID_PCM_S24BE
+                } else {
+                    AV_CODEC_ID_PCM_S24LE
+                }
+            }
+            4 => {
+                if be {
+                    AV_CODEC_ID_PCM_S32BE
+                } else {
+                    AV_CODEC_ID_PCM_S32LE
+                }
+            }
+            8 => {
+                if be {
+                    AV_CODEC_ID_PCM_S64BE
+                } else {
+                    AV_CODEC_ID_PCM_S64LE
+                }
+            }
             _ => AV_CODEC_ID_NONE,
         };
     }
@@ -119,7 +155,12 @@ pub fn ff_get_pcm_codec_id(bps_in: i32, flt: bool, be: bool, sflags: i32) -> i32
 /// 0x1 = float, 0x2 = big-endian, 0x4 = signed.
 #[must_use]
 pub fn mov_get_lpcm_codec_id(bps: i32, flags: i32) -> i32 {
-    ff_get_pcm_codec_id(bps, flags & 1 != 0, flags & 2 != 0, if flags & 4 != 0 { -1 } else { 0 })
+    ff_get_pcm_codec_id(
+        bps,
+        flags & 1 != 0,
+        flags & 2 != 0,
+        if flags & 4 != 0 { -1 } else { 0 },
+    )
 }
 
 /// `av_get_bits_per_sample(codec_id)` for CAF muxer's `mBitsPerChannel`
@@ -130,21 +171,41 @@ pub fn bits_per_sample(codec_id: i32) -> i32 {
     rustmpeg_codec_core::avcodec::av_get_bits_per_sample(codec_id)
 }
 
-/// `AVChannel` ids (libavutil/channel_layout.h) that have no named constant
-/// in `rustmpeg-util`, used by `mov_get_channel_id()`.
+/// `AVChannel` ids (`libavutil/channel_layout.h`) used by
+/// [`mov_get_channel_id`], [`chan_payload`] and [`MOV_CH_LAYOUT_MAP`].
 pub mod av_chan {
+    pub const FRONT_LEFT: i32 = 0;
+    pub const FRONT_RIGHT: i32 = 1;
+    pub const FRONT_CENTER: i32 = 2;
+    pub const LOW_FREQUENCY: i32 = 3;
+    pub const BACK_LEFT: i32 = 4;
+    pub const BACK_RIGHT: i32 = 5;
+    pub const FRONT_LEFT_OF_CENTER: i32 = 6;
+    pub const FRONT_RIGHT_OF_CENTER: i32 = 7;
+    pub const BACK_CENTER: i32 = 8;
+    pub const SIDE_LEFT: i32 = 9;
+    pub const SIDE_RIGHT: i32 = 10;
+    pub const TOP_CENTER: i32 = 11;
+    pub const TOP_FRONT_LEFT: i32 = 12;
+    pub const TOP_FRONT_CENTER: i32 = 13;
+    pub const TOP_FRONT_RIGHT: i32 = 14;
+    pub const TOP_BACK_LEFT: i32 = 15;
+    pub const TOP_BACK_CENTER: i32 = 16;
+    pub const TOP_BACK_RIGHT: i32 = 17;
     pub const STEREO_LEFT: i32 = 29;
     pub const STEREO_RIGHT: i32 = 30;
     pub const WIDE_LEFT: i32 = 31;
     pub const WIDE_RIGHT: i32 = 32;
+    pub const SURROUND_DIRECT_LEFT: i32 = 33;
+    pub const SURROUND_DIRECT_RIGHT: i32 = 34;
     pub const LOW_FREQUENCY_2: i32 = 35;
+    pub const AMBISONIC_BASE: i32 = rustmpeg_util::AV_CHAN_AMBISONIC_BASE;
 }
 
 /// `mov_get_channel_id()` (mov_chan.c): CAF/QuickTime channel label to
 /// `AVChannel` id.
 #[must_use]
 pub fn mov_get_channel_id(label: u32) -> i32 {
-    use rustmpeg_util::{AV_CHAN_UNKNOWN, AV_CHAN_UNUSED};
     if label == 0 {
         return AV_CHAN_UNUSED;
     }
@@ -176,7 +237,7 @@ pub mod layout_masks {
     pub const FIVE_POINT_ZERO_BACK: u64 = 0x37;
     pub const FIVE_POINT_ONE_BACK: u64 = 0x3F;
     pub const SEVEN_POINT_ONE: u64 = 0x63F;
-    pub const SEVEN_POINT_ONE_WIDE: u64 = 0xC7;
+    pub const SEVEN_POINT_ONE_WIDE: u64 = 0x6CF; // 5.1 + front left/right of center
     pub const TWO_POINT_ONE_LFE: u64 = 0x10B;
     pub const QUAD_LFE: u64 = 0x3B;
     pub const TWO_POINT_TWO_LFE: u64 = 0x60B;
@@ -261,6 +322,138 @@ pub fn chan_tag_to_mask(layout_tag: u32) -> Option<u64> {
     Some(mask)
 }
 
+/// `mov_ch_layout_map[]` (`mov_chan.c`): CoreAudio/QuickTime layout tag to
+/// channel order. The low 16 bits of a tag are its channel count; the first
+/// matching entry wins (`find_layout_map`). `AV_CHAN_NONE` entries are turned
+/// into `AV_CHAN_UNKNOWN` by [`mov_get_channel_layout`].
+#[rustfmt::skip]
+pub const MOV_CH_LAYOUT_MAP: &[(u32, &[i32])] = &[
+    (0x00640001, &[av_chan::FRONT_CENTER]),
+    (0x00650002, &[av_chan::FRONT_LEFT, av_chan::FRONT_RIGHT]),
+    (0x00660002, &[av_chan::FRONT_LEFT, av_chan::FRONT_RIGHT]),
+    (0x006A0002, &[av_chan::FRONT_LEFT, av_chan::FRONT_RIGHT]),
+    (0x00680002, &[av_chan::FRONT_LEFT, av_chan::FRONT_RIGHT]),
+    (0x00690002, &[av_chan::FRONT_LEFT, av_chan::FRONT_RIGHT]),
+    (0x00670002, &[av_chan::STEREO_LEFT, av_chan::STEREO_RIGHT]),
+    (0x00950002, &[av_chan::FRONT_CENTER, av_chan::LOW_FREQUENCY]),
+    (0x00710003, &[av_chan::FRONT_LEFT, av_chan::FRONT_RIGHT, av_chan::FRONT_CENTER]),
+    (0x00720003, &[av_chan::FRONT_CENTER, av_chan::FRONT_LEFT, av_chan::FRONT_RIGHT]),
+    (0x00960003, &[av_chan::FRONT_LEFT, av_chan::FRONT_CENTER, av_chan::FRONT_RIGHT]),
+    (0x00830003, &[av_chan::FRONT_LEFT, av_chan::FRONT_RIGHT, av_chan::BACK_CENTER]),
+    (0x00850003, &[av_chan::FRONT_LEFT, av_chan::FRONT_RIGHT, av_chan::LOW_FREQUENCY]),
+    (0x006B0004, &[av_chan::AMBISONIC_BASE, av_chan::AMBISONIC_BASE + 3, av_chan::AMBISONIC_BASE + 1, av_chan::AMBISONIC_BASE + 2]),
+    (0x006C0004, &[av_chan::FRONT_LEFT, av_chan::FRONT_RIGHT, av_chan::BACK_LEFT, av_chan::BACK_RIGHT]),
+    (0x00730004, &[av_chan::FRONT_LEFT, av_chan::FRONT_RIGHT, av_chan::FRONT_CENTER, av_chan::BACK_CENTER]),
+    (0x00740004, &[av_chan::FRONT_CENTER, av_chan::FRONT_LEFT, av_chan::FRONT_RIGHT, av_chan::BACK_CENTER]),
+    (0x00970004, &[av_chan::FRONT_LEFT, av_chan::FRONT_CENTER, av_chan::FRONT_RIGHT, av_chan::BACK_CENTER]),
+    (0x00840004, &[av_chan::FRONT_LEFT, av_chan::FRONT_RIGHT, av_chan::SIDE_LEFT, av_chan::SIDE_RIGHT]),
+    (0x00860004, &[av_chan::FRONT_LEFT, av_chan::FRONT_RIGHT, av_chan::LOW_FREQUENCY, av_chan::BACK_CENTER]),
+    (0x00990004, &[av_chan::FRONT_LEFT, av_chan::FRONT_RIGHT, av_chan::BACK_CENTER, av_chan::LOW_FREQUENCY]),
+    (0x00880004, &[av_chan::FRONT_LEFT, av_chan::FRONT_RIGHT, av_chan::FRONT_CENTER, av_chan::LOW_FREQUENCY]),
+    (0x00980004, &[av_chan::FRONT_LEFT, av_chan::FRONT_CENTER, av_chan::FRONT_RIGHT, av_chan::LOW_FREQUENCY]),
+    (0x00A80004, &[av_chan::FRONT_CENTER, av_chan::FRONT_LEFT, av_chan::FRONT_RIGHT, av_chan::LOW_FREQUENCY]),
+    (0x006D0005, &[av_chan::FRONT_LEFT, av_chan::FRONT_RIGHT, av_chan::BACK_LEFT, av_chan::BACK_RIGHT, av_chan::FRONT_CENTER]),
+    (0x00750005, &[av_chan::FRONT_LEFT, av_chan::FRONT_RIGHT, av_chan::FRONT_CENTER, av_chan::SIDE_LEFT, av_chan::SIDE_RIGHT]),
+    (0x00760005, &[av_chan::FRONT_LEFT, av_chan::FRONT_RIGHT, av_chan::SIDE_LEFT, av_chan::SIDE_RIGHT, av_chan::FRONT_CENTER]),
+    (0x00770005, &[av_chan::FRONT_LEFT, av_chan::FRONT_CENTER, av_chan::FRONT_RIGHT, av_chan::SIDE_LEFT, av_chan::SIDE_RIGHT]),
+    (0x00780005, &[av_chan::FRONT_CENTER, av_chan::FRONT_LEFT, av_chan::FRONT_RIGHT, av_chan::SIDE_LEFT, av_chan::SIDE_RIGHT]),
+    (0x00870005, &[av_chan::FRONT_LEFT, av_chan::FRONT_RIGHT, av_chan::LOW_FREQUENCY, av_chan::SIDE_LEFT, av_chan::SIDE_RIGHT]),
+    (0x008A0005, &[av_chan::FRONT_LEFT, av_chan::FRONT_RIGHT, av_chan::SIDE_LEFT, av_chan::SIDE_RIGHT, av_chan::LOW_FREQUENCY]),
+    (0x00890005, &[av_chan::FRONT_LEFT, av_chan::FRONT_RIGHT, av_chan::FRONT_CENTER, av_chan::LOW_FREQUENCY, av_chan::BACK_CENTER]),
+    (0x009A0005, &[av_chan::FRONT_LEFT, av_chan::FRONT_CENTER, av_chan::FRONT_RIGHT, av_chan::BACK_CENTER, av_chan::LOW_FREQUENCY]),
+    (0x00A90005, &[av_chan::FRONT_CENTER, av_chan::FRONT_LEFT, av_chan::FRONT_RIGHT, av_chan::BACK_CENTER, av_chan::LOW_FREQUENCY]),
+    (0x006E0006, &[av_chan::FRONT_LEFT, av_chan::FRONT_RIGHT, av_chan::BACK_LEFT, av_chan::BACK_RIGHT, av_chan::FRONT_CENTER, av_chan::BACK_CENTER]),
+    (0x00AC0006, &[av_chan::FRONT_CENTER, av_chan::BACK_CENTER, av_chan::FRONT_LEFT, av_chan::FRONT_RIGHT, av_chan::BACK_LEFT, av_chan::BACK_RIGHT]),
+    (0x00790006, &[av_chan::FRONT_LEFT, av_chan::FRONT_RIGHT, av_chan::FRONT_CENTER, av_chan::LOW_FREQUENCY, av_chan::SIDE_LEFT, av_chan::SIDE_RIGHT]),
+    (0x007A0006, &[av_chan::FRONT_LEFT, av_chan::FRONT_RIGHT, av_chan::SIDE_LEFT, av_chan::SIDE_RIGHT, av_chan::FRONT_CENTER, av_chan::LOW_FREQUENCY]),
+    (0x007B0006, &[av_chan::FRONT_LEFT, av_chan::FRONT_CENTER, av_chan::FRONT_RIGHT, av_chan::SIDE_LEFT, av_chan::SIDE_RIGHT, av_chan::LOW_FREQUENCY]),
+    (0x007C0006, &[av_chan::FRONT_CENTER, av_chan::FRONT_LEFT, av_chan::FRONT_RIGHT, av_chan::SIDE_LEFT, av_chan::SIDE_RIGHT, av_chan::LOW_FREQUENCY]),
+    (0x008B0006, &[av_chan::FRONT_LEFT, av_chan::FRONT_RIGHT, av_chan::SIDE_LEFT, av_chan::SIDE_RIGHT, av_chan::FRONT_CENTER, av_chan::BACK_CENTER]),
+    (0x008D0006, &[av_chan::FRONT_CENTER, av_chan::FRONT_LEFT, av_chan::FRONT_RIGHT, av_chan::SIDE_LEFT, av_chan::SIDE_RIGHT, av_chan::BACK_CENTER]),
+    (0x009B0006, &[av_chan::FRONT_LEFT, av_chan::FRONT_CENTER, av_chan::FRONT_RIGHT, av_chan::SIDE_LEFT, av_chan::SIDE_RIGHT, av_chan::BACK_CENTER]),
+    (0x00AA0006, &[av_chan::FRONT_LEFT_OF_CENTER, av_chan::FRONT_RIGHT_OF_CENTER, av_chan::FRONT_LEFT, av_chan::FRONT_RIGHT, av_chan::SIDE_LEFT, av_chan::SIDE_RIGHT]),
+    (0x00AB0006, &[av_chan::FRONT_CENTER, av_chan::FRONT_LEFT, av_chan::FRONT_RIGHT, av_chan::BACK_LEFT, av_chan::BACK_RIGHT, av_chan::TOP_CENTER]),
+    (0x007D0007, &[av_chan::FRONT_LEFT, av_chan::FRONT_RIGHT, av_chan::FRONT_CENTER, av_chan::LOW_FREQUENCY, av_chan::SIDE_LEFT, av_chan::SIDE_RIGHT, av_chan::BACK_CENTER]),
+    (0x008E0007, &[av_chan::FRONT_CENTER, av_chan::FRONT_LEFT, av_chan::FRONT_RIGHT, av_chan::SIDE_LEFT, av_chan::SIDE_RIGHT, av_chan::BACK_CENTER, av_chan::LOW_FREQUENCY]),
+    (0x009D0007, &[av_chan::FRONT_LEFT, av_chan::FRONT_CENTER, av_chan::FRONT_RIGHT, av_chan::SIDE_LEFT, av_chan::SIDE_RIGHT, av_chan::LOW_FREQUENCY, av_chan::BACK_CENTER]),
+    (0x00B60007, &[av_chan::FRONT_CENTER, av_chan::FRONT_LEFT, av_chan::FRONT_RIGHT, av_chan::SIDE_LEFT, av_chan::SIDE_RIGHT, av_chan::LOW_FREQUENCY, av_chan::BACK_CENTER]),
+    (0x008C0007, &[av_chan::FRONT_LEFT, av_chan::FRONT_RIGHT, av_chan::SIDE_LEFT, av_chan::SIDE_RIGHT, av_chan::FRONT_CENTER, av_chan::BACK_LEFT, av_chan::BACK_RIGHT]),
+    (0x008F0007, &[av_chan::FRONT_CENTER, av_chan::FRONT_LEFT, av_chan::FRONT_RIGHT, av_chan::SIDE_LEFT, av_chan::SIDE_RIGHT, av_chan::BACK_LEFT, av_chan::BACK_RIGHT]),
+    (0x009C0007, &[av_chan::FRONT_LEFT, av_chan::FRONT_CENTER, av_chan::FRONT_RIGHT, av_chan::SIDE_LEFT, av_chan::SIDE_RIGHT, av_chan::BACK_LEFT, av_chan::BACK_RIGHT]),
+    (0x00940007, &[av_chan::FRONT_LEFT, av_chan::FRONT_RIGHT, av_chan::SIDE_LEFT, av_chan::SIDE_RIGHT, av_chan::FRONT_CENTER, av_chan::FRONT_LEFT_OF_CENTER, av_chan::FRONT_RIGHT_OF_CENTER]),
+    (0x00B00007, &[av_chan::FRONT_LEFT_OF_CENTER, av_chan::FRONT_CENTER, av_chan::FRONT_RIGHT_OF_CENTER, av_chan::FRONT_LEFT, av_chan::FRONT_RIGHT, av_chan::SIDE_LEFT, av_chan::SIDE_RIGHT]),
+    (0x009E0007, &[av_chan::FRONT_LEFT, av_chan::FRONT_CENTER, av_chan::FRONT_RIGHT, av_chan::SIDE_LEFT, av_chan::SIDE_RIGHT, av_chan::LOW_FREQUENCY, av_chan::TOP_CENTER]),
+    (0x009F0007, &[av_chan::FRONT_LEFT, av_chan::FRONT_CENTER, av_chan::FRONT_RIGHT, av_chan::SIDE_LEFT, av_chan::SIDE_RIGHT, av_chan::LOW_FREQUENCY, av_chan::TOP_FRONT_CENTER]),
+    (0x00AD0007, &[av_chan::FRONT_LEFT_OF_CENTER, av_chan::FRONT_RIGHT_OF_CENTER, av_chan::FRONT_LEFT, av_chan::FRONT_RIGHT, av_chan::SIDE_LEFT, av_chan::SIDE_RIGHT, av_chan::LOW_FREQUENCY]),
+    (0x00AE0007, &[av_chan::FRONT_CENTER, av_chan::FRONT_LEFT, av_chan::FRONT_RIGHT, av_chan::BACK_LEFT, av_chan::BACK_RIGHT, av_chan::TOP_CENTER, av_chan::LOW_FREQUENCY]),
+    (0x00AF0007, &[av_chan::FRONT_CENTER, av_chan::BACK_CENTER, av_chan::FRONT_LEFT, av_chan::FRONT_RIGHT, av_chan::BACK_LEFT, av_chan::BACK_RIGHT, av_chan::LOW_FREQUENCY]),
+    (0x006F0008, &[av_chan::FRONT_LEFT, av_chan::FRONT_RIGHT, av_chan::BACK_LEFT, av_chan::BACK_RIGHT, av_chan::FRONT_CENTER, av_chan::BACK_CENTER, av_chan::SIDE_LEFT, av_chan::SIDE_RIGHT]),
+    (0x00900008, &[av_chan::FRONT_CENTER, av_chan::FRONT_LEFT, av_chan::FRONT_RIGHT, av_chan::SIDE_LEFT, av_chan::SIDE_RIGHT, av_chan::BACK_LEFT, av_chan::BACK_RIGHT, av_chan::BACK_CENTER]),
+    (0x00700008, &[av_chan::FRONT_LEFT, av_chan::FRONT_RIGHT, av_chan::BACK_LEFT, av_chan::BACK_RIGHT, av_chan::TOP_FRONT_LEFT, av_chan::TOP_FRONT_RIGHT, av_chan::TOP_BACK_LEFT, av_chan::TOP_BACK_RIGHT]),
+    (0x007E0008, &[av_chan::FRONT_LEFT, av_chan::FRONT_RIGHT, av_chan::FRONT_CENTER, av_chan::LOW_FREQUENCY, av_chan::SIDE_LEFT, av_chan::SIDE_RIGHT, av_chan::FRONT_LEFT_OF_CENTER, av_chan::FRONT_RIGHT_OF_CENTER]),
+    (0x007F0008, &[av_chan::FRONT_CENTER, av_chan::FRONT_LEFT_OF_CENTER, av_chan::FRONT_RIGHT_OF_CENTER, av_chan::FRONT_LEFT, av_chan::FRONT_RIGHT, av_chan::SIDE_LEFT, av_chan::SIDE_RIGHT, av_chan::LOW_FREQUENCY]),
+    (0x00810008, &[av_chan::FRONT_LEFT, av_chan::FRONT_RIGHT, av_chan::SIDE_LEFT, av_chan::SIDE_RIGHT, av_chan::FRONT_CENTER, av_chan::LOW_FREQUENCY, av_chan::FRONT_LEFT_OF_CENTER, av_chan::FRONT_RIGHT_OF_CENTER]),
+    (0x00A10008, &[av_chan::FRONT_LEFT, av_chan::FRONT_CENTER, av_chan::FRONT_RIGHT, av_chan::SIDE_LEFT, av_chan::SIDE_RIGHT, av_chan::LOW_FREQUENCY, av_chan::FRONT_LEFT_OF_CENTER, av_chan::FRONT_RIGHT_OF_CENTER]),
+    (0x00B10008, &[av_chan::FRONT_LEFT_OF_CENTER, av_chan::FRONT_CENTER, av_chan::FRONT_RIGHT_OF_CENTER, av_chan::FRONT_LEFT, av_chan::FRONT_RIGHT, av_chan::SIDE_LEFT, av_chan::SIDE_RIGHT, av_chan::LOW_FREQUENCY]),
+    (0x00800008, &[av_chan::FRONT_LEFT, av_chan::FRONT_RIGHT, av_chan::FRONT_CENTER, av_chan::LOW_FREQUENCY, av_chan::SIDE_LEFT, av_chan::SIDE_RIGHT, av_chan::BACK_LEFT, av_chan::BACK_RIGHT]),
+    (0x00A00008, &[av_chan::FRONT_LEFT, av_chan::FRONT_CENTER, av_chan::FRONT_RIGHT, av_chan::SIDE_LEFT, av_chan::SIDE_RIGHT, av_chan::LOW_FREQUENCY, av_chan::BACK_LEFT, av_chan::BACK_RIGHT]),
+    (0x00820008, &[av_chan::FRONT_LEFT, av_chan::FRONT_RIGHT, av_chan::FRONT_CENTER, av_chan::LOW_FREQUENCY, av_chan::SIDE_LEFT, av_chan::SIDE_RIGHT, av_chan::STEREO_LEFT, av_chan::STEREO_RIGHT]),
+    (0x00A20008, &[av_chan::FRONT_LEFT, av_chan::FRONT_CENTER, av_chan::FRONT_RIGHT, av_chan::SIDE_LEFT, av_chan::SIDE_RIGHT, av_chan::LOW_FREQUENCY, av_chan::SURROUND_DIRECT_LEFT, av_chan::SURROUND_DIRECT_RIGHT]),
+    (0x00A30008, &[av_chan::FRONT_LEFT, av_chan::FRONT_CENTER, av_chan::FRONT_RIGHT, av_chan::SIDE_LEFT, av_chan::SIDE_RIGHT, av_chan::LOW_FREQUENCY, av_chan::WIDE_LEFT, av_chan::WIDE_RIGHT]),
+    (0x00A40008, &[av_chan::FRONT_LEFT, av_chan::FRONT_CENTER, av_chan::FRONT_RIGHT, av_chan::SIDE_LEFT, av_chan::SIDE_RIGHT, av_chan::LOW_FREQUENCY, av_chan::TOP_FRONT_LEFT, av_chan::TOP_FRONT_RIGHT]),
+    (0x00A50008, &[av_chan::FRONT_LEFT, av_chan::FRONT_CENTER, av_chan::FRONT_RIGHT, av_chan::SIDE_LEFT, av_chan::SIDE_RIGHT, av_chan::LOW_FREQUENCY, av_chan::BACK_CENTER, av_chan::TOP_CENTER]),
+    (0x00A60008, &[av_chan::FRONT_LEFT, av_chan::FRONT_CENTER, av_chan::FRONT_RIGHT, av_chan::SIDE_LEFT, av_chan::SIDE_RIGHT, av_chan::LOW_FREQUENCY, av_chan::BACK_CENTER, av_chan::TOP_FRONT_CENTER]),
+    (0x00A70008, &[av_chan::FRONT_LEFT, av_chan::FRONT_CENTER, av_chan::FRONT_RIGHT, av_chan::SIDE_LEFT, av_chan::SIDE_RIGHT, av_chan::LOW_FREQUENCY, av_chan::TOP_CENTER, av_chan::TOP_FRONT_CENTER]),
+    (0x00B20008, &[av_chan::FRONT_LEFT_OF_CENTER, av_chan::FRONT_RIGHT_OF_CENTER, av_chan::FRONT_LEFT, av_chan::FRONT_RIGHT, av_chan::SIDE_LEFT, av_chan::SIDE_RIGHT, av_chan::BACK_LEFT, av_chan::BACK_RIGHT]),
+    (0x00B30008, &[av_chan::FRONT_LEFT_OF_CENTER, av_chan::FRONT_CENTER, av_chan::FRONT_RIGHT_OF_CENTER, av_chan::FRONT_LEFT, av_chan::FRONT_RIGHT, av_chan::SIDE_LEFT, av_chan::BACK_CENTER, av_chan::SIDE_RIGHT]),
+    (0x00B40009, &[av_chan::FRONT_LEFT_OF_CENTER, av_chan::FRONT_RIGHT_OF_CENTER, av_chan::FRONT_LEFT, av_chan::FRONT_RIGHT, av_chan::SIDE_LEFT, av_chan::SIDE_RIGHT, av_chan::BACK_LEFT, av_chan::BACK_RIGHT, av_chan::LOW_FREQUENCY]),
+    (0x00B50009, &[av_chan::FRONT_LEFT_OF_CENTER, av_chan::FRONT_CENTER, av_chan::FRONT_RIGHT_OF_CENTER, av_chan::FRONT_LEFT, av_chan::FRONT_RIGHT, av_chan::SIDE_LEFT, av_chan::BACK_CENTER, av_chan::SIDE_RIGHT, av_chan::LOW_FREQUENCY]),
+    (0x00910010, &[av_chan::FRONT_LEFT, av_chan::FRONT_RIGHT, av_chan::FRONT_CENTER, av_chan::TOP_FRONT_CENTER, av_chan::SURROUND_DIRECT_LEFT, av_chan::SURROUND_DIRECT_RIGHT, av_chan::SIDE_LEFT, av_chan::SIDE_RIGHT, av_chan::TOP_FRONT_LEFT, av_chan::TOP_FRONT_RIGHT, av_chan::WIDE_LEFT, av_chan::WIDE_RIGHT, AV_CHAN_NONE, av_chan::BACK_CENTER, av_chan::LOW_FREQUENCY, av_chan::LOW_FREQUENCY_2]),
+    (0x00920015, &[av_chan::FRONT_LEFT, av_chan::FRONT_RIGHT, av_chan::FRONT_CENTER, av_chan::TOP_FRONT_CENTER, av_chan::SURROUND_DIRECT_LEFT, av_chan::SURROUND_DIRECT_RIGHT, av_chan::SIDE_LEFT, av_chan::SIDE_RIGHT, av_chan::TOP_FRONT_LEFT, av_chan::TOP_FRONT_RIGHT, av_chan::WIDE_LEFT, av_chan::WIDE_RIGHT, AV_CHAN_NONE, av_chan::BACK_CENTER, av_chan::LOW_FREQUENCY, av_chan::LOW_FREQUENCY_2, av_chan::FRONT_LEFT_OF_CENTER, av_chan::FRONT_RIGHT_OF_CENTER, AV_CHAN_NONE, AV_CHAN_NONE, AV_CHAN_NONE]),
+];
+
+/// `find_layout_map()` for [`MOV_CH_LAYOUT_MAP`].
+#[must_use]
+pub fn mov_find_layout(tag: u32) -> Option<&'static [i32]> {
+    MOV_CH_LAYOUT_MAP
+        .iter()
+        .find(|&&(t, _)| t == tag)
+        .map(|&(_, ids)| ids)
+}
+
+/// `mov_get_channel_layout()` (`mov_chan.c`) for the CAF `chan` layout-tag
+/// path (the omitted channel map is always 0). Builds the custom layout for
+/// `tag` and retypes it canonically; `Ok(None)` means an unknown tag, for
+/// which upstream leaves the caller's layout untouched.
+pub fn mov_get_channel_layout(tag: u32, nb_channels: i32) -> Result<Option<AVChannelLayout>, i32> {
+    let Some(ids) = mov_find_layout(tag) else {
+        return Ok(None);
+    };
+    let mut tmp = AVChannelLayout {
+        order: AV_CHANNEL_ORDER_CUSTOM,
+        ..AVChannelLayout::default()
+    };
+    let ret = tmp.custom_init(nb_channels);
+    if ret < 0 {
+        return Err(ret);
+    }
+    for (idx, &id) in ids.iter().enumerate() {
+        if idx >= nb_channels as usize {
+            break;
+        }
+        tmp.map[idx].id = if id != AV_CHAN_NONE {
+            id
+        } else {
+            AV_CHAN_UNKNOWN
+        };
+    }
+    let ret = tmp.retype(0, AV_CHANNEL_LAYOUT_RETYPE_FLAG_CANONICAL);
+    if ret < 0 {
+        return Err(ret);
+    }
+    Ok(Some(tmp))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -268,21 +461,51 @@ mod tests {
     #[test]
     fn lpcm_mapping() {
         // flags passed through (flags ^ 0x2) | 0x4: bit0 float, bit1 be, bit2 signed
-        assert_eq!(mov_get_lpcm_codec_id(16, (0 ^ 0x2) | 0x4), AV_CODEC_ID_PCM_S16BE);
-        assert_eq!(mov_get_lpcm_codec_id(16, (2 ^ 0x2) | 0x4), AV_CODEC_ID_PCM_S16LE);
-        assert_eq!(mov_get_lpcm_codec_id(24, (2 ^ 0x2) | 0x4), AV_CODEC_ID_PCM_S24LE);
-        assert_eq!(mov_get_lpcm_codec_id(32, (1 ^ 0x2) | 0x4), AV_CODEC_ID_PCM_F32BE);
-        assert_eq!(mov_get_lpcm_codec_id(32, (3 ^ 0x2) | 0x4), AV_CODEC_ID_PCM_F32LE);
-        assert_eq!(mov_get_lpcm_codec_id(8, (0 ^ 0x2) | 0x4), AV_CODEC_ID_PCM_S8);
+        assert_eq!(
+            mov_get_lpcm_codec_id(16, (0 ^ 0x2) | 0x4),
+            AV_CODEC_ID_PCM_S16BE
+        );
+        assert_eq!(
+            mov_get_lpcm_codec_id(16, (2 ^ 0x2) | 0x4),
+            AV_CODEC_ID_PCM_S16LE
+        );
+        assert_eq!(
+            mov_get_lpcm_codec_id(24, (2 ^ 0x2) | 0x4),
+            AV_CODEC_ID_PCM_S24LE
+        );
+        assert_eq!(
+            mov_get_lpcm_codec_id(32, (1 ^ 0x2) | 0x4),
+            AV_CODEC_ID_PCM_F32BE
+        );
+        assert_eq!(
+            mov_get_lpcm_codec_id(32, (3 ^ 0x2) | 0x4),
+            AV_CODEC_ID_PCM_F32LE
+        );
+        assert_eq!(
+            mov_get_lpcm_codec_id(8, (0 ^ 0x2) | 0x4),
+            AV_CODEC_ID_PCM_S8
+        );
         assert_eq!(mov_get_lpcm_codec_id(24, (3 ^ 0x2) | 0x4), AV_CODEC_ID_NONE);
     }
 
     #[test]
     fn tag_lookup() {
-        assert_eq!(caf_codec_get_id(ltag(b'l', b'p', b'c', b'm')), AV_CODEC_ID_PCM_S8);
-        assert_eq!(caf_codec_get_tag(AV_CODEC_ID_PCM_S16BE), Some(ltag(b'l', b'p', b'c', b'm')));
-        assert_eq!(caf_codec_get_tag(AV_CODEC_ID_PCM_S16LE), Some(ltag(b'l', b'p', b'c', b'm')));
-        assert_eq!(caf_codec_get_tag(AV_CODEC_ID_AAC), Some(ltag(b'a', b'a', b'c', b' ')));
+        assert_eq!(
+            caf_codec_get_id(ltag(b'l', b'p', b'c', b'm')),
+            AV_CODEC_ID_PCM_S8
+        );
+        assert_eq!(
+            caf_codec_get_tag(AV_CODEC_ID_PCM_S16BE),
+            Some(ltag(b'l', b'p', b'c', b'm'))
+        );
+        assert_eq!(
+            caf_codec_get_tag(AV_CODEC_ID_PCM_S16LE),
+            Some(ltag(b'l', b'p', b'c', b'm'))
+        );
+        assert_eq!(
+            caf_codec_get_tag(AV_CODEC_ID_AAC),
+            Some(ltag(b'a', b'a', b'c', b' '))
+        );
         assert_eq!(caf_codec_get_id(0x1234_5678), AV_CODEC_ID_NONE);
     }
 
@@ -317,9 +540,41 @@ mod tests {
     #[test]
     fn chan_roundtrip() {
         let p = chan_payload(layout_masks::STEREO);
-        assert_eq!(chan_tag_to_mask(u32::from_be_bytes([p[0], p[1], p[2], p[3]])), Some(layout_masks::STEREO));
+        assert_eq!(
+            chan_tag_to_mask(u32::from_be_bytes([p[0], p[1], p[2], p[3]])),
+            Some(layout_masks::STEREO)
+        );
         let p = chan_payload(layout_masks::FIVE_POINT_ONE);
-        assert_eq!(u32::from_be_bytes([p[0], p[1], p[2], p[3]]), (121 << 16) | 6);
-        assert_eq!(chan_tag_to_mask((121 << 16) | 6), Some(layout_masks::FIVE_POINT_ONE));
+        assert_eq!(
+            u32::from_be_bytes([p[0], p[1], p[2], p[3]]),
+            (121 << 16) | 6
+        );
+        assert_eq!(
+            chan_tag_to_mask((121 << 16) | 6),
+            Some(layout_masks::FIVE_POINT_ONE)
+        );
+        // 7.1(wide) = 5.1 + FLC/FRC: isom.c maps it to MPEG_7_1_A (126/8).
+        let p = chan_payload(layout_masks::SEVEN_POINT_ONE_WIDE);
+        assert_eq!(
+            u32::from_be_bytes([p[0], p[1], p[2], p[3]]),
+            (126 << 16) | 8
+        );
+    }
+
+    #[test]
+    fn full_layout_map_lookup() {
+        // AAC 6.0 = C,L,R,Ls,Rs,Cs: non-canonical order stays CUSTOM.
+        let l = mov_get_channel_layout((141 << 16) | 6, 6).unwrap().unwrap();
+        assert_eq!(l.order, AV_CHANNEL_ORDER_CUSTOM);
+        let ids: Vec<i32> = l.map.iter().map(|c| c.id).collect();
+        assert_eq!(ids, vec![2, 0, 1, 9, 10, 8]);
+
+        // SMPTE DTV = L,R,C,LFE,Ls,Rs,Lt,Rt: ascending ids retype NATIVE.
+        let l = mov_get_channel_layout((130 << 16) | 8, 8).unwrap().unwrap();
+        assert_eq!(l.order, rustmpeg_util::AV_CHANNEL_ORDER_NATIVE);
+        assert_eq!(l.mask, 0x6000_060F);
+
+        // Unknown tags leave the caller's layout untouched.
+        assert!(mov_get_channel_layout(0xFFFF_0001, 1).unwrap().is_none());
     }
 }

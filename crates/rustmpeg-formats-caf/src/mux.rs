@@ -27,9 +27,10 @@
 use crate::caf::{bits_per_sample, caf_codec_get_tag, chan_payload};
 use rustmpeg_codec_core::codec_id::*;
 use rustmpeg_format_core::avio::AvioWrite;
-use rustmpeg_format_core::context::{OutputFormat, AVFormatContext};
+use rustmpeg_format_core::context::{AVFormatContext, OutputFormat};
 use rustmpeg_util::{
-    av_dict_get, av_dict_set, av_parse_time, AVDictionary, AVPacket, AVERROR_INVALIDDATA,
+    AVDictionary, AVERROR_INVALIDDATA, AVERROR_PATCHWELCOME, AVPacket, av_dict_get, av_dict_set,
+    av_parse_time,
 };
 
 /// `CAFContext` + linear-write positions.
@@ -137,10 +138,7 @@ impl CafMuxer {
             | AV_CODEC_ID_PCM_MULAW => 1,
             AV_CODEC_ID_MACE3 | AV_CODEC_ID_MACE6 => 6,
             AV_CODEC_ID_ADPCM_IMA_QT => 64,
-            AV_CODEC_ID_AMR_NB
-            | AV_CODEC_ID_GSM
-            | AV_CODEC_ID_ILBC
-            | AV_CODEC_ID_QCELP => 160,
+            AV_CODEC_ID_AMR_NB | AV_CODEC_ID_GSM | AV_CODEC_ID_ILBC | AV_CODEC_ID_QCELP => 160,
             AV_CODEC_ID_GSM_MS => 320,
             AV_CODEC_ID_MP1 => 384,
             AV_CODEC_ID_OPUS => {
@@ -260,7 +258,9 @@ fn dict_set_timestamp(timestamp: i64) -> Option<String> {
         format!("{y:04}")
     };
     let usec = microsecs + i32::from(microsecs < 0) * 1_000_000;
-    Some(format!("{year}-{mo:02}-{d:02}T{h:02}:{mi:02}:{s:02}.{usec:06}Z"))
+    Some(format!(
+        "{year}-{mo:02}-{d:02}T{h:02}:{mi:02}:{s:02}.{usec:06}Z"
+    ))
 }
 
 impl OutputFormat for CafMuxer {
@@ -272,7 +272,11 @@ impl OutputFormat for CafMuxer {
         "Apple CAF (Core Audio Format)"
     }
 
-    fn write_header(&mut self, ctx: &mut AVFormatContext, io: &mut dyn AvioWrite) -> Result<(), i32> {
+    fn write_header(
+        &mut self,
+        ctx: &mut AVFormatContext,
+        io: &mut dyn AvioWrite,
+    ) -> Result<(), i32> {
         if ctx.streams.is_empty() {
             return Err(-22);
         }
@@ -280,7 +284,7 @@ impl OutputFormat for CafMuxer {
         let codec_id = ctx.streams[idx].codecpar.codec_id;
         // caf_write_init(): AAC/Opus are rejected before the tag lookup.
         if codec_id == AV_CODEC_ID_AAC || codec_id == AV_CODEC_ID_OPUS {
-            return Err(-0x3f5b_a3a1); // AVERROR_PATCHWELCOME
+            return Err(AVERROR_PATCHWELCOME);
         }
         let codec_tag = caf_codec_get_tag(codec_id).ok_or(AVERROR_INVALIDDATA)?;
         let mut sample_rate = ctx.streams[idx].codecpar.sample_rate;
@@ -300,8 +304,13 @@ impl OutputFormat for CafMuxer {
         }
         let mut frame_size = par_frame_size;
         if codec_id != AV_CODEC_ID_MP3 || frame_size != 576 {
-            frame_size = Self::samples_per_packet(codec_id, block_align, par_frame_size, sample_rate, channels)
-                as i32;
+            frame_size = Self::samples_per_packet(
+                codec_id,
+                block_align,
+                par_frame_size,
+                sample_rate,
+                channels,
+            ) as i32;
         }
         // Muxing variable frame size is not supported on non-seekable output.
         if frame_size == 0 && !self.seekable {
@@ -365,8 +374,7 @@ impl OutputFormat for CafMuxer {
                 Self::fourcc(io, b"info")?;
                 let mut chunk_size: u64 = 0;
                 for e in md.entries() {
-                    chunk_size +=
-                        (e.key.len() + e.value.as_deref().unwrap_or("").len() + 2) as u64;
+                    chunk_size += (e.key.len() + e.value.as_deref().unwrap_or("").len() + 2) as u64;
                 }
                 Self::wb64(io, chunk_size + 4)?;
                 Self::wb32(io, md.count() as u32)?;
@@ -454,7 +462,11 @@ impl OutputFormat for CafMuxer {
             } else {
                 0
             };
-            if block_align == 0 || self.state.frame_size == 0 || initial_padding != 0 || remainder_frames != 0 {
+            if block_align == 0
+                || self.state.frame_size == 0
+                || initial_padding != 0
+                || remainder_frames != 0
+            {
                 valid_frames = valid_frames.wrapping_sub(i64::from(initial_padding));
                 valid_frames = valid_frames.wrapping_sub(i64::from(remainder_frames));
                 Self::fourcc(io, b"pakt")?;
@@ -484,7 +496,7 @@ mod tests {
     use super::*;
     use crate::caf::layout_masks;
     use crate::demux::CafDemuxer;
-    use rustmpeg_codec_core::codec_par::{ChannelLayout, AVCodecParameters};
+    use rustmpeg_codec_core::codec_par::{AVCodecParameters, ChannelLayout};
     use rustmpeg_format_core::avio::MemoryIo;
     use rustmpeg_format_core::context::InputFormat;
 
@@ -525,7 +537,32 @@ mod tests {
         let p = d.read_packet(&mut dctx, &mut dio).unwrap();
         assert_eq!(p.data(), &payload[..]);
         assert_eq!(p.duration, 4);
-        assert_eq!(d.read_packet(&mut dctx, &mut dio).unwrap_err(), rustmpeg_util::AVERROR_EOF);
+        assert_eq!(
+            d.read_packet(&mut dctx, &mut dio).unwrap_err(),
+            rustmpeg_util::AVERROR_EOF
+        );
+    }
+
+    #[test]
+    fn aac_and_opus_are_rejected_with_patchwelcome() {
+        for codec in [AV_CODEC_ID_AAC, AV_CODEC_ID_OPUS] {
+            let mut io = MemoryIo::new_writable();
+            let mut mux = CafMuxer::new();
+            let mut ctx = AVFormatContext::new("out.caf");
+            {
+                let st = ctx.new_stream();
+                st.codecpar = AVCodecParameters::new(AVMEDIA_TYPE_AUDIO, codec);
+                st.codecpar.sample_rate = 8000;
+                st.codecpar.ch_layout = ChannelLayout {
+                    mask: layout_masks::MONO,
+                    nb_channels: 1,
+                };
+            }
+            assert_eq!(
+                mux.write_header(&mut ctx, &mut io).unwrap_err(),
+                AVERROR_PATCHWELCOME
+            );
+        }
     }
 
     #[test]
@@ -546,7 +583,10 @@ mod tests {
                 nb_channels: 1,
             };
         }
-        assert_eq!(mux.write_header(&mut ctx, &mut io).unwrap_err(), AVERROR_INVALIDDATA);
+        assert_eq!(
+            mux.write_header(&mut ctx, &mut io).unwrap_err(),
+            AVERROR_INVALIDDATA
+        );
 
         // block_align > 0 but samples_per_packet() == 0: variable frame size.
         let mut io = MemoryIo::new_writable();
@@ -563,7 +603,10 @@ mod tests {
             };
             st.codecpar.block_align = 1;
         }
-        assert_eq!(mux.write_header(&mut ctx, &mut io).unwrap_err(), AVERROR_INVALIDDATA);
+        assert_eq!(
+            mux.write_header(&mut ctx, &mut io).unwrap_err(),
+            AVERROR_INVALIDDATA
+        );
     }
 
     #[test]
@@ -590,8 +633,14 @@ mod tests {
         let info_pos = bytes.windows(4).position(|w| w == b"info").unwrap();
         // info chunk: 'info' + 8-byte size + 4-byte count + "encoder\0test\0"
         // chunk_size counts key+value+2 per entry = 7+4+2 = 13, +4 count = 17
-        assert_eq!(u64::from_be_bytes(bytes[info_pos + 4..info_pos + 12].try_into().unwrap()), 4 + 7 + 4 + 2);
-        assert_eq!(u32::from_be_bytes(bytes[info_pos + 12..info_pos + 16].try_into().unwrap()), 1);
+        assert_eq!(
+            u64::from_be_bytes(bytes[info_pos + 4..info_pos + 12].try_into().unwrap()),
+            4 + 7 + 4 + 2
+        );
+        assert_eq!(
+            u32::from_be_bytes(bytes[info_pos + 12..info_pos + 16].try_into().unwrap()),
+            1
+        );
         assert_eq!(&bytes[info_pos + 16..info_pos + 29], b"encoder\0test\0");
         let _ = mux.pakt_buf();
     }
@@ -599,22 +648,44 @@ mod tests {
     #[test]
     fn creation_time_is_standardized_like_ffmpeg() {
         let mut md = None;
-        let _ = av_dict_set(&mut md, Some("creation_time"), Some("2024-02-29T12:34:56Z"), 0);
+        let _ = av_dict_set(
+            &mut md,
+            Some("creation_time"),
+            Some("2024-02-29T12:34:56Z"),
+            0,
+        );
         let _ = av_dict_set(&mut md, Some("encoder"), Some("x"), 0);
         CafMuxer::standardize_creation_time(&mut md);
         let md = md.unwrap();
         assert_eq!(
-            av_dict_get(Some(&md), "creation_time", None, 0).unwrap().value.as_deref(),
+            av_dict_get(Some(&md), "creation_time", None, 0)
+                .unwrap()
+                .value
+                .as_deref(),
             Some("2024-02-29T12:34:56.000000Z")
         );
-        assert_eq!(av_dict_get(Some(&md), "encoder", None, 0).unwrap().value.as_deref(), Some("x"));
+        assert_eq!(
+            av_dict_get(Some(&md), "encoder", None, 0)
+                .unwrap()
+                .value
+                .as_deref(),
+            Some("x")
+        );
 
         // Negative microsecond timestamps borrow into the previous second.
         let mut md = None;
-        let _ = av_dict_set(&mut md, Some("creation_time"), Some("1969-12-31T23:59:59.999999Z"), 0);
+        let _ = av_dict_set(
+            &mut md,
+            Some("creation_time"),
+            Some("1969-12-31T23:59:59.999999Z"),
+            0,
+        );
         CafMuxer::standardize_creation_time(&mut md);
         assert_eq!(
-            av_dict_get(md.as_ref(), "creation_time", None, 0).unwrap().value.as_deref(),
+            av_dict_get(md.as_ref(), "creation_time", None, 0)
+                .unwrap()
+                .value
+                .as_deref(),
             Some("1969-12-31T23:59:59.999999Z")
         );
 
@@ -624,7 +695,10 @@ mod tests {
         let _ = av_dict_set(&mut md, Some("creation_time"), Some("not a time"), 0);
         CafMuxer::standardize_creation_time(&mut md);
         assert_eq!(
-            av_dict_get(md.as_ref(), "creation_time", None, 0).unwrap().value.as_deref(),
+            av_dict_get(md.as_ref(), "creation_time", None, 0)
+                .unwrap()
+                .value
+                .as_deref(),
             Some("not a time")
         );
     }
