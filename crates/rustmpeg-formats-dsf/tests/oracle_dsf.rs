@@ -13,10 +13,9 @@
 //! Fixtures: FATE has no `.dsf` sample (only a SACD ISO this ffmpeg build
 //! cannot demux), so `2L-110.dsf` is a real DSF recording from the
 //! music-metadata test suite (2L, 5644 kHz LSB-first stereo, with an ID3v2
-//! tag holding cover art).  Its attached-picture stream is not ported
-//! (this port has no ID3v2 module), so only the audio stream's packets are
-//! asserted for it; the ID3 tag itself is still located and skipped by
-//! `read_id3`.  The remaining fixtures are spec-conformant DSF containers
+//! tag holding cover art).  This file only asserts the audio stream's
+//! packets; the ID3 metadata text and the APIC attached-picture stream are
+//! covered by `oracle_dsf_id3.rs`.  The remaining fixtures are spec-conformant DSF containers
 //! carrying real 1-bit sigma-delta streams rendered from a sine and
 //! validated by ffprobe: `dsf_id3.dsf` carries a trailing (empty) ID3v2 tag
 //! and a zero-padded final block, exercising both `read_id3` and the

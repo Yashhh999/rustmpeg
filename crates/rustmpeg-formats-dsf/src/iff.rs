@@ -11,10 +11,11 @@
 //! - Metadata goes to `AVFormatContext.metadata` / `AVStream.metadata`; values
 //!   are the C strings up to the first NUL (what `av_dict_set` copies),
 //!   decoded as UTF-8 (lossy for non-UTF-8 bytes).
-//! - The `ID3 ` chunk inside a DSDIFF `PROP` is located and skipped exactly
-//!   like `ff_id3v2_read` (including the `max_search_size` bounds and the
-//!   v2.4 footer), but ID3 metadata and attached pictures are not exposed:
-//!   this port has no ID3v2 module (same documented limit as `dsfdec.c`).
+//! - The `ID3 ` chunk inside a DSDIFF `PROP` is parsed with the local
+//!   `id3v2.c` port ([`crate::id3v2`]) exactly like `ff_id3v2_read` (including
+//!   the `max_search_size` bounds and the v2.4 footer); APIC frames create
+//!   attached-picture streams and CHAP frames chapters, as in the C
+//!   `ff_id3v2_parse_apic` / `ff_id3v2_parse_chapters` calls.
 //! - `av_log`/`avpriv_request_sample` side effects are not reproduced; the
 //!   returned error codes are.
 //! - `av_assert0(0)` in `iff_read_packet` is unreachable after the header
@@ -425,61 +426,6 @@ impl IffDemuxer {
         Ok(())
     }
 
-    /// `read_id3`: the `ff_id3v2_read` skip loop (metadata/APIC not ported).
-    fn read_id3(io: &mut dyn AvioRead, max_search_size: i64) {
-        const ID3V2_HEADER_SIZE: i64 = 10;
-        if max_search_size != 0 && max_search_size < ID3V2_HEADER_SIZE {
-            return;
-        }
-        let start = io.avio_tell();
-        loop {
-            let off = io.avio_tell();
-            if max_search_size != 0
-                && off - start >= max_search_size - ID3V2_HEADER_SIZE
-            {
-                let _ = io.avio_seek(off, 0);
-                break;
-            }
-            let mut hdr = [0u8; 10];
-            let n = match read_up_to(io, &mut hdr) {
-                Ok(n) => n,
-                Err(_) => 0,
-            };
-            if n != 10 {
-                let _ = io.avio_seek(off, 0);
-                break;
-            }
-            // ff_id3v2_match
-            let matched = &hdr[0..3] == b"ID3"
-                && hdr[3] != 0xff
-                && hdr[4] != 0xff
-                && (hdr[6] & 0x80) == 0
-                && (hdr[7] & 0x80) == 0
-                && (hdr[8] & 0x80) == 0
-                && (hdr[9] & 0x80) == 0;
-            if !matched {
-                let _ = io.avio_seek(off, 0);
-                break;
-            }
-            let len = i64::from(
-                u32::from(hdr[6] & 0x7f) << 21
-                    | u32::from(hdr[7] & 0x7f) << 14
-                    | u32::from(hdr[8] & 0x7f) << 7
-                    | u32::from(hdr[9] & 0x7f),
-            );
-            let end = off + ID3V2_HEADER_SIZE;
-            if end > i64::MAX - len - 10 {
-                return;
-            }
-            let mut end = end + len;
-            // Footer, always 10 bytes, skipped over.
-            if hdr[3] == 4 && hdr[5] & 0x10 != 0 {
-                end += 10;
-            }
-            let _ = io.avio_seek(end, 0);
-        }
-    }
-
     /// `parse_dsd_diin`.
     fn parse_dsd_diin(
         ctx: &mut AVFormatContext,
@@ -614,8 +560,21 @@ impl IffDemuxer {
                     ctx.streams[st].codecpar.sample_rate = (avio_rb32(io) / 8) as i32;
                 }
                 t if t == fourcc(*b"ID3 ") => {
-                    // max_search_size is an unsigned int parameter in C.
-                    Self::read_id3(io, i64::from(size as u32));
+                    // ff_id3v2_read: max_search_size is an unsigned int
+                    // parameter in C, so the uint64 chunk size truncates.
+                    let extra_meta = crate::id3v2::id3v2_read(
+                        io,
+                        crate::id3v2::ID3V2_DEFAULT_MAGIC,
+                        &mut ctx.metadata,
+                        i64::from(size as u32),
+                    );
+                    if !extra_meta.is_empty() {
+                        let ret = crate::id3v2::parse_apic(ctx, &extra_meta)
+                            .and_then(|()| crate::id3v2::parse_chapters(ctx, &extra_meta));
+                        if ret.is_err() {
+                            return ret;
+                        }
+                    }
                     let consumed = (io.avio_tell() as u64).wrapping_sub(orig_pos);
                     if size < consumed {
                         return Err(AVERROR_INVALIDDATA);

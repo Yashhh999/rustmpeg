@@ -13,10 +13,12 @@
 //! channel block each.
 //!
 //! Scope notes:
-//! - ID3v2 tags at the ID3 pointer are located and skipped exactly like
-//!   `ff_id3v2_read`, but their metadata is not exposed and attached-picture
-//!   streams are not created: this port has no ID3v2 module.  The upstream
-//!   demuxer seeks back to offset 28 afterwards, so packets are unaffected.
+//! - ID3v2 tags at the ID3 pointer are parsed with the local `id3v2.c` port
+//!   ([`id3v2`]): text frames land in `AVFormatContext.metadata`, APIC frames
+//!   create attached-picture streams (`AVStream::attached_pic`) and CHAP
+//!   frames create chapters, exactly like `ff_id3v2_read` /
+//!   `ff_id3v2_parse_apic` / `ff_id3v2_parse_chapters`.  The upstream demuxer
+//!   seeks back to offset 28 afterwards, so packets are unaffected.
 //! - The last-packet path (data chunk larger than the audio described by
 //!   `sample count`, i.e. padded final block and/or trailing tag bytes)
 //!   follows the C per-channel read/skip loop literally.
@@ -24,6 +26,7 @@
 #![forbid(unsafe_code)]
 
 pub mod dss;
+pub mod id3v2;
 pub mod iff;
 
 use rustmpeg_codec_core::codec_id::*;
@@ -115,33 +118,22 @@ pub fn probe_bytes(data: &[u8]) -> i32 {
     100
 }
 
-/// `read_id3`: locate the ID3v2 tag at `id3pos` and skip it (plus a v2.4
-/// footer when flagged).  Metadata extraction is not ported; the caller
-/// seeks back to offset 28, so this only mirrors the C reads/seek.
-fn read_id3(io: &mut dyn AvioRead, id3pos: u64) {
+/// `read_id3`: seek to `id3pos`, parse every consecutive ID3v2 tag there
+/// (`ff_id3v2_read` with `max_search_size == 0`), then create the attached
+/// picture streams and chapters.  The caller seeks back to offset 28.
+///
+/// The C demuxer guards this with `pb->seekable & AVIO_SEEKABLE_NORMAL`; the
+/// port's `AvioRead` has no seekable flag (the failing seek below has the
+/// same effect for unseekable inputs).
+fn read_id3(ctx: &mut AVFormatContext, io: &mut dyn AvioRead, id3pos: u64) {
     if id3pos > i64::MAX as u64 || io.avio_seek(id3pos as i64, 0).is_err() {
         return;
     }
-    loop {
-        let mut hdr = [0u8; 10];
-        let n = match read_up_to(io, &mut hdr) {
-            Ok(n) => n,
-            Err(_) => return,
-        };
-        if n != 10 || &hdr[0..3] != b"ID3" {
-            return;
-        }
-        // Syncsafe tag size; v2.4 footer flag adds 10 bytes after the tag.
-        let size = u32::from(hdr[6]) << 21
-            | u32::from(hdr[7]) << 14
-            | u32::from(hdr[8]) << 7
-            | u32::from(hdr[9]);
-        let footer = hdr[3] == 4 && hdr[5] & 0x10 != 0;
-        let total = i64::from(size) + 10 + if footer { 10 } else { 0 };
-        let pos = io.avio_tell();
-        if io.avio_seek(pos.saturating_add(total), 0).is_err() {
-            return;
-        }
+    let extra_meta = id3v2::id3v2_read(io, id3v2::ID3V2_DEFAULT_MAGIC, &mut ctx.metadata, 0);
+    if !extra_meta.is_empty() {
+        // dsfdec.c ignores the return values here too.
+        let _ = id3v2::parse_apic(ctx, &extra_meta);
+        let _ = id3v2::parse_chapters(ctx, &extra_meta);
     }
 }
 
@@ -186,7 +178,7 @@ impl InputFormat for DsfDemuxer {
 
         skip(io, 8)?; // file size
         let id3pos = read_rl64(io)?;
-        read_id3(io, id3pos);
+        read_id3(ctx, io, id3pos);
         let _ = io.avio_seek(28, 0);
 
         // fmt chunk
