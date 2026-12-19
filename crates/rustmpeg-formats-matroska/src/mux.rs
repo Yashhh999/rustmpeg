@@ -2,10 +2,14 @@
 //! EBML header (DocType matroska v4 / read v2), Segment (unknown size),
 //! SeekHead placeholder Void, Info (TimestampScale=1000000, MuxingApp),
 //! Tracks, Chapters (from `AVFormatContext.chapters`, mkv_write_chapters),
-//! one Cluster per `cluster_size`-ish grouping (we emit one
+//! Tags (mkv_write_tags: format/stream/chapter metadata as Tag/SimpleTag,
+//! with per-track reserved DURATION SimpleTags patched by the trailer and
+//! applied in [`finish_buffer`]), one Cluster per `cluster_size`-ish
+//! grouping (we emit one
 //! cluster per write_header..trailer session with SimpleBlocks, then
 //! patch SeekHead/Cues minimally: Cues written at trailer like upstream
-//! default (no live cues), SeekHead entries for Info/Tracks/Cues).
+//! default (no live cues), SeekHead entries for Info/Tracks/Chapters/Tags/
+//! Cues).
 //!
 //! Byte layout matches upstream *structure*; exact byte identity with
 //! oracle muxer is not claimed (UIDs/timestamps/element sizing differ),
@@ -13,11 +17,18 @@
 
 use crate::codec_tags::mkv_string_for_codec;
 use crate::demux::{MatroskaDemuxer, ID_CHAPTERS, ID_CUES, ID_DURATION, ID_CLUSTER, ID_EBML_HEADER, ID_INFO, ID_SEGMENT, ID_SEEKHEAD, ID_TRACKS};
+use crate::language::{ff_convert_lang_to, AV_LANG_ISO639_2_BIBL};
+use crate::tags::{
+    list_metadata_conv, metadata_conv, MetadataConv, ID_SIMPLETAG, ID_TAG, ID_TAGLANG, ID_TAGNAME,
+    ID_TAGSTRING, ID_TAGS, ID_TAGTARGETS, ID_TAGTARGETS_ATTACHUID, ID_TAGTARGETS_CHAPTERUID,
+    ID_TAGTARGETS_TRACKUID, MKV_METADATA_CONV,
+};
 use rustmpeg_format_core::context::InputFormat as MkvInputFormat;
-use crate::ebml::{write_id, write_size_min, write_uint};
+use crate::ebml::{write_id, write_size_min, write_size_width, write_uint};
 use rustmpeg_codec_core::codec_id::*;
 use rustmpeg_format_core::avio::{AvioWrite, MemoryIo};
 use rustmpeg_format_core::context::{OutputFormat, AVFormatContext};
+use rustmpeg_util::opt::AVDictionary;
 use rustmpeg_util::{AVRational, AVPacket};
 
 struct ElemWriter {
@@ -40,6 +51,12 @@ impl ElemWriter {
         self.id(id);
         self.size(w as u64);
         write_uint(&mut self.buf, v, w);
+    }
+    /// `put_ebml_uid()`: a UID always uses a fixed 8-byte payload.
+    fn uid_elem(&mut self, id: u32, uid: u64) {
+        self.id(id);
+        self.size(8);
+        write_uint(&mut self.buf, uid, 8);
     }
     fn str_elem(&mut self, id: u32, s: &str) {
         self.id(id);
@@ -76,6 +93,57 @@ fn uint_width(mut v: u64) -> usize {
     } else {
         (w - 1).max(1)
     }
+}
+
+/// `DURATION_STRING_LENGTH`: `HH:MM:SS.nnnnnnnnn` is 18 characters, the
+/// written TagString payload also carries the C string's NUL terminator.
+const DURATION_STRING_LENGTH: usize = 19;
+
+/// `DURATION_SIMPLETAG_SIZE`: the reserved Void size for the per-track
+/// DURATION SimpleTag that the trailer patches in (`2 + 1` SimpleTag
+/// id+size, `2 + 1 + 8` TagName "DURATION", `2 + 1 + 19` TagString).
+const DURATION_SIMPLETAG_SIZE: usize = 2 + 1 + (2 + 1 + 8) + (2 + 1 + DURATION_STRING_LENGTH);
+
+/// `put_ebml_void()`: reserve `size` bytes as an EBML Void element.
+fn put_ebml_void(out: &mut Vec<u8>, size: usize) {
+    debug_assert!(size >= 2);
+    write_id(out, 0xEC);
+    let payload = if size < 10 {
+        let payload = size - 2;
+        write_size_min(out, payload as u64);
+        payload
+    } else {
+        let payload = size - 9;
+        write_size_width(out, payload as u64, 8);
+        payload
+    };
+    out.resize(out.len() + payload, 0);
+}
+
+/// `av_dict_get(md, key, NULL, 0)` over the crate's `AVDictionary`.
+fn meta_get<'a>(md: &'a Option<AVDictionary>, key: &str) -> Option<&'a str> {
+    rustmpeg_util::opt::av_dict_get(md.as_ref(), key, None, 0).and_then(|e| e.value.as_deref())
+}
+
+/// `av_dict_get(md, key, NULL, 0)` over the `Vec` metadata stand-in
+/// (case-insensitive exact key match, first entry wins).
+fn meta_get_list<'a>(md: &'a [(String, String)], key: &str) -> Option<&'a str> {
+    md.iter()
+        .find(|(k, _)| rustmpeg_util::opt::av_strcasecmp(k, key) == 0)
+        .map(|(_, v)| v.as_str())
+}
+
+/// The `(key, value)` entries of a dictionary (entries without a value are
+/// skipped; `mkv_write_simpletag` would pass a NULL string upstream).
+fn meta_entries(md: &Option<AVDictionary>) -> Vec<(String, String)> {
+    md.as_ref()
+        .map(|d| {
+            d.entries()
+                .iter()
+                .filter_map(|e| e.value.as_ref().map(|v| (e.key.clone(), v.clone())))
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// Matroska muxer state.
@@ -116,6 +184,28 @@ pub struct MatroskaMuxer {
     cluster_buf: Vec<u8>,
     /// One-packet audio cache (matroskaenc `cur_audio_pkt`).
     cur_audio_pkt: Option<AVPacket>,
+    /// Buffered content of the current Tags element (`mkv->tags.bc`): the
+    /// Tag elements written by chapter tags, format tags and stream tags.
+    tags_buf: Vec<u8>,
+    /// Absolute position of the header Tags element (0 = none).
+    tags_pos: usize,
+    /// Absolute position of the header Tags element's content (for the
+    /// DURATION SimpleTag patches).
+    tags_content_pos: usize,
+    /// `mkv->wrote_tags`.
+    wrote_tags: bool,
+    /// `mkv->tracks[i].uid` (TrackUID; the target of stream tags).
+    track_uids: Vec<u64>,
+    /// `mkv->tracks[i].duration_offset`, relative to the Tags content
+    /// (0 = no reserved DURATION slot).
+    duration_offsets: Vec<usize>,
+    /// `mkv->tracks[i].duration` in stream time_base units
+    /// (`FFMAX(ts + duration)` over the stream's packets).
+    track_durations: Vec<i64>,
+    /// DURATION SimpleTags assembled by `write_trailer` at their absolute
+    /// output position; applied by [`finish_buffer`] because the output is
+    /// not seekable.
+    duration_patches: Vec<(usize, [u8; DURATION_SIMPLETAG_SIZE])>,
 }
 
 impl MatroskaMuxer {
@@ -220,6 +310,13 @@ impl MatroskaMuxer {
         pkt: &AVPacket,
     ) -> Result<(), i32> {
         let ts_ms = pkt_pts_ms(pkt);
+        // mkv_write_packet_internal(): mkv->duration / track->duration are
+        // the running maxima of ts + duration in the stream time_base.
+        let idx = pkt.stream_index.max(0) as usize;
+        let ts = if pkt.pts == rustmpeg_util::AV_NOPTS_VALUE { 0 } else { pkt.pts };
+        if let Some(d) = self.track_durations.get_mut(idx) {
+            *d = (*d).max(ts + pkt.duration.max(0));
+        }
         if !self.cluster_open {
             if !self.live {
                 let pos = if self.dash { 0 } else { io.avio_tell() };
@@ -235,8 +332,15 @@ impl MatroskaMuxer {
         self.write_block(io, pkt)
     }
 
-    fn build_header(&mut self, ctx: &AVFormatContext, out: &mut Vec<u8>) -> Result<(), i32> {
+    fn build_header(&mut self, ctx: &mut AVFormatContext, out: &mut Vec<u8>) -> Result<(), i32> {
         self.chapters_pos = 0;
+        self.tags_pos = 0;
+        self.tags_content_pos = 0;
+        self.tags_buf.clear();
+        self.track_uids.clear();
+        self.duration_offsets.clear();
+        self.track_durations.clear();
+        self.duration_patches.clear();
         // EBML header
         let mut h = ElemWriter::new();
         h.uint_elem(0x4286, 1); // EBMLVersion
@@ -261,10 +365,11 @@ impl MatroskaMuxer {
         // Upstream reserves space; we write placeholder Void of 64 bytes then overwrite at trailer in seekable buffer.
         // Live output (webm_chunk) writes no SeekHead at all (matroskaenc `is_live`).
         if !self.live {
-            // One Seek entry per level-1 element: Info, Tracks, Cues, plus
-            // Chapters when chapters are muxed. A 4-byte SeekPosition still
-            // fits the extra entry in 72 bytes.
-            let reserve = if ctx.chapters.is_empty() { 58 } else { 72 };
+            // `mkv_start_seekhead()` reserves MAX_SEEKHEAD_ENTRIES entries
+            // unconditionally (7 * 21 + 14 bytes); the entries themselves
+            // (Info, Tracks, Chapters, Tags, Cues) are written by
+            // `finish_buffer`.
+            let reserve = 161;
             self.seekhead_pos = out.len();
             write_id(out, ID_SEEKHEAD);
             write_size_min(out, reserve);
@@ -277,8 +382,11 @@ impl MatroskaMuxer {
         self.info_pos = out.len();
         let mut info = ElemWriter::new();
         info.uint_elem(0x2AD7B1, 1_000_000); // TimestampScale
+        if let Some(title) = meta_get(&ctx.metadata, "title") {
+            info.str_elem(0x7BA9, title); // Title
+        }
         info.str_elem(0x4D80, "rustmpeg"); // MuxingApp
-        info.str_elem(0x5741, "rustmpeg"); // WritingApp
+        info.str_elem(0x5741, meta_get(&ctx.metadata, "encoding_tool").unwrap_or("rustmpeg")); // WritingApp
         if !self.live {
             // Duration patched at trailer (placeholder float64)
             info.float64_elem(0x4489, 0.0);
@@ -294,6 +402,15 @@ impl MatroskaMuxer {
             let mut te = ElemWriter::new();
             te.uint_elem(0xD7, (i + 1) as u64); // TrackNumber
             te.uint_elem(0x73C5, (i + 1) as u64); // TrackUID
+            self.track_uids.push((i + 1) as u64);
+            if let Some(title) = meta_get_list(&st.metadata, "title") {
+                te.str_elem(0x536E, title); // TrackName
+            }
+            let language = match meta_get_list(&st.metadata, "language") {
+                Some(l) if !l.is_empty() => l,
+                _ => "und",
+            };
+            te.str_elem(0x22B59C, language); // TrackLanguage
             let ttype: u64 = match st.codecpar.codec_type {
                 AVMEDIA_TYPE_VIDEO => 1,
                 AVMEDIA_TYPE_AUDIO => 2,
@@ -349,12 +466,195 @@ impl MatroskaMuxer {
         let _ = &mut iw;
 
         // Chapters (mkv_write_chapters) come after Tracks and before
-        // Attachments/Tags.
+        // Attachments/Tags. Chapter tags go into the Tags buffer.
         let chapters_pos = out.len();
         if self.write_chapters(ctx, out)? {
             self.chapters_pos = chapters_pos;
         }
+
+        // Tags (mkv_write_tags), after Chapters/Attachments.
+        let tags_pos = out.len();
+        if self.write_tags(ctx, out) {
+            self.tags_pos = tags_pos;
+        }
         Ok(())
+    }
+
+    /// `mkv_write_simpletag()`: uppercase the key (spaces become `_`),
+    /// split off a trailing `-lang` suffix that names a language (which is
+    /// then written as TagLanguage) and emit TagName/TagLanguage/TagString.
+    fn write_simpletag(w: &mut ElemWriter, key: &str, value: &str) {
+        let mut key = key.to_string();
+        let mut lang: Option<&str> = None;
+        if let Some(pos) = key.rfind('-') {
+            if let Some(l) = ff_convert_lang_to(&key[pos + 1..], AV_LANG_ISO639_2_BIBL) {
+                lang = Some(l);
+                key.truncate(pos);
+            }
+        }
+        let key: String = key
+            .chars()
+            .map(|c| match c {
+                ' ' => '_',
+                'a'..='z' => c.to_ascii_uppercase(),
+                _ => c,
+            })
+            .collect();
+        let mut tag = ElemWriter::new();
+        tag.str_elem(ID_TAGNAME, &key);
+        if let Some(lang) = lang {
+            tag.str_elem(ID_TAGLANG, lang);
+        }
+        tag.str_elem(ID_TAGSTRING, value);
+        w.master(ID_SIMPLETAG, &tag.buf);
+    }
+
+    /// `mkv_check_tag_name()`: names handled elsewhere (Info/Track
+    /// elements) are not duplicated as tags.
+    fn check_tag_name(name: &str, elementid: u32) -> bool {
+        fn ne(a: &str, b: &str) -> bool {
+            rustmpeg_util::opt::av_strcasecmp(a, b) != 0
+        }
+        ne(name, "title")
+            && ne(name, "stereo_mode")
+            && ne(name, "creation_time")
+            && ne(name, "encoding_tool")
+            && ne(name, "duration")
+            && (elementid != ID_TAGTARGETS_TRACKUID || ne(name, "language"))
+            && (elementid != ID_TAGTARGETS_ATTACHUID
+                || (ne(name, "filename") && ne(name, "mimetype")))
+    }
+
+    /// `mkv_write_tag()`: append one Tag element (Targets + SimpleTags and,
+    /// when `reserved_size` is nonzero, a trailing Void for the DURATION
+    /// SimpleTag patched by the trailer) to `tags`. Returns the number of
+    /// bytes appended (0 when nothing was written).
+    fn write_tag(
+        tags: &mut Vec<u8>,
+        metadata: &[(String, String)],
+        elementid: u32,
+        uid: u64,
+        reserved_size: usize,
+    ) -> usize {
+        let mut content = ElemWriter::new();
+        // mkv_write_tag_targets()
+        let mut targets = ElemWriter::new();
+        if elementid != 0 {
+            targets.uid_elem(elementid, uid);
+        }
+        content.master(ID_TAGTARGETS, &targets.buf);
+        let mut tag_written = false;
+        for (key, value) in metadata {
+            if Self::check_tag_name(key, elementid) {
+                Self::write_simpletag(&mut content, key, value);
+                tag_written = true;
+            }
+        }
+        if reserved_size != 0 {
+            put_ebml_void(&mut content.buf, reserved_size);
+        } else if !tag_written {
+            return 0;
+        }
+        let mut tag = ElemWriter::new();
+        tag.bytes_elem(ID_TAG, &content.buf);
+        let n = tag.buf.len();
+        tags.extend_from_slice(&tag.buf);
+        n
+    }
+
+    /// `mkv_write_tags()`: convert generic metadata names to their Matroska
+    /// spellings, write the format tag, one tag per (non-attachment) stream
+    /// with a reserved DURATION slot, then the Tags element itself.
+    /// Returns whether a Tags element was written.
+    fn write_tags(&mut self, ctx: &mut AVFormatContext, out: &mut Vec<u8>) -> bool {
+        self.wrote_tags = true;
+        // ff_metadata_conv_ctx(s, ff_mkv_metadata_conv, NULL)
+        let conv: Option<MetadataConv> = Some(MKV_METADATA_CONV);
+        metadata_conv(&mut ctx.metadata, conv, None);
+        for st in &mut ctx.streams {
+            list_metadata_conv(&mut st.metadata, conv, None);
+        }
+        for c in &mut ctx.chapters {
+            list_metadata_conv(&mut c.metadata, conv, None);
+        }
+
+        // Format-level tag: empty Targets.
+        let entries = meta_entries(&ctx.metadata);
+        Self::write_tag(&mut self.tags_buf, &entries, 0, 0, 0);
+
+        // Stream tags, with the DURATION slot when the output is seekable
+        // (modelled as !live: the buffer is patched by `finish_buffer`).
+        let seekable = !self.live;
+        self.duration_offsets = vec![0; ctx.streams.len()];
+        self.track_durations = vec![0; ctx.streams.len()];
+        for i in 0..ctx.streams.len() {
+            let reserved = if seekable { DURATION_SIMPLETAG_SIZE } else { 0 };
+            let entries = ctx.streams[i].metadata.clone();
+            let before = self.tags_buf.len();
+            let n = Self::write_tag(
+                &mut self.tags_buf,
+                &entries,
+                ID_TAGTARGETS_TRACKUID,
+                self.track_uids.get(i).copied().unwrap_or(0),
+                reserved,
+            );
+            if reserved != 0 && n != 0 {
+                self.duration_offsets[i] = before + n - reserved;
+            }
+        }
+        // Attachments are not muxed by this crate: no ATTACHMENTUID tags.
+
+        if self.tags_buf.is_empty() {
+            return false;
+        }
+        let tags_start = out.len();
+        let mut w = ElemWriter::new();
+        w.master(ID_TAGS, &self.tags_buf);
+        out.extend_from_slice(&w.buf);
+        self.tags_content_pos = tags_start + w.buf.len() - self.tags_buf.len();
+        true
+    }
+
+    /// `mkv_write_trailer()`'s per-track DURATION SimpleTag patch: format the
+    /// accumulated track duration and remember the bytes at their absolute
+    /// output position for [`finish_buffer`].
+    fn patch_track_durations(&mut self, ctx: &AVFormatContext) {
+        self.duration_patches.clear();
+        for (i, &rel) in self.duration_offsets.iter().enumerate() {
+            if rel == 0 {
+                continue;
+            }
+            let Some(st) = ctx.streams.get(i) else { continue };
+            let duration = self.track_durations.get(i).copied().unwrap_or(0);
+            let tb = st.time_base;
+            let duration_sec = if tb.den != 0 {
+                // av_q2d(st->time_base) * track->duration, same order as C.
+                duration as f64 * (f64::from(tb.num) / f64::from(tb.den))
+            } else {
+                0.0
+            };
+            // snprintf("%02d:%02d:%012.9f"), then the TagString payload is
+            // DURATION_STRING_LENGTH bytes including the NUL terminator.
+            let text = format!(
+                "{:02}:{:02}:{:012.9}",
+                duration_sec as i64 / 3600,
+                (duration_sec as i64 / 60) % 60,
+                duration_sec % 60.0
+            );
+            let mut duration_string = [0u8; DURATION_STRING_LENGTH];
+            let n = text.len().min(DURATION_STRING_LENGTH);
+            duration_string[..n].copy_from_slice(&text.as_bytes()[..n]);
+            let mut content = ElemWriter::new();
+            content.str_elem(ID_TAGNAME, "DURATION");
+            content.bytes_elem(ID_TAGSTRING, &duration_string);
+            let mut simpletag = ElemWriter::new();
+            simpletag.master(ID_SIMPLETAG, &content.buf);
+            let abs = self.tags_content_pos + rel;
+            let mut patch = [0u8; DURATION_SIMPLETAG_SIZE];
+            let n = simpletag.buf.len().min(DURATION_SIMPLETAG_SIZE);
+            patch[..n].copy_from_slice(&simpletag.buf[..n]);
+            self.duration_patches.push((abs, patch));
+        }
     }
 
     /// `mkv_new_chapter_ids_needed()`: ids are regenerated (i + 1) when any
@@ -374,8 +674,10 @@ impl MatroskaMuxer {
     /// `mkv_write_chapters()`: Chapters > EditionEntry
     /// (EditionFlagDefault unless WebM) > ChapterAtom(UID, TimeStart,
     /// TimeEnd, ChapterDisplay(ChapString, ChapLanguage "und")).
-    /// Chapter tags (mkv_write_tag for the chapter metadata) are not
-    /// written: the Tags element is not ported.
+    /// Chapter metadata that survives `mkv_check_tag_name` is written as a
+    /// Tag targeted at the ChapterUID: into the pending Tags buffer while
+    /// the header is assembled, or into a fresh Tags element after the
+    /// Chapters element once `mkv_write_tags()` already ran (trailer path).
     fn write_chapters(&mut self, ctx: &AVFormatContext, out: &mut Vec<u8>) -> Result<bool, i32> {
         if ctx.chapters.is_empty() || self.wrote_chapters {
             return Ok(false);
@@ -384,6 +686,7 @@ impl MatroskaMuxer {
         let create_new_ids = Self::new_chapter_ids_needed(ctx);
         let mut chapters = ElemWriter::new();
         let mut edition = ElemWriter::new();
+        let mut dyn_tags: Vec<u8> = Vec::new();
         if !self.webm {
             edition.uint_elem(0x45DB, 1); // EditionFlagDefault
         }
@@ -405,11 +708,30 @@ impl MatroskaMuxer {
                 atom.master(0x80, &disp.buf); // ChapterDisplay
             }
             edition.master(0xB6, &atom.buf); // ChapterAtom
+
+            if !self.webm {
+                // ff_metadata_conv(&c->metadata, ff_mkv_metadata_conv, NULL)
+                let mut cm = c.metadata.clone();
+                list_metadata_conv(&mut cm, Some(MKV_METADATA_CONV), None);
+                let tags = if self.wrote_tags {
+                    &mut dyn_tags
+                } else {
+                    &mut self.tags_buf
+                };
+                Self::write_tag(tags, &cm, ID_TAGTARGETS_CHAPTERUID, uid, 0);
+            }
         }
         chapters.master(0x45B9, &edition.buf); // EditionEntry
         let mut w = ElemWriter::new();
         w.master(ID_CHAPTERS, &chapters.buf);
         out.extend_from_slice(&w.buf);
+        if !dyn_tags.is_empty() {
+            // mkv_write_chapters(): tags written after mkv_write_tags() end
+            // up in a second Tags element right after Chapters.
+            let mut tw = ElemWriter::new();
+            tw.master(ID_TAGS, &dyn_tags);
+            out.extend_from_slice(&tw.buf);
+        }
         self.wrote_chapters = true;
         Ok(true)
     }
@@ -507,6 +829,10 @@ impl OutputFormat for MatroskaMuxer {
             self.chapters_pos = chapters_pos;
             io.avio_write(&chapters)?;
         }
+        // mkv_write_trailer(): patch the per-track DURATION SimpleTags into
+        // the reserved slots (applied by `finish_buffer`, AvioWrite has no
+        // seek).
+        self.patch_track_durations(ctx);
         io.avio_flush()
     }
 }
@@ -524,7 +850,7 @@ fn pkt_pts_ms(pkt: &AVPacket) -> i64 {
 /// In-memory finish helper: patches SeekHead positions + Duration into a
 /// completed mux buffer (used by CLI/tests with MemoryIo).
 pub fn patch_seekhead(buf: &mut [u8], info_pos: usize, tracks_pos: usize, cues_pos: usize, duration_ms: f64) {
-    patch_seekhead_entries(buf, info_pos, tracks_pos, 0, cues_pos, duration_ms);
+    patch_seekhead_entries(buf, info_pos, tracks_pos, 0, 0, cues_pos, duration_ms);
 }
 
 fn patch_seekhead_entries(
@@ -532,6 +858,7 @@ fn patch_seekhead_entries(
     info_pos: usize,
     tracks_pos: usize,
     chapters_pos: usize,
+    tags_pos: usize,
     cues_pos: usize,
     duration_ms: f64,
 ) {
@@ -553,6 +880,9 @@ fn patch_seekhead_entries(
     entry(&mut seek, &ID_TRACKS.to_be_bytes(), tracks_pos);
     if chapters_pos > 0 {
         entry(&mut seek, &ID_CHAPTERS.to_be_bytes(), chapters_pos);
+    }
+    if tags_pos > 0 {
+        entry(&mut seek, &ID_TAGS.to_be_bytes(), tags_pos);
     }
     if cues_pos > 0 {
         entry(&mut seek, &ID_CUES.to_be_bytes(), cues_pos);
@@ -642,9 +972,17 @@ pub fn finish_buffer(buf: &mut Vec<u8>, mux: &MatroskaMuxer, duration_ms: f64) {
         mux.info_pos,
         mux.tracks_pos,
         mux.chapters_pos,
+        mux.tags_pos,
         cues_pos,
         duration_ms,
     );
+    // DURATION SimpleTags collected by the trailer (mkv_write_trailer seeks
+    // back into the Tags buffer upstream; the buffer is patched here).
+    for (abs, patch) in &mux.duration_patches {
+        if abs + patch.len() <= buf.len() {
+            buf[*abs..*abs + patch.len()].copy_from_slice(patch);
+        }
+    }
     let _ = MemoryIo::new_writable();
 }
 
@@ -655,6 +993,62 @@ mod tests {
     use rustmpeg_codec_core::codec_par::ChannelLayout;
     use rustmpeg_format_core::avio::MemoryIo;
     use rustmpeg_util::{AVBuffer, AVFrame};
+
+    #[test]
+    fn simpletag_uppercases_and_splits_language() {
+        // mkv_write_simpletag("comment-en", "hello"):
+        // SimpleTag(0x67C8) { TagName(0x45A3) "COMMENT",
+        //                     TagLanguage(0x447A) "eng",
+        //                     TagString(0x4487) "hello" }
+        let mut w = ElemWriter::new();
+        MatroskaMuxer::write_simpletag(&mut w, "comment-en", "hello");
+        let mut expected = vec![0x67, 0xC8, 0x98, 0x45, 0xA3, 0x87];
+        expected.extend_from_slice(b"COMMENT");
+        expected.extend_from_slice(&[0x44, 0x7A, 0x83]);
+        expected.extend_from_slice(b"eng");
+        expected.extend_from_slice(&[0x44, 0x87, 0x85]);
+        expected.extend_from_slice(b"hello");
+        assert_eq!(w.buf, expected);
+
+        // An unknown suffix is not a language: the whole key is uppercased
+        // (and spaces become '_'), so TagName is "MY_TAG-ZZ" (9 bytes) and
+        // the SimpleTag content is 12 + 4 = 16 bytes.
+        let mut w = ElemWriter::new();
+        MatroskaMuxer::write_simpletag(&mut w, "my tag-zz", "v");
+        assert_eq!(&w.buf[..8], &[0x67, 0xC8, 0x90, 0x45, 0xA3, 0x89, b'M', b'Y']);
+        assert!(w.buf.windows(9).any(|s| s == b"MY_TAG-ZZ"));
+    }
+
+    #[test]
+    fn tag_name_filter() {
+        assert!(!MatroskaMuxer::check_tag_name("title", 0));
+        assert!(!MatroskaMuxer::check_tag_name("TITLE", 0));
+        assert!(!MatroskaMuxer::check_tag_name("creation_time", 0));
+        assert!(!MatroskaMuxer::check_tag_name("encoding_tool", 0));
+        assert!(!MatroskaMuxer::check_tag_name("duration", 0));
+        assert!(MatroskaMuxer::check_tag_name("language", 0));
+        assert!(!MatroskaMuxer::check_tag_name("language", ID_TAGTARGETS_TRACKUID));
+        assert!(MatroskaMuxer::check_tag_name("comment", ID_TAGTARGETS_TRACKUID));
+        assert!(!MatroskaMuxer::check_tag_name("filename", ID_TAGTARGETS_ATTACHUID));
+        assert!(!MatroskaMuxer::check_tag_name("mimetype", ID_TAGTARGETS_ATTACHUID));
+        assert!(MatroskaMuxer::check_tag_name("comment", ID_TAGTARGETS_ATTACHUID));
+    }
+
+    #[test]
+    fn void_element_widths() {
+        // put_ebml_void(): 1-byte size below 10 bytes, 8-byte size otherwise.
+        let mut v = Vec::new();
+        put_ebml_void(&mut v, 2);
+        assert_eq!(v, vec![0xEC, 0x80]);
+        let mut v = Vec::new();
+        put_ebml_void(&mut v, 36);
+        assert_eq!(v.len(), 36);
+        // 8-byte size of the 27-byte payload: 0x010000000000001B.
+        assert_eq!(v[0], 0xEC);
+        assert_eq!(v[1], 0x01);
+        assert_eq!(v[8], 0x1B);
+        assert!(v[9..].iter().all(|&b| b == 0));
+    }
 
     #[test]
     fn mux_demux_roundtrip_av() {

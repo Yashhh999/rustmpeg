@@ -2,15 +2,22 @@
 //! probe, EBML header, Info (TimestampScale/Duration), Tracks
 //! (video/audio sub-elements, CodecID mapping incl. PCM bit-depth
 //! refinement, V_FOURCC codec_tag), Clusters with SimpleBlock/BlockGroup
-//! (lacing: none/Xiph/fixed/EBML), timestamp rescaling via TimestampScale.
+//! (lacing: none/Xiph/fixed/EBML), timestamp rescaling via TimestampScale,
+//! Chapters and Tags (Tag/SimpleTag/Targets exported into format, stream
+//! and chapter metadata, see [`crate::tags`]).
 
 use crate::codec_tags::mkv_codec_id_from_string;
 use crate::ebml::{read_id, read_size, read_uint};
+use crate::tags::{
+    convert_tag, dict_set_timestamp, list_set, MatroskaTag, MatroskaTagTarget, MatroskaTags,
+    Metadata,
+};
 use rustmpeg_codec_core::codec_id::*;
 use rustmpeg_codec_core::codec_par::ChannelLayout;
 use rustmpeg_format_core::avformat::AVChapter;
 use rustmpeg_format_core::avio::AvioRead;
 use rustmpeg_format_core::context::{InputFormat, AVFormatContext};
+use rustmpeg_util::opt::av_dict_set;
 use rustmpeg_util::{mktag, AVRational, AV_NOPTS_VALUE, AVERROR_EOF, AVERROR_INVALIDDATA, AVPacket};
 
 pub const AVPROBE_SCORE_MAX: i32 = 100;
@@ -23,7 +30,6 @@ pub const ID_TRACKS: u32 = 0x1654_AE6B;
 pub const ID_CLUSTER: u32 = 0x1F43_B675;
 pub const ID_SEEKHEAD: u32 = 0x114D_9B74;
 pub const ID_CUES: u32 = 0x1C53_BB6B;
-pub const ID_TAGS: u32 = 0x1254_C367;
 pub const ID_ATTACHMENTS: u32 = 0x1941_A469;
 pub const ID_CHAPTERS: u32 = 0x1043_A770;
 
@@ -31,9 +37,12 @@ const ID_TIMESTAMP_SCALE: u32 = 0x2AD7_B1;
 pub const ID_DURATION: u32 = 0x4489;
 const ID_TRACK_ENTRY: u32 = 0xAE;
 const ID_TRACK_NUMBER: u32 = 0xD7;
+const ID_TRACK_UID: u32 = 0x73C5;
 const ID_TRACK_TYPE: u32 = 0x83;
 const ID_CODEC_ID: u32 = 0xE7; // NOTE: actual CodecID is 0x86 (see below constants)
 const ID_CODECID: u32 = 0x86;
+const ID_TRACK_LANGUAGE: u32 = 0x22B59C;
+const ID_TRACK_NAME: u32 = 0x536E;
 const ID_CODEC_PRIVATE: u32 = 0x63A2;
 const ID_VIDEO: u32 = 0xE0;
 const ID_AUDIO: u32 = 0xE1;
@@ -52,6 +61,9 @@ const ID_BLOCK: u32 = 0xA1;
 const ID_BLOCK_REFERENCE: u32 = 0xFB;
 const ID_BLOCK_DURATION: u32 = 0x9B;
 const ID_DOCTYPE: u32 = 0x4282;
+const ID_TITLE: u32 = 0x7BA9;
+const ID_MUXINGAPP: u32 = 0x4D80;
+const ID_DATEUTC: u32 = 0x4461;
 
 // Chapters (matroskadec.c matroska_chapters / matroska_chapter /
 // matroska_chapter_entry / matroska_chapter_display).
@@ -66,9 +78,15 @@ const ID_CHAP_STRING: u32 = 0x85;
 #[derive(Debug, Clone)]
 pub struct TrackState {
     pub track_number: i64,
+    /// `MatroskaTrack.uid` (`TrackUID`, matched by tag targets).
+    pub uid: u64,
     pub codec_id_str: String,
     pub codec_id: i32,
     pub track_type: i64,
+    /// `MatroskaTrack.language` (`TrackLanguage`, default "eng").
+    pub language: String,
+    /// `MatroskaTrack.name` (`TrackName`).
+    pub name: Option<String>,
     pub width: i32,
     pub height: i32,
     pub sample_rate: i32,
@@ -97,6 +115,14 @@ pub struct MatroskaDemuxer {
     pub tracks: Vec<TrackState>,
     /// Parsed `MatroskaChapter` list (`MatroskaDemuxContext.chapters`).
     pub chapters: Vec<ChapterEntry>,
+    /// Parsed `MatroskaTags` list (`MatroskaDemuxContext.tags`).
+    pub tags: Vec<MatroskaTags>,
+    /// `MatroskaDemuxContext.title` (Info Title).
+    pub title: Option<String>,
+    /// `MatroskaDemuxContext.muxingapp` (Info MuxingApp).
+    pub muxingapp: Option<String>,
+    /// `MatroskaDemuxContext.date_utc` (Info DateUTC binary payload).
+    pub date_utc: Vec<u8>,
     /// `FormatContextInternal.chapter_ids_monotonic`, used by the
     /// `avpriv_new_chapter()` emulation when chapters are materialized.
     chapter_ids_monotonic: bool,
@@ -121,6 +147,10 @@ impl MatroskaDemuxer {
             timestamp_scale_ns: 1_000_000,
             tracks: Vec::new(),
             chapters: Vec::new(),
+            tags: Vec::new(),
+            title: None,
+            muxingapp: None,
+            date_utc: Vec::new(),
             chapter_ids_monotonic: false,
             cluster_timecode: 0,
             pending: std::collections::VecDeque::new(),
@@ -209,6 +239,12 @@ impl MatroskaDemuxer {
         }
     }
 
+    /// [`Self::master_end`] clamped so that a malformed child whose header
+    /// runs past its parent never yields a reversed slice range.
+    fn child_end(size: i64, data_start: usize, limit: usize) -> usize {
+        Self::master_end(size, data_start, limit).max(data_start)
+    }
+
     fn parse_info(&mut self, data: &[u8], mut p: usize, end: usize, ctx: &mut AVFormatContext) {
         while p < end {
             let (id, size, _hl, ds) = match Self::elem(data, p) {
@@ -233,6 +269,10 @@ impl MatroskaDemuxer {
                         ctx.bit_rate = (d * 1000.0) as i64;
                     }
                 }
+                // MatroskaDemuxContext.title / muxingapp / date_utc.
+                ID_TITLE => self.title = Some(ebml_utf8(&data[ds..elem_end])),
+                ID_MUXINGAPP => self.muxingapp = Some(ebml_utf8(&data[ds..elem_end])),
+                ID_DATEUTC => self.date_utc = data[ds..elem_end].to_vec(),
                 _ => {}
             }
             p = elem_end;
@@ -258,9 +298,12 @@ impl MatroskaDemuxer {
     fn parse_track_entry(&mut self, data: &[u8], mut p: usize, end: usize) {
         let mut tr = TrackState {
             track_number: 0,
+            uid: 0,
             codec_id_str: String::new(),
             codec_id: 0,
             track_type: 0,
+            language: "eng".to_string(),
+            name: None,
             width: 0,
             height: 0,
             sample_rate: 0,
@@ -285,7 +328,10 @@ impl MatroskaDemuxer {
             };
             match id {
                 ID_TRACK_NUMBER => tr.track_number = read_uint(payload) as i64,
+                ID_TRACK_UID => tr.uid = read_uint(payload),
                 ID_TRACK_TYPE => tr.track_type = read_uint(payload) as i64,
+                ID_TRACK_LANGUAGE => tr.language = ebml_utf8(payload),
+                ID_TRACK_NAME => tr.name = Some(ebml_utf8(payload)),
                 ID_CODECID => {
                     tr.codec_id_str = String::from_utf8_lossy(payload).into_owned();
                 }
@@ -470,6 +516,149 @@ impl MatroskaDemuxer {
                     ch.title.as_deref(),
                 );
                 max_start = ch.start;
+            }
+        }
+    }
+
+    /// `matroska_tags`: the Tag list. Each Tag owns a Targets element and a
+    /// SimpleTag list; a second Targets element restarts from the defaults
+    /// (upstream re-runs `ebml_parse_nest` on the same target struct).
+    fn parse_tags(&mut self, data: &[u8], mut p: usize, end: usize) {
+        while p < end {
+            let (id, size, _hl, ds) = match Self::elem(data, p) {
+                Ok(v) => v,
+                Err(_) => break,
+            };
+            let elem_end = Self::child_end(size, ds, end);
+            if id == crate::tags::ID_TAG {
+                let mut t = MatroskaTags::default();
+                let mut q = ds;
+                while q < elem_end {
+                    let (tid, tsz, _thl, tds) = match Self::elem(data, q) {
+                        Ok(v) => v,
+                        Err(_) => break,
+                    };
+                    let tend = Self::child_end(tsz, tds, elem_end);
+                    match tid {
+                        crate::tags::ID_SIMPLETAG => {
+                            t.tag.push(Self::parse_simpletag(data, tds, tend));
+                        }
+                        crate::tags::ID_TAGTARGETS => {
+                            t.target = Self::parse_tag_targets(data, tds, tend);
+                        }
+                        _ => {}
+                    }
+                    q = tend;
+                    if tsz < 0 {
+                        break;
+                    }
+                }
+                self.tags.push(t);
+            }
+            p = elem_end;
+            if size < 0 {
+                break;
+            }
+        }
+    }
+
+    /// `matroska_simpletag`: TagName/TagString/TagLanguage/TagDefault (the
+    /// spec-buggy `0x44B4` alias shares the `def` field) and nested
+    /// SimpleTags. `lang` starts at the syntax default "und".
+    fn parse_simpletag(data: &[u8], mut p: usize, end: usize) -> MatroskaTag {
+        let mut tag = MatroskaTag::default();
+        while p < end {
+            let (id, size, _hl, ds) = match Self::elem(data, p) {
+                Ok(v) => v,
+                Err(_) => break,
+            };
+            let elem_end = Self::child_end(size, ds, end);
+            match id {
+                crate::tags::ID_TAGNAME => tag.name = Some(ebml_utf8(&data[ds..elem_end])),
+                crate::tags::ID_TAGSTRING => tag.string = Some(ebml_utf8(&data[ds..elem_end])),
+                crate::tags::ID_TAGLANG => tag.lang = ebml_utf8(&data[ds..elem_end]),
+                crate::tags::ID_TAGDEFAULT | crate::tags::ID_TAGDEFAULT_BUG => {
+                    tag.def = read_uint(&data[ds..elem_end]);
+                }
+                crate::tags::ID_SIMPLETAG => {
+                    tag.sub.push(Self::parse_simpletag(data, ds, elem_end));
+                }
+                _ => {}
+            }
+            p = elem_end;
+            if size < 0 {
+                break;
+            }
+        }
+        tag
+    }
+
+    /// `matroska_tagtargets`: type string, type value (default 50) and the
+    /// attachment/chapter/track UIDs.
+    fn parse_tag_targets(data: &[u8], mut p: usize, end: usize) -> MatroskaTagTarget {
+        let mut target = MatroskaTagTarget::default();
+        while p < end {
+            let (id, size, _hl, ds) = match Self::elem(data, p) {
+                Ok(v) => v,
+                Err(_) => break,
+            };
+            let elem_end = Self::child_end(size, ds, end);
+            match id {
+                crate::tags::ID_TAGTARGETS_TYPE => {
+                    target.type_ = Some(ebml_utf8(&data[ds..elem_end]));
+                }
+                crate::tags::ID_TAGTARGETS_TYPEVALUE => {
+                    target.typevalue = read_uint(&data[ds..elem_end]);
+                }
+                crate::tags::ID_TAGTARGETS_TRACKUID => {
+                    target.trackuid = read_uint(&data[ds..elem_end]);
+                }
+                crate::tags::ID_TAGTARGETS_CHAPTERUID => {
+                    target.chapteruid = read_uint(&data[ds..elem_end]);
+                }
+                crate::tags::ID_TAGTARGETS_ATTACHUID => {
+                    target.attachuid = read_uint(&data[ds..elem_end]);
+                }
+                _ => {}
+            }
+            p = elem_end;
+            if size < 0 {
+                break;
+            }
+        }
+        target
+    }
+
+    /// `matroska_convert_tags()`: export every Tag into the metadata of its
+    /// target. Attachments are not demuxed by this crate, so attachment
+    /// targets are dropped (upstream logs a warning instead).
+    fn convert_tags(&mut self, ctx: &mut AVFormatContext) {
+        for t in &self.tags {
+            if t.target.attachuid != 0 {
+                continue;
+            }
+            if t.target.chapteruid != 0 {
+                let uid = t.target.chapteruid;
+                for ch in ctx.chapters.iter_mut().filter(|c| c.id as u64 == uid) {
+                    let mut md = Metadata::List(&mut ch.metadata);
+                    convert_tag(&t.tag, &mut md, None);
+                }
+            } else if t.target.trackuid != 0 {
+                let uid = t.target.trackuid;
+                // Every track whose UID matches (upstream loops over all of
+                // them and updates each matching stream).
+                for idx in 0..self.tracks.len() {
+                    if self.tracks[idx].uid != uid {
+                        continue;
+                    }
+                    if let Some(st) = ctx.streams.get_mut(idx) {
+                        let mut md = Metadata::List(&mut st.metadata);
+                        convert_tag(&t.tag, &mut md, None);
+                    }
+                }
+            } else {
+                let mut md = Metadata::Dict(&mut ctx.metadata);
+                convert_tag(&t.tag, &mut md, t.target.type_.as_deref());
             }
         }
     }
@@ -789,6 +978,7 @@ impl InputFormat for MatroskaDemuxer {
                 ID_INFO => self.parse_info(&data, ds, elem_end, ctx),
                 ID_TRACKS => self.parse_tracks(&data, ds, elem_end),
                 ID_CHAPTERS => self.parse_chapters(&data, ds, elem_end),
+                crate::tags::ID_TAGS => self.parse_tags(&data, ds, elem_end),
                 _ => {}
             }
             q = elem_end;
@@ -800,6 +990,19 @@ impl InputFormat for MatroskaDemuxer {
             let d_ms1000 = ctx.bit_rate as f64 / 1000.0; // duration in timescale units (stored *1000)
             ctx.duration = (d_ms1000 * self.timestamp_scale_ns as f64 / 1000.0) as i64;
             ctx.bit_rate = 0;
+        }
+        // matroska_read_header(): Info metadata, in upstream order
+        // (title, encoder, creation_time) and before tracks/chapters/tags.
+        av_dict_set(&mut ctx.metadata, Some("title"), self.title.as_deref(), 0);
+        av_dict_set(&mut ctx.metadata, Some("encoder"), self.muxingapp.as_deref(), 0);
+        if self.date_utc.len() == 8 {
+            let date_utc = i64::from_be_bytes(self.date_utc[..8].try_into().unwrap());
+            // ns since 2001-01-01 -> us since the epoch (matroska_metadata_creation_time).
+            dict_set_timestamp(
+                &mut ctx.metadata,
+                "creation_time",
+                date_utc / 1000 + 978_307_200_000_000,
+            );
         }
         // build streams from tracks
         for tr in &self.tracks {
@@ -834,8 +1037,15 @@ impl InputFormat for MatroskaDemuxer {
                 AV_CODEC_ID_RAWVIDEO => pix_fmt_from_fourcc(&tr.color_space_fourcc),
                 _ => -1,
             };
+            // matroska_parse_tracks(): TrackLanguage (non-"und") and
+            // TrackName become stream metadata before tags are applied.
+            if tr.language != "und" {
+                list_set(&mut st.metadata, "language", Some(&tr.language));
+            }
+            list_set(&mut st.metadata, "title", tr.name.as_deref());
         }
         self.materialize_chapters(ctx);
+        self.convert_tags(ctx);
         ctx.format_name = if doctype.starts_with("webm") { "webm" } else { "matroska,webm" }.to_string();
         ctx.format_long_name = "Matroska".to_string();
         // position io at segment data start for packet reading (linear scan state kept in self.data)

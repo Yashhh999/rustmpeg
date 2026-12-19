@@ -1,0 +1,12 @@
+;FFMETADATA1
+[CHAPTER]
+TIMEBASE=1/1000
+START=0
+END=200
+title=Intro
+comment=chapter one comment
+[CHAPTER]
+TIMEBASE=1/1000
+START=200
+END=500
+title=Main Part
