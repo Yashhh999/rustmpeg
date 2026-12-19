@@ -3786,3 +3786,8 @@
 - mxf_decrypt_triplet key path ported with set_decryption_key/clear_decryption_key (the local AVFormatContext has no key field), and mxf_read_packet now skips AVDISCARD_ALL streams.
 - Oracle: a real OP1a MXF plus two encrypted triplets - ffprobe 9.1 with -cryptokey yields MD5 94ff9b../dd6abb.. which our demuxer reproduces exactly, each decrypted packet equal to the plaintext prefix; wrong/cleared keys match the unkeyed hashes. 47 tests green.
 - Traps: the CLI option is -cryptokey (not -decryption_key, which is the crypto protocol); the essence CBC IV is the ciphertext of the check block; the decrypt count is (data.len()-plaintext_size)>>4; without a key ffprobe still succeeds and returns ciphertext.
+
+## wave-254 - xWMA demuxer (2026-12-19)
+- [DONE] libavformat/xwma.c -> formats-asf/src/xwma.rs (XwmaDemuxer): WMAv2 bitrate normalization (all 6 cases), fake extradata, dpds index -> duration + seek, block reads capped by data_end, read_seek (backward index / byte clamp). AsfReader::skip(0) is now a no-op like avio_seek. 23 + 14 + 2 + 10 tests green.
+- Oracle: 4 real WMAv2/WMAPro payloads re-wrapped in XWMA are recognized by ffprobe; stream durations/bitrates/extradata/timebases match, packet MD5 equals ffmpeg -f md5, and a 0.5 s seek reproduces ffmpeg -ss -c copy exactly.
+- Traps: 22 WMA packets decode to 21 frames because the last two dpds timestamps coincide and av_add_index_entry OVERWRITES the previous entry (a Vec::push port gets this wrong); skipping 0 must not clear sticky EOF; bitrate normalization truncates i64 to int first.
