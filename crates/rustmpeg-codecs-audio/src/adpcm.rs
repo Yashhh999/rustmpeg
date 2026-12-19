@@ -8,6 +8,8 @@ use rustmpeg_codec_core::codec_id::*;
 use rustmpeg_codec_core::codec_par::AVCodecParameters;
 use rustmpeg_codec_core::traits::{Decoder, Encoder, AVERROR_EAGAIN};
 use rustmpeg_util::*;
+// Disambiguate the constant exported by both codec_id::* and util::*.
+use rustmpeg_util::AVMEDIA_TYPE_AUDIO;
 use std::collections::VecDeque;
 
 /// `ff_adpcm_index_table`.

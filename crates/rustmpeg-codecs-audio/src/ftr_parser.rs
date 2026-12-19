@@ -197,21 +197,24 @@ mod tests {
         stream.extend_from_slice(&second);
 
         let mut p = FtrParser::new().with_channels(2);
+        // The channel count is reached on the second header, but the split is
+        // only taken on the byte *after* the last payload byte (skip counts
+        // size - 6 from the header's last byte), so this call buffers all of it.
         let (consumed, pkt) = p.parse(&stream).unwrap();
-        let pkt = pkt.unwrap();
         assert_eq!(consumed, stream.len());
-        assert_eq!(pkt.data(), &stream[..]);
+        assert!(pkt.is_none());
+
+        // The next call starts with that byte: skip hits 0, the buffered frame
+        // is emitted and C returns next == 0 (nothing consumed).
+        let third = frame(1, 3);
+        let (consumed, pkt) = p.parse(&third).unwrap();
+        assert_eq!(consumed, 0);
+        assert_eq!(pkt.unwrap().data(), &stream[..]);
         assert_eq!(p.duration(), 1024);
         assert_eq!(p.key_frame(), 1);
 
-        // A trailing partial packet is buffered and flushed at EOF.
-        let third = frame(1, 3);
-        let (consumed, pkt) = p.parse(&third).unwrap();
-        assert_eq!(consumed, third.len());
-        assert!(pkt.is_none());
-        let (consumed, pkt) = p.parse(&[]).unwrap();
-        assert_eq!(consumed, 0);
-        assert_eq!(pkt.unwrap().data(), &third[..]);
+        // The rest of `third` is discarded (C sets pc->index = 0 after a
+        // split), so an EOF flush has nothing left to emit.
         let (consumed, pkt) = p.parse(&[]).unwrap();
         assert_eq!(consumed, 0);
         assert!(pkt.is_none());

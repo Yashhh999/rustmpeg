@@ -564,8 +564,10 @@ pub const AV_CODEC_ID_H266: i32 = AV_CODEC_ID_VVC;
 
 /// Media type (`AVMediaType`): UNKNOWN=-1 treated as DATA.
 pub const AVMEDIA_TYPE_UNKNOWN: i32 = -1;
-pub const AVMEDIA_TYPE_VIDEO: i32 = 0;
-pub const AVMEDIA_TYPE_AUDIO: i32 = 1;
+// `AVMEDIA_TYPE_VIDEO`/`AUDIO` live in libavutil (rustmpeg-util). Re-export
+// the same items here instead of defining duplicates, so that a glob import
+// of both modules resolves to one item instead of being ambiguous.
+pub use rustmpeg_util::framepool::{AVMEDIA_TYPE_AUDIO, AVMEDIA_TYPE_VIDEO};
 pub const AVMEDIA_TYPE_DATA: i32 = 2;
 pub const AVMEDIA_TYPE_SUBTITLE: i32 = 3;
 pub const AVMEDIA_TYPE_ATTACHMENT: i32 = 4;
