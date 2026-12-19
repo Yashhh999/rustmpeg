@@ -1,8 +1,10 @@
 //! Differential oracle tests against system FFmpeg 9.1 (Gyan full build)
-//! for the raw DVB subtitle demuxer (`dvbsub`) and the binary-text family
-//! (`bin`/`xbin`/`adf`/`idf`, all in `libavformat/bintext.c`).
+//! for the raw DVB subtitle demuxer (`dvbsub`), the binary-text family
+//! (`bin`/`xbin`/`adf`/`idf`, all in `libavformat/bintext.c`) and the
+//! MacCaption demuxer/muxer (`mcc`, `libavformat/mccdec.c` + `mccenc.c`).
 //!
-//! Fixture bytes are embedded as hex under `tests/dvbsub` and `tests/bintext`.
+//! Fixture bytes are embedded as hex under `tests/dvbsub`, `tests/bintext`
+//! and `tests/mcc`.
 //! Expected values were read from:
 //!
 //! ```text
@@ -28,16 +30,18 @@
 //! per fixture.
 
 use rustmpeg_codec_core::codec_id::{
-    AV_CODEC_ID_BINTEXT, AV_CODEC_ID_DVB_SUBTITLE, AV_CODEC_ID_IDF, AV_CODEC_ID_XBIN,
+    AV_CODEC_ID_BINTEXT, AV_CODEC_ID_DVB_SUBTITLE, AV_CODEC_ID_EIA_608, AV_CODEC_ID_IDF,
+    AV_CODEC_ID_SMPTE_436M_ANC, AV_CODEC_ID_XBIN,
 };
 use rustmpeg_format_core::avio::MemoryIo;
 use rustmpeg_format_core::aviobuf::ff_crcEDB88320_update;
-use rustmpeg_format_core::context::{AVFormatContext, InputFormat};
+use rustmpeg_format_core::context::{AVFormatContext, InputFormat, OutputFormat, flags};
 use rustmpeg_format_core::format::media_type;
 use rustmpeg_formats_subs::bintext::{
     AdfDemuxer, BintextDemuxer, IdfDemuxer, XbinDemuxer, bin_probe, idf_probe, xbin_probe,
 };
 use rustmpeg_formats_subs::dvbsub::{DvbsubDemuxer, dvbsub_probe};
+use rustmpeg_formats_subs::mcc::{MccDemuxer, MccMuxer};
 use rustmpeg_util::{
     AV_NOPTS_VALUE, AVERROR_EOF, AVERROR_INVALIDDATA, AVPacket, AVRational, pkt_flag,
 };
@@ -464,4 +468,247 @@ fn crc32_matches_ffprobe() {
     let data = load_hex("tests/bintext/basic.bin.hex");
     assert_eq!(crc32(&data), 0xe0e4_d2de);
     assert_eq!(crc32(b""), 0);
+}
+
+// ---------------------------------------------------------------------------
+// mcc
+// ---------------------------------------------------------------------------
+
+/// One ffprobe packet of an MCC fixture.
+struct MccPacket {
+    size: usize,
+    pts: i64,
+    duration: i64,
+    pos: i64,
+    /// ffprobe `data_hash=CRC32:`.
+    crc: u32,
+}
+
+struct MccFixture {
+    name: &'static str,
+    hex: &'static str,
+    /// Final stream time base (`avpriv_set_pts_info` is re-run on a rate change).
+    time_base: AVRational,
+    /// `eia608_extract=1` (the demuxer default).
+    packets_608: &'static [MccPacket],
+    /// `eia608_extract=0`: SMPTE 436M ANC packets.
+    packets_anc: &'static [MccPacket],
+}
+
+const MCC: &[MccFixture] = &[
+    // Two CTA-708 ANC packets muxed from EIA-608 by ffmpeg (TZ=UTC,
+    // -creation_time 2020-01-02T03:04:05Z, -flags/-fflags +bitexact).
+    MccFixture {
+        name: "basic.mcc",
+        hex: "tests/mcc/basic.mcc.hex",
+        time_base: AVRational::new(1, 30),
+        packets_608: &[
+            MccPacket { size: 36, pts: 30, duration: 1, pos: 1661, crc: 0x12af_e9ed },
+            MccPacket { size: 36, pts: 90, duration: 1, pos: 1770, crc: 0x12af_e9ed },
+        ],
+        packets_anc: &[
+            MccPacket { size: 68, pts: 30, duration: 1, pos: 1661, crc: 0x4584_6531 },
+            MccPacket { size: 68, pts: 90, duration: 1, pos: 1770, crc: 0xf582_c3a7 },
+        ],
+    },
+    // Hand-crafted: two lines with the same time code (merged), a field-2 /
+    // line-11 packet, and a 24-hour wrap (23:59:59:29 -> 00:00:00:00 gives
+    // pts 2591999 -> 2592000).
+    MccFixture {
+        name: "field.mcc",
+        hex: "tests/mcc/field.mcc.hex",
+        time_base: AVRational::new(1, 30),
+        packets_608: &[
+            MccPacket { size: 72, pts: 30, duration: 1, pos: 165, crc: 0xe76d_7bbb },
+            MccPacket { size: 36, pts: 60, duration: 1, pos: 279, crc: 0x12af_e9ed },
+            MccPacket { size: 36, pts: 2_591_999, duration: 1, pos: 390, crc: 0x12af_e9ed },
+            MccPacket { size: 36, pts: 2_592_000, duration: 1, pos: 499, crc: 0x12af_e9ed },
+        ],
+        packets_anc: &[
+            MccPacket { size: 134, pts: 30, duration: 1, pos: 165, crc: 0x2d77_63dc },
+            MccPacket { size: 68, pts: 60, duration: 1, pos: 279, crc: 0xf582_c3a7 },
+            MccPacket { size: 68, pts: 2_591_999, duration: 1, pos: 390, crc: 0x4584_6531 },
+            MccPacket { size: 68, pts: 2_592_000, duration: 1, pos: 499, crc: 0x4584_6531 },
+        ],
+    },
+    // A mid-file `Time Code Rate=25` re-inits the tracker (last_ts resets to
+    // 0), and the stream time base becomes 1/25.
+    MccFixture {
+        name: "rate.mcc",
+        hex: "tests/mcc/rate.mcc.hex",
+        time_base: AVRational::new(1, 25),
+        packets_608: &[
+            MccPacket { size: 36, pts: 30, duration: 1, pos: 50, crc: 0x12af_e9ed },
+            MccPacket { size: 36, pts: 50, duration: 1, pos: 177, crc: 0x12af_e9ed },
+        ],
+        packets_anc: &[
+            MccPacket { size: 68, pts: 30, duration: 1, pos: 50, crc: 0x4584_6531 },
+            MccPacket { size: 68, pts: 50, duration: 1, pos: 177, crc: 0x4584_6531 },
+        ],
+    },
+];
+
+/// Demux every packet of `f` with the given `eia608_extract` option.
+fn demux_mcc(f: &MccFixture, extract: bool) -> (AVFormatContext, Vec<AVPacket>) {
+    let data = load_hex(f.hex);
+    let mut demux = MccDemuxer::new();
+    demux.eia608_extract = extract;
+    let mut ctx = AVFormatContext::new(f.name);
+    let mut io = MemoryIo::from_slice(&data);
+    demux
+        .read_header(&mut ctx, &mut io)
+        .unwrap_or_else(|e| panic!("{} header: {e}", f.name));
+    let mut packets = Vec::new();
+    loop {
+        match demux.read_packet(&mut ctx, &mut io) {
+            Ok(p) => packets.push(p),
+            Err(e) => {
+                assert_eq!(e, AVERROR_EOF, "{} read end", f.name);
+                break;
+            }
+        }
+    }
+    (ctx, packets)
+}
+
+fn check_mcc(f: &MccFixture) {
+    let data = load_hex(f.hex);
+    assert_eq!(MccDemuxer::probe_bytes(&data), 100, "{} probe", f.name);
+
+    for (extract, expected) in [(true, f.packets_608), (false, f.packets_anc)] {
+        let (ctx, packets) = demux_mcc(f, extract);
+        assert_eq!(ctx.format_name, "mcc", "{} format", f.name);
+        assert_eq!(ctx.format_long_name, "MacCaption", "{} long", f.name);
+        assert_eq!(ctx.streams.len(), 1, "{} streams", f.name);
+        let st = &ctx.streams[0];
+        assert_eq!(st.time_base, f.time_base, "{} time_base", f.name);
+        if extract {
+            assert_eq!(st.codecpar.codec_id, AV_CODEC_ID_EIA_608, "{} codec", f.name);
+            assert_eq!(
+                st.codecpar.codec_type,
+                media_type::SUBTITLE,
+                "{} type",
+                f.name
+            );
+        } else {
+            assert_eq!(
+                st.codecpar.codec_id,
+                AV_CODEC_ID_SMPTE_436M_ANC,
+                "{} codec",
+                f.name
+            );
+            assert_eq!(st.codecpar.codec_type, media_type::DATA, "{} type", f.name);
+            assert_eq!(
+                st.metadata,
+                vec![("data_type".to_string(), "vbi_vanc_smpte_436M".to_string())],
+                "{} metadata",
+                f.name
+            );
+        }
+        assert_eq!(packets.len(), expected.len(), "{} packet count", f.name);
+        for (i, (p, e)) in packets.iter().zip(expected).enumerate() {
+            assert_eq!(p.size(), e.size, "{} pkt {i} size", f.name);
+            assert_eq!(p.pts, e.pts, "{} pkt {i} pts", f.name);
+            assert_eq!(p.dts, e.pts, "{} pkt {i} dts", f.name);
+            assert_eq!(p.duration, e.duration, "{} pkt {i} duration", f.name);
+            assert_eq!(p.pos, e.pos, "{} pkt {i} pos", f.name);
+            assert_eq!(p.stream_index, 0, "{} pkt {i} stream", f.name);
+            assert_eq!(p.flags, pkt_flag::KEY, "{} pkt {i} flags", f.name);
+            assert_eq!(crc32(p.data()), e.crc, "{} pkt {i} crc", f.name);
+        }
+        if extract {
+            assert_eq!(
+                ctx.streams[0].start_time,
+                expected.first().map_or(AV_NOPTS_VALUE, |p| p.pts),
+                "{} start_time",
+                f.name
+            );
+        }
+    }
+}
+
+#[test]
+fn oracle_mcc() {
+    for f in MCC {
+        check_mcc(f);
+    }
+}
+
+/// Mux the demuxed packets and compare with the fixture bytes (oracle
+/// output of system ffmpeg 9.1 under TZ=UTC).
+fn mux_mcc(
+    ctx: &mut AVFormatContext,
+    packets: &[AVPacket],
+    configure: impl FnOnce(&mut MccMuxer),
+) -> Vec<u8> {
+    ctx.flags |= flags::BITEXACT;
+    let mut mux = MccMuxer::new();
+    mux.creation_time = "2020-01-02T03:04:05Z".to_string();
+    configure(&mut mux);
+    let mut io = MemoryIo::new_writable();
+    mux.write_header(ctx, &mut io).unwrap();
+    for p in packets {
+        mux.write_packet(ctx, &mut io, p).unwrap();
+    }
+    mux.write_trailer(ctx, &mut io).unwrap();
+    io.into_bytes()
+}
+
+#[test]
+fn oracle_mcc_mux_roundtrip() {
+    let f = &MCC[0];
+    let expected = load_hex(f.hex);
+
+    // EIA-608 packets go through the inline eia608_to_smpte436m filter.
+    let (mut ctx, packets) = demux_mcc(f, true);
+    let out = mux_mcc(&mut ctx, &packets, |m| {
+        m.override_time_code_rate = Some("30".to_string());
+    });
+    assert_eq!(out, expected, "eia_608 roundtrip");
+
+    // SMPTE 436M ANC packets are copied verbatim.
+    let (mut ctx, packets) = demux_mcc(f, false);
+    let out = mux_mcc(&mut ctx, &packets, |m| {
+        m.override_time_code_rate = Some("30".to_string());
+    });
+    assert_eq!(out, expected, "smpte_436m_anc roundtrip");
+}
+
+#[test]
+fn oracle_mcc_mux_versions_and_dropframe() {
+    let f = &MCC[0];
+
+    let (mut ctx, packets) = demux_mcc(f, false);
+    let out = mux_mcc(&mut ctx, &packets, |m| {
+        m.override_time_code_rate = Some("30".to_string());
+        m.mcc_version = 1;
+    });
+    assert_eq!(out, load_hex("tests/mcc/basic_v1.mux.mcc.hex"), "mcc v1");
+
+    let (mut ctx, packets) = demux_mcc(f, false);
+    let out = mux_mcc(&mut ctx, &packets, |m| {
+        m.override_time_code_rate = Some("30000/1001".to_string());
+    });
+    assert_eq!(out, load_hex("tests/mcc/basic_df.mux.mcc.hex"), "30DF");
+}
+
+#[test]
+fn oracle_mcc_mux_field_and_merge() {
+    let f = &MCC[1];
+
+    // Merged packets re-emit one line per ANC entry; field 2 / line 11 is
+    // rendered as ".1,11" and 24h-wrapped pts go back to 00:00:00:00.
+    let (mut ctx, packets) = demux_mcc(f, false);
+    let out = mux_mcc(&mut ctx, &packets, |m| {
+        m.override_time_code_rate = Some("30".to_string());
+    });
+    assert_eq!(out, load_hex("tests/mcc/field_remux.mux.mcc.hex"), "field remux");
+
+    // MCC version 1 drops the field-2/line-11 packets.
+    let (mut ctx, packets) = demux_mcc(f, false);
+    let out = mux_mcc(&mut ctx, &packets, |m| {
+        m.override_time_code_rate = Some("30".to_string());
+        m.mcc_version = 1;
+    });
+    assert_eq!(out, load_hex("tests/mcc/field_v1.mux.mcc.hex"), "field v1");
 }

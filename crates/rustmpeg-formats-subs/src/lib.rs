@@ -9,6 +9,7 @@ pub mod ass;
 pub mod bintext;
 pub mod dvbsub;
 pub mod jacosub;
+pub mod mcc;
 pub mod microdvd;
 pub mod mpl2;
 pub mod mpsub;
