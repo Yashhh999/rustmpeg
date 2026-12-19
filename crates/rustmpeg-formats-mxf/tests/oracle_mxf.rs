@@ -17,6 +17,7 @@
 //! | `multiple_components.mxf`            | FATE `mxf/`                           | essence groups, multiple components |
 //! | `C0023S01.mxf`                       | FATE `mxf/`                           | XDCAM, multiple descriptors, A-law, Sony extradata |
 //! | `sony00001_prefix.mxf`               | prefix (400000 bytes) of FATE `mxf/Sony-00001.mxf` | 8-channel D-10 AES3 PCM, broken index |
+//! | `opatom_v_noidx.mxf`                 | ffmpeg 9.1 `-f mxf_opatom` mpeg2video, IndexTableSegment key patched to a dark key | OPAtom without an index, `AV_EF_EXPLODE` |
 //!
 //! Stream comparison notes (documented limits, not test bugs):
 //! - `extradata` is not compared: ffprobe's `extradata_size` is produced by
@@ -125,6 +126,11 @@ const FIXTURES: &[Fixture] = &[
         name: "sony00001_prefix",
         data: include_bytes!("fixtures/sony00001_prefix.mxf"),
         expected: include_str!("fixtures/sony00001_prefix.expected"),
+    },
+    Fixture {
+        name: "opatom_v_noidx",
+        data: include_bytes!("fixtures/opatom_v_noidx.mxf"),
+        expected: include_str!("fixtures/opatom_v_noidx.expected"),
     },
 ];
 
@@ -278,6 +284,45 @@ fn packets_and_streams_match_ffprobe() {
 }
 
 // ---------------------------------------------------------------------------
+// Display aspect ratio (AVStream.display_aspect_ratio)
+// ---------------------------------------------------------------------------
+
+/// All `AspectRatio` values (local tag 0x320E, 2-byte size 8) stored in the
+/// descriptor sets of an MXF file, in file order. This is an independent
+/// byte-level oracle: ffprobe prints a *computed* DAR (`width * SAR /
+/// height`), not `AVStream.display_aspect_ratio`.
+fn scan_aspect_ratios(data: &[u8]) -> Vec<(i32, i32)> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i + 12 <= data.len() {
+        if data[i..i + 4] == [0x32, 0x0E, 0x00, 0x08] {
+            let num = i32::from_be_bytes(data[i + 4..i + 8].try_into().unwrap());
+            let den = i32::from_be_bytes(data[i + 8..i + 12].try_into().unwrap());
+            out.push((num, den));
+        }
+        i += 1;
+    }
+    out
+}
+
+#[test]
+fn display_aspect_ratio_matches_descriptor() {
+    // mpeg2_pcm: 64x48 video, descriptor AspectRatio = 4/3.
+    assert_eq!(scan_aspect_ratios(FIXTURES[0].data), vec![(4, 3)]);
+
+    for fx in FIXTURES {
+        let (_, d, _) = demux_all(fx.data);
+        let ours: Vec<(i32, i32)> = d
+            .stream_display_aspect_ratio
+            .iter()
+            .filter(|q| q.num != 0 && q.den != 0)
+            .map(|q| (q.num, q.den))
+            .collect();
+        assert_eq!(ours, scan_aspect_ratios(fx.data), "{}", fx.name);
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Probe
 // ---------------------------------------------------------------------------
 
@@ -345,6 +390,12 @@ fn seek_and_read(
 #[test]
 fn seek_returns_contiguous_suffix() {
     for fx in FIXTURES {
+        // No index table and no `AVFormatContext.bit_rate`: the upstream
+        // byte-seek fallback fails (mxf_read_seek returns AVERROR_INVALIDDATA
+        // when bit_rate is 0). The no-index read path is covered above.
+        if fx.name == "opatom_v_noidx" {
+            continue;
+        }
         let (_, _, all) = demux_all(fx.data);
         if all.is_empty() {
             continue;
@@ -485,6 +536,46 @@ fn header_errors() {
     // Header partition key present but truncated right after it.
     let j2k = FIXTURES[1].data;
     assert!(read_header_only(&j2k[..40]).is_err());
+}
+
+/// `mxf_read_header`: `nb_index_tables == 0 && op == OPAtom &&
+/// error_recognition & AV_EF_EXPLODE` -> AVERROR_INVALIDDATA. The fixture is
+/// an ffmpeg-muxed OPAtom whose IndexTableSegment key was patched to a dark
+/// key, so index synthesis also fails (the first essence KLV length is not a
+/// multiple of the edit-unit count).
+#[test]
+fn opatom_without_index_respects_av_ef_explode() {
+    use rustmpeg_formats_mxf::mxfdec::{AV_EF_CRCCHECK, AV_EF_EXPLODE};
+
+    let fx = FIXTURES
+        .iter()
+        .find(|f| f.name == "opatom_v_noidx")
+        .unwrap();
+
+    // Default error_recognition is AV_EF_CRCCHECK: demux best effort.
+    let mut d = MxfDemuxer::new();
+    assert_eq!(d.error_recognition, AV_EF_CRCCHECK);
+    let mut ctx = AVFormatContext::new("in.mxf");
+    let mut io = MemoryIo::from_slice(fx.data);
+    d.read_header(&mut ctx, &mut io).expect("default read_header");
+
+    // AV_EF_EXPLODE: "cannot demux OPAtom without an index".
+    let mut d = MxfDemuxer::new();
+    d.error_recognition = AV_EF_EXPLODE;
+    let mut ctx = AVFormatContext::new("in.mxf");
+    let mut io = MemoryIo::from_slice(fx.data);
+    assert_eq!(
+        d.read_header(&mut ctx, &mut io).unwrap_err(),
+        AVERROR_INVALIDDATA
+    );
+
+    // A file with an index table is unaffected by AV_EF_EXPLODE.
+    let mut d = MxfDemuxer::new();
+    d.error_recognition = AV_EF_EXPLODE;
+    let mut ctx = AVFormatContext::new("in.mxf");
+    let mut io = MemoryIo::from_slice(FIXTURES[0].data);
+    d.read_header(&mut ctx, &mut io)
+        .expect("indexed read_header with explode");
 }
 
 #[test]

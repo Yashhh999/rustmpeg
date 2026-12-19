@@ -32,9 +32,10 @@
 //! `rustmpeg-codec-core` types cannot carry, or infrastructure not ported):
 //! - `need_parsing` / parser stages are not represented: packets are the raw
 //!   demuxer output, exactly as `mxf_read_packet` produces them.
-//! - Stream display aspect ratio, audio service-type side data and MCA custom
-//!   channel maps have no field; the MCA parser only fills the native-mask
-//!   approximation.
+//! - Audio service-type side data and MCA custom channel maps have no field;
+//!   the MCA parser only fills the native-mask approximation. The stream
+//!   display aspect ratio (`AVStream.display_aspect_ratio`) is exposed as
+//!   [`mxfdec::MxfDemuxer::stream_display_aspect_ratio`].
 //! - `AVFormatContext` has no metadata dictionary: context metadata is
 //!   exposed through [`mxfdec::MxfDemuxer::metadata`] and taken by the muxer
 //!   from [`mxfenc::MxfMuxer::metadata`]. Language conversion uses the
@@ -43,7 +44,9 @@
 //!   encrypted triplets is supplied with
 //!   [`mxfdec::MxfDemuxer::set_decryption_key`]; without it the upstream
 //!   no-key path (`aesc` absent) is followed.
-//! - `error_recognition`/`AV_EF_EXPLODE` is not part of the API (defaults).
+//! - `error_recognition` is a field of [`mxfdec::MxfDemuxer`] rather than of
+//!   the shared format context; `AV_EF_EXPLODE` makes an OPAtom file without
+//!   an index fail in `read_header` exactly like upstream.
 //! - Bitstream filters are not part of the muxer API (`pcm_rechunk`,
 //!   `eia608_to_smpte436m`, `h264_mp4toannexb`): callers hand over packets
 //!   already in the shape the filters would produce.

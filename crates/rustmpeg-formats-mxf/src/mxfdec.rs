@@ -8,12 +8,16 @@
 //!
 //! Not representable through this repo's `AVStream`/`AVCodecParameters` and
 //! therefore not exposed (see the crate docs for the full list): `need_parsing`,
-//! display aspect ratio, MCA custom channel order and audio service type side
-//! data. Mastering-display and content-light metadata (upstream
-//! `coded_side_data`) are exposed as typed per-stream values instead:
-//! [`MxfDemuxer::stream_mastering_display`] / [`MxfDemuxer::stream_content_light`].
-//! `AVFormatContext.key` is likewise not a context field; the AES key for
-//! encrypted triplets is passed with [`MxfDemuxer::set_decryption_key`].
+//! MCA custom channel order and audio service type side data. Values that the
+//! shared stream types cannot carry are exposed as typed per-stream values
+//! instead: [`MxfDemuxer::stream_mastering_display`] /
+//! [`MxfDemuxer::stream_content_light`] (upstream `coded_side_data`) and
+//! [`MxfDemuxer::stream_display_aspect_ratio`] (upstream
+//! `AVStream.display_aspect_ratio`). `AVFormatContext.error_recognition` is
+//! mirrored by [`MxfDemuxer::error_recognition`] (used by the OPAtom
+//! no-index check) and `AVFormatContext.key` is not a context field; the AES
+//! key for encrypted triplets is passed with
+//! [`MxfDemuxer::set_decryption_key`].
 
 use rustmpeg_codec_core::codec_id::*;
 use rustmpeg_codec_core::codec_par::field_order;
@@ -50,6 +54,12 @@ const AVINDEX_KEYFRAME: i32 = 0x0001;
 pub const AVSEEK_FLAG_BACKWARD: i32 = 1;
 /// `AVSEEK_FLAG_ANY`.
 pub const AVSEEK_FLAG_ANY: i32 = 4;
+
+/// `AV_EF_CRCCHECK` (libavutil/error.h), the upstream default of
+/// `AVFormatContext.error_recognition`.
+pub const AV_EF_CRCCHECK: i32 = 1 << 0;
+/// `AV_EF_EXPLODE`: abort on minor error detection.
+pub const AV_EF_EXPLODE: i32 = 1 << 3;
 
 /// `IS_KLV_KEY(x, y)`: prefix compare against `sizeof(y)`.
 fn is_klv_key(key: &Uid, prefix: &[u8]) -> bool {
@@ -697,6 +707,13 @@ pub struct MxfDemuxer {
     pub stream_mastering_display: Vec<Option<AVMasteringDisplayMetadata>>,
     /// Per-stream `AV_PKT_DATA_CONTENT_LIGHT_LEVEL`.
     pub stream_content_light: Vec<Option<AVContentLightMetadata>>,
+    /// Per-stream `AVStream.display_aspect_ratio` (the local `AVStream` has
+    /// no such field). `{0, 0}` when the descriptor carries none.
+    pub stream_display_aspect_ratio: Vec<AVRational>,
+    /// `AVFormatContext.error_recognition` (default `AV_EF_CRCCHECK`). Only
+    /// [`AV_EF_EXPLODE`] changes demuxer behaviour: an OPAtom file without an
+    /// index fails in `read_header` instead of being demuxed best-effort.
+    pub error_recognition: i32,
 }
 
 impl Default for MxfDemuxer {
@@ -731,6 +748,8 @@ impl MxfDemuxer {
             stream_tracks: Vec::new(),
             stream_mastering_display: Vec::new(),
             stream_content_light: Vec::new(),
+            stream_display_aspect_ratio: Vec::new(),
+            error_recognition: AV_EF_CRCCHECK,
         }
     }
 
@@ -2202,6 +2221,12 @@ impl MxfDemuxer {
 
         // OPAtom without an index is only an error with AV_EF_EXPLODE
         // (default error_recognition does not include it).
+        if self.nb_index_tables == 0
+            && self.op == MxfOp::OpAtom
+            && (self.error_recognition & AV_EF_EXPLODE) != 0
+        {
+            return Err(AVERROR_INVALIDDATA);
+        }
 
         self.mxf_compute_essence_containers();
         for i in 0..ctx.streams.len() {
@@ -3001,6 +3026,7 @@ impl MxfDemuxer {
         self.stream_tracks.push(None);
         self.stream_mastering_display.push(None);
         self.stream_content_light.push(None);
+        self.stream_display_aspect_ratio.push(AVRational::new(0, 0));
         let track_id = self.groups.tracks[track_idx].track_id;
         let track_name = self.groups.tracks[track_idx].name.clone();
         let data_def = self.groups.sequences[seq_idx].data_definition_ul;
@@ -3186,6 +3212,7 @@ impl MxfDemuxer {
             self.stream_tracks.push(Some(src_idx));
             self.stream_mastering_display.push(None);
             self.stream_content_light.push(None);
+            self.stream_display_aspect_ratio.push(AVRational::new(0, 0));
             ctx.streams[st_idx].id = self.groups.tracks[mat_track_idx].track_id;
 
             let descriptor = self.mxf_resolve_descriptor(
@@ -3386,6 +3413,9 @@ impl MxfDemuxer {
                         "source_track_origin",
                         self.groups.tracks[src_idx].origin,
                     );
+                }
+                if descriptor.aspect_ratio.num != 0 && descriptor.aspect_ratio.den != 0 {
+                    self.stream_display_aspect_ratio[st_idx] = descriptor.aspect_ratio;
                 }
                 ctx.streams[st_idx].codecpar.color_range = mxf_get_color_range(&descriptor);
                 ctx.streams[st_idx].codecpar.color_primaries =
