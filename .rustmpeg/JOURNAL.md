@@ -3775,3 +3775,9 @@
 - id3v1.rs (literal id3v1.c: genre table, 511-byte cap trim, track condition, filesize > 128 guard) called at the start of read_header before the TTA magic check; APE binary items now create attached-picture or attachment streams (ff_img_tags, disposition, stream metadata).
 - Oracle: ID3v1 fields match ffprobe exactly (7 fields, trimming, genre 255 dropped); demux->mux of the ID3v1 file is byte-identical to ffmpeg; binary APE stream 1 = attached PNG, stream 2 = attachment extradata; tag-order hiding matches. 52 tests, EXIT=0.
 - Traps: seekability gating is unconditional here (whole file available); Latin-1/UTF-8 lossy conversions documented; short binary payloads keep CORRUPT for pics but fail for extradata.
+
+## wave-252 - WAV: bext broadcast extension + cue/adtl chapters (2026-12-19)
+- bext.rs: wav_parse_bext_tag (fixed text fields, 64-bit time_reference, UMID 330M formatting, coding history 1 MiB cap) and bwf_write_bext_chunk; wav_metadata_conv applied before the RIFF INFO conversion.
+- chapters.rs: cue entries become AVChapter (tb 1/rate, end NOPTS) with adtl/labl titles, via a literal avpriv_new_chapter port (monotonic ids, duplicate replacement, dict swap-remove semantics).
+- Oracle: the 808-byte ffmpeg bext.wav is reproduced BYTE-IDENTICALLY and its tags match ffprobe; cue/adtl chapters match ffprobe (starts 800/1600/3200, titles Intro/Middle/End). 34 lib + 1 + 11 oracle tests green.
+- Traps: text fields use ffio_read_size (short = INVALIDDATA) while numerics are lenient; UMID parts go through strtoull with overflow saturation; adtl is only consumed if a chapter already exists; odd labl padding uses absolute position parity.
