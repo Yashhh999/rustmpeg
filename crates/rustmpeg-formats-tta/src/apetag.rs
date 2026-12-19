@@ -234,24 +234,33 @@ fn avio_get_str(r: &mut SliceIo<'_>, maxlen: i64, buf: &mut [u8]) -> i32 {
         return -22; // AVERROR(EINVAL)
     }
     // Reserve one byte for the terminating 0: buflen = FFMIN(buflen - 1, maxlen).
-    let buflen = ((buf.len() - 1) as i64).min(maxlen).max(0) as usize;
-    let mut i = 0usize;
+    let buflen = ((buf.len() - 1) as i64).min(maxlen).max(0);
+    let mut i = 0i64;
     while i < buflen {
         let c = r.r8();
-        buf[i] = c;
+        buf[i as usize] = c;
         if c == 0 {
             return (i + 1) as i32;
         }
         i += 1;
     }
-    buf[i] = 0;
-    i as i32
+    buf[i as usize] = 0;
+    // After the buffer is full the C code keeps consuming bytes up to
+    // maxlen looking for the terminator.
+    while i < maxlen {
+        if r.r8() == 0 {
+            return (i + 1) as i32;
+        }
+        i += 1;
+    }
+    maxlen as i32
 }
 
 /// `av_get_packet(pb, pkt, size)`: fill a packet with up to `size` bytes.
-/// A zero-byte read is `AVERROR_EOF`; a short read keeps the bytes read
-/// (`av_append_packet` shrinks the packet and `av_get_packet` only fails on
-/// the error path).
+/// A read that returns nothing at EOF is `AVERROR_EOF` (avio_read checks
+/// avio_feof even for a zero-size request); a short read keeps the bytes
+/// read (`av_append_packet` shrinks the packet and `av_get_packet` only
+/// fails on the error path).
 fn av_get_packet(r: &mut SliceIo<'_>, size: i64) -> Result<AVPacket, i32> {
     let size = usize::try_from(size).map_err(|_| -22i32)?;
     let pos = r.tell();
@@ -260,7 +269,7 @@ fn av_get_packet(r: &mut SliceIo<'_>, size: i64) -> Result<AVPacket, i32> {
     data.resize(size, 0);
     let n = r.read(&mut data);
     data.truncate(n);
-    if n == 0 {
+    if n == 0 && r.pos >= r.data.len() {
         return Err(AVERROR_EOF);
     }
     let mut pkt = AVPacket::new(&data);
@@ -303,6 +312,10 @@ fn ff_get_extradata(r: &mut SliceIo<'_>, st: &mut AVStream, size: i64) -> i32 {
     data.resize(size_usize, 0);
     let n = r.read(&mut data);
     if n != size_usize {
+        // ffio_read_size() shortfall: ff_get_extradata() frees the buffer
+        // it just allocated (extradata = NULL, size 0) and returns the
+        // error (AVERROR_INVALIDDATA even at EOF).
+        st.codecpar.extradata = Vec::new();
         return AVERROR_INVALIDDATA;
     }
     st.codecpar.extradata = data;
@@ -382,6 +395,11 @@ fn ape_tag_read_field(r: &mut SliceIo<'_>, ctx: &mut AVFormatContext) -> i32 {
         }
         value.resize(size_usize, 0);
         let n = r.read(&mut value);
+        if n == 0 && r.pos >= r.data.len() {
+            // avio_read() at EOF: the C code returns the error and the
+            // field is not stored.
+            return AVERROR_EOF;
+        }
         // C: value[c] = 0; av_dict_set(..., DONT_STRDUP_VAL) -> strlen.
         let end = value[..n].iter().position(|&b| b == 0).unwrap_or(n);
         let value = String::from_utf8_lossy(&value[..end]).into_owned();
@@ -795,5 +813,53 @@ mod tests {
         assert_eq!(ctx.streams.len(), 1);
         assert!(ctx.streams[0].attached_pic.is_none());
         assert!(ctx.streams[0].metadata.is_empty());
+    }
+
+    #[test]
+    fn avio_get_str_scans_past_the_buffer() {
+        // 4-byte buffer -> buflen 3; the C code keeps reading up to maxlen
+        // looking for the NUL and returns its offset + 1.
+        let mut r = SliceIo::new(b"abcdef\0rest");
+        let mut buf = [0u8; 4];
+        assert_eq!(avio_get_str(&mut r, 10, &mut buf), 7);
+        assert_eq!(r.tell(), 7);
+        assert_eq!(&buf, b"abc\0");
+        // No NUL within maxlen: maxlen bytes are consumed and returned.
+        let mut r = SliceIo::new(b"abcdefghij");
+        let mut buf = [0u8; 4];
+        assert_eq!(avio_get_str(&mut r, 6, &mut buf), 6);
+        assert_eq!(r.tell(), 6);
+    }
+
+    #[test]
+    fn av_get_packet_zero_size_at_eof_is_eof() {
+        // avio_read() checks avio_feof() even for a zero-size request.
+        let mut r = SliceIo::new(b"");
+        assert_eq!(av_get_packet(&mut r, 0).unwrap_err(), AVERROR_EOF);
+        let mut r = SliceIo::new(b"x");
+        assert_eq!(av_get_packet(&mut r, 0).unwrap().size(), 0);
+    }
+
+    #[test]
+    fn get_extradata_short_read_clears() {
+        let mut ctx = AVFormatContext::new("t.tta");
+        let st = ctx.new_stream();
+        st.codecpar.extradata = vec![9, 9];
+        let mut r = SliceIo::new(b"ab");
+        assert_eq!(ff_get_extradata(&mut r, st, 5), AVERROR_INVALIDDATA);
+        assert!(st.codecpar.extradata.is_empty());
+    }
+
+    #[test]
+    fn read_field_text_value_at_eof_is_eof() {
+        // size 4, flags 0, key "K", no value bytes left.
+        let mut items = Vec::new();
+        wl32(&mut items, 4);
+        wl32(&mut items, 0);
+        items.extend_from_slice(b"K\0");
+        let mut ctx = AVFormatContext::new("t.tta");
+        let mut r = SliceIo::new(&items);
+        assert_eq!(ape_tag_read_field(&mut r, &mut ctx), AVERROR_EOF);
+        assert!(ctx.metadata.is_none());
     }
 }
