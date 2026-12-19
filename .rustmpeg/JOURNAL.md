@@ -3762,3 +3762,7 @@
 - NUT: Syncpoint.wallclock + broadcast wallclock hook, SM_DATA count-before-entries bug fixed, 16-byte PARAM_CHANGE side data, UserData default arm, write_index 0 trim. 15 new tests (36 total); v4 pipe/broadcast/no-index remuxes byte-identical.
 - APE: ff_ape_write_tag with creation_time canonicalisation, ApeMuxer (tag-path muxer), read_seek_flags. 7 new tests (34 integration); the 181-byte APEv2 tag is byte-identical to ffmpeg's.
 - [DONE] util refstruct/slicethread/threadmessage/time (7 oracle tests against real libavutil harnesses).
+
+## wave-249 - image batch 23: DVD sub / DVB sub / DVD nav / JPEG XL parsers (2026-12-19)
+- [DONE] dvdsub_parser.c, dvbsub_parser.c, dvd_nav_parser.c, jpegxl_parser.c -> codecs-image. 5 oracle tests; jpegxl_parser is a full literal port compared per call against the real FFmpeg 9.1 C library (7 FATE headers + 8 fresh JXL codestreams, chunkings, truncations, ISOBMFF wrapping, mutations): packet bytes, return values and every context field equal.
+- Traps: dvdsub's 2-byte length is part of the packet (0 = HD-DVD 32-bit length); dvbsub rescans from index 0 every call and its pts fallback runs only at the end; dvd_nav validates DSI LBA against PCI; jpegxl unpack_signed wraps oddly, ANS starts at -1, width+x0 wraps u32, and the hybrid-uint exponent must be unsigned.
