@@ -31,7 +31,10 @@ pub mod film_grain_params;
 pub mod mastering_display_metadata;
 pub mod mem;
 pub mod parseutils;
+pub mod side_data;
 pub mod spherical;
+pub mod stereo3d;
+pub mod tdrdi;
 pub mod timecode;
 pub mod tree;
 pub mod uuid;
@@ -85,6 +88,27 @@ pub use mastering_display_metadata::{
 pub use spherical::{
     av_spherical_alloc, av_spherical_from_name, av_spherical_projection_name,
     av_spherical_tile_bounds, AVSphericalMapping,
+};
+pub use side_data::{
+    av_frame_side_data_add, av_frame_side_data_clone, av_frame_side_data_desc,
+    av_frame_side_data_free, av_frame_side_data_get, av_frame_side_data_get_c,
+    av_frame_side_data_name, av_frame_side_data_new, av_frame_side_data_remove,
+    av_frame_side_data_remove_by_props, ff_frame_side_data_add_from_buf, AVSideDataDescriptor,
+    AV_FRAME_SIDE_DATA_FLAG_NEW_REF, AV_FRAME_SIDE_DATA_FLAG_REPLACE,
+    AV_FRAME_SIDE_DATA_FLAG_UNIQUE, AV_SIDE_DATA_PROP_CHANNEL_DEPENDENT,
+    AV_SIDE_DATA_PROP_COLOR_DEPENDENT, AV_SIDE_DATA_PROP_GLOBAL, AV_SIDE_DATA_PROP_MULTI,
+    AV_SIDE_DATA_PROP_SIZE_DEPENDENT,
+};
+pub use stereo3d::{
+    av_stereo3d_alloc, av_stereo3d_alloc_size, av_stereo3d_create_side_data,
+    av_stereo3d_from_name, av_stereo3d_primary_eye_from_name, av_stereo3d_primary_eye_name,
+    av_stereo3d_type_name, av_stereo3d_view_from_name, av_stereo3d_view_name, AVStereo3D,
+    AVSTEREO3D_SIZE, AV_STEREO3D_FLAG_INVERT,
+};
+pub use tdrdi::{
+    av_set_tdrdi_display, av_set_tdrdi_header, av_tdrdi_alloc, av_tdrdi_get_display,
+    av_tdrdi_header, AV3DReferenceDisplay, AV3DReferenceDisplaysInfo,
+    AV_TDRDI_MAX_NUM_REF_DISPLAY,
 };
 pub use tree::{AVTree, AVTreeFind, AVTreeNode, AV_TREE_NULL};
 pub use uuid::{
@@ -419,6 +443,7 @@ pub mod pca;
 pub mod pixelutils;
 pub mod random_seed;
 pub mod raw_color_params;
+pub mod reverse;
 
 pub use pca::{ff_pca, ff_pca_add, ff_pca_free, ff_pca_init, PCA};
 pub use pixelutils::{av_pixelutils_get_sad_fn, AvPixelutilsSadFn};
@@ -429,3 +454,4 @@ pub use raw_color_params::{
     av_raw_color_params_alloc, av_raw_color_params_create_side_data, raw_color_params_type,
     AVRawColorParams, AVRawColorParamsCodec, AVProResRawColorParams, AVRW2RawColorParams,
 };
+pub use reverse::ff_reverse;

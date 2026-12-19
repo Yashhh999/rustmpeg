@@ -3669,3 +3669,7 @@
 ## wave-226 - subtitles: SubViewer/SubViewer1/VPplayer (2026-12-19)
 - [DONE] subviewerdec.c, subviewer1dec.c, vplayerdec.c -> formats-subs. 6 new oracle tests (37 lib + 16 + 13 + 6 total green); every packet field matches ffprobe 9.1 exactly.
 - Traps: SubViewer pos is always 0; SubViewer1 payload carries the line terminator NUL; its [DELAY] assigns and is then re-examined; VPlayer .ms is added verbatim.
+
+## wave-227 - util batch 16: reverse/side_data/stereo3d/tdrdi (2026-12-19)
+- [DONE] 4 entries -> rustmpeg-util. 8 oracle tests against a release/9.1 libavutil.a.
+- Traps: num_ref_displays is uint8_t (256 truncates to 0); side_data_desc(-1) casts unsigned; AVStereo3D is 36 bytes and AV3DReferenceDisplay 12 with num_sample_shift at 10; sd_props has non-obvious flag combinations.

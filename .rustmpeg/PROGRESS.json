@@ -28265,10 +28265,10 @@
    "c_file": "libavutil/reverse.c",
    "library": "libavutil",
    "target_crate": "rustmpeg-util",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-util/src/reverse.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-227: oracle_util_batch16 (8 tests) - upstream libavutil tests compiled against a release/9.1 libavutil.a. reverse.rs - ff_reverse[256]; checksum sum=32640 xor=0 plus bit-reversal/involution checks (no upstream test for this file)."
   },
   {
    "c_file": "libavutil/ripemd.c",
@@ -28355,10 +28355,10 @@
    "c_file": "libavutil/side_data.c",
    "library": "libavutil",
    "target_crate": "rustmpeg-util",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-util/src/side_data.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-227: oracle_util_batch16 (8 tests) - upstream libavutil tests compiled against a release/9.1 libavutil.a. side_data.rs - descriptor table and av_frame_side_data_* APIs. Traps: av_frame_side_data_desc(-1) casts to unsigned before indexing; sd_props has gaps and non-obvious props (SPHERICAL = GLOBAL|SIZE_DEPENDENT = 0x5, SEI_UNREGISTERED = MULTI) - the 39-entry table is oracle-compared; removal uses swap_remove exactly like C. Limit: C NULL-buffer paths unrepresentable."
   },
   {
    "c_file": "libavutil/slicethread.c",
@@ -28382,19 +28382,19 @@
    "c_file": "libavutil/stereo3d.c",
    "library": "libavutil",
    "target_crate": "rustmpeg-util",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-util/src/stereo3d.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-227: oracle_util_batch16 (8 tests) - upstream libavutil tests compiled against a release/9.1 libavutil.a. stereo3d.rs - AVStereo3D (36 bytes, no padding), alloc/create_side_data, type/view/primary-eye names. Defaults only set the two rationals to {0,1}."
   },
   {
    "c_file": "libavutil/tdrdi.c",
    "library": "libavutil",
    "target_crate": "rustmpeg-util",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-util/src/tdrdi.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-227: oracle_util_batch16 (8 tests) - upstream libavutil tests compiled against a release/9.1 libavutil.a. tdrdi.rs - AV3DReferenceDisplaysInfo/Display, av_tdrdi_alloc, get/set. Traps: num_ref_displays is uint8_t (256 truncates to 0); AV3DReferenceDisplay is 12 bytes with num_sample_shift at offset 10. Limit: allocation returned as AVBuffer bytes and get_display bounds-checked."
   },
   {
    "c_file": "libavutil/tea.c",
