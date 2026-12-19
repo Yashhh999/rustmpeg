@@ -3898,3 +3898,9 @@
 - nutenc write_globalinfo now standardizes creation_time (%Y-%m-%dT%H:%M:%S.%06dZ UTC via a civil_from_days gmtime port); write_sm_data maps QUALITY_STATS/METADATA_UPDATE/STRINGS_METADATA/IAMF types as no-ops like upstream; read_sm_data literal (is_meta is dead upstream); decode_info_header rejects end<start as ENOMEM and deletes a reused chapter id's title; ff_get_extradata short read is EIO; chapter length wraps.
 - Oracle: meta (chapters/dispositions/language/global metadata), subtitle-stream and creation_time files remux BYTE-IDENTICALLY, as does a header-only empty file; SM_DATA no-ops emit no UserData. 21 + 15 + 9 tests.
 - Traps: NUT CRCs are non-reflected 0x04C11DB7 stored byte-swapped; av_parse_time without a zone is local; an ffmpeg-made empty NUT cannot be demuxed (mux oracle only). Limit: Windows gmtime range for pre-epoch times intentionally diverges.
+
+## wave-275 - SIMD batch 5: emulated_edge_mc, get_pixels, diff_pixels (2026-12-20)
+- videodsp::emulated_edge_mc (emu_edge_vfix/vvar/hfix/hvar incl. the AVX2 vpbroadcastb path), pixblockdsp::get_pixels and diff_pixels (ff_get/diff_pixels_sse2) ported as AVX2 intrinsics with scalar C references and dispatch. 11+11+11+11+13+10 tests, CARGO_EXIT=0.
+- Oracle: exhaustive small edge-MC cases, 300 random shapes with far-out origins, extreme i32 origins, canaries incl. inter-row padding, an independent clamp oracle; every stride and all 65536 byte pairs for diff_pixels.
+- Traps: hadamard8_diff and sum_abs_dctelem rejected (paddusw saturation, upstream FIXME), median_sad/hf_noise rejected (paddw wrap), _approx variants differ from C by design; C's UB pointer arithmetic for extreme origins is defined here as the clamp result.
+- Limits: 8-bit only, 8x8 pixblock, non-negative dst stride, AVX2 edge-MC needs block_w >= 8.
