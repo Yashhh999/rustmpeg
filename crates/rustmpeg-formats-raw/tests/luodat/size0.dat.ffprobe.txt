@@ -1,0 +1,3 @@
+[stderr]
+size0.dat: End of file
+[rc=1]

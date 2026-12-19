@@ -1,0 +1,3 @@
+[stderr]
+bad_tag.dat: Invalid data found when processing input
+[rc=1]

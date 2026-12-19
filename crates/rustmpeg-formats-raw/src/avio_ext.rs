@@ -94,6 +94,14 @@ pub fn avio_rl32(io: &mut dyn AvioRead) -> u32 {
     lo | (hi << 16)
 }
 
+/// `avio_rl64`.
+#[allow(dead_code)]
+pub fn avio_rl64(io: &mut dyn AvioRead) -> u64 {
+    let lo = u64::from(avio_rl32(io));
+    let hi = u64::from(avio_rl32(io));
+    lo | (hi << 32)
+}
+
 /// `avio_rb16`.
 #[allow(dead_code)]
 pub fn avio_rb16(io: &mut dyn AvioRead) -> u32 {

@@ -1,0 +1,4 @@
+[rc=1]
+[stderr]
+[bethsoftvid @ 000002017b822dc0] [IMGUTILS @ 00000069bc9ff310] Picture size 0x8 is invalid
+bv_bad_size.vid: Invalid argument

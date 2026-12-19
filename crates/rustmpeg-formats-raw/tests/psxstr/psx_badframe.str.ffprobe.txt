@@ -1,0 +1,3 @@
+[rc=1]
+[stderr]
+psx_badframe.str: Invalid data found when processing input

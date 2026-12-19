@@ -64,6 +64,12 @@
 //!
 //! Square Enix SCD, Amazing Studio PAF and Wing Commander III movie demuxers
 //! continue the series.
+//!
+//! Later batch: Bethesda Softworks VID, Sony PlayStation STR (CD-XA sectors)
+//! and Sega FILM/CPK demuxers.
+//!
+//! Also LMLM4 (Linux Media Labs MPEG-4), Luodat CCTV DAT and MVR CCTV
+//! demuxers.
 
 #![forbid(unsafe_code)]
 
@@ -85,10 +91,10 @@ pub mod ast;
 pub mod avr;
 mod avio_ext;
 pub mod bfi;
+pub mod bethsoftvid;
 pub mod bit;
 pub mod bmv;
-pub mod boadec;
-pub mod brstm;
+pub mod boadec;pub mod brstm;
 pub mod cdg;
 pub mod cdxl;
 pub mod c93;
@@ -130,6 +136,8 @@ pub mod kvag;
 pub mod ktx;
 pub mod laf;
 pub mod lrc;
+pub mod lmlm4;
+pub mod luodat;
 pub mod lvf;
 pub mod mca;
 pub mod mgsts;
@@ -143,6 +151,7 @@ pub mod mtaf;
 pub mod mtv;
 pub mod musx;
 pub mod mvi;
+pub mod mvr;
 pub mod mxg;
 pub mod nc;
 pub mod nistsphere;
@@ -156,6 +165,7 @@ pub mod pdv;
 pub mod pmp;
 pub mod pp_bnk;
 pub mod ppm;
+pub mod psxstr;
 pub mod pva;
 pub mod pvf;
 pub mod qcp;
@@ -172,6 +182,7 @@ pub mod sds;
 pub mod sdns;
 pub mod sdr2;
 pub mod sdx;
+pub mod segafilm;
 pub mod ser;
 pub mod sga;
 pub mod sol;
@@ -220,6 +231,7 @@ pub use aea::{AeaDemuxer, AeaMuxer};
 pub use ast::{AstDemuxer, AstMuxer};
 pub use avr::AvrDemuxer;
 pub use bfi::BfiDemuxer;
+pub use bethsoftvid::BethsoftVidDemuxer;
 pub use bit::{BitDemuxer, BitMuxer};
 pub use bmv::BmvDemuxer;
 pub use boadec::BoaDemuxer;
@@ -265,6 +277,8 @@ pub use kvag::KvagDemuxer;
 pub use ktx::{KtxDemuxer, KtxMuxer, KtxOrientation};
 pub use laf::LafDemuxer;
 pub use lrc::{LrcDemuxer, LrcMuxer};
+pub use lmlm4::Lmlm4Demuxer;
+pub use luodat::LuodatDemuxer;
 pub use lvf::LvfDemuxer;
 pub use mca::McaDemuxer;
 pub use mgsts::MgstsDemuxer;
@@ -278,6 +292,7 @@ pub use mpjpeg::MpjpegMuxer;
 pub use mtv::MtvDemuxer;
 pub use musx::MusxDemuxer;
 pub use mvi::MviDemuxer;
+pub use mvr::MvrDemuxer;
 pub use mxg::MxgDemuxer;
 pub use nc::NcDemuxer;
 pub use nistsphere::NistsphereDemuxer;
@@ -302,6 +317,7 @@ pub use sds::SdsDemuxer;
 pub use sdns::SdnsDemuxer;
 pub use sdr2::Sdr2Demuxer;
 pub use sdx::SdxDemuxer;
+pub use segafilm::SegafilmDemuxer;
 pub use ser::SerDemuxer;
 pub use sga::SgaDemuxer;
 pub use sol::SolDemuxer;
@@ -332,6 +348,7 @@ pub use wve::WveDemuxer;
 pub use xmd::XmdDemuxer;
 pub use yop::YopDemuxer;
 pub use ppm::{ppm_mux_packet, ppm_parse_header, PpmHeader};
+pub use psxstr::StrDemuxer;
 pub use pva::PvaDemuxer;
 pub use rawvideo::{RawvideoDemuxer, RawvideoMuxer};
 pub use rcwt::{RcwtDemuxer, RcwtMuxer};

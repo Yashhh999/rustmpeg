@@ -75,9 +75,11 @@ impl StreamIndex {
         let index = self.search(timestamp, AVSEEK_FLAG_ANY);
         let mut distance = distance;
         let ie_index;
-        if index < 0 {
-            ie_index = self.entries.len();
+        let index = if index < 0 {
+            let new_index = self.entries.len() as i32;
             self.entries.push(IndexEntry::default());
+            ie_index = new_index as usize;
+            new_index
         } else {
             ie_index = index as usize;
             let ie = self.entries[ie_index];
@@ -90,7 +92,8 @@ impl StreamIndex {
                 // do not reduce the distance
                 distance = ie.min_distance;
             }
-        }
+            index
+        };
 
         let ie = &mut self.entries[ie_index];
         ie.pos = pos;

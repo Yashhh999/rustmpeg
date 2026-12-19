@@ -1,0 +1,3 @@
+[stderr]
+trunc_file.mvr: Invalid data found when processing input
+[rc=1]

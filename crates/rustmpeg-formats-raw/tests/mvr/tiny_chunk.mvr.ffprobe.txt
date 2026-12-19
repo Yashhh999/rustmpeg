@@ -1,0 +1,3 @@
+[stderr]
+tiny_chunk.mvr: Invalid data found when processing input
+[rc=1]

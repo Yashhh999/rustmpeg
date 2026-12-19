@@ -1,0 +1,3 @@
+[stderr]
+offset_before_data.mvr: Invalid data found when processing input
+[rc=1]

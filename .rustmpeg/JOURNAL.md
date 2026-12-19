@@ -3633,3 +3633,7 @@
 ## wave-216 - util batch 15: pca/pixelutils/random_seed/raw_color_params (2026-12-19)
 - [DONE] 4 entries -> rustmpeg-util. 4 oracle tests against fresh release/9.1 libavutil.a output (exact dumps; 4 seeds for random_seed with a scripted clock).
 - Limits: random_seed only reads /dev/urandom (platform RNGs need FFI) and mixes no rdtsc entropy; pixelutils has C kernels only (SIMD init files are separate entries); pca models OOM via av_max_alloc.
+
+## wave-219 - formats: bethsoftvid/psxstr/segafilm demuxers (2026-12-19)
+- [DONE] 3 entries -> formats-raw. 11 fixtures vs ffprobe 9.1 (4 oracle tests).
+- Traps: bethsoftvid RLE counts code&0x7f with extra I-frame bytes; psxstr validates each sector and a bad one only zeroes the probe; segafilm swaps FDSC width/height and masks the top bit from pts while using it as the key flag.

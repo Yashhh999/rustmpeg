@@ -22289,10 +22289,10 @@
    "c_file": "libavformat/bethsoftvid.c",
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-formats-raw/src/bethsoftvid.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-219: bethsoftvid demuxer (formats-raw/src/bethsoftvid.rs): 3 fixtures match ffprobe 9.1 (palette side data, audio, I+P, EOF block). Traps: RLE code bytes count code & 0x7f pixels, I-frames consume an extra byte per RLE code, the npixels check consumes one more byte (seeking back only when nonzero); video-before-audio keeps the default 11111 Hz rate for the time base; width 0 fails av_image_check_size before any stream exists."
   },
   {
    "c_file": "libavformat/bfi.c",
@@ -25052,10 +25052,10 @@
    "c_file": "libavformat/psxstr.c",
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-formats-raw/src/psxstr.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-219: psxstr (CD-XA STR) demuxer (formats-raw/src/psxstr.rs): 4 fixtures match ffprobe 9.1 (MDEC video + ADPCM-XA audio, 0x2C RIFF prefix, truncated tail). Traps: sectors validate individually (current < count && count*0x7E0 >= frame_size); one bad sector makes probe 0 while read_packet drops it; frame_size is a signed int from LE32; the 0x80 EOF-bit sector is handled by the CDXA_TYPE_MASK 0 case; the temp packet is reused across sectors."
   },
   {
    "c_file": "libavformat/pva.c",
@@ -26042,10 +26042,10 @@
    "c_file": "libavformat/segafilm.c",
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-formats-raw/src/segafilm.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-219: segafilm demuxer (formats-raw/src/segafilm.rs): 4 fixtures match ffprobe 9.1 (rawvideo+PCM_S16BE, Lemmings v0 PCM_S8 mono, ADPCM_ADX, bad STAB). Traps: FDSC width/height are swapped relative to their names; audio codec_tag is 1; the video pts masks off the top timestamp bit while the keyframe flag uses it; v0 assumes PCM_S8 22050 mono and a 20-byte FDSC; ADX counters wrap unsigned. No muxer exists upstream."
   },
   {
    "c_file": "libavformat/segafilmenc.c",
