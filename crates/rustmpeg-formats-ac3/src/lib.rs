@@ -1,7 +1,18 @@
 //! Raw AC-3/E-AC-3 container - port of `libavformat/ac3dec.c`:
 //! probe by syncword + frame-size chain validation, packets are whole
-//! syncframes split by the header `frame_size`. The muxer is a passthrough
-//! (raw AC-3 has no header; packets are complete syncframes).
+//! syncframes split by the header `frame_size`.
+//!
+//! Stream bit rate and duration follow `avformat_find_stream_info()`: the
+//! AC-3 parser (`ff_aac_ac3_parse`) keeps a running average of the per-frame
+//! `hdr.bit_rate` (E-AC-3 deliberately skips it), and the raw demuxer reports
+//! no duration, so `estimate_timings_from_bit_rate()` derives it from the
+//! file size and that bit rate (then `update_stream_timings()` recomputes the
+//! format bit rate from the duration).
+//!
+//! The muxers are the literal `ff_ac3_muxer` / `ff_eac3_muxer` passthroughs
+//! from `libavformat/rawenc.c`: [`Ac3Muxer`] accepts only AC-3 and
+//! [`Eac3Muxer`] only E-AC-3 (`AVERROR(EINVAL)` otherwise, matching
+//! `FF_OFMT_FLAG_ONLY_DEFAULT_CODECS`); raw AC-3 has no file header.
 //!
 //! This crate also hosts the two remaining AC-3 format-side ports from
 //! release/9.1:
@@ -14,8 +25,10 @@
 
 use rustmpeg_codec_core::codec_id::*;
 use rustmpeg_format_core::avio::{AvioRead, AvioWrite};
-use rustmpeg_format_core::context::{AVFormatContext, InputFormat, OutputFormat};
-use rustmpeg_util::{AVERROR_EOF, AVERROR_INVALIDDATA, AVPacket, averror, pkt_flag};
+use rustmpeg_format_core::context::{AV_TIME_BASE_Q, AVFormatContext, InputFormat, OutputFormat};
+use rustmpeg_util::{
+    AVERROR_EOF, AVERROR_INVALIDDATA, AVPacket, av_rescale, av_rescale_q, averror, pkt_flag,
+};
 
 /// `ff_ac3_frame_size_tab` (`ac3tab.c`) in 16-bit words, indexed by
 /// `frame_size_code` then `sr_code`; the byte size is `entry * 2`.
@@ -273,6 +286,14 @@ fn parse_hdr_inner(d: &[u8], swapped: bool) -> Option<HdrInfo> {
     })
 }
 
+/// One syncframe of the frame chain, as the AC-3 parser walks it.
+#[derive(Debug, Clone, Copy)]
+struct ChainFrame {
+    hdr: HdrInfo,
+    /// Offset of the syncword within the input.
+    start: usize,
+}
+
 #[derive(Debug, Default)]
 pub struct Ac3Demuxer {
     data: Vec<u8>,
@@ -436,11 +457,12 @@ impl Ac3Demuxer {
         }
     }
 
-    /// Sum of `num_blocks * 256` samples over the frame chain starting at
-    /// `start`, mirroring what the parser reports through packet durations
-    /// (a truncated final frame is still flushed at EOF, so it counts).
-    fn scan_samples(&self, mut start: usize) -> i64 {
-        let mut samples = 0i64;
+    /// Syncframes chained from `start`, mirroring the parser's
+    /// resync-and-advance loop. A truncated final frame is included: the
+    /// parser still flushes it at EOF (that is what its packet duration
+    /// counts).
+    fn scan_chain(&self, mut start: usize) -> Vec<ChainFrame> {
+        let mut frames = Vec::new();
         loop {
             while start + 1 < self.data.len() && sync_at(&self.data, start).is_none() {
                 start += 1;
@@ -451,13 +473,59 @@ impl Ac3Demuxer {
             let Some(hdr) = parse_hdr(&self.data[start..]) else {
                 break;
             };
-            samples += i64::from(hdr.num_blocks) * 256;
+            frames.push(ChainFrame { hdr, start });
             if hdr.frame_size < 7 || start + hdr.frame_size > self.data.len() {
                 break;
             }
             start += hdr.frame_size;
         }
-        samples
+        frames
+    }
+
+    /// `avctx->bit_rate` after `avformat_find_stream_info()`, i.e. the value
+    /// `ff_aac_ac3_parse()` leaves in the codec context (later copied to
+    /// `AVCodecParameters.bit_rate` and used to estimate the duration).
+    ///
+    /// The parser only accounts a frame when it returns its packet with
+    /// `got_frame` set, which happens when the *next* frame's sync is found.
+    /// Hence every frame but the last is counted; the last is only flushed at
+    /// EOF. A single frame ending exactly at EOF is returned by the same
+    /// parse call that found it, so it is counted too (ffprobe agrees;
+    /// trailing bytes after it make the parser bail before committing the
+    /// header, leaving the bit rate unset).
+    ///
+    /// AC-3 averages `avctx->bit_rate += (bit_rate - avctx->bit_rate) /
+    /// frame_number` over the counted frames. E-AC-3 skips the average
+    /// (`if (!CONFIG_EAC3_DECODER || avctx->codec_id != AV_CODEC_ID_EAC3)`);
+    /// the decoder opened on the first E-AC-3 frame leaves that frame's bit
+    /// rate, modelled by latching to the frame's own value.
+    fn parser_bit_rate(&self, frames: &[ChainFrame]) -> i64 {
+        let Some(first) = frames.first() else {
+            return 0;
+        };
+        let counted = if frames.len() == 1 && first.start + first.hdr.frame_size == self.data.len()
+        {
+            1
+        } else {
+            frames.len() - 1
+        };
+        // avctx->codec_id latches to E-AC-3 once a bsid > 10 frame is parsed.
+        let mut codec_eac3 = false;
+        let mut rate = 0i64;
+        let mut frame_number = 0i64;
+        for f in &frames[..counted] {
+            frame_number += 1;
+            if f.hdr.bsid > 10 {
+                if !codec_eac3 {
+                    codec_eac3 = true;
+                    // Decoder-derived value for the first E-AC-3 frame.
+                    rate = i64::from(f.hdr.bit_rate);
+                }
+                continue;
+            }
+            rate += (i64::from(f.hdr.bit_rate) - rate) / frame_number;
+        }
+        rate
     }
 }
 
@@ -484,15 +552,17 @@ impl InputFormat for Ac3Demuxer {
         self.pos = start;
         self.sample_rate = hdr.sample_rate;
 
-        // The raw demuxer carries no timestamps; upstream's
-        // avformat_find_stream_info derives duration from the parser output,
-        // i.e. the sum of frame durations. Walk the chain for the exact value
-        // (bit-rate estimates drift for VBR and for E-AC-3 short frames).
-        let samples = self.scan_samples(start);
-        let rate = i64::from(hdr.sample_rate.max(1));
-        let dur_us = samples * 1_000_000 / rate;
-        ctx.bit_rate = i64::from(hdr.bit_rate);
-        ctx.duration = dur_us;
+        // avformat_find_stream_info(): the raw demuxer reports no duration,
+        // so the parser bit rate drives estimate_timings_from_bit_rate().
+        let frames = self.scan_chain(start);
+        let bit_rate = self.parser_bit_rate(&frames);
+        let filesize = self.data.len() as i64;
+        // st->duration = av_rescale(filesize, 8 * tb.den, bit_rate * tb.num)
+        let duration_ts = if bit_rate > 0 {
+            av_rescale(filesize, 8 * 90_000, bit_rate)
+        } else {
+            rustmpeg_util::AV_NOPTS_VALUE
+        };
 
         let st = ctx.new_stream();
         st.codecpar.codec_id = if hdr.bsid <= 10 {
@@ -505,10 +575,26 @@ impl InputFormat for Ac3Demuxer {
         st.codecpar.ch_layout.nb_channels = hdr.channels;
         st.codecpar.ch_layout.mask = u64::from(hdr.channel_layout);
         st.codecpar.format = rustmpeg_util::AV_SAMPLE_FMT_FLTP;
-        st.codecpar.bit_rate = i64::from(hdr.bit_rate);
-        st.duration = samples * 90_000 / rate;
+        st.codecpar.bit_rate = bit_rate;
+        st.duration = duration_ts;
         st.time_base = rustmpeg_util::AVRational::new(1, 90000); // upstream raw-ac3 demuxer tb
         st.start_time = 0;
+
+        ctx.start_time = 0;
+        // ic->bit_rate starts as the sum of the stream bit rates.
+        ctx.bit_rate = bit_rate;
+        if duration_ts != rustmpeg_util::AV_NOPTS_VALUE {
+            // update_stream_timings(): format duration, then bit rate back
+            // from it as a double truncated to int64.
+            ctx.duration = av_rescale_q(
+                duration_ts,
+                rustmpeg_util::AVRational::new(1, 90_000),
+                AV_TIME_BASE_Q,
+            );
+            if ctx.duration > 0 {
+                ctx.bit_rate = (filesize as f64 * 8.0 * 1_000_000.0 / ctx.duration as f64) as i64;
+            }
+        }
 
         ctx.format_name = if hdr.bsid <= 10 {
             "ac3".to_string()
@@ -520,7 +606,6 @@ impl InputFormat for Ac3Demuxer {
         } else {
             "raw E-AC-3".to_string()
         };
-        ctx.start_time = 0;
         self.started = true;
         Ok(())
     }
@@ -566,12 +651,23 @@ impl InputFormat for Ac3Demuxer {
     }
 }
 
+/// `ff_ac3_muxer` (`libavformat/rawenc.c`): raw AC-3 passthrough.
+///
+/// `p.audio_codec = AV_CODEC_ID_AC3` with
+/// `FF_OFMT_FLAG_ONLY_DEFAULT_CODECS` rejects E-AC-3 streams with
+/// `AVERROR(EINVAL)`, exactly like `ffmpeg -f ac3` on an E-AC-3 input
+/// ("ac3 muxer supports only codec ac3 for type audio").
 #[derive(Debug, Default)]
 pub struct Ac3Muxer {
     started: bool,
 }
 
 impl Ac3Muxer {
+    /// `p.mime_type`.
+    pub const MIME_TYPE: &'static str = "audio/x-ac3";
+    /// `p.extensions`.
+    pub const EXTENSIONS: &'static str = "ac3";
+
     #[must_use]
     pub fn new() -> Self {
         Self::default()
@@ -592,12 +688,13 @@ impl OutputFormat for Ac3Muxer {
         ctx: &mut AVFormatContext,
         _io: &mut dyn AvioWrite,
     ) -> Result<(), i32> {
-        let st = ctx.streams.first().ok_or(-22)?;
-        if st.codecpar.codec_id != AV_CODEC_ID_AC3 && st.codecpar.codec_id != AV_CODEC_ID_EAC3 {
-            return Err(-22);
+        let st = ctx.streams.first().ok_or_else(|| averror(22))?;
+        if st.codecpar.codec_id != AV_CODEC_ID_AC3 {
+            return Err(averror(22));
         }
         self.started = true;
         ctx.format_name = "ac3".to_string();
+        ctx.format_long_name = "raw AC-3".to_string();
         Ok(())
     }
 
@@ -608,7 +705,75 @@ impl OutputFormat for Ac3Muxer {
         pkt: &AVPacket,
     ) -> Result<(), i32> {
         if !self.started {
-            return Err(-22);
+            return Err(averror(22));
+        }
+        io.avio_write(pkt.data())?;
+        Ok(())
+    }
+
+    fn write_trailer(
+        &mut self,
+        _ctx: &mut AVFormatContext,
+        _io: &mut dyn AvioWrite,
+    ) -> Result<(), i32> {
+        Ok(())
+    }
+}
+
+/// `ff_eac3_muxer` (`libavformat/rawenc.c`): raw E-AC-3 passthrough.
+///
+/// Mirror of [`Ac3Muxer`] for `AV_CODEC_ID_EAC3`; AC-3 streams are rejected
+/// with `AVERROR(EINVAL)` ("eac3 muxer supports only codec eac3 for type
+/// audio").
+#[derive(Debug, Default)]
+pub struct Eac3Muxer {
+    started: bool,
+}
+
+impl Eac3Muxer {
+    /// `p.mime_type`.
+    pub const MIME_TYPE: &'static str = "audio/x-eac3";
+    /// `p.extensions`.
+    pub const EXTENSIONS: &'static str = "eac3,ec3";
+
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+}
+
+impl OutputFormat for Eac3Muxer {
+    fn name(&self) -> &'static str {
+        "eac3"
+    }
+
+    fn long_name(&self) -> &'static str {
+        "raw E-AC-3"
+    }
+
+    fn write_header(
+        &mut self,
+        ctx: &mut AVFormatContext,
+        _io: &mut dyn AvioWrite,
+    ) -> Result<(), i32> {
+        let st = ctx.streams.first().ok_or_else(|| averror(22))?;
+        if st.codecpar.codec_id != AV_CODEC_ID_EAC3 {
+            return Err(averror(22));
+        }
+        self.started = true;
+        ctx.format_name = "eac3".to_string();
+        ctx.format_long_name = "raw E-AC-3".to_string();
+        Ok(())
+    }
+
+    fn write_packet(
+        &mut self,
+        _ctx: &mut AVFormatContext,
+        io: &mut dyn AvioWrite,
+        pkt: &AVPacket,
+    ) -> Result<(), i32> {
+        if !self.started {
+            return Err(averror(22));
         }
         io.avio_write(pkt.data())?;
         Ok(())

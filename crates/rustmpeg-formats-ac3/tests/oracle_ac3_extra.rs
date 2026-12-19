@@ -20,6 +20,14 @@
 //! (`-show_streams -show_format -show_packets`). `ffmpeg -i <in> -c copy
 //! -fflags +bitexact -f <ac3|eac3>` is byte-identical to every input, so the
 //! passthrough muxer must reproduce the embedded file exactly.
+//!
+//! The VBR fixtures under `tests/vbr` are chains of real frames with mixed
+//! bit rates (four 192 kbit/s frames, then three 384 kbit/s frames) built by
+//! concatenating the first frames of the two stereo fixtures. They pin
+//! the `avformat_find_stream_info()` bit-rate/duration chain: AC-3 averages
+//! the parser bit rates (256000 here, over all frames but the last), E-AC-3
+//! keeps the first frame's rate (192000), and the duration is estimated from
+//! the file size and that rate.
 
 #![allow(clippy::unreadable_literal)]
 
@@ -27,10 +35,10 @@ use rustmpeg_codec_core::codec_id::*;
 use rustmpeg_format_core::avio::MemoryIo;
 use rustmpeg_format_core::context::{AVFormatContext, InputFormat, OutputFormat};
 use rustmpeg_formats_ac3::{
-    AC3_CHANNEL_LAYOUT_TAB, AVERROR_EAGAIN, Ac3Demuxer, Ac3Muxer, Ac3RtpPayloadContext,
+    AC3_CHANNEL_LAYOUT_TAB, AVERROR_EAGAIN, Ac3Demuxer, Ac3Muxer, Ac3RtpPayloadContext, Eac3Muxer,
     RTP_FLAG_MARKER,
 };
-use rustmpeg_util::{AV_SAMPLE_FMT_FLTP, AVERROR_EOF, AVRational, pkt_flag};
+use rustmpeg_util::{AV_NOPTS_VALUE, AV_SAMPLE_FMT_FLTP, AVERROR_EOF, AVRational, pkt_flag};
 
 /// (size, pts, duration, pos) - dts == pts and every packet is a whole
 /// syncframe, exactly as the AC-3/E-AC-3 parser reports them.
@@ -143,6 +151,56 @@ const FIXTURES: &[Fixture] = &[
             (1536, 17280, 2880, 9216),
         ],
     },
+    Fixture {
+        // 4 x 192 kbit/s stereo frames + 3 x 384 kbit/s stereo frames.
+        // Parser average over the first 6 frames: 256000; duration
+        // 7680 * 8 * 90000 / 256000 = 21600 (0.24 s).
+        name: "vbr.ac3",
+        hex: "tests/vbr/vbr.ac3.hex",
+        format_name: "ac3",
+        format_long_name: "raw AC-3",
+        codec_id: AV_CODEC_ID_AC3,
+        sample_rate: 48000,
+        channels: 2,
+        layout_mask: 0x3,
+        bit_rate: 256000,
+        duration_ts: 21600,
+        duration_us: 240000,
+        packets: &[
+            (768, 0, 2880, 0),
+            (768, 2880, 2880, 768),
+            (768, 5760, 2880, 1536),
+            (768, 8640, 2880, 2304),
+            (1536, 11520, 2880, 3072),
+            (1536, 14400, 2880, 4608),
+            (1536, 17280, 2880, 6144),
+        ],
+    },
+    Fixture {
+        // Same frame mix in E-AC-3: the parser does not average, so the
+        // first frame's 192000 drives the duration 7680 * 8 * 90000 /
+        // 192000 = 28800 (0.32 s).
+        name: "vbr.eac3",
+        hex: "tests/vbr/vbr.eac3.hex",
+        format_name: "eac3",
+        format_long_name: "raw E-AC-3",
+        codec_id: AV_CODEC_ID_EAC3,
+        sample_rate: 48000,
+        channels: 2,
+        layout_mask: 0x3,
+        bit_rate: 192000,
+        duration_ts: 28800,
+        duration_us: 320000,
+        packets: &[
+            (768, 0, 2880, 0),
+            (768, 2880, 2880, 768),
+            (768, 5760, 2880, 1536),
+            (768, 8640, 2880, 2304),
+            (1536, 11520, 2880, 3072),
+            (1536, 14400, 2880, 4608),
+            (1536, 17280, 2880, 6144),
+        ],
+    },
 ];
 
 fn load_hex(path: &str) -> Vec<u8> {
@@ -228,9 +286,13 @@ fn check(f: &Fixture) {
     // Raw muxer is a passthrough: the ffmpeg 9.1 remux of these files is
     // byte-identical to the input, so the output must equal the fixture.
     let mut out = MemoryIo::new_writable();
-    let mut mux = Ac3Muxer::new();
     let mut mctx = AVFormatContext::new("out.ac3");
     mctx.new_stream().codecpar = ctx.streams[0].codecpar.clone();
+    let mut mux: Box<dyn OutputFormat> = if f.codec_id == AV_CODEC_ID_EAC3 {
+        Box::new(Eac3Muxer::new())
+    } else {
+        Box::new(Ac3Muxer::new())
+    };
     mux.write_header(&mut mctx, &mut out).unwrap();
     for p in &packets {
         mux.write_packet(&mut mctx, &mut out, p).unwrap();
@@ -257,6 +319,105 @@ fn oracle_eac3_stereo() {
 #[test]
 fn oracle_eac3_surround51() {
     check(&FIXTURES[3]);
+}
+
+/// Mixed-bit-rate chain: AC-3 averages the parser bit rates, E-AC-3 keeps
+/// the first frame's, and the duration comes from the file size / bit rate
+/// (not from the frame durations).
+#[test]
+fn oracle_ac3_vbr_bit_rate() {
+    check(&FIXTURES[4]);
+}
+
+#[test]
+fn oracle_eac3_vbr_bit_rate() {
+    check(&FIXTURES[5]);
+}
+
+/// Parser commit quirks, verified with ffprobe 9.1 on one-frame files: a
+/// single frame ending exactly at EOF is accounted (the parse call that
+/// finds its sync also flushes it), while trailing bytes make the parser
+/// bail before committing the header, so no bit rate or duration is set.
+#[test]
+fn single_frame_bit_rate_matches_parser_quirks() {
+    let data = load_hex(FIXTURES[0].hex); // stereo.ac3
+    let frame = &data[..768];
+
+    let mut d = Ac3Demuxer::new();
+    let mut ctx = AVFormatContext::new("one.ac3");
+    let mut io = MemoryIo::from_slice(frame);
+    d.read_header(&mut ctx, &mut io).unwrap();
+    assert_eq!(ctx.streams[0].codecpar.bit_rate, 192000);
+    assert_eq!(ctx.streams[0].duration, 2880);
+    assert_eq!(ctx.duration, 32000);
+    assert_eq!(ctx.bit_rate, 192000);
+
+    let mut padded = frame.to_vec();
+    padded.extend_from_slice(&[0u8; 100]);
+    let mut d = Ac3Demuxer::new();
+    let mut ctx = AVFormatContext::new("one_pad.ac3");
+    let mut io = MemoryIo::from_slice(&padded);
+    d.read_header(&mut ctx, &mut io).unwrap();
+    assert_eq!(ctx.streams[0].codecpar.bit_rate, 0);
+    assert_eq!(ctx.streams[0].duration, AV_NOPTS_VALUE);
+    assert_eq!(ctx.duration, AV_NOPTS_VALUE);
+    assert_eq!(ctx.bit_rate, 0);
+}
+
+/// Upstream has separate `ac3` and `eac3` raw muxers, each restricted to its
+/// own codec (`FF_OFMT_FLAG_ONLY_DEFAULT_CODECS`). ffmpeg 9.1 rejects the
+/// mismatch with `AVERROR(EINVAL)`: "ac3 muxer supports only codec ac3 for
+/// type audio" / "eac3 muxer supports only codec eac3 for type audio", then
+/// "Could not write header (incorrect codec parameters ?): Invalid argument".
+#[test]
+fn muxer_codec_restriction_matches_upstream() {
+    for (codec, ac3_ok, eac3_ok) in [
+        (AV_CODEC_ID_AC3, true, false),
+        (AV_CODEC_ID_EAC3, false, true),
+    ] {
+        let mut out = MemoryIo::new_writable();
+
+        let mut mctx = AVFormatContext::new("out.ac3");
+        mctx.new_stream().codecpar.codec_id = codec;
+        let mut m = Ac3Muxer::new();
+        let r = m.write_header(&mut mctx, &mut out);
+        if ac3_ok {
+            r.unwrap();
+            assert_eq!(mctx.format_name, "ac3");
+            assert_eq!(mctx.format_long_name, "raw AC-3");
+        } else {
+            assert_eq!(r.unwrap_err(), -22, "ac3 muxer must reject codec {codec}");
+        }
+
+        let mut mctx = AVFormatContext::new("out.eac3");
+        mctx.new_stream().codecpar.codec_id = codec;
+        let mut m = Eac3Muxer::new();
+        let r = m.write_header(&mut mctx, &mut out);
+        if eac3_ok {
+            r.unwrap();
+            assert_eq!(mctx.format_name, "eac3");
+            assert_eq!(mctx.format_long_name, "raw E-AC-3");
+        } else {
+            assert_eq!(r.unwrap_err(), -22, "eac3 muxer must reject codec {codec}");
+        }
+    }
+
+    // p.mime_type / p.extensions (libavformat/rawenc.c).
+    assert_eq!(Ac3Muxer::MIME_TYPE, "audio/x-ac3");
+    assert_eq!(Ac3Muxer::EXTENSIONS, "ac3");
+    assert_eq!(Eac3Muxer::MIME_TYPE, "audio/x-eac3");
+    assert_eq!(Eac3Muxer::EXTENSIONS, "eac3,ec3");
+
+    // write_packet before write_header is rejected as well.
+    let mut out = MemoryIo::new_writable();
+    let mut mctx = AVFormatContext::new("out.eac3");
+    let pkt = rustmpeg_util::AVPacket::new(&[0u8; 16]);
+    assert_eq!(
+        Eac3Muxer::new()
+            .write_packet(&mut mctx, &mut out, &pkt)
+            .unwrap_err(),
+        -22
+    );
 }
 
 /// ac3dec.c registers `ac3` and `eac3` as separate demuxers whose probes share
