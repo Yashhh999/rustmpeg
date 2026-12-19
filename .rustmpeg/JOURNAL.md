@@ -3766,3 +3766,7 @@
 ## wave-249 - image batch 23: DVD sub / DVB sub / DVD nav / JPEG XL parsers (2026-12-19)
 - [DONE] dvdsub_parser.c, dvbsub_parser.c, dvd_nav_parser.c, jpegxl_parser.c -> codecs-image. 5 oracle tests; jpegxl_parser is a full literal port compared per call against the real FFmpeg 9.1 C library (7 FATE headers + 8 fresh JXL codestreams, chunkings, truncations, ISOBMFF wrapping, mutations): packet bytes, return values and every context field equal.
 - Traps: dvdsub's 2-byte length is part of the packet (0 = HD-DVD 32-bit length); dvbsub rescans from index 0 every call and its pts fallback runs only at the end; dvd_nav validates DSI LBA against PCI; jpegxl unpack_signed wraps oddly, ANS starts at -1, width+x0 wraps u32, and the hybrid-uint exponent must be unsigned.
+
+## wave-250 - GXF: metadata wiring, pts_wrap_bits, indexed seek (2026-12-19)
+- gxf.c/gxfenc.c extensions: timecode metadata both ways, creation_time parse, pts_wrap_bits (32 demux / 64 mux), gxf_seek with stream index. 34 unit + 11 oracle tests; the new creation_time fixture remuxes BYTE-IDENTICALLY (all 8 fixtures do).
+- Traps: creation_time is written to UMF but never recovered by the demuxer; the material NAME embeds the path after the last '/', so a backslash path changes packet sizes; gxf_seek tolerates +-4 fields and FFABS(i64::MIN) stays negative (wrapping_abs reproduced).
