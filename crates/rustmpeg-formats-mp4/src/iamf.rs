@@ -41,7 +41,7 @@
 )]
 
 use rustmpeg_util::frame::{AVChannelLayout, AV_CHANNEL_ORDER_NATIVE};
-use rustmpeg_util::opt::{AVDictionary, av_dict_iterate};
+use rustmpeg_util::opt::{av_dict_iterate, AVDictionary};
 use rustmpeg_util::AVRational;
 
 // ---------------------------------------------------------------------------
@@ -193,28 +193,24 @@ pub const AV_CH_BINAURAL_RIGHT: u64 = ch(chan::BINAURAL_RIGHT);
 pub const AV_CH_LAYOUT_MONO: u64 = AV_CH_FRONT_CENTER;
 pub const AV_CH_LAYOUT_STEREO: u64 = AV_CH_FRONT_LEFT | AV_CH_FRONT_RIGHT;
 pub const AV_CH_LAYOUT_SURROUND: u64 = AV_CH_LAYOUT_STEREO | AV_CH_FRONT_CENTER;
-pub const AV_CH_LAYOUT_5POINT0: u64 =
-    AV_CH_LAYOUT_SURROUND | AV_CH_SIDE_LEFT | AV_CH_SIDE_RIGHT;
+pub const AV_CH_LAYOUT_5POINT0: u64 = AV_CH_LAYOUT_SURROUND | AV_CH_SIDE_LEFT | AV_CH_SIDE_RIGHT;
 pub const AV_CH_LAYOUT_5POINT1: u64 = AV_CH_LAYOUT_5POINT0 | AV_CH_LOW_FREQUENCY;
 pub const AV_CH_LAYOUT_5POINT1POINT2: u64 =
     AV_CH_LAYOUT_5POINT1 | AV_CH_TOP_FRONT_LEFT | AV_CH_TOP_FRONT_RIGHT;
 pub const AV_CH_LAYOUT_5POINT1POINT4: u64 =
     AV_CH_LAYOUT_5POINT1POINT2 | AV_CH_TOP_BACK_LEFT | AV_CH_TOP_BACK_RIGHT;
-pub const AV_CH_LAYOUT_7POINT1: u64 =
-    AV_CH_LAYOUT_5POINT1 | AV_CH_BACK_LEFT | AV_CH_BACK_RIGHT;
+pub const AV_CH_LAYOUT_7POINT1: u64 = AV_CH_LAYOUT_5POINT1 | AV_CH_BACK_LEFT | AV_CH_BACK_RIGHT;
 pub const AV_CH_LAYOUT_7POINT1POINT2: u64 =
     AV_CH_LAYOUT_7POINT1 | AV_CH_TOP_FRONT_LEFT | AV_CH_TOP_FRONT_RIGHT;
 pub const AV_CH_LAYOUT_7POINT1POINT4: u64 =
     AV_CH_LAYOUT_7POINT1POINT2 | AV_CH_TOP_BACK_LEFT | AV_CH_TOP_BACK_RIGHT;
-pub const AV_CH_LAYOUT_3POINT1POINT2: u64 = (AV_CH_LAYOUT_SURROUND | AV_CH_LOW_FREQUENCY)
-    | AV_CH_TOP_FRONT_LEFT
-    | AV_CH_TOP_FRONT_RIGHT;
+pub const AV_CH_LAYOUT_3POINT1POINT2: u64 =
+    (AV_CH_LAYOUT_SURROUND | AV_CH_LOW_FREQUENCY) | AV_CH_TOP_FRONT_LEFT | AV_CH_TOP_FRONT_RIGHT;
 pub const AV_CH_LAYOUT_BINAURAL: u64 = AV_CH_BINAURAL_LEFT | AV_CH_BINAURAL_RIGHT;
 pub const AV_CH_LAYOUT_7POINT2POINT3: u64 =
     AV_CH_LAYOUT_7POINT1POINT2 | AV_CH_TOP_BACK_CENTER | AV_CH_LOW_FREQUENCY_2;
-pub const AV_CH_LAYOUT_9POINT1POINT4: u64 = AV_CH_LAYOUT_7POINT1POINT4
-    | AV_CH_FRONT_LEFT_OF_CENTER
-    | AV_CH_FRONT_RIGHT_OF_CENTER;
+pub const AV_CH_LAYOUT_9POINT1POINT4: u64 =
+    AV_CH_LAYOUT_7POINT1POINT4 | AV_CH_FRONT_LEFT_OF_CENTER | AV_CH_FRONT_RIGHT_OF_CENTER;
 pub const AV_CH_LAYOUT_9POINT1POINT6: u64 =
     AV_CH_LAYOUT_9POINT1POINT4 | AV_CH_TOP_SIDE_LEFT | AV_CH_TOP_SIDE_RIGHT;
 pub const AV_CH_LAYOUT_22POINT2: u64 = AV_CH_LAYOUT_9POINT1POINT6
@@ -265,10 +261,7 @@ pub const FF_IAMF_EXPANDED_SCALABLE_CH_LAYOUTS: [u64; 13] = [
     // The top back subset (Ltb/Rtb) of "Loudspeaker configuration for Sound System J"
     AV_CH_TOP_BACK_LEFT | AV_CH_TOP_BACK_RIGHT,
     // The top 4 channels (Ltf/Rtf/Ltb/Rtb) of "Loudspeaker configuration for Sound System J"
-    AV_CH_TOP_FRONT_LEFT
-        | AV_CH_TOP_FRONT_RIGHT
-        | AV_CH_TOP_BACK_LEFT
-        | AV_CH_TOP_BACK_RIGHT,
+    AV_CH_TOP_FRONT_LEFT | AV_CH_TOP_FRONT_RIGHT | AV_CH_TOP_BACK_LEFT | AV_CH_TOP_BACK_RIGHT,
     // The front 3 channels (L/C/R)  of "Loudspeaker configuration for Sound System J"
     AV_CH_LAYOUT_SURROUND,
     // Subset of "Loudspeaker configuration for Sound System H"
@@ -1210,11 +1203,8 @@ mod tests {
 
     #[test]
     fn param_side_data_roundtrip() {
-        let mut p = av_iamf_param_definition_alloc(
-            AV_IAMF_PARAMETER_DEFINITION_MIX_GAIN,
-            1,
-        )
-        .unwrap();
+        let mut p =
+            av_iamf_param_definition_alloc(AV_IAMF_PARAMETER_DEFINITION_MIX_GAIN, 1).unwrap();
         if let AVIAMFParamSubblock::MixGain(m) = &mut p.subblocks[0] {
             m.animation_type = AV_IAMF_ANIMATION_TYPE_BEZIER as i32;
             m.start_point_value = AVRational::new(-3, 8);

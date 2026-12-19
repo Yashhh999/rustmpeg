@@ -37,10 +37,10 @@
     clippy::cast_possible_wrap
 )]
 
-use rustmpeg_format_core::aviobuf::{AVIOContext, DynBuffer, avio_get_dyn_buf, avio_open_dyn_buf};
+use rustmpeg_format_core::aviobuf::{avio_get_dyn_buf, avio_open_dyn_buf, AVIOContext, DynBuffer};
 use rustmpeg_format_core::context::AVStream;
 use rustmpeg_util::frame::AVPacket;
-use rustmpeg_util::{AVERROR_INVALIDDATA, av_log2};
+use rustmpeg_util::{av_log2, AVERROR_INVALIDDATA};
 
 use crate::iamf::*;
 use crate::iamf_parse::ff_iamfdec_read_descriptors;
@@ -212,10 +212,7 @@ pub fn mov_build_iamf_packet(
         ff_iamf_write_parameter_blocks(&track.iamf, &mut track.iamf_buf, pkt)?;
     }
 
-    let id = streams
-        .get(stream_index.max(0) as usize)
-        .ok_or(EINVAL)?
-        .id;
+    let id = streams.get(stream_index.max(0) as usize).ok_or(EINVAL)?.id;
     ff_iamf_write_audio_frame(&mut track.iamf, &mut track.iamf_buf, id as u32, pkt)?;
 
     if stream_index != track.last_iamf_idx {

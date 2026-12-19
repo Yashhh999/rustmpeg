@@ -43,7 +43,7 @@ use rustmpeg_codec_core::codec_par::{field_order, AVCodecParameters};
 use rustmpeg_format_core::avio::AvioWrite;
 use rustmpeg_format_core::context::{AVFormatContext, AVStream, OutputFormat};
 use rustmpeg_util::{
-    av_gcd_q, av_reduce, av_rescale, av_rescale_q, av_rescale_rnd, AVRational, AVPacket,
+    av_gcd_q, av_reduce, av_rescale, av_rescale_q, av_rescale_rnd, AVPacket, AVRational,
     AvRounding, AV_NOPTS_VALUE,
 };
 
@@ -201,8 +201,8 @@ const fn mktag(tag: &[u8; 4]) -> u32 {
 /// `TAG_IS_AVCI` (Avid DNxHD/AVC intra tags, not plain `avc1`).
 fn tag_is_avci(tag: u32) -> bool {
     [
-        b"ai5p", b"ai5q", b"ai55", b"ai52", b"ai1p", b"ai1q", b"ai15", b"ai12",
-        b"ai13", b"AVdh", b"AVd1", b"AVdn",
+        b"ai5p", b"ai5q", b"ai55", b"ai52", b"ai1p", b"ai1q", b"ai15", b"ai12", b"ai13", b"AVdh",
+        b"AVd1", b"AVdn",
     ]
     .iter()
     .any(|t| mktag(t) == tag)
@@ -564,7 +564,9 @@ impl MovMuxer {
 
     /// Insert a global metadata entry (AVFormatContext.metadata analogue).
     pub fn add_metadata(&mut self, key: &str, value: &str) {
-        self.opts.metadata.push((key.to_string(), value.to_string()));
+        self.opts
+            .metadata
+            .push((key.to_string(), value.to_string()));
     }
 
     /// Metadata lookup (`av_dict_get(m, key, NULL, 0)`; first match wins).
@@ -597,9 +599,16 @@ impl MovMuxer {
     /// Patch a finished buffer in place (`mdat` size, faststart moov move).
     /// Equivalent to what upstream does with a seekable `AVIOContext`.
     pub fn patch(&self, buf: &mut Vec<u8>) {
-        patch_buffer(buf, self.mdat_pos, self.mdat_size, self.mdat_written,
-                     self.reserved_header_pos, self.pending_moov.as_deref(),
-                     self.opts.reserved_moov_size, self.has_flag(mov_flags::FASTSTART));
+        patch_buffer(
+            buf,
+            self.mdat_pos,
+            self.mdat_size,
+            self.mdat_written,
+            self.reserved_header_pos,
+            self.pending_moov.as_deref(),
+            self.opts.reserved_moov_size,
+            self.has_flag(mov_flags::FASTSTART),
+        );
     }
 }
 
@@ -867,7 +876,14 @@ fn mov_write_stsc_tag(b: &mut Vec<u8>, track: &MovTrack) {
 fn mov_write_stss_tag(b: &mut Vec<u8>, track: &MovTrack, flag: u32) {
     let pos = b.len();
     w32(b, 0);
-    fourcc(b, if flag == sample_flags::SYNC { b"stss" } else { b"stps" });
+    fourcc(
+        b,
+        if flag == sample_flags::SYNC {
+            b"stss"
+        } else {
+            b"stps"
+        },
+    );
     w32(b, 0);
     let entry_pos = b.len();
     w32(b, track.entry() as u32);
@@ -902,7 +918,10 @@ fn mov_write_sdtp_tag(b: &mut Vec<u8>, track: &MovTrack) {
         if c.flags & sample_flags::SYNC != 0 {
             dependent = NO;
         }
-        w8(b, (leading << 6) | (dependent << 4) | (reference << 2) | redundancy);
+        w8(
+            b,
+            (leading << 6) | (dependent << 4) | (reference << 2) | redundancy,
+        );
     }
     update_size(b, pos);
 }
@@ -915,13 +934,19 @@ fn mov_write_ctts_tag(b: &mut Vec<u8>, track: &MovTrack, negative_cts: bool) {
         offset: i64,
     }
     let mut entries: Vec<Ctts> = Vec::with_capacity(track.entry() + 1);
-    entries.push(Ctts { count: 1, offset: track.cluster[0].cts });
+    entries.push(Ctts {
+        count: 1,
+        offset: track.cluster[0].cts,
+    });
     for c in &track.cluster[1..] {
         let last = entries.last_mut().unwrap();
         if c.cts == last.offset {
             last.count += 1;
         } else {
-            entries.push(Ctts { count: 1, offset: c.cts });
+            entries.push(Ctts {
+                count: 1,
+                offset: c.cts,
+            });
         }
     }
     let atom_size = 16 + entries.len() * 8;
@@ -1007,7 +1032,11 @@ fn mov_preroll_write_stbl_atoms(b: &mut Vec<u8>, track: &MovTrack) {
                 } else {
                     0
                 };
-                sgpd.push(SgpdEntry { count: 1, roll_distance: distance as i16, group_description_index: idx });
+                sgpd.push(SgpdEntry {
+                    count: 1,
+                    roll_distance: distance as i16,
+                    group_description_index: idx,
+                });
             }
         }
     } else {
@@ -1168,9 +1197,21 @@ fn mov_write_hvcc_tag(b: &mut Vec<u8>, track: &MovTrack) {
                 i += 1;
             }
         }
-        let vps: Vec<&[u8]> = nals.iter().copied().filter(|n| (n[0] >> 1) & 0x3F == 32).collect();
-        let sps: Vec<&[u8]> = nals.iter().copied().filter(|n| (n[0] >> 1) & 0x3F == 33).collect();
-        let pps: Vec<&[u8]> = nals.iter().copied().filter(|n| (n[0] >> 1) & 0x3F == 34).collect();
+        let vps: Vec<&[u8]> = nals
+            .iter()
+            .copied()
+            .filter(|n| (n[0] >> 1) & 0x3F == 32)
+            .collect();
+        let sps: Vec<&[u8]> = nals
+            .iter()
+            .copied()
+            .filter(|n| (n[0] >> 1) & 0x3F == 33)
+            .collect();
+        let pps: Vec<&[u8]> = nals
+            .iter()
+            .copied()
+            .filter(|n| (n[0] >> 1) & 0x3F == 34)
+            .collect();
         if sps.is_empty() {
             return;
         }
@@ -1187,7 +1228,7 @@ fn mov_write_hvcc_tag(b: &mut Vec<u8>, track: &MovTrack) {
         w16(b, 0); // avgFrameRate
         w8(b, 0x0F); // constantFrameRate/numTemporalLayers/temporalIdNested
         w8(b, 3); // lengthSizeMinusOne
-        // Arrays: VPS, SPS, PPS.
+                  // Arrays: VPS, SPS, PPS.
         for (nal_type, list) in [(32u8, &vps), (33, &sps), (34, &pps)] {
             if list.is_empty() {
                 continue;
@@ -1297,7 +1338,9 @@ fn mov_get_lpcm_flags(codec_id: i32) -> i32 {
         AV_CODEC_ID_PCM_F32LE | AV_CODEC_ID_PCM_F64LE => 9,
         AV_CODEC_ID_PCM_U8 => 10,
         AV_CODEC_ID_PCM_S16BE | AV_CODEC_ID_PCM_S24BE | AV_CODEC_ID_PCM_S32BE => 14,
-        AV_CODEC_ID_PCM_S8 | AV_CODEC_ID_PCM_S16LE | AV_CODEC_ID_PCM_S24LE
+        AV_CODEC_ID_PCM_S8
+        | AV_CODEC_ID_PCM_S16LE
+        | AV_CODEC_ID_PCM_S24LE
         | AV_CODEC_ID_PCM_S32LE => 12,
         _ => 0,
     }
@@ -1306,14 +1349,20 @@ fn mov_get_lpcm_flags(codec_id: i32) -> i32 {
 fn mov_pcm_le_gt16(codec_id: i32) -> bool {
     matches!(
         codec_id,
-        AV_CODEC_ID_PCM_S24LE | AV_CODEC_ID_PCM_S32LE | AV_CODEC_ID_PCM_F32LE | AV_CODEC_ID_PCM_F64LE
+        AV_CODEC_ID_PCM_S24LE
+            | AV_CODEC_ID_PCM_S32LE
+            | AV_CODEC_ID_PCM_F32LE
+            | AV_CODEC_ID_PCM_F64LE
     )
 }
 
 fn mov_pcm_be_gt16(codec_id: i32) -> bool {
     matches!(
         codec_id,
-        AV_CODEC_ID_PCM_S24BE | AV_CODEC_ID_PCM_S32BE | AV_CODEC_ID_PCM_F32BE | AV_CODEC_ID_PCM_F64BE
+        AV_CODEC_ID_PCM_S24BE
+            | AV_CODEC_ID_PCM_S32BE
+            | AV_CODEC_ID_PCM_F32BE
+            | AV_CODEC_ID_PCM_F64BE
     )
 }
 
@@ -1365,10 +1414,7 @@ fn mov_write_esds_tag(b: &mut Vec<u8>, track: &MovTrack) {
     let mut dsi: &[u8] = track.extradata();
     let has_dsi = matches!(
         track.par.codec_id,
-        AV_CODEC_ID_AAC
-            | AV_CODEC_ID_MPEG4
-            | AV_CODEC_ID_VORBIS
-            | AV_CODEC_ID_DVD_SUBTITLE
+        AV_CODEC_ID_AAC | AV_CODEC_ID_MPEG4 | AV_CODEC_ID_VORBIS | AV_CODEC_ID_DVD_SUBTITLE
     );
     if !has_dsi {
         dsi = &[];
@@ -1379,7 +1425,7 @@ fn mov_write_esds_tag(b: &mut Vec<u8>, track: &MovTrack) {
     w32(b, 0);
     fourcc(b, b"esds");
     w32(b, 0); // Version
-    // ES descriptor
+               // ES descriptor
     put_descr(b, 0x03, 3 + 5 + 13 + decoder_specific_info_len + 5 + 1);
     w16(b, track.track_id as u16); // ES_ID (oracle writes the track id)
     w8(b, 0x00);
@@ -1387,7 +1433,7 @@ fn mov_write_esds_tag(b: &mut Vec<u8>, track: &MovTrack) {
     put_descr(b, 0x04, 13 + decoder_specific_info_len);
     // Object type indication
     let obj_type: u8 = match track.par.codec_id {
-        AV_CODEC_ID_AAC => 0x40, // MPEG-4 audio
+        AV_CODEC_ID_AAC => 0x40,   // MPEG-4 audio
         AV_CODEC_ID_MPEG4 => 0x20, // MPEG-4 visual
         AV_CODEC_ID_DVD_SUBTITLE => 0x20,
         AV_CODEC_ID_VORBIS => 0xDD,
@@ -1558,7 +1604,10 @@ fn mov_write_audio_tag(b: &mut Vec<u8>, mov: &MovMuxer, track: &MovTrack) -> Res
         } else {
             w32(b, codec_frame_size(&track.par) as u32);
         }
-        w32(b, track.sample_size as u32 / track.par.ch_layout.nb_channels.max(1) as u32);
+        w32(
+            b,
+            track.sample_size as u32 / track.par.ch_layout.nb_channels.max(1) as u32,
+        );
         w32(b, track.sample_size as u32);
         w32(b, 2);
     }
@@ -1654,9 +1703,9 @@ fn mov_write_chnl_tag(b: &mut Vec<u8>, track: &MovTrack) {
     // predefined CoreAudio config; others fall back to speaker positions.
     let nb = track.par.ch_layout.nb_channels.max(0) as usize;
     let config: i32 = match track.par.ch_layout.mask {
-        0x4 => 100, // mono (kAudioChannelLayoutTag_Mono)
-        0x3 => 101, // stereo
-        0x7 => 113, // 2.1
+        0x4 => 100,   // mono (kAudioChannelLayoutTag_Mono)
+        0x3 => 101,   // stereo
+        0x7 => 113,   // 2.1
         0x103 => 121, // 5.0? (documented subset)
         0x60f => 131, // 5.1
         _ => 0,
@@ -1781,7 +1830,13 @@ fn parse_ac3_header(d: &[u8]) -> (u32, u32, u32, u32, u32) {
     } else {
         (d[6] >> 3) & 1
     };
-    (fscod as u32, bsid as u32, bsmod as u32, acmod as u32, lfeon as u32)
+    (
+        fscod as u32,
+        bsid as u32,
+        bsmod as u32,
+        acmod as u32,
+        lfeon as u32,
+    )
 }
 
 /// `mov_write_eac3_tag`.
@@ -1850,8 +1905,15 @@ fn mov_write_video_tag(b: &mut Vec<u8>, mov: &MovMuxer, track: &MovTrack) -> i32
     b.extend_from_slice(&name);
 
     if track.mode == MovMode::Mov && track.par.bits_per_coded_sample != 0 {
-        w16(b, (track.par.bits_per_coded_sample as u16)
-            | if track.par.format == rustmpeg_util::AV_PIX_FMT_GRAY8 { 0x20 } else { 0 });
+        w16(
+            b,
+            (track.par.bits_per_coded_sample as u16)
+                | if track.par.format == rustmpeg_util::AV_PIX_FMT_GRAY8 {
+                    0x20
+                } else {
+                    0
+                },
+        );
     } else {
         w16(b, 0x18); // Reserved (depth)
     }
@@ -1974,8 +2036,7 @@ fn mov_write_stbl_tag(b: &mut Vec<u8>, mov: &MovMuxer, track: &MovTrack) -> Resu
     fourcc(b, b"stbl");
     mov_write_stsd_tag(b, mov, track)?;
     mov_write_stts_tag(b, track);
-    if (track.par.codec_type == AVMEDIA_TYPE_VIDEO
-        || track.par.codec_tag == mktag(b"rtp "))
+    if (track.par.codec_type == AVMEDIA_TYPE_VIDEO || track.par.codec_tag == mktag(b"rtp "))
         && track.has_keyframes > 0
         && (track.has_keyframes as usize) < track.entry()
     {
@@ -2064,7 +2125,11 @@ fn mov_write_hdlr_tag(b: &mut Vec<u8>, mov: &MovMuxer, track: Option<&MovTrack>)
     let mut hdlr_type: &[u8; 4] = b"url ";
     let mut descr: &str = "DataHandler";
     if let Some(t) = track {
-        hdlr = if t.mode == MovMode::Mov { b"mhlr" } else { b"\0\0\0\0" };
+        hdlr = if t.mode == MovMode::Mov {
+            b"mhlr"
+        } else {
+            b"\0\0\0\0"
+        };
         match t.par.codec_type {
             AVMEDIA_TYPE_VIDEO => {
                 hdlr_type = b"vide";
@@ -2075,7 +2140,11 @@ fn mov_write_hdlr_tag(b: &mut Vec<u8>, mov: &MovMuxer, track: Option<&MovTrack>)
                 descr = "SoundHandler";
             }
             AVMEDIA_TYPE_SUBTITLE => {
-                hdlr_type = if t.tag == mktag(b"tx3g") { b"sbtl" } else { b"text" };
+                hdlr_type = if t.tag == mktag(b"tx3g") {
+                    b"sbtl"
+                } else {
+                    b"text"
+                };
                 descr = "SubtitleHandler";
             }
             _ => {}
@@ -2185,7 +2254,11 @@ fn get_pts_range(track: &MovTrack, elst: bool, mdhd: bool) -> (i64, i64) {
         && track.start_cts != AV_NOPTS_VALUE
     {
         let start = track.start_dts + track.start_cts - track.start_delay;
-        let end = if elst { track.elst_end_pts } else { track.end_pts };
+        let end = if elst {
+            track.elst_end_pts
+        } else {
+            track.end_pts
+        };
         return (start, end);
     }
     let start = 0i64;
@@ -2320,8 +2393,8 @@ fn mov_write_tkhd_tag(b: &mut Vec<u8>, mov: &MovMuxer, track: &MovTrack) {
     w32(b, 0);
     w32(b, 0);
     w16(b, 0); // layer
-    // The oracle sets the alternate group to the codec type for every
-    // track (audio = 1), even for single-stream MP4 files.
+               // The oracle sets the alternate group to the codec type for every
+               // track (audio = 1), even for single-stream MP4 files.
     w16(b, track.par.codec_type as u16); // alternate group
     if track.par.codec_type == AVMEDIA_TYPE_AUDIO {
         w16(b, 0x0100);
@@ -2579,7 +2652,13 @@ fn mov_write_string_data_tag(b: &mut Vec<u8>, data: &str, lang: u16, long_style:
 }
 
 /// `mov_write_string_tag`.
-fn mov_write_string_tag(b: &mut Vec<u8>, name: &[u8; 4], value: &str, lang: u16, long_style: bool) -> i64 {
+fn mov_write_string_tag(
+    b: &mut Vec<u8>,
+    name: &[u8; 4],
+    value: &str,
+    lang: u16,
+    long_style: bool,
+) -> i64 {
     if value.is_empty() {
         return 0;
     }
@@ -2591,7 +2670,13 @@ fn mov_write_string_tag(b: &mut Vec<u8>, name: &[u8; 4], value: &str, lang: u16,
 }
 
 /// `mov_write_string_metadata`.
-fn mov_write_string_metadata(b: &mut Vec<u8>, mov: &MovMuxer, name: &[u8; 4], tag: &str, long_style: bool) -> i64 {
+fn mov_write_string_metadata(
+    b: &mut Vec<u8>,
+    mov: &MovMuxer,
+    name: &[u8; 4],
+    tag: &str,
+    long_style: bool,
+) -> i64 {
     match mov.metadata_lang(tag) {
         Some((value, lang)) => {
             let value = value.to_string();
@@ -2608,7 +2693,12 @@ fn mov_write_trkn_tag(b: &mut Vec<u8>, mov: &MovMuxer, disc: bool) -> i32 {
         Some(v) => v,
         None => return 0,
     };
-    let track: i32 = t.split(|c: char| !c.is_ascii_digit()).next().unwrap_or("").parse().unwrap_or(0);
+    let track: i32 = t
+        .split(|c: char| !c.is_ascii_digit())
+        .next()
+        .unwrap_or("")
+        .parse()
+        .unwrap_or(0);
     if track == 0 {
         return 0;
     }
@@ -2650,7 +2740,13 @@ fn mov_write_tmpo_tag(b: &mut Vec<u8>, mov: &MovMuxer) -> i32 {
 }
 
 /// `mov_write_int8_metadata`.
-fn mov_write_int8_metadata(b: &mut Vec<u8>, mov: &MovMuxer, name: &[u8; 4], tag: &str, len: i32) -> i32 {
+fn mov_write_int8_metadata(
+    b: &mut Vec<u8>,
+    mov: &MovMuxer,
+    name: &[u8; 4],
+    tag: &str,
+    len: i32,
+) -> i32 {
     if len != 1 && len != 4 {
         return -1;
     }
@@ -2983,9 +3079,7 @@ fn mov_write_ftyp_tag(b: &mut Vec<u8>, mov: &MovMuxer) {
                 }
             }
             if !mov.has_flag(mov_flags::DEFAULT_BASE_MOOF) {
-                if mov.opts.mode != MovMode::Mp4
-                    || mov.has_flag(mov_flags::NEGATIVE_CTS_OFFSETS)
-                {
+                if mov.opts.mode != MovMode::Mp4 || mov.has_flag(mov_flags::NEGATIVE_CTS_OFFSETS) {
                     fourcc(b, b"isom");
                 }
                 fourcc(b, b"iso2");
@@ -3007,7 +3101,14 @@ fn mov_write_ftyp_tag(b: &mut Vec<u8>, mov: &MovMuxer) {
 fn mov_write_mdat_tag(mov: &mut MovMuxer, io: &mut dyn AvioWrite) -> Result<(), i32> {
     let mut b = Vec::new();
     w32(&mut b, 8);
-    fourcc(&mut b, if mov.opts.mode == MovMode::Mov { b"wide" } else { b"free" });
+    fourcc(
+        &mut b,
+        if mov.opts.mode == MovMode::Mov {
+            b"wide"
+        } else {
+            b"free"
+        },
+    );
     let _ = io.avio_write(&b)?;
     mov.mdat_pos = io.avio_tell();
     b.clear();
@@ -3044,9 +3145,8 @@ impl MovMuxer {
             self.opts.flags |= mov_flags::FRAGMENT;
         }
         if self.opts.flags & mov_flags::DASH != 0 {
-            self.opts.flags |= mov_flags::FRAGMENT
-                | mov_flags::EMPTY_MOOV
-                | mov_flags::DEFAULT_BASE_MOOF;
+            self.opts.flags |=
+                mov_flags::FRAGMENT | mov_flags::EMPTY_MOOV | mov_flags::DEFAULT_BASE_MOOF;
         }
         if self.opts.flags & mov_flags::CMAF != 0 {
             self.opts.flags |= mov_flags::FRAGMENT
@@ -3068,7 +3168,12 @@ impl MovMuxer {
         // timescales are derived), like mov_init.
         let mut movie_timescale = AVRational::new(0, 1);
         for st in &ctx.streams {
-            movie_timescale = av_gcd_q(movie_timescale, st.time_base, i32::MAX, AVRational::new(1, 0));
+            movie_timescale = av_gcd_q(
+                movie_timescale,
+                st.time_base,
+                i32::MAX,
+                AVRational::new(1, 0),
+            );
         }
         if movie_timescale.den == 0 {
             movie_timescale = MOV_TIMESCALE_Q;
@@ -3114,7 +3219,11 @@ impl MovMuxer {
                     track.language = if primary == "eng" { 0 } else { 0x7fff };
                 } else {
                     let packed = mov_pack_lang(&primary);
-                    track.language = if packed < 0 { MOV_LANG_UND } else { packed as u16 };
+                    track.language = if packed < 0 {
+                        MOV_LANG_UND
+                    } else {
+                        packed as u16
+                    };
                 }
             }
             if track.tag == 0 {
@@ -3138,7 +3247,8 @@ impl MovMuxer {
                 }
                 AVMEDIA_TYPE_AUDIO => {
                     track.timescale = track.par.sample_rate.max(0) as u32;
-                    if track.par.frame_size == 0 && av_get_bits_per_sample(track.par.codec_id) == 0 {
+                    if track.par.frame_size == 0 && av_get_bits_per_sample(track.par.codec_id) == 0
+                    {
                         track.audio_vbr = true;
                     } else if track.par.frame_size > 1 {
                         track.audio_vbr = true;
@@ -3168,7 +3278,11 @@ impl MovMuxer {
     }
 
     /// `mov_write_header`.
-    pub fn write_header_impl(&mut self, ctx: &mut AVFormatContext, io: &mut dyn AvioWrite) -> Result<(), i32> {
+    pub fn write_header_impl(
+        &mut self,
+        ctx: &mut AVFormatContext,
+        io: &mut dyn AvioWrite,
+    ) -> Result<(), i32> {
         // The muxer needs at least one stream (same contract as before).
         if ctx.streams.is_empty() {
             return Err(-22);
@@ -3318,7 +3432,11 @@ impl MovMuxer {
         {
             let ed = self.tracks[si].extradata().to_vec();
             let codec_id = self.tracks[si].par.codec_id;
-            if codec_id == AV_CODEC_ID_H264 && !ed.is_empty() && ed[0] != 1 && !tag_is_avci(self.tracks[si].tag) {
+            if codec_id == AV_CODEC_ID_H264
+                && !ed.is_empty()
+                && ed[0] != 1
+                && !tag_is_avci(self.tracks[si].tag)
+            {
                 payload = nal_parse_units(&payload);
                 size = payload.len() as i64;
             }
@@ -3393,7 +3511,11 @@ impl MovMuxer {
             if self.opts.use_editlist != 0 {
                 pkt.duration = duration;
             }
-            duration -= av_rescale_q(discard, AVRational::new(1, sr as i32), self.tracks[si].st.time_base);
+            duration -= av_rescale_q(
+                discard,
+                AVRational::new(1, sr as i32),
+                self.tracks[si].st.time_base,
+            );
             if duration < 0 {
                 return Err(-22);
             }
@@ -3403,7 +3525,10 @@ impl MovMuxer {
         if trk.start_dts == AV_NOPTS_VALUE {
             trk.start_dts = pkt.dts;
         }
-        trk.track_duration = pkt.dts.wrapping_sub(trk.start_dts).wrapping_add(pkt.duration);
+        trk.track_duration = pkt
+            .dts
+            .wrapping_sub(trk.start_dts)
+            .wrapping_add(pkt.duration);
         if pkt.pts == AV_NOPTS_VALUE {
             pkt.pts = pkt.dts;
         }
@@ -3567,7 +3692,11 @@ impl MovMuxer {
     }
 
     /// `mov_write_trailer`.
-    pub fn write_trailer_impl(&mut self, _ctx: &mut AVFormatContext, io: &mut dyn AvioWrite) -> Result<(), i32> {
+    pub fn write_trailer_impl(
+        &mut self,
+        _ctx: &mut AVFormatContext,
+        io: &mut dyn AvioWrite,
+    ) -> Result<(), i32> {
         if self.has_flag(mov_flags::FRAGMENT) && !self.has_flag(mov_flags::HYBRID_FRAGMENTED) {
             self.flush_fragment(io, true)?;
             if !self.has_flag(mov_flags::SKIP_TRAILER) {
@@ -3741,7 +3870,10 @@ fn mov_write_tfhd_tag(b: &mut Vec<u8>, mov: &mut MovMuxer, ti: usize, moof_offse
         flags |= MOV_TFHD_STSD_ID;
     }
     if mov.opts.mode == MovMode::Ism {
-        flags &= !(MOV_TFHD_DEFAULT_SIZE | MOV_TFHD_DEFAULT_DURATION | MOV_TFHD_BASE_DATA_OFFSET | MOV_TFHD_STSD_ID);
+        flags &= !(MOV_TFHD_DEFAULT_SIZE
+            | MOV_TFHD_DEFAULT_DURATION
+            | MOV_TFHD_BASE_DATA_OFFSET
+            | MOV_TFHD_STSD_ID);
     }
     w32(b, 0);
     fourcc(b, b"tfhd");
@@ -3830,7 +3962,8 @@ fn mov_write_trun_tag(
     {
         w32(b, 0);
     } else {
-        let off = moof_size as i64 + 8 + mov.tracks[ti].data_offset + mov.tracks[ti].cluster[first].pos;
+        let off =
+            moof_size as i64 + 8 + mov.tracks[ti].data_offset + mov.tracks[ti].cluster[first].pos;
         w32(b, off as u32);
     }
     if flags & MOV_TRUN_FIRST_SAMPLE_FLAGS != 0 {
@@ -3868,7 +4001,13 @@ fn mov_write_tfdt_tag(b: &mut Vec<u8>, track: &MovTrack) {
 }
 
 /// `mov_write_traf_tag`.
-fn mov_write_traf_tag(b: &mut Vec<u8>, mov: &mut MovMuxer, ti: usize, moof_file_offset: i64, moof_size: i32) {
+fn mov_write_traf_tag(
+    b: &mut Vec<u8>,
+    mov: &mut MovMuxer,
+    ti: usize,
+    moof_file_offset: i64,
+    moof_size: i32,
+) {
     let pos = b.len();
     w32(b, 0);
     fourcc(b, b"traf");
@@ -3878,7 +4017,8 @@ fn mov_write_traf_tag(b: &mut Vec<u8>, mov: &mut MovMuxer, ti: usize, moof_file_
     }
     let mut start = 0usize;
     for i in 1..mov.tracks[ti].entry() {
-        let prev_end = mov.tracks[ti].cluster[i - 1].pos + mov.tracks[ti].cluster[i - 1].size as i64;
+        let prev_end =
+            mov.tracks[ti].cluster[i - 1].pos + mov.tracks[ti].cluster[i - 1].size as i64;
         if mov.tracks[ti].cluster[i].pos != prev_end {
             mov_write_trun_tag(b, mov, ti, moof_size, start, i);
             start = i;
@@ -4080,7 +4220,11 @@ impl OutputFormat for MovMuxer {
         }
     }
 
-    fn write_header(&mut self, ctx: &mut AVFormatContext, io: &mut dyn AvioWrite) -> Result<(), i32> {
+    fn write_header(
+        &mut self,
+        ctx: &mut AVFormatContext,
+        io: &mut dyn AvioWrite,
+    ) -> Result<(), i32> {
         self.write_header_impl(ctx, io)
     }
 
@@ -4093,7 +4237,11 @@ impl OutputFormat for MovMuxer {
         self.write_packet_impl(ctx, io, pkt)
     }
 
-    fn write_trailer(&mut self, ctx: &mut AVFormatContext, io: &mut dyn AvioWrite) -> Result<(), i32> {
+    fn write_trailer(
+        &mut self,
+        ctx: &mut AVFormatContext,
+        io: &mut dyn AvioWrite,
+    ) -> Result<(), i32> {
         self.write_trailer_impl(ctx, io)
     }
 }
@@ -4145,7 +4293,10 @@ mod tests {
         mov_write_stco_tag(&mut b, &trk);
         assert_eq!(&b[4..8], b"co64");
         assert_eq!(u32::from_be_bytes(b[0..4].try_into().unwrap()), 24);
-        assert_eq!(u64::from_be_bytes(b[16..24].try_into().unwrap()), u32::MAX as u64 + 10);
+        assert_eq!(
+            u64::from_be_bytes(b[16..24].try_into().unwrap()),
+            u32::MAX as u64 + 10
+        );
 
         // 32-bit variant for small offsets.
         let mut trk2 = MovTrack::empty();
@@ -4168,7 +4319,10 @@ mod tests {
         assert_eq!(u32::from_be_bytes(v0[12..16].try_into().unwrap()), 2); // entries
         assert_eq!(u32::from_be_bytes(v0[16..20].try_into().unwrap()), 2); // count
         assert_eq!(u32::from_be_bytes(v0[20..24].try_into().unwrap()), 5); // offset
-        assert_eq!(u32::from_be_bytes(v0[28..32].try_into().unwrap()), (-2i32) as u32);
+        assert_eq!(
+            u32::from_be_bytes(v0[28..32].try_into().unwrap()),
+            (-2i32) as u32
+        );
 
         let mut v1 = Vec::new();
         mov_write_ctts_tag(&mut v1, &trk, true);

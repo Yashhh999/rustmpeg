@@ -40,12 +40,12 @@
 use rustmpeg_codec_core::codec_id::AVMEDIA_TYPE_DATA;
 use rustmpeg_codec_core::codec_par::AVCodecParameters;
 use rustmpeg_format_core::aviobuf::{
-    AVIOContext, DynBuffer, SEEK_SET, avio_close_dyn_buf, avio_open_dyn_buf, ffio_free_dyn_buf,
-    ffio_open_dyn_packet_buf,
+    avio_close_dyn_buf, avio_open_dyn_buf, ffio_free_dyn_buf, ffio_open_dyn_packet_buf,
+    AVIOContext, DynBuffer, SEEK_SET,
 };
-use rustmpeg_util::AV_NOPTS_VALUE;
 use rustmpeg_util::frame::AVPacket;
 use rustmpeg_util::intreadwrite::{av_rb16, av_rb32};
+use rustmpeg_util::AV_NOPTS_VALUE;
 
 use crate::isom::mktag;
 

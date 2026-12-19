@@ -3,32 +3,66 @@
 use rustmpeg_codec_core::codec_id::*;
 use rustmpeg_codec_core::codec_par::ChannelLayout;
 use rustmpeg_format_core::avio::AvioRead;
-use rustmpeg_format_core::context::{InputFormat, AVFormatContext};
-use rustmpeg_util::{AVRational, AVERROR_EOF, AVERROR_INVALIDDATA, AVPacket};
+use rustmpeg_format_core::context::{AVFormatContext, InputFormat};
+use rustmpeg_util::opt::{av_dict_set, av_dict_set_int, AVDictionary};
+use rustmpeg_util::{AVPacket, AVRational, AVERROR_EOF, AVERROR_INVALIDDATA};
 
-fn be32(d: &[u8], p: usize) -> u32 { u32::from_be_bytes(d[p..p + 4].try_into().unwrap()) }
-fn be16(d: &[u8], p: usize) -> u16 { u16::from_be_bytes(d[p..p + 2].try_into().unwrap()) }
-fn be64(d: &[u8], p: usize) -> u64 { u64::from_be_bytes(d[p..p + 8].try_into().unwrap()) }
+use crate::isom::ff_mov_lang_to_iso639;
+use crate::mov_udta::{av_fourcc_make_string, mov_read_hdlr, parse_meta, parse_udta, UdtaState};
 
-struct BoxHdr { typ: [u8; 4], start: usize, size: usize, header: usize }
+fn be32(d: &[u8], p: usize) -> u32 {
+    u32::from_be_bytes(d[p..p + 4].try_into().unwrap())
+}
+fn be16(d: &[u8], p: usize) -> u16 {
+    u16::from_be_bytes(d[p..p + 2].try_into().unwrap())
+}
+fn be64(d: &[u8], p: usize) -> u64 {
+    u64::from_be_bytes(d[p..p + 8].try_into().unwrap())
+}
+
+/// Bytes of a C string (up to the first NUL) as lossy UTF-8.
+fn c_str_value(d: &[u8]) -> String {
+    let nul = d.iter().position(|&c| c == 0).unwrap_or(d.len());
+    String::from_utf8_lossy(&d[..nul]).into_owned()
+}
+
+struct BoxHdr {
+    typ: [u8; 4],
+    start: usize,
+    size: usize,
+    header: usize,
+}
 
 fn read_box(data: &[u8], pos: usize, limit: usize) -> Option<BoxHdr> {
-    if pos + 8 > limit || pos + 8 > data.len() { return None; }
+    if pos + 8 > limit || pos + 8 > data.len() {
+        return None;
+    }
     let mut sz = be32(data, pos) as usize;
     let typ = [data[pos + 4], data[pos + 5], data[pos + 6], data[pos + 7]];
     let mut header = 8usize;
     if sz == 1 {
-        if pos + 16 > data.len() { return None; }
+        if pos + 16 > data.len() {
+            return None;
+        }
         sz = be64(data, pos + 8) as usize;
         header = 16;
     } else if sz == 0 {
         sz = limit - pos;
     }
-    if sz < header { return None; }
-    Some(BoxHdr { typ, start: pos, size: sz, header })
+    if sz < header {
+        return None;
+    }
+    Some(BoxHdr {
+        typ,
+        start: pos,
+        size: sz,
+        header,
+    })
 }
 
-fn box_end(b: &BoxHdr) -> usize { b.start + b.size }
+fn box_end(b: &BoxHdr) -> usize {
+    b.start + b.size
+}
 
 #[derive(Debug, Clone, Default)]
 struct Track {
@@ -54,10 +88,10 @@ struct Track {
     profile: i32,
     level: i32,
     field_order: i32,
-    language: String,
-    encoder: String,
     bits_per_raw_sample: i32,
     bit_rate: i64,
+    /// `AVStream.metadata` entries in upstream insertion order.
+    metadata: Option<AVDictionary>,
 }
 
 #[derive(Debug)]
@@ -66,6 +100,12 @@ pub struct MovDemuxer {
     tracks: Vec<Track>,
     cursors: Vec<Cursor>,
     done: bool,
+    /// `AVFormatContext.metadata`.
+    metadata: Option<AVDictionary>,
+    /// `MOVContext.isom` (major brand is not "qt  ").
+    isom: bool,
+    /// `MOVContext` metadata-parser state (meta keys, hdlr mdta flag, ...).
+    udta: UdtaState,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -76,23 +116,45 @@ struct Cursor {
 }
 
 impl Default for MovDemuxer {
-    fn default() -> Self { Self::new() }
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl MovDemuxer {
     #[must_use]
     pub fn new() -> Self {
-        Self { data: Vec::new(), tracks: Vec::new(), cursors: Vec::new(), done: false }
+        Self {
+            data: Vec::new(),
+            tracks: Vec::new(),
+            cursors: Vec::new(),
+            done: false,
+            metadata: None,
+            isom: false,
+            udta: UdtaState::default(),
+        }
     }
 
     pub fn probe_bytes(data: &[u8]) -> i32 {
-        if data.len() < 12 { return 0; }
-        let sz = be32(data, 0) as usize;
-        if sz < 8 || sz > data.len() { return 0; }
-        if &data[4..8] != b"ftyp" && &data[4..8] != b"styp" && &data[4..8] != b"moov" && &data[4..8] != b"mdat" && &data[4..8] != b"free" && &data[4..8] != b"skip" {
+        if data.len() < 12 {
             return 0;
         }
-        if data.windows(4).any(|w| w == b"moov") { return 100; }
+        let sz = be32(data, 0) as usize;
+        if sz < 8 || sz > data.len() {
+            return 0;
+        }
+        if &data[4..8] != b"ftyp"
+            && &data[4..8] != b"styp"
+            && &data[4..8] != b"moov"
+            && &data[4..8] != b"mdat"
+            && &data[4..8] != b"free"
+            && &data[4..8] != b"skip"
+        {
+            return 0;
+        }
+        if data.windows(4).any(|w| w == b"moov") {
+            return 100;
+        }
         50
     }
 
@@ -101,17 +163,56 @@ impl MovDemuxer {
         let mut buf = [0u8; 16384];
         loop {
             let n = io.avio_read(&mut buf)?;
-            if n == 0 { break; }
+            if n == 0 {
+                break;
+            }
             out.extend_from_slice(&buf[..n]);
         }
         Ok(out)
     }
 
+    /// `mov_read_ftyp()`: brand metadata plus the `isom` flag.
+    fn parse_ftyp(&mut self, data: &[u8], b: &BoxHdr, end: usize) {
+        let start = b.start + b.header;
+        if start + 4 > end {
+            return;
+        }
+        let typ: [u8; 4] = data[start..start + 4].try_into().unwrap();
+        if typ != *b"qt  " {
+            self.isom = true;
+        }
+        let brand = c_str_value(&typ);
+        av_dict_set(&mut self.metadata, Some("major_brand"), Some(&brand), 0);
+        if start + 8 <= end {
+            let minor = be32(data, start + 4);
+            av_dict_set_int(
+                &mut self.metadata,
+                Some("minor_version"),
+                i64::from(minor),
+                0,
+            );
+            let brands = c_str_value(&data[start + 8..end]);
+            av_dict_set(
+                &mut self.metadata,
+                Some("compatible_brands"),
+                Some(&brands),
+                0,
+            );
+        }
+    }
+
     fn parse_stsd(&self, data: &[u8], start: usize, end: usize, track: &mut Track) {
-        if start + 8 > end { return; }
+        if start + 8 > end {
+            return;
+        }
         let count = be32(data, start + 4);
         if count >= 1 && start + 16 <= end {
-            let fmt = [data[start + 12], data[start + 13], data[start + 14], data[start + 15]];
+            let fmt = [
+                data[start + 12],
+                data[start + 13],
+                data[start + 14],
+                data[start + 15],
+            ];
             track.codec_tag = u32::from_le_bytes(fmt); // MKTAG packing, as upstream
             track.codec_id = codec_id_for_tag(&fmt);
             let e = start + 8;
@@ -119,6 +220,21 @@ impl MovDemuxer {
                 if e + 36 <= end {
                     track.channels = be16(data, e + 24) as i32;
                     track.sample_rate = (be32(data, e + 32) >> 16) as i32;
+                    // mov_parse_stsd_audio: QuickTime vendor field.
+                    if !self.isom && e + 24 <= end {
+                        let vendor = u32::from_le_bytes([
+                            data[e + 20],
+                            data[e + 21],
+                            data[e + 22],
+                            data[e + 23],
+                        ]);
+                        av_dict_set(
+                            &mut track.metadata,
+                            Some("vendor_id"),
+                            Some(&av_fourcc_make_string(vendor)),
+                            0,
+                        );
+                    }
                     let entry_end = (e + be32(data, e) as usize).min(end);
                     let ver = be16(data, e + 8);
                     let mut child = match ver {
@@ -130,7 +246,9 @@ impl MovDemuxer {
                         let csz = be32(data, child) as usize;
                         let ctyp = &data[child + 4..child + 8];
                         let body_end = (child + csz).min(entry_end);
-                        if body_end < child + 8 { break; }
+                        if body_end < child + 8 {
+                            break;
+                        }
                         let body = &data[child + 8..body_end];
                         if ctyp == b"esds" {
                             track.extradata = parse_esds(body);
@@ -150,7 +268,9 @@ impl MovDemuxer {
                         } else if ctyp == b"alac" {
                             track.extradata = body.to_vec();
                         }
-                        if csz < 8 { break; }
+                        if csz < 8 {
+                            break;
+                        }
                         child += csz;
                     }
                 }
@@ -160,6 +280,21 @@ impl MovDemuxer {
                     track.width = be16(data, e + 32) as i32;
                     track.height = be16(data, e + 34) as i32;
                 }
+                // mov_parse_stsd_video: QuickTime vendor field.
+                if !self.isom && e + 24 <= end {
+                    let vendor = u32::from_le_bytes([
+                        data[e + 20],
+                        data[e + 21],
+                        data[e + 22],
+                        data[e + 23],
+                    ]);
+                    av_dict_set(
+                        &mut track.metadata,
+                        Some("vendor_id"),
+                        Some(&av_fourcc_make_string(vendor)),
+                        0,
+                    );
+                }
                 // compressor name (Pascal string, 1+31 bytes at fixed offset
                 // 42 of the VisualSampleEntry body) -> "encoder" metadata,
                 // like mov.c's mov_read_stsd.
@@ -167,7 +302,7 @@ impl MovDemuxer {
                     let clen = (data[e + 50] as usize).min(31);
                     if clen > 0 && e + 51 + clen <= end {
                         if let Ok(name) = std::str::from_utf8(&data[e + 51..e + 51 + clen]) {
-                            track.encoder = name.to_string();
+                            av_dict_set(&mut track.metadata, Some("encoder"), Some(name), 0);
                         }
                     }
                 }
@@ -205,32 +340,51 @@ impl MovDemuxer {
                     } else if ctyp == b"btrt" && track.bit_rate == 0 && body.len() >= 12 {
                         track.bit_rate = be32(body, 8) as i64;
                     }
-                    if csz < 8 { break; }
+                    if csz < 8 {
+                        break;
+                    }
                     child += csz;
                 }
             }
-            if track.sample_rate == 0 { track.sample_rate = 44100; }
-            if track.channels == 0 && track.codec_id == AV_CODEC_ID_AAC { track.channels = 2; }
+            if track.sample_rate == 0 {
+                track.sample_rate = 44100;
+            }
+            if track.channels == 0 && track.codec_id == AV_CODEC_ID_AAC {
+                track.channels = 2;
+            }
         }
     }
 
-    fn parse_trak(&mut self, data: &[u8], start: usize, end: usize) {
+    fn parse_trak(&mut self, data: &[u8], start: usize, end: usize) -> Result<(), i32> {
         let mut track = Track::default();
         track.sample_fmt = -1;
+        let trak_index = self.tracks.len() as i32;
         let mut p = start;
         while p < end {
-            let b = match read_box(data, p, end) { Some(b) => b, None => break };
+            let b = match read_box(data, p, end) {
+                Some(b) => b,
+                None => break,
+            };
             let bend = box_end(&b).min(end);
             match &b.typ {
                 b"tkhd" => {
                     let ver = data[b.start + b.header];
-                    let off = if ver == 1 { b.start + b.header + 20 } else { b.start + b.header + 12 };
-                    if off + 4 <= bend { track.track_id = be32(data, off) as i64; }
+                    let off = if ver == 1 {
+                        b.start + b.header + 20
+                    } else {
+                        b.start + b.header + 12
+                    };
+                    if off + 4 <= bend {
+                        track.track_id = be32(data, off) as i64;
+                    }
                 }
                 b"mdia" => {
                     let mut q = b.start + b.header;
                     while q < bend {
-                        let mb = match read_box(data, q, bend) { Some(x) => x, None => break };
+                        let mb = match read_box(data, q, bend) {
+                            Some(x) => x,
+                            None => break,
+                        };
                         let mend = box_end(&mb).min(bend);
                         match &mb.typ {
                             b"mdhd" => {
@@ -240,32 +394,56 @@ impl MovDemuxer {
                                     track.timescale = be32(data, base) as i64;
                                     track.duration = be32(data, base + 4) as i64;
                                 }
-                                // language: ISO-639-2 packed (3 x 5 bits + 0x60), 0 -> "und"
+                                // mov_read_mdhd: ff_mov_lang_to_iso639() sets the
+                                // "language" metadata only when it succeeds.
                                 let lang_off = base + if ver == 1 { 8 } else { 4 } + 4;
                                 if lang_off + 2 <= mend {
                                     let lc = be16(data, lang_off);
-                                    track.language = if lc == 0 {
-                                        "und".to_string()
-                                    } else {
-                                        let c = |b: u16| (b + 0x60) as u8 as char;
-                                        format!("{}{}{}", c((lc >> 10) & 0x1F), c((lc >> 5) & 0x1F), c(lc & 0x1F))
-                                    };
+                                    let mut language = [0u8; 4];
+                                    if ff_mov_lang_to_iso639(u32::from(lc), &mut language) != 0 {
+                                        let n = language.iter().position(|&c| c == 0).unwrap_or(4);
+                                        let lang =
+                                            std::str::from_utf8(&language[..n]).unwrap_or("");
+                                        av_dict_set(
+                                            &mut track.metadata,
+                                            Some("language"),
+                                            Some(lang),
+                                            0,
+                                        );
+                                    }
                                 }
                             }
                             b"hdlr" => {
                                 if mb.start + mb.header + 12 <= mend {
-                                    track.handler.copy_from_slice(&data[mb.start + mb.header + 8..mb.start + mb.header + 12]);
+                                    track.handler.copy_from_slice(
+                                        &data[mb.start + mb.header + 8..mb.start + mb.header + 12],
+                                    );
                                 }
+                                mov_read_hdlr(
+                                    data,
+                                    mb.start + mb.header,
+                                    mend,
+                                    &mut self.udta,
+                                    &mut track.metadata,
+                                    trak_index,
+                                    self.isom,
+                                );
                             }
                             b"minf" => {
                                 let mut r = mb.start + mb.header;
                                 while r < mend {
-                                    let nb = match read_box(data, r, mend) { Some(x) => x, None => break };
+                                    let nb = match read_box(data, r, mend) {
+                                        Some(x) => x,
+                                        None => break,
+                                    };
                                     let nend = box_end(&nb).min(mend);
                                     if &nb.typ == b"stbl" {
                                         let mut s = nb.start + nb.header;
                                         while s < nend {
-                                            let sb = match read_box(data, s, nend) { Some(x) => x, None => break };
+                                            let sb = match read_box(data, s, nend) {
+                                                Some(x) => x,
+                                                None => break,
+                                            };
                                             let send = box_end(&sb).min(nend);
                                             self.parse_stbl_box(data, &sb, send, &mut track);
                                             s = send;
@@ -279,6 +457,30 @@ impl MovDemuxer {
                         q = mend;
                     }
                 }
+                b"udta" => {
+                    parse_udta(
+                        data,
+                        b.start + b.header,
+                        bend,
+                        &mut self.udta,
+                        &mut self.metadata,
+                        &mut track.metadata,
+                        trak_index,
+                        self.isom,
+                    )?;
+                }
+                b"meta" => {
+                    parse_meta(
+                        data,
+                        b.start + b.header,
+                        bend,
+                        &mut self.udta,
+                        &mut self.metadata,
+                        &mut track.metadata,
+                        trak_index,
+                        self.isom,
+                    )?;
+                }
                 _ => {}
             }
             p = bend;
@@ -287,6 +489,7 @@ impl MovDemuxer {
             track.sample_fmt = rustmpeg_util::AV_SAMPLE_FMT_FLTP;
         }
         self.tracks.push(track);
+        Ok(())
     }
 
     fn parse_stbl_box(&self, data: &[u8], b: &BoxHdr, end: usize, track: &mut Track) {
@@ -298,8 +501,12 @@ impl MovDemuxer {
                     let n = be32(data, body) as usize;
                     let mut p = body + 4;
                     for _ in 0..n {
-                        if p + 8 > end { break; }
-                        track.stts.push((be32(data, p) as i32, be32(data, p + 4) as i32));
+                        if p + 8 > end {
+                            break;
+                        }
+                        track
+                            .stts
+                            .push((be32(data, p) as i32, be32(data, p + 4) as i32));
                         p += 8;
                     }
                 }
@@ -309,8 +516,12 @@ impl MovDemuxer {
                     let n = be32(data, body) as usize;
                     let mut p = body + 4;
                     for _ in 0..n {
-                        if p + 8 > end { break; }
-                        track.ctts.push((be32(data, p) as i32, be32(data, p + 4) as i32));
+                        if p + 8 > end {
+                            break;
+                        }
+                        track
+                            .ctts
+                            .push((be32(data, p) as i32, be32(data, p + 4) as i32));
                         p += 8;
                     }
                 }
@@ -320,8 +531,14 @@ impl MovDemuxer {
                     let n = be32(data, body) as usize;
                     let mut p = body + 4;
                     for _ in 0..n {
-                        if p + 12 > end { break; }
-                        track.stsc.push((be32(data, p) as i32, be32(data, p + 4) as i32, be32(data, p + 8) as i32));
+                        if p + 12 > end {
+                            break;
+                        }
+                        track.stsc.push((
+                            be32(data, p) as i32,
+                            be32(data, p + 4) as i32,
+                            be32(data, p + 8) as i32,
+                        ));
                         p += 12;
                     }
                 }
@@ -335,10 +552,40 @@ impl MovDemuxer {
                     } else {
                         let mut p = body + 8;
                         for _ in 0..count {
-                            if p + 4 > end { break; }
+                            if p + 4 > end {
+                                break;
+                            }
                             track.stsz.push(be32(data, p) as i32);
                             p += 4;
                         }
+                    }
+                }
+            }
+            b"stz2" => {
+                // mov_read_stsz() compact branch: version/flags,
+                // reserved(3), field_size(1), entry_count(4), packed sizes.
+                if body + 8 <= end {
+                    let field_size = data[body + 3] as u32;
+                    let entries = be32(data, body + 4) as usize;
+                    if matches!(field_size, 4 | 8 | 16 | 32) && entries > 0 {
+                        let num_bytes =
+                            ((entries as u64 * u64::from(field_size) + 4) >> 3) as usize;
+                        let avail = (end - (body + 8)).min(num_bytes);
+                        if avail >= num_bytes {
+                            let buf = &data[body + 8..body + 8 + num_bytes];
+                            let mut bitpos = 0usize;
+                            for _ in 0..entries {
+                                let mut v = 0u32;
+                                for _ in 0..field_size {
+                                    let bit = (buf[bitpos >> 3] >> (7 - (bitpos & 7))) & 1;
+                                    v = (v << 1) | u32::from(bit);
+                                    bitpos += 1;
+                                }
+                                track.stsz.push(v as i32);
+                            }
+                        }
+                        // A truncated STSZ atom leaves sample_count = 0
+                        // upstream (warning only).
                     }
                 }
             }
@@ -347,7 +594,9 @@ impl MovDemuxer {
                     let n = be32(data, body) as usize;
                     let mut p = body + 4;
                     for _ in 0..n {
-                        if p + 4 > end { break; }
+                        if p + 4 > end {
+                            break;
+                        }
                         track.stco.push(be32(data, p) as i64);
                         p += 4;
                     }
@@ -358,7 +607,9 @@ impl MovDemuxer {
                     let n = be32(data, body) as usize;
                     let mut p = body + 4;
                     for _ in 0..n {
-                        if p + 8 > end { break; }
+                        if p + 8 > end {
+                            break;
+                        }
                         track.stco.push(be64(data, p) as i64);
                         p += 8;
                     }
@@ -369,7 +620,9 @@ impl MovDemuxer {
                     let n = be32(data, body) as usize;
                     let mut p = body + 4;
                     for _ in 0..n {
-                        if p + 4 > end { break; }
+                        if p + 4 > end {
+                            break;
+                        }
                         track.stss.push(be32(data, p) as i32);
                         p += 4;
                     }
@@ -404,7 +657,9 @@ impl MovDemuxer {
             return None;
         }
         let spc = self.samples_per_chunk(&track, chunk_index);
-        if spc == 0 { return None; }
+        if spc == 0 {
+            return None;
+        }
         let sz = track.stsz[sample_index] as usize;
         let chunk_first_sample = {
             let mut s = 0usize;
@@ -432,7 +687,9 @@ impl MovDemuxer {
         pkt.time_base = stream_tb(&track);
         pkt.flags = if track.stss.is_empty() || track.stss.contains(&((sample_index + 1) as i32)) {
             rustmpeg_util::pkt_flag::KEY
-        } else { 0 };
+        } else {
+            0
+        };
         sample_index += 1;
         sample_in_chunk += 1;
         if sample_in_chunk >= spc {
@@ -514,7 +771,10 @@ fn parse_avcc_sps_format(avcc: &[u8]) -> Option<(i32, i32)> {
     let _sps_id = read_ue(&mut gb)?;
     let mut chroma = 1i32;
     let mut bit_depth = 8i32;
-    if matches!(profile_idc, 100 | 110 | 122 | 244 | 44 | 83 | 86 | 118 | 128 | 138 | 139 | 134 | 135) {
+    if matches!(
+        profile_idc,
+        100 | 110 | 122 | 244 | 44 | 83 | 86 | 118 | 128 | 138 | 139 | 134 | 135
+    ) {
         chroma = read_ue(&mut gb)?;
         if chroma == 3 {
             let _ = gb.get_bits1();
@@ -530,13 +790,17 @@ fn parse_avcc_sps_format(avcc: &[u8]) -> Option<(i32, i32)> {
     let _log2_max_frame_num = read_ue(&mut gb)?;
     let poc_type = read_ue(&mut gb)?;
     match poc_type {
-        0 => { read_ue(&mut gb)?; }
+        0 => {
+            read_ue(&mut gb)?;
+        }
         1 => {
             let _dc = gb.get_bits1();
             let _dx = gb.get_sbits(1);
             let _dy = gb.get_sbits(1);
             let cyc = read_ue(&mut gb)?;
-            for _ in 0..cyc { read_se(&mut gb)?; }
+            for _ in 0..cyc {
+                read_se(&mut gb)?;
+            }
         }
         _ => {}
     }
@@ -610,7 +874,11 @@ fn codec_id_for_tag(tag: &[u8; 4]) -> i32 {
         b"png " => AV_CODEC_ID_PNG,
         b"jpeg" | b"mjpa" | b"mjpb" => AV_CODEC_ID_MJPEG,
         _ => {
-            if is_video_tag(tag) { AV_CODEC_ID_RAWVIDEO } else { 0 }
+            if is_video_tag(tag) {
+                AV_CODEC_ID_RAWVIDEO
+            } else {
+                0
+            }
         }
     }
 }
@@ -717,7 +985,10 @@ fn apply_flac_streaminfo(track: &mut Track, si: &[u8]) {
 }
 
 fn is_video_tag(tag: &[u8; 4]) -> bool {
-    matches!(tag, b"I420" | b"YV12" | b"NV12" | b"UYVY" | b"YUY2" | b"2vuy")
+    matches!(
+        tag,
+        b"I420" | b"YV12" | b"NV12" | b"UYVY" | b"YUY2" | b"2vuy"
+    )
 }
 
 /// Average bitrate from the DecoderConfigDescriptor of an esds payload.
@@ -729,11 +1000,15 @@ fn parse_esds_avg_bitrate(data: &[u8]) -> Option<u32> {
     let read_len = |d: &[u8], p: &mut usize| -> usize {
         let mut len = 0usize;
         for _ in 0..4 {
-            if *p >= d.len() { break; }
+            if *p >= d.len() {
+                break;
+            }
             let b = d[*p];
             *p += 1;
             len = (len << 7) | (b & 0x7F) as usize;
-            if b & 0x80 == 0 { break; }
+            if b & 0x80 == 0 {
+                break;
+            }
         }
         len
     };
@@ -752,9 +1027,16 @@ fn parse_esds_avg_bitrate(data: &[u8]) -> Option<u32> {
         if tag == 0x03 {
             let flags = if p + 2 < e { data[p + 2] } else { 0 };
             p += 3;
-            if flags & 0x80 != 0 { p += 2; }
-            if flags & 0x40 != 0 && p < e { let n = data[p] as usize; p += 1 + n; }
-            if flags & 0x20 != 0 { p += 2; }
+            if flags & 0x80 != 0 {
+                p += 2;
+            }
+            if flags & 0x40 != 0 && p < e {
+                let n = data[p] as usize;
+                p += 1 + n;
+            }
+            if flags & 0x20 != 0 {
+                p += 2;
+            }
             continue;
         }
         p = e;
@@ -766,16 +1048,22 @@ fn parse_esds(data: &[u8]) -> Vec<u8> {
     fn read_len(d: &[u8], p: &mut usize) -> usize {
         let mut len = 0usize;
         for _ in 0..4 {
-            if *p >= d.len() { break; }
-            let b = d[*p]; *p += 1;
+            if *p >= d.len() {
+                break;
+            }
+            let b = d[*p];
+            *p += 1;
             len = (len << 7) | (b & 0x7F) as usize;
-            if b & 0x80 == 0 { break; }
+            if b & 0x80 == 0 {
+                break;
+            }
         }
         len
     }
     fn walk(d: &[u8], p: &mut usize, end: usize) -> Option<Vec<u8>> {
         while *p < end {
-            let tag = d[*p]; *p += 1;
+            let tag = d[*p];
+            *p += 1;
             let len = read_len(d, p);
             let e = (*p + len).min(end);
             match tag {
@@ -784,17 +1072,28 @@ fn parse_esds(data: &[u8]) -> Vec<u8> {
                     // ES_ID(2) + flags(1); flags bit7 => dependsFlag(2)... simplified: skip 3 (+2 if depends)
                     let flags = if *p + 2 < e { d[*p + 2] } else { 0 };
                     *p += 3;
-                    if flags & 0x80 != 0 { *p += 2; }
-                    if flags & 0x40 != 0 {
-                        if *p < e { let n = d[*p] as usize; *p += 1 + n; }
+                    if flags & 0x80 != 0 {
+                        *p += 2;
                     }
-                    if flags & 0x20 != 0 { *p += 2; }
-                    if let Some(v) = walk(d, p, e) { return Some(v); }
+                    if flags & 0x40 != 0 {
+                        if *p < e {
+                            let n = d[*p] as usize;
+                            *p += 1 + n;
+                        }
+                    }
+                    if flags & 0x20 != 0 {
+                        *p += 2;
+                    }
+                    if let Some(v) = walk(d, p, e) {
+                        return Some(v);
+                    }
                 }
                 0x04 => {
                     // DecoderConfig: object(1) stream(1) bufsize(3) maxbr(4) avgbr(4) = 13 bytes then nested
                     *p = (*p + 13).min(e);
-                    if let Some(v) = walk(d, p, e) { return Some(v); }
+                    if let Some(v) = walk(d, p, e) {
+                        return Some(v);
+                    }
                 }
                 _ => {}
             }
@@ -802,15 +1101,23 @@ fn parse_esds(data: &[u8]) -> Vec<u8> {
         }
         None
     }
-    if data.len() < 4 { return Vec::new(); }
+    if data.len() < 4 {
+        return Vec::new();
+    }
     let mut p = 4usize; // skip version/flags
     walk(data, &mut p, data.len()).unwrap_or_default()
 }
 
 impl InputFormat for MovDemuxer {
-    fn probe(&self, data: &[u8]) -> i32 { Self::probe_bytes(data) }
-    fn name(&self) -> &'static str { "mov,mp4,m4a,3gp,3g2,mj2" }
-    fn long_name(&self) -> &'static str { "QuickTime / MOV" }
+    fn probe(&self, data: &[u8]) -> i32 {
+        Self::probe_bytes(data)
+    }
+    fn name(&self) -> &'static str {
+        "mov,mp4,m4a,3gp,3g2,mj2"
+    }
+    fn long_name(&self) -> &'static str {
+        "QuickTime / MOV"
+    }
 
     fn read_header(&mut self, ctx: &mut AVFormatContext, io: &mut dyn AvioRead) -> Result<(), i32> {
         let data = Self::read_all(io)?;
@@ -821,10 +1128,17 @@ impl InputFormat for MovDemuxer {
         let mut p = 0usize;
         let mut moov: Option<BoxHdr> = None;
         while p < data.len() {
-            let b = match read_box(&data, p, data.len()) { Some(b) => b, None => break };
+            let b = match read_box(&data, p, data.len()) {
+                Some(b) => b,
+                None => break,
+            };
             if &b.typ == b"moov" {
                 moov = Some(b);
                 break;
+            }
+            if &b.typ == b"ftyp" {
+                // mov_read_ftyp(): brands go to AVFormatContext.metadata.
+                self.parse_ftyp(&data, &b, box_end(&b).min(data.len()));
             }
             p = box_end(&b);
         }
@@ -833,7 +1147,10 @@ impl InputFormat for MovDemuxer {
         let mend = box_end(&moov);
         let mut timescale = 1000i64;
         while q < mend {
-            let b = match read_box(&data, q, mend) { Some(b) => b, None => break };
+            let b = match read_box(&data, q, mend) {
+                Some(b) => b,
+                None => break,
+            };
             let bend = box_end(&b).min(mend);
             match &b.typ {
                 b"mvhd" => {
@@ -842,31 +1159,72 @@ impl InputFormat for MovDemuxer {
                     if base + 8 <= bend {
                         timescale = be32(&data, base) as i64;
                         let dur = be32(&data, base + 4) as i64;
-                        ctx.duration = if timescale > 0 { dur * 1_000_000 / timescale } else { dur };
+                        ctx.duration = if timescale > 0 {
+                            dur * 1_000_000 / timescale
+                        } else {
+                            dur
+                        };
                     }
                 }
-                b"trak" => self.parse_trak(&data, b.start + b.header, bend),
+                b"trak" => self.parse_trak(&data, b.start + b.header, bend)?,
+                b"udta" => {
+                    parse_udta(
+                        &data,
+                        b.start + b.header,
+                        bend,
+                        &mut self.udta,
+                        &mut self.metadata,
+                        &mut None,
+                        -1,
+                        self.isom,
+                    )?;
+                }
+                b"meta" => {
+                    parse_meta(
+                        &data,
+                        b.start + b.header,
+                        bend,
+                        &mut self.udta,
+                        &mut self.metadata,
+                        &mut None,
+                        -1,
+                        self.isom,
+                    )?;
+                }
                 _ => {}
             }
             q = bend;
         }
+        ctx.metadata = self.metadata.clone();
         ctx.format_name = "mov,mp4,m4a,3gp,3g2,mj2".to_string();
         ctx.format_long_name = "QuickTime / MOV".to_string();
         for tr in &self.tracks {
             let st = ctx.new_stream();
-            st.codecpar.codec_type = if tr.handler == *b"vide" || is_video_tag(&tr.codec_tag.to_be_bytes()) {
-                AVMEDIA_TYPE_VIDEO
-            } else if tr.handler == *b"soun" || matches!(tr.codec_id, AV_CODEC_ID_AAC | AV_CODEC_ID_PCM_S16LE) {
-                AVMEDIA_TYPE_AUDIO
-            } else {
-                AVMEDIA_TYPE_DATA
-            };
+            st.codecpar.codec_type =
+                if tr.handler == *b"vide" || is_video_tag(&tr.codec_tag.to_be_bytes()) {
+                    AVMEDIA_TYPE_VIDEO
+                } else if tr.handler == *b"soun"
+                    || matches!(tr.codec_id, AV_CODEC_ID_AAC | AV_CODEC_ID_PCM_S16LE)
+                {
+                    AVMEDIA_TYPE_AUDIO
+                } else {
+                    AVMEDIA_TYPE_DATA
+                };
             st.codecpar.codec_id = tr.codec_id;
             st.codecpar.codec_tag = tr.codec_tag;
             st.codecpar.width = tr.width;
             st.codecpar.height = tr.height;
             st.codecpar.sample_rate = tr.sample_rate;
-            st.codecpar.ch_layout = ChannelLayout { mask: if tr.channels == 1 { 0x4 } else if tr.channels == 2 { 0x3 } else { 0 }, nb_channels: tr.channels };
+            st.codecpar.ch_layout = ChannelLayout {
+                mask: if tr.channels == 1 {
+                    0x4
+                } else if tr.channels == 2 {
+                    0x3
+                } else {
+                    0
+                },
+                nb_channels: tr.channels,
+            };
             st.codecpar.bits_per_raw_sample = tr.bits_per_raw_sample;
             st.codecpar.bit_rate = tr.bit_rate;
             st.codecpar.format = tr.sample_fmt;
@@ -888,11 +1246,11 @@ impl InputFormat for MovDemuxer {
                     st.codecpar.field_order = tr.field_order;
                 }
             }
-            if !tr.language.is_empty() {
-                st.metadata.push(("language".to_string(), tr.language.clone()));
-            }
-            if !tr.encoder.is_empty() {
-                st.metadata.push(("encoder".to_string(), tr.encoder.clone()));
+            if let Some(md) = &tr.metadata {
+                for e in md.entries() {
+                    st.metadata
+                        .push((e.key.clone(), e.value.clone().unwrap_or_default()));
+                }
             }
             st.id = tr.track_id as i32;
             st.time_base = stream_tb(tr);
@@ -926,10 +1284,18 @@ impl InputFormat for MovDemuxer {
         Ok(())
     }
 
-    fn read_packet(&mut self, _ctx: &mut AVFormatContext, _io: &mut dyn AvioRead) -> Result<AVPacket, i32> {
+    fn read_packet(
+        &mut self,
+        _ctx: &mut AVFormatContext,
+        _io: &mut dyn AvioRead,
+    ) -> Result<AVPacket, i32> {
         let mut best: Option<(i64, AVPacket)> = None;
         for ti in 0..self.tracks.len() {
-            let saved = (self.cursors[ti].sample_index, self.cursors[ti].chunk_index, self.cursors[ti].sample_in_chunk);
+            let saved = (
+                self.cursors[ti].sample_index,
+                self.cursors[ti].chunk_index,
+                self.cursors[ti].sample_in_chunk,
+            );
             if let Some(pkt) = self.next_sample(ti) {
                 let dts = pkt.dts;
                 self.cursors[ti].sample_index = saved.0;
@@ -971,12 +1337,100 @@ mod tests {
         let asc = [0x12u8, 0x10];
         let mut inner = vec![0x05u8, 0x02];
         inner.extend_from_slice(&asc);
-        let mut dec_conf = vec![0x04u8, (13 + inner.len()) as u8, 0x40, 0x15, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        let mut dec_conf = vec![
+            0x04u8,
+            (13 + inner.len()) as u8,
+            0x40,
+            0x15,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+        ];
         dec_conf.extend_from_slice(&inner);
         let mut es = vec![0x03u8, (3 + dec_conf.len()) as u8, 0, 1, 0];
         es.extend_from_slice(&dec_conf);
         let mut payload = vec![0u8; 4];
         payload.extend_from_slice(&es);
         assert_eq!(parse_esds(&payload), asc.to_vec());
+    }
+
+    /// Build a `stz2` box (header + payload) for the given sizes.
+    fn make_stz2(field_size: u8, sizes: &[u32]) -> (Vec<u8>, BoxHdr) {
+        let mut packed: Vec<u8> = Vec::new();
+        let mut acc: u64 = 0;
+        let mut nbits = 0u32;
+        for &s in sizes {
+            acc = (acc << field_size) | u64::from(s);
+            nbits += u32::from(field_size);
+            while nbits >= 8 {
+                nbits -= 8;
+                packed.push((acc >> nbits) as u8);
+            }
+        }
+        if nbits > 0 {
+            packed.push((acc << (8 - nbits)) as u8);
+        }
+        let size = 8 + 4 + 3 + 1 + 4 + packed.len();
+        let mut data = Vec::new();
+        data.extend_from_slice(&(size as u32).to_be_bytes());
+        data.extend_from_slice(b"stz2");
+        data.extend_from_slice(&[0, 0, 0, 0]); // version/flags
+        data.extend_from_slice(&[0, 0, 0]); // reserved
+        data.push(field_size);
+        data.extend_from_slice(&(sizes.len() as u32).to_be_bytes());
+        data.extend_from_slice(&packed);
+        (
+            data,
+            BoxHdr {
+                typ: *b"stz2",
+                start: 0,
+                size,
+                header: 8,
+            },
+        )
+    }
+
+    #[test]
+    fn stz2_unpacking_all_field_sizes() {
+        let demux = MovDemuxer::new();
+        for (field_size, sizes) in [
+            (4u8, vec![0u32, 1, 2, 15, 7]),
+            (8, vec![0, 10, 20, 250, 255]),
+            (16, vec![0, 1, 300, 65535]),
+            (32, vec![0, 1, 100_000, i32::MAX as u32]),
+        ] {
+            let (data, hdr) = make_stz2(field_size, &sizes);
+            let mut track = Track::default();
+            demux.parse_stbl_box(&data, &hdr, data.len(), &mut track);
+            assert_eq!(
+                track.stsz,
+                sizes.iter().map(|&s| s as i32).collect::<Vec<_>>(),
+                "field size {field_size}"
+            );
+        }
+    }
+
+    #[test]
+    fn stz2_truncated_or_invalid_yields_nothing() {
+        let demux = MovDemuxer::new();
+        let (data, hdr) = make_stz2(16, &[1, 2, 3]);
+        // One byte short: ffio_read_size() would fail -> sample_count stays 0.
+        let mut track = Track::default();
+        demux.parse_stbl_box(&data, &hdr, data.len() - 1, &mut track);
+        assert!(track.stsz.is_empty());
+
+        // Invalid field size.
+        let (data, hdr) = make_stz2(12, &[1, 2, 3]);
+        let mut track = Track::default();
+        demux.parse_stbl_box(&data, &hdr, data.len(), &mut track);
+        assert!(track.stsz.is_empty());
     }
 }

@@ -17,7 +17,7 @@
 
 use rustmpeg_codec_core::codec_id::*;
 
-use crate::isom::{AVCodecTag, mktag};
+use crate::isom::{mktag, AVCodecTag};
 
 /// `ff_codec_movvideo_tags`.
 pub const ff_codec_movvideo_tags: &[AVCodecTag] = &[

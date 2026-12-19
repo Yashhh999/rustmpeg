@@ -1,0 +1,11 @@
+stream.0.handler_name=SoundHandler
+stream.0.vendor_id=[0][0][0][0]
+stream.0.artist=Qt Artist
+stream.0.title=Qt Title
+stream.0.album=Qt Album
+stream.0.encoder=Lavf63.16.100
+stream.0.comment=Qt Comment
+stream.0.genre=Jazz
+format.major_brand=qt  
+format.minor_version=512
+format.compatible_brands=qt  

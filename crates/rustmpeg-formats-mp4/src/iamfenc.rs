@@ -43,16 +43,16 @@
 
 use rustmpeg_codec_core::codec_id::*;
 use rustmpeg_format_core::avio::AvioWrite;
-use rustmpeg_format_core::aviobuf::{AVIOContext, DynBuffer, avio_get_dyn_buf, avio_open_dyn_buf};
+use rustmpeg_format_core::aviobuf::{avio_get_dyn_buf, avio_open_dyn_buf, AVIOContext, DynBuffer};
 use rustmpeg_format_core::context::{AVFormatContext, OutputFormat};
 use rustmpeg_util::AVPacket;
 
 use crate::iamf::*;
-use crate::isom::AVCodecTag;
 use crate::iamf_writer::{
     ff_iamf_add_audio_element, ff_iamf_add_mix_presentation, ff_iamf_write_audio_frame,
     ff_iamf_write_descriptors, ff_iamf_write_parameter_blocks,
 };
+use crate::isom::AVCodecTag;
 
 /// Workspace errno constants.
 const EINVAL: i32 = 22;

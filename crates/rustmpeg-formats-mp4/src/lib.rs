@@ -1,27 +1,29 @@
-//! `rustmpeg-formats-mp4` — ISOBMFF demuxer (mov.c core paths):
-//! ftyp sniffing, moov/mvhd/trak/mdia/mdhd/hdlr/minf/stbl sample-table
-//! parsing (stsd/stts/stsc/stsz/stco/co64/stss), mdat packet extraction
-//! with correct DTS/PTS (composition offsets), AAC AudioSpecificConfig
-//! extradata from mp4a/esds.
+//! `rustmpeg-formats-mp4` – ISOBMFF demuxer (mov.c core paths):
+//! ftyp sniffing and brand metadata, moov/mvhd/trak/mdia/mdhd/hdlr/minf/stbl
+//! sample-table parsing (stsd/stts/stsc/stsz/stz2/stco/co64/stss), mdat
+//! packet extraction with correct DTS/PTS (composition offsets), AAC
+//! AudioSpecificConfig extradata from mp4a/esds, and `udta`/`meta`/`ilst`/
+//! `keys` metadata (global and per-track).
 
 #![forbid(unsafe_code)]
 
-pub mod demux;
 pub mod av1_cbs;
+pub mod demux;
 pub mod dovi_isom;
 pub mod iamf;
+pub mod iamf_mp4;
 pub mod iamf_parse;
 pub mod iamf_reader;
 pub mod iamf_writer;
-pub mod iamf_mp4;
 pub mod iamfdec;
 pub mod iamfenc;
 pub mod isom;
 pub mod isom_tags;
 pub mod mov_chan;
 pub mod mov_esds;
-pub mod movenccenc;
+pub mod mov_udta;
 pub mod movenc_ttml;
+pub mod movenccenc;
 pub mod movenchint;
 pub mod mux;
 

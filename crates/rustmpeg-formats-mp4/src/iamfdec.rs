@@ -27,13 +27,13 @@ use rustmpeg_codec_core::packet::av_packet_alloc;
 use rustmpeg_format_core::avio::AvioRead;
 use rustmpeg_format_core::aviobuf::AVIOContext;
 use rustmpeg_format_core::context::{
-    AVFormatContext, AVStream, InputFormat, disposition, probe_score,
+    disposition, probe_score, AVFormatContext, AVStream, InputFormat,
 };
-use rustmpeg_util::{AVERROR_INVALIDDATA, AVRational};
+use rustmpeg_util::{AVRational, AVERROR_INVALIDDATA};
 
 use crate::iamf::*;
-use crate::iamf_parse::{IamfObuHeader, ff_iamf_parse_obu_header};
-use crate::iamf_reader::{IAMFDemuxContext, ff_iamf_read_packet};
+use crate::iamf_parse::{ff_iamf_parse_obu_header, IamfObuHeader};
+use crate::iamf_reader::{ff_iamf_read_packet, IAMFDemuxContext};
 
 /// `AVPROBE_SCORE_EXTENSION`.
 pub const AVPROBE_SCORE_EXTENSION: i32 = probe_score::DEFAULT;
@@ -122,7 +122,8 @@ impl IamfDemuxer {
     /// `avpriv_set_pts_info(st, 64, 1, sample_rate)` for a positive rate.
     fn set_pts_info(st: &mut AVStream, sample_rate: i32) {
         if sample_rate > 0 {
-            let (num, den, _) = rustmpeg_util::av_reduce(1, i64::from(sample_rate), i64::from(i32::MAX));
+            let (num, den, _) =
+                rustmpeg_util::av_reduce(1, i64::from(sample_rate), i64::from(i32::MAX));
             st.time_base = AVRational::new(num, den);
         }
     }
@@ -215,11 +216,7 @@ impl InputFormat for IamfDemuxer {
         "Raw Immersive Audio Model and Formats"
     }
 
-    fn read_header(
-        &mut self,
-        ctx: &mut AVFormatContext,
-        io: &mut dyn AvioRead,
-    ) -> Result<(), i32> {
+    fn read_header(&mut self, ctx: &mut AVFormatContext, io: &mut dyn AvioRead) -> Result<(), i32> {
         // The workspace AVIO model is buffer based; upstream streams.
         let mut data = Vec::new();
         let mut chunk = [0u8; 8192];

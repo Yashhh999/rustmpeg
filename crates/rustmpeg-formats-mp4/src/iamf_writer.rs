@@ -37,12 +37,12 @@
 use rustmpeg_bitstream::reader::GetBitContext;
 use rustmpeg_bitstream::writer::PutBitContext;
 use rustmpeg_codec_core::codec_id::*;
-use rustmpeg_format_core::aviobuf::{AVIOContext, DynBuffer, avio_get_dyn_buf, avio_open_dyn_buf};
+use rustmpeg_format_core::aviobuf::{avio_get_dyn_buf, avio_open_dyn_buf, AVIOContext, DynBuffer};
 use rustmpeg_format_core::context::AVStream;
 use rustmpeg_util::frame::AVPacket;
-use rustmpeg_util::opt::{AVDictionary, av_dict_count, av_dict_iterate};
+use rustmpeg_util::opt::{av_dict_count, av_dict_iterate, AVDictionary};
 use rustmpeg_util::{
-    AVERROR_INVALIDDATA, AVERROR_PATCHWELCOME, AVRational, av_clip_int16, av_rescale,
+    av_clip_int16, av_rescale, AVRational, AVERROR_INVALIDDATA, AVERROR_PATCHWELCOME,
 };
 
 use crate::iamf::*;
@@ -138,8 +138,7 @@ fn populate_audio_roll_distance(codec_config: &mut IAMFCodecConfig) -> Result<()
                 return Err(EINVAL);
             }
             // ceil(3840 / nb_samples)
-            codec_config.audio_roll_distance =
-                -(1 + ((3840 - 1) / codec_config.nb_samples as i32));
+            codec_config.audio_roll_distance = -(1 + ((3840 - 1) / codec_config.nb_samples as i32));
         }
         AV_CODEC_ID_AAC => codec_config.audio_roll_distance = -1,
         AV_CODEC_ID_FLAC
@@ -214,8 +213,7 @@ fn fill_codec_config(
     while j < iamf.codec_configs.len() {
         let existing = &iamf.codec_configs[j];
         if codec_config_prefix_eq(existing, codec_config)
-            && (codec_config.extradata.is_empty()
-                || existing.extradata == codec_config.extradata)
+            && (codec_config.extradata.is_empty() || existing.extradata == codec_config.extradata)
         {
             break;
         }
@@ -229,7 +227,8 @@ fn fill_codec_config(
 
     codec_config.codec_config_id = iamf.codec_configs.len() as u32;
     iamf.codec_configs.push(codec_config.clone());
-    Ok(iamf.codec_configs.len() - 1)}
+    Ok(iamf.codec_configs.len() - 1)
+}
 
 /// `add_param_definition()`.
 fn add_param_definition(
@@ -238,8 +237,7 @@ fn add_param_definition(
     audio_element: Option<usize>,
 ) -> Result<(), i32> {
     let codec_config = audio_element.and_then(|idx| {
-        iamf
-            .audio_elements
+        iamf.audio_elements
             .get(idx)
             .and_then(|el| iamf.codec_configs.get(el.codec_config_id as usize))
             .cloned()
@@ -566,7 +564,9 @@ fn iamf_write_codec_config(
 
 /// `rescale_rational()`.
 fn rescale_rational(q: AVRational, b: i32) -> i32 {
-    i32::from(av_clip_int16(av_rescale(i64::from(q.num), i64::from(b), i64::from(q.den)) as i32))
+    i32::from(av_clip_int16(
+        av_rescale(i64::from(q.num), i64::from(b), i64::from(q.den)) as i32,
+    ))
 }
 
 /// `get_loudspeaker_layout()`: `(layout, expanded_layout)`.
@@ -618,17 +618,26 @@ fn scalable_channel_layout_config(
         let header = bits_bytes(&[
             (4, u64::from(layout as u32)),
             (1, u64::from(layer.output_gain_flags != 0)),
-            (1, u64::from(layer.flags & AV_IAMF_LAYER_FLAG_RECON_GAIN != 0)),
+            (
+                1,
+                u64::from(layer.flags & AV_IAMF_LAYER_FLAG_RECON_GAIN != 0),
+            ),
             (2, 0), // reserved
             (8, u64::from(audio_element.layers[i].substream_count)),
-            (8, u64::from(audio_element.layers[i].coupled_substream_count)),
+            (
+                8,
+                u64::from(audio_element.layers[i].coupled_substream_count),
+            ),
         ]);
         dyn_bc.avio_write(&header);
         if layer.output_gain_flags != 0 {
             let header = bits_bytes(&[
                 (6, u64::from(layer.output_gain_flags)),
                 (2, 0),
-                (16, rescale_rational(layer.output_gain, 1 << 8) as u32 as u64),
+                (
+                    16,
+                    rescale_rational(layer.output_gain, 1 << 8) as u32 as u64,
+                ),
             ]);
             dyn_bc.avio_write(&header);
         }
@@ -725,10 +734,7 @@ fn iamf_write_audio_element(
 
     dyn_bc.ffio_write_leb(audio_element.audio_element_id);
 
-    let header = bits_bytes(&[
-        (3, element.audio_element_type as u64),
-        (5, 0),
-    ]);
+    let header = bits_bytes(&[(3, element.audio_element_type as u64), (5, 0)]);
     dyn_bc.avio_write(&header);
 
     dyn_bc.ffio_write_leb(audio_element.codec_config_id);
@@ -742,9 +748,8 @@ fn iamf_write_audio_element(
     if element.audio_element_type == AV_IAMF_AUDIO_ELEMENT_TYPE_SCENE {
         param_definition_types = 0;
     } else {
-        let (layout, _expanded_layout) = get_loudspeaker_layout(
-            element.layers.first().ok_or(EINVAL)?,
-        );
+        let (layout, _expanded_layout) =
+            get_loudspeaker_layout(element.layers.first().ok_or(EINVAL)?);
         /* When the loudspeaker_layout = 15, the type PARAMETER_DEFINITION_DEMIXING SHALL NOT be present. */
         if layout == 15 {
             param_definition_types &= !AV_IAMF_PARAMETER_DEFINITION_DEMIXING;
@@ -771,8 +776,7 @@ fn iamf_write_audio_element(
             && element.demixing_info.is_none()
         {
             if element.layers.len() > 1 {
-                let (layout, _) =
-                    get_loudspeaker_layout(&element.layers[element.layers.len() - 1]);
+                let (layout, _) = get_loudspeaker_layout(&element.layers[element.layers.len() - 1]);
                 /* When the highest loudspeaker_layout of the scalable channel audio (i.e., num_layers > 1) is greater than 3.1.2ch,
                  * (i.e., 5.1.2ch, 5.1.4ch, 7.1.2ch, or 7.1.4ch), type PARAMETER_DEFINITION_DEMIXING SHALL be present. */
                 if layout == 3 || layout == 4 || layout == 6 || layout == 7 {
@@ -862,7 +866,9 @@ fn iamf_write_mixing_presentation(
             let audio_element = iamf
                 .audio_elements
                 .iter()
-                .find(|e| i64::from(e.audio_element_id) == i64::from(submix_element.audio_element_id))
+                .find(|e| {
+                    i64::from(e.audio_element_id) == i64::from(submix_element.audio_element_id)
+                })
                 .ok_or(AVERROR_INVALIDDATA)?;
             dyn_bc.ffio_write_leb(submix_element.audio_element_id);
 
@@ -878,10 +884,8 @@ fn iamf_write_mixing_presentation(
                 tag = Some(e);
             }
 
-            let header = bits_bytes(&[
-                (2, submix_element.headphones_rendering_mode as u64),
-                (6, 0),
-            ]);
+            let header =
+                bits_bytes(&[(2, submix_element.headphones_rendering_mode as u64), (6, 0)]);
             dyn_bc.avio_write(&header);
             dyn_bc.ffio_write_leb(0); // rendering_config_extension_size
 
@@ -900,7 +904,13 @@ fn iamf_write_mixing_presentation(
         }
 
         let param_def = iamf
-            .get_param_definition(sub_mix.output_mix_config.as_ref().ok_or(EINVAL)?.parameter_id)
+            .get_param_definition(
+                sub_mix
+                    .output_mix_config
+                    .as_ref()
+                    .ok_or(EINVAL)?
+                    .parameter_id,
+            )
             .ok_or(AVERROR_INVALIDDATA)?;
         param_definition(iamf, param_def, &mut dyn_bc)?;
         dyn_bc.avio_wb16(rescale_rational(sub_mix.default_mix_gain, 1 << 8) as u32);
@@ -917,7 +927,9 @@ fn iamf_write_mixing_presentation(
                 layout = FF_IAMF_SOUND_SYSTEM_MAP
                     .iter()
                     .position(|m| {
-                        submix_layout.sound_system.compare(&channel_layout_from_mask(m.layout))
+                        submix_layout
+                            .sound_system
+                            .compare(&channel_layout_from_mask(m.layout))
                             == 0
                     })
                     .unwrap_or(usize::MAX);
@@ -933,19 +945,18 @@ fn iamf_write_mixing_presentation(
                 bits_bytes(&[
                     (2, submix_layout.layout_type as u64), // layout_type
                     (4, u64::from(FF_IAMF_SOUND_SYSTEM_MAP[layout].id)), // sound_system
-                    (2, 0),                              // reserved
+                    (2, 0),                                // reserved
                 ])
             } else {
                 bits_bytes(&[
                     (2, submix_layout.layout_type as u64), // layout_type
-                    (6, 0),                               // reserved
+                    (6, 0),                                // reserved
                 ])
             };
             dyn_bc.avio_write(&header);
 
-            let mut info_type = i32::from(
-                submix_layout.true_peak.num != 0 && submix_layout.true_peak.den != 0,
-            );
+            let mut info_type =
+                i32::from(submix_layout.true_peak.num != 0 && submix_layout.true_peak.den != 0);
             info_type |= i32::from(dialogue || album) << 1;
             dyn_bc.avio_w8(info_type);
             dyn_bc.avio_wb16(rescale_rational(submix_layout.integrated_loudness, 1 << 8) as u32);
@@ -957,9 +968,10 @@ fn iamf_write_mixing_presentation(
                 dyn_bc.avio_w8(i32::from(dialogue) + i32::from(album)); // num_anchored_loudness
                 if dialogue {
                     dyn_bc.avio_w8(IAMF_ANCHOR_ELEMENT_DIALOGUE as i32);
-                    dyn_bc.avio_wb16(
-                        rescale_rational(submix_layout.dialogue_anchored_loudness, 1 << 8) as u32,
-                    );
+                    dyn_bc.avio_wb16(rescale_rational(
+                        submix_layout.dialogue_anchored_loudness,
+                        1 << 8,
+                    ) as u32);
                 }
                 if album {
                     dyn_bc.avio_w8(IAMF_ANCHOR_ELEMENT_ALBUM as i32);
@@ -1061,7 +1073,8 @@ fn write_parameter_block(
                         i64::from(mix.control_point_relative_time.num),
                         1 << 8,
                         i64::from(mix.control_point_relative_time.den),
-                    ) as i32)));
+                    )
+                        as i32)));
                 }
             }
             AVIAMFParamSubblock::Demixing(demix) => {
@@ -1088,13 +1101,13 @@ fn write_parameter_block(
                         let mut k = 0i32;
 
                         while k < 7 {
-                            recon_gain_flags |= (1 << k)
-                                * u32::from(recon.recon_gain[j][k as usize] != 0);
+                            recon_gain_flags |=
+                                (1 << k) * u32::from(recon.recon_gain[j][k as usize] != 0);
                             k += 1;
                         }
                         while k < 12 {
-                            recon_gain_flags |= (2 << k)
-                                * u32::from(recon.recon_gain[j][k as usize] != 0);
+                            recon_gain_flags |=
+                                (2 << k) * u32::from(recon.recon_gain[j][k as usize] != 0);
                             k += 1;
                         }
                         if recon_gain_flags >> 8 != 0 {

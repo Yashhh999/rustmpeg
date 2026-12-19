@@ -129,13 +129,13 @@ pub fn parse_dvcc_dvvc(buf_ptr: &[u8]) -> Result<DoviDecoderConfigurationRecord,
     // av_dovi_alloc(&dovi_size): zeroed record, dovi_size = 9.
     let buf = (u32::from(buf_ptr[2]) << 8) | u32::from(buf_ptr[3]);
     let mut dovi = DoviDecoderConfigurationRecord {
-        dv_version_major: buf_ptr[0], // 8 bits
-        dv_version_minor: buf_ptr[1], // 8 bits
-        dv_profile: ((buf >> 9) & 0x7f) as u8, // 7 bits
-        dv_level: ((buf >> 3) & 0x3f) as u8, // 6 bits
+        dv_version_major: buf_ptr[0],                // 8 bits
+        dv_version_minor: buf_ptr[1],                // 8 bits
+        dv_profile: ((buf >> 9) & 0x7f) as u8,       // 7 bits
+        dv_level: ((buf >> 3) & 0x3f) as u8,         // 6 bits
         rpu_present_flag: ((buf >> 2) & 0x01) as u8, // 1 bit
-        el_present_flag: ((buf >> 1) & 0x01) as u8, // 1 bit
-        bl_present_flag: (buf & 0x01) as u8, // 1 bit
+        el_present_flag: ((buf >> 1) & 0x01) as u8,  // 1 bit
+        bl_present_flag: (buf & 0x01) as u8,         // 1 bit
         dv_bl_signal_compatibility_id: 0,
         dv_md_compression: 0,
     };
@@ -257,7 +257,10 @@ mod tests {
             dv_bl_signal_compatibility_id: 4,
             dv_md_compression: 0,
         };
-        assert_eq!(DoviDecoderConfigurationRecord::from_bytes(&rec.to_bytes()), rec);
+        assert_eq!(
+            DoviDecoderConfigurationRecord::from_bytes(&rec.to_bytes()),
+            rec
+        );
         assert_eq!(rec.to_bytes().len(), DOVI_CONF_SIZE);
     }
 }

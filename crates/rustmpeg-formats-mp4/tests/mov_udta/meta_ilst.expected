@@ -1,0 +1,17 @@
+stream.0.language=und
+stream.0.handler_name=SoundHandler
+format.major_brand=M4A 
+format.minor_version=512
+format.compatible_brands=M4A isomiso2
+format.title=Tïtle
+format.artist=Artist
+format.composer=Comp
+format.album=Album
+format.date=2024
+format.encoder=testtool
+format.comment=Comment
+format.genre=Rock
+format.media_type=10
+format.gapless_playback=1
+format.track=3/7
+format.disc=1/2

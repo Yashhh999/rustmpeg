@@ -33,11 +33,11 @@ use rustmpeg_codec_core::packet::{av_grow_packet, av_packet_new_side_data, av_sh
 use rustmpeg_format_core::aviobuf::AVIOContext;
 use rustmpeg_format_core::context::AVStream;
 use rustmpeg_util::error::averror;
-use rustmpeg_util::frame::{AVPacket, pkt_flag};
+use rustmpeg_util::frame::{pkt_flag, AVPacket};
 use rustmpeg_util::{AVERROR_EOF, AVERROR_INVALIDDATA};
 
 use crate::iamf::*;
-use crate::iamf_parse::{IamfObuHeader, ff_iamf_parse_obu_header};
+use crate::iamf_parse::{ff_iamf_parse_obu_header, IamfObuHeader};
 
 /// `AV_PKT_DATA_IAMF_MIX_GAIN_PARAM` etc. (`libavcodec/packet.h`, via
 /// `rustmpeg-codec-core`).
@@ -71,9 +71,7 @@ impl IAMFDemuxContext {
 
 /// `find_stream_by_id()`: stream index of the stream whose `id` matches.
 fn find_stream_by_id(streams: &[AVStream], id: i32, stream_id_offset: i32) -> Option<usize> {
-    streams
-        .iter()
-        .position(|st| st.id == id + stream_id_offset)
+    streams.iter().position(|st| st.id == id + stream_id_offset)
 }
 
 /// `av_grow_packet()` + read of the appended region: the local packet model
@@ -175,8 +173,8 @@ fn audio_frame_obu(
     }
 
     if skip_samples != 0 || discard_padding != 0 {
-        let side_data = av_packet_new_side_data(pkt, AV_PKT_DATA_SKIP_SAMPLES as i32, 10)
-            .ok_or(averror(12))?;
+        let side_data =
+            av_packet_new_side_data(pkt, AV_PKT_DATA_SKIP_SAMPLES as i32, 10).ok_or(averror(12))?;
         av_wl32(&mut side_data[0..], skip_samples);
         av_wl32(&mut side_data[4..], discard_padding);
     }
@@ -189,16 +187,22 @@ fn audio_frame_obu(
     }
     if let Some(demix) = &c.demix {
         let bytes = demix.to_side_data();
-        let side_data =
-            av_packet_new_side_data(pkt, AV_PKT_DATA_IAMF_DEMIXING_INFO_PARAM as i32, bytes.len())
-                .ok_or(averror(12))?;
+        let side_data = av_packet_new_side_data(
+            pkt,
+            AV_PKT_DATA_IAMF_DEMIXING_INFO_PARAM as i32,
+            bytes.len(),
+        )
+        .ok_or(averror(12))?;
         side_data.copy_from_slice(&bytes);
     }
     if let Some(recon) = &c.recon {
         let bytes = recon.to_side_data();
-        let side_data =
-            av_packet_new_side_data(pkt, AV_PKT_DATA_IAMF_RECON_GAIN_INFO_PARAM as i32, bytes.len())
-                .ok_or(averror(12))?;
+        let side_data = av_packet_new_side_data(
+            pkt,
+            AV_PKT_DATA_IAMF_RECON_GAIN_INFO_PARAM as i32,
+            bytes.len(),
+        )
+        .ok_or(averror(12))?;
         side_data.copy_from_slice(&bytes);
     }
 
@@ -279,8 +283,8 @@ fn parameter_block_obu(
         return Err(AVERROR_INVALIDDATA);
     }
 
-    let mut out_param = av_iamf_param_definition_alloc(param.type_, nb_subblocks)
-        .ok_or(averror(12))?;
+    let mut out_param =
+        av_iamf_param_definition_alloc(param.type_, nb_subblocks).ok_or(averror(12))?;
 
     out_param.parameter_id = param.parameter_id;
     out_param.type_ = param.type_;
@@ -313,8 +317,7 @@ fn parameter_block_obu(
 
                 mix.start_point_value = av_make_q(sign_extend(pb.avio_rb16() as i32, 16), 1 << 8);
                 if mix.animation_type >= AV_IAMF_ANIMATION_TYPE_LINEAR as i32 {
-                    mix.end_point_value =
-                        av_make_q(sign_extend(pb.avio_rb16() as i32, 16), 1 << 8);
+                    mix.end_point_value = av_make_q(sign_extend(pb.avio_rb16() as i32, 16), 1 << 8);
                 }
                 if mix.animation_type == AV_IAMF_ANIMATION_TYPE_BEZIER as i32 {
                     mix.control_point_value =
@@ -357,8 +360,7 @@ fn parameter_block_obu(
 
     // Underread warning omitted (logging).
 
-    if param_definition.mode == 0 && constant_subblock_duration == 0 && total_duration != duration
-    {
+    if param_definition.mode == 0 && constant_subblock_duration == 0 && total_duration != duration {
         // "Invalid duration in parameter block"
         return Err(AVERROR_INVALIDDATA);
     }

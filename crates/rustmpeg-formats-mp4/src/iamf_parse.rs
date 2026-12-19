@@ -48,7 +48,10 @@ use rustmpeg_util::{AVERROR_EOF, AVERROR_INVALIDDATA, AVERROR_PATCHWELCOME};
 const ENOSYS: i32 = 38;
 
 use crate::iamf::*;
-use crate::isom::{ff_codec_get_id, ff_mp4_read_descr, ff_mp4_obj_type, MP4DecConfigDescrTag, MP4DecSpecificDescrTag};
+use crate::isom::{
+    ff_codec_get_id, ff_mp4_obj_type, ff_mp4_read_descr, MP4DecConfigDescrTag,
+    MP4DecSpecificDescrTag,
+};
 
 /// `FLAC_STREAMINFO_SIZE` (`libavcodec/flac.h`).
 pub const FLAC_STREAMINFO_SIZE: i32 = 34;
@@ -279,7 +282,7 @@ fn ipcm_decoder_config(
     ];
     let sample_format = pb.avio_r8(); // 0 = BE, 1 = LE
     let sample_size = pb.avio_r8() / 8 - 2; // 16, 24, 32
-    // C compares against `2U`: a negative size wraps to a huge unsigned value.
+                                            // C compares against `2U`: a negative size wraps to a huge unsigned value.
     if sample_format > 1 || !(0..=2).contains(&sample_size) || codec_config.audio_roll_distance != 0
     {
         return Err(AVERROR_INVALIDDATA);
@@ -325,8 +328,7 @@ pub fn codec_config_obu(
         _ => AV_CODEC_ID_NONE,
     };
 
-    if c
-        .codec_configs
+    if c.codec_configs
         .iter()
         .any(|cc| cc.codec_config_id == codec_config_id)
     {
@@ -392,7 +394,9 @@ fn get_bits64(gb: &mut GetBitContext, n: i32) -> u64 {
 
 /// `update_extradata()`: rewrite the per-substream extradata for the number
 /// of channels of the substream.
-pub fn update_extradata(codecpar: &mut rustmpeg_codec_core::codec_par::AVCodecParameters) -> Result<(), i32> {
+pub fn update_extradata(
+    codecpar: &mut rustmpeg_codec_core::codec_par::AVCodecParameters,
+) -> Result<(), i32> {
     match codecpar.codec_id {
         AV_CODEC_ID_OPUS => {
             // C indexes extradata + 16 unconditionally (OpusHead is 19 bytes).
@@ -485,7 +489,11 @@ pub fn update_extradata(codecpar: &mut rustmpeg_codec_core::codec_par::AVCodecPa
 /// caller's final `n != nb_channels` check for valid input. An out-of-range
 /// write (malformed input) is dropped here instead of corrupting memory, and
 /// the incremented `n` still makes the caller's check fail.
-fn parse_coupled_substream(out: &mut rustmpeg_util::AVChannelLayout, input: &mut rustmpeg_util::AVChannelLayout, mut n: i32) -> i32 {
+fn parse_coupled_substream(
+    out: &mut rustmpeg_util::AVChannelLayout,
+    input: &mut rustmpeg_util::AVChannelLayout,
+    mut n: i32,
+) -> i32 {
     let mask = input.mask;
     let pairs: [(u64, i32, i32); 7] = [
         (AV_CH_LAYOUT_STEREO, chan::FRONT_LEFT, chan::FRONT_RIGHT),
@@ -494,8 +502,16 @@ fn parse_coupled_substream(out: &mut rustmpeg_util::AVChannelLayout, input: &mut
             chan::FRONT_LEFT_OF_CENTER,
             chan::FRONT_RIGHT_OF_CENTER,
         ),
-        (AV_CH_SIDE_LEFT | AV_CH_SIDE_RIGHT, chan::SIDE_LEFT, chan::SIDE_RIGHT),
-        (AV_CH_BACK_LEFT | AV_CH_BACK_RIGHT, chan::BACK_LEFT, chan::BACK_RIGHT),
+        (
+            AV_CH_SIDE_LEFT | AV_CH_SIDE_RIGHT,
+            chan::SIDE_LEFT,
+            chan::SIDE_RIGHT,
+        ),
+        (
+            AV_CH_BACK_LEFT | AV_CH_BACK_RIGHT,
+            chan::BACK_LEFT,
+            chan::BACK_RIGHT,
+        ),
         (
             AV_CH_TOP_FRONT_LEFT | AV_CH_TOP_FRONT_RIGHT,
             chan::TOP_FRONT_LEFT,
@@ -535,7 +551,7 @@ pub fn scalable_channel_layout_config(
     audio_element: &mut IAMFAudioElement,
 ) -> Result<(), i32> {
     let nb_layers = pb.avio_r8() >> 5; // get_bits(&gb, 3);
-    // skip_bits(&gb, 5); // reserved
+                                       // skip_bits(&gb, 5); // reserved
 
     if nb_layers > 6 || nb_layers == 0 {
         return Err(AVERROR_INVALIDDATA);
@@ -553,12 +569,7 @@ pub fn scalable_channel_layout_config(
 
         audio_element.element.layers.push(AVIAMFLayer::default());
         if (byte >> 2) & 1 != 0 {
-            audio_element
-                .element
-                .layers
-                .last_mut()
-                .unwrap()
-                .flags |= AV_IAMF_LAYER_FLAG_RECON_GAIN;
+            audio_element.element.layers.last_mut().unwrap().flags |= AV_IAMF_LAYER_FLAG_RECON_GAIN;
         }
         let substream_count = pb.avio_r8();
         let mut coupled_substream_count = pb.avio_r8();
@@ -601,9 +612,8 @@ pub fn scalable_channel_layout_config(
                 FF_IAMF_EXPANDED_SCALABLE_CH_LAYOUTS[expanded_loudspeaker_layout as usize],
             )
         } else if loudspeaker_layout < 10 {
-            let mut cl = channel_layout_from_mask(
-                FF_IAMF_SCALABLE_CH_LAYOUTS[loudspeaker_layout as usize],
-            );
+            let mut cl =
+                channel_layout_from_mask(FF_IAMF_SCALABLE_CH_LAYOUTS[loudspeaker_layout as usize]);
             if i != 0 {
                 let prev = prev_layout.as_ref().unwrap();
                 let mask = prev.subset(u64::MAX);
@@ -669,7 +679,8 @@ pub fn scalable_channel_layout_config(
             coupled -= 1;
         }
 
-        let mut substream_count = substream_count - audio_element.layers[i].coupled_substream_count as i32;
+        let mut substream_count =
+            substream_count - audio_element.layers[i].coupled_substream_count as i32;
         n = parse_coupled_substream(&mut layer.ch_layout, &mut ch_layout, n); // In case the first layer is Mono
         while substream_count > 0 {
             if ch_layout.mask & AV_CH_FRONT_CENTER != 0 {
@@ -693,7 +704,9 @@ pub fn scalable_channel_layout_config(
             return Err(AVERROR_INVALIDDATA);
         }
 
-        let ret = layer.ch_layout.retype(rustmpeg_util::AV_CHANNEL_ORDER_NATIVE, 0);
+        let ret = layer
+            .ch_layout
+            .retype(rustmpeg_util::AV_CHANNEL_ORDER_NATIVE, 0);
         if ret < 0 && ret != averror(ENOSYS) {
             return Err(ret);
         }
@@ -944,8 +957,7 @@ pub fn audio_element_obu(
 
     let audio_element_id = pbc.ffio_read_leb();
 
-    if c
-        .audio_elements
+    if c.audio_elements
         .iter()
         .any(|e| e.audio_element_id == audio_element_id)
     {
@@ -1112,8 +1124,7 @@ pub fn mix_presentation_obu(
 
     let mix_presentation_id = pbc.ffio_read_leb();
 
-    if c
-        .mix_presentations
+    if c.mix_presentations
         .iter()
         .any(|m| m.mix_presentation_id == mix_presentation_id)
     {
@@ -1142,7 +1153,8 @@ pub fn mix_presentation_obu(
             &mut mix_presentation.mix.annotations,
             Some(&mix_presentation.language_label[i]),
             Some(&annotation),
-            rustmpeg_util::opt::AV_DICT_DONT_STRDUP_VAL | rustmpeg_util::opt::AV_DICT_DONT_OVERWRITE,
+            rustmpeg_util::opt::AV_DICT_DONT_STRDUP_VAL
+                | rustmpeg_util::opt::AV_DICT_DONT_OVERWRITE,
         );
     }
 
@@ -1205,7 +1217,8 @@ pub fn mix_presentation_obu(
                 Some(audio_element_idx),
                 &config,
             )?);
-            submix_element.default_mix_gain = av_make_q(sign_extend(pbc.avio_rb16() as i32, 16), 1 << 8);
+            submix_element.default_mix_gain =
+                av_make_q(sign_extend(pbc.avio_rb16() as i32, 16), 1 << 8);
 
             if codec_config.as_ref().is_none_or(|cc| {
                 i64::from(config.nb_samples)
@@ -1259,7 +1272,8 @@ pub fn mix_presentation_obu(
             submix_layout.digital_peak = av_make_q(sign_extend(pbc.avio_rb16() as i32, 16), 1 << 8);
 
             if info_type & 1 != 0 {
-                submix_layout.true_peak = av_make_q(sign_extend(pbc.avio_rb16() as i32, 16), 1 << 8);
+                submix_layout.true_peak =
+                    av_make_q(sign_extend(pbc.avio_rb16() as i32, 16), 1 << 8);
             }
             if info_type & 2 != 0 {
                 let num_anchored_loudness = pbc.avio_r8();
@@ -1305,7 +1319,8 @@ pub fn read_descriptors(
     max_size: i32,
 ) -> Result<(), i32> {
     let mut max_size = max_size;
-    let mut header = [0u8; MAX_IAMF_OBU_HEADER_SIZE + rustmpeg_codec_core::codec_par::AV_INPUT_BUFFER_PADDING_SIZE];
+    let mut header = [0u8; MAX_IAMF_OBU_HEADER_SIZE
+        + rustmpeg_codec_core::codec_par::AV_INPUT_BUFFER_PADDING_SIZE];
 
     loop {
         let ret = pb.ffio_ensure_seekback(i64::from(

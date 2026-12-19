@@ -37,8 +37,8 @@ use std::collections::VecDeque;
 
 use rustmpeg_codec_core::codec_par::AVCodecParameters;
 use rustmpeg_format_core::aviobuf::{AVIOContext, DynBuffer};
-use rustmpeg_util::frame::{AVPacket, pkt_flag};
-use rustmpeg_util::{AV_NOPTS_VALUE, AVRational, AvRounding, av_rescale_rnd_raw};
+use rustmpeg_util::frame::{pkt_flag, AVPacket};
+use rustmpeg_util::{av_rescale_rnd_raw, AVRational, AvRounding, AV_NOPTS_VALUE};
 
 /// `FF_MOV_FLAG_FRAGMENT` (`movenc.h`).
 pub const FF_MOV_FLAG_FRAGMENT: u32 = 1 << 1;
