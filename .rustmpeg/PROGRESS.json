@@ -356,10 +356,10 @@
    "c_file": "fftools/ffmpeg_dec.c",
    "library": "fftools",
    "target_crate": "rustmpeg-cli",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "ffmpeg_dec.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-207: rustmpeg-cli/src/ffmpeg_dec.rs - the decoder wrapper (dec_open/init/create, packet_decode send/receive loop, audio/video duration and timestamp processing, subtitle handling, decoder_thread flush/EOF state machine, error-rate check, multiview). Traps: SwrContext is 81 KB so it must be heap-allocated (stack overflow fixed); Mp3Decoder is 170 KB (boxed); av_rescale_delta asserts on NOPTS so audio_ts_process synthesizes pts first; 9.1 uses frame->duration while local decoders fill pkt_duration. Limits: hwaccel, latency probes, decoder AVOption tables, subtitle times approximated. Oracle: FLAC->WAV and MKV/PCM->WAV PCM byte-identical to ffmpeg 9.1."
   },
   {
    "c_file": "fftools/ffmpeg_demux.c",
@@ -2327,10 +2327,10 @@
    "c_file": "libavcodec/ass.c",
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "ass.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-207: ass.rs - ASS/SSA header, dialog, rect helpers and bprint_text_event; header compared with real ffmpeg -c:s ass output, text-event goldens from the verbatim upstream function. The version string is parameterized (vendored 63.31.100 vs oracle 63.24.100)."
   },
   {
    "c_file": "libavcodec/ass_split.c",
@@ -3794,10 +3794,10 @@
    "c_file": "libavcodec/cfhdenc.c",
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "cfhd_enc.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-207: cfhd_enc.rs - CFHD encoder; packets BYTE-IDENTICAL to ffmpeg 9.1 and our decoder reproduces its frames pixel-exactly (yuv422p10, gbrp12 q8, gbrap12). Traps: planes 1/2 swap on input, w8 padded by 64, the 8-byte info chunk carries 10 payload bytes."
   },
   {
    "c_file": "libavcodec/cfhdencdsp.c",
@@ -3830,10 +3830,10 @@
    "c_file": "libavcodec/cinepakenc.c",
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "cinepak_enc.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-207: cinepak_enc.rs - Cinepak encoder; packets byte-identical and decode pixel-exact (rgb24, gray8). Traps: min/max_strips adapt after each frame; strip data starts at offset 12; keyframe bytes are patched into frame_buf after the packet copy."
   },
   {
    "c_file": "libavcodec/clearvideo.c",
@@ -11885,10 +11885,10 @@
    "c_file": "libavcodec/roqvideoenc.c",
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "roq_video_enc.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-207: roq_video_enc.rs - RoQ video encoder; packets byte-identical and decode pixel-exact. Traps: motion-search neighbours are off[0] = base - 1; ELBG's AVLFG persists across frames."
   },
   {
    "c_file": "libavcodec/rpza.c",
@@ -24953,10 +24953,10 @@
    "c_file": "libavformat/paf.c",
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "paf.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-207: paf.rs - Amazing Studio PAF demuxer; 19 fixtures match ffprobe 9.1. Traps: a video packet is the whole remainder of the video buffer from the frame offset; a latched audio packet is emitted on the post-error retry; frame_ms/1000 is reduced."
   },
   {
    "c_file": "libavformat/pcm.c",
@@ -25970,10 +25970,10 @@
    "c_file": "libavformat/scd.c",
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "scd.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-207: scd.rs - Square Enix SCD demuxer; 15 fixtures match ffprobe 9.1. Traps: the round-robin never advances current_track past an exhausted track (later tracks are skipped); loop tags print as unsigned u32; -strict -2 is required even for PCM."
   },
   {
    "c_file": "libavformat/sctp.c",
@@ -27095,10 +27095,10 @@
    "c_file": "libavformat/wc3movie.c",
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "wc3movie.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-207: wc3movie.rs - Wing Commander III movie demuxer; 13 fixtures match ffprobe 9.1. Traps: every chunk size rounds up to even ((size+1)&~1) so an odd SOND eats the next tag; block_align is 16*channels; an oversized TEXT chunk does not skip its payload; AUDI bumps pts even when av_get_packet fails."
   },
   {
    "c_file": "libavformat/webm_chunk.c",
@@ -27779,10 +27779,10 @@
    "c_file": "libavutil/half2float.c",
    "library": "libavutil",
    "target_crate": "rustmpeg-util",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "half2float.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-207: half2float.rs - table path; all 3072/64/64 table entries, a wrapping checksum over all 65536 halves and 20 conversions match a C harness (no upstream test). Limits: the !HAVE_FAST_FLOAT16 path only; mantissatable[2048] and exponent/offsettable[31/32/63] are patched after their loops."
   },
   {
    "c_file": "libavutil/hash.c",
@@ -27815,10 +27815,10 @@
    "c_file": "libavutil/hmac.c",
    "library": "libavutil",
    "target_crate": "rustmpeg-util",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "hmac.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-207: hmac.rs - upstream tests/hmac.c replayed exactly. A key longer than the block is hashed and truncated to hashlen; pads are key^0x36/0x5C then filled; final writes the inner digest then hashes over it; outlen < hashlen is EINVAL."
   },
   {
    "c_file": "libavutil/hwcontext.c",
@@ -27986,10 +27986,10 @@
    "c_file": "libavutil/integer.c",
    "library": "libavutil",
    "target_crate": "rustmpeg-util",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "integer.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-207: integer.rs - upstream tests/integer.c exact. Traps: av_sub_i carries a full signed int between limbs (arithmetic >>16); av_cmp_i uses the (v>>16)|1 sign trick; av_shr_i handles negative s via a wrapping unsigned index; av_i2int reads only 4 limbs."
   },
   {
    "c_file": "libavutil/intmath.c",
@@ -28013,10 +28013,10 @@
    "c_file": "libavutil/lls.c",
    "library": "libavutil",
    "target_crate": "rustmpeg-util",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "lls.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-207: lls.rs - upstream tests/lls.c exact. Trap: factor/covar/covar_y are overlapping views of covariance; the port keeps the index arithmetic on a local copy, loops j to min_order inclusive and uses a strict < threshold."
   },
   {
    "c_file": "libavutil/log.c",
