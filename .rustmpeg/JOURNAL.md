@@ -3904,3 +3904,9 @@
 - Oracle: exhaustive small edge-MC cases, 300 random shapes with far-out origins, extreme i32 origins, canaries incl. inter-row padding, an independent clamp oracle; every stride and all 65536 byte pairs for diff_pixels.
 - Traps: hadamard8_diff and sum_abs_dctelem rejected (paddusw saturation, upstream FIXME), median_sad/hf_noise rejected (paddw wrap), _approx variants differ from C by design; C's UB pointer arithmetic for extreme origins is defined here as the clamp result.
 - Limits: 8-bit only, 8x8 pixblock, non-negative dst stride, AVX2 edge-MC needs block_w >= 8.
+
+## wave-276 - APE: seekability gating + documented binary-tag writer behavior (2026-12-20)
+- ApeDemuxer carries the AVIO seekability flag (default true) and parses/rewinds the trailing APE tag only when set, exactly like ape_read_header; the writer's binary-field drop is documented and oracled (it iterates format metadata only, like upstream).
+- Oracle: ffprobe 9.1 sees APEv2 tags on a file but none over stdin - our non-seekable demuxer matches the pipe (one audio stream, identical packets); our tag for cover_png.ape is byte-identical to ffmpeg's 86-byte APEv2 tag (Artist only, no picture) and the TTA-remux fixture proves it.
+- Traps: tag bytes belong to the final packet (final size from file size; over a pipe it is finalframeblocks*8); without the gate a forward seek reads the stream to the footer and breaks the first packet; tag_bytes excludes the header for fields but includes it for tag_start.
+- ID3v1 fallback deliberately not added (ape.c never calls it).
