@@ -420,6 +420,10 @@ pub mod apv;
 
 pub mod av1_levels;
 pub mod dctref;
+pub mod eaidct;
+pub mod xvididct;
+pub mod smpte_436m;
+pub mod dvdsub_common;
 pub mod faandct;
 pub mod faanidct;
 pub mod h264_levels;
