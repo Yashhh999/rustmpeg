@@ -10,4 +10,9 @@ pub mod microdvd;
 pub mod sami;
 pub mod scc;
 pub mod srt;
+pub mod subviewer;
+pub mod subviewer1;
+pub mod vplayer;
 pub mod webvtt;
+
+mod text;

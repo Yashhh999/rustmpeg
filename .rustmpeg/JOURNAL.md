@@ -3665,3 +3665,7 @@
 ## wave-225 - IVF full codec_tag table + AU test tool (2026-12-19)
 - IVF: the demuxer now uses the full ff_codec_bmp_tags table (457 entries) with exact then case-insensitive lookup; vp8_lowercase remux byte-identical to ffmpeg (16+4+3 tests green).
 - [DONE] libavformat/tests/auenc.c -> formats-au (auenc.rs). All 10 accepted AU rows byte-identical and ffprobe-matching, 4 real G.726LE files match, 2 rows rejected exactly (12+5 tests green).
+
+## wave-226 - subtitles: SubViewer/SubViewer1/VPplayer (2026-12-19)
+- [DONE] subviewerdec.c, subviewer1dec.c, vplayerdec.c -> formats-subs. 6 new oracle tests (37 lib + 16 + 13 + 6 total green); every packet field matches ffprobe 9.1 exactly.
+- Traps: SubViewer pos is always 0; SubViewer1 payload carries the line terminator NUL; its [DELAY] assigns and is then re-examined; VPlayer .ms is added verbatim.

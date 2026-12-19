@@ -26294,19 +26294,19 @@
    "c_file": "libavformat/subviewer1dec.c",
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-formats-subs/src/subviewer1.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-226: subviewer1.rs: [DELAY] ASSIGNS (not accumulates) and is re-examined as a timestamp line. Oracle: sample.sub packets 3/3 pos 52 and 10/-1 pos 81 match ffprobe. Trap: the payload carries ff_get_line's NUL (Hello\\n becomes 6 bytes Hello\\0), except at EOF without terminator."
   },
   {
    "c_file": "libavformat/subviewerdec.c",
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-formats-subs/src/subviewer.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-226: subviewer.rs (formats-subs): harness/header metadata, [br] merge, ms scale by digit count (1->100, 2->10, 3->1, else reject). Oracle: sample.sub matches ffprobe exactly (extradata 61 B, title/author, packets 1000/2500, 4000/2250, 7500/625) and plain.sub merges lines. Trap: pos is always 0 (loop-local, assigned on the timestamp line but the packet is inserted on the next line)."
   },
   {
    "c_file": "libavformat/supdec.c",
@@ -27014,10 +27014,10 @@
    "c_file": "libavformat/vplayerdec.c",
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-formats-subs/src/vplayer.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-226: vplayer.rs: separator must be ':'/' '/'=', optional .ms added verbatim (.5 = 705 ticks), probe uses width-limited %3d:%2d:%2d. Oracle: sample.txt packets 100/250, 350/150, 500/200, 700/225, 925/-1 with exact pos match. No muxer exists upstream."
   },
   {
    "c_file": "libavformat/vqf.c",
