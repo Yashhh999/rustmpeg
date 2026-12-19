@@ -12,6 +12,19 @@
 //! binary APE items become attachment/attached-picture streams (see
 //! [`apetag`]).
 //!
+//! The TTA demuxer also carries `FF_INFMT_FLAG_ID3V2_AUTO`, so
+//! `avformat_open_input` runs `ff_id3v2_read_dict` before `read_header`:
+//! leading ID3v2 tags are stripped (the TTA header then starts after them)
+//! and their frames are parsed by [`id3v2`] into
+//! `AVFormatContext::id3v2_meta` / extra metadata. After `read_header`,
+//! `avformat_open_input` keeps that metadata only when the demuxer produced
+//! none of its own (ID3v1/APEv2 win, "Discarding ID3 tags because more
+//! suitable tags were found"), then applies APIC as attached-picture
+//! streams, CHAP as chapters and PRIV as `id3v2_priv.*` metadata. The
+//! [`id3v2`] module is the `libavformat/id3v2.c` reader port that already
+//! lives in `rustmpeg-formats-mp3`, vendored here unchanged because the TTA
+//! crate may not add a cross-crate dependency.
+//!
 //! Seeking (`tta_read_seek`) is implemented from the seek table: the
 //! frame index is searched with `ff_index_search_timestamp` semantics
 //! (`libavformat/seek.c`, every TTA index entry is `AVINDEX_KEYFRAME`)
@@ -28,10 +41,16 @@
 
 pub mod apetag;
 pub mod id3v1;
+pub mod id3v2;
+
+use std::fmt::Write as _;
 
 use rustmpeg_codec_core::codec_id::*;
-use rustmpeg_format_core::avio::{AvioRead, AvioWrite};
-use rustmpeg_format_core::context::{InputFormat, OutputFormat, AVFormatContext};
+use rustmpeg_format_core::avformat::AVChapter;
+use rustmpeg_format_core::avio::{AvioRead, AvioWrite, MemoryIo};
+use rustmpeg_format_core::context::{disposition, InputFormat, OutputFormat, AVFormatContext};
+use rustmpeg_format_core::format::{ff_id3v2_match, ff_id3v2_tag_len, ID3V2_DEFAULT_MAGIC};
+use rustmpeg_util::opt::{av_dict_set, AV_DICT_DONT_OVERWRITE};
 use rustmpeg_util::{pkt_flag, AVPacket, AVERROR_EOF, AVERROR_INVALIDDATA};
 
 fn rl16(d: &[u8], o: usize) -> u16 {
@@ -42,13 +61,28 @@ fn rl32(d: &[u8], o: usize) -> u32 {
 }
 
 /// Probe mirroring `tta_probe` (score = AVPROBE_SCORE_EXTENSION + 30).
+///
+/// `av_probe_input_format3` strips leading ID3v2 tags before calling
+/// `read_probe` (the same loop as `probe_input_format_internal` in
+/// `rustmpeg-format-core`, with `ID3v2_DEFAULT_MAGIC`): TTA files with an
+/// ID3v2 tag in front are still detected as TTA.
 pub fn probe_bytes(data: &[u8]) -> i32 {
-    if data.len() >= 14
-        && &data[0..4] == b"TTA1"
-        && (rl16(data, 4) == 1 || rl16(data, 4) == 2)
-        && rl16(data, 6) > 0
-        && rl16(data, 8) > 0
-        && rl32(data, 10) > 0
+    let mut buf = data;
+    while buf.len() > 10 && ff_id3v2_match(buf, ID3V2_DEFAULT_MAGIC) {
+        let id3len = ff_id3v2_tag_len(buf);
+        // The C loop strips the tag only when the probe buffer extends past
+        // it by more than the padding; otherwise the probe sees the tag.
+        if id3len < 0 || buf.len() as i64 <= i64::from(id3len) + 16 {
+            break;
+        }
+        buf = &buf[id3len as usize..];
+    }
+    if buf.len() >= 14
+        && &buf[0..4] == b"TTA1"
+        && (rl16(buf, 4) == 1 || rl16(buf, 4) == 2)
+        && rl16(buf, 6) > 0
+        && rl16(buf, 8) > 0
+        && rl32(buf, 10) > 0
     {
         80
     } else {
@@ -151,6 +185,77 @@ fn index_search_timestamp(nb_entries: usize, frame_size: i64, wanted: i64) -> i3
     }
 }
 
+/// `av_dict_set()` on the `Vec<(String, String)>` model used by
+/// `AVStream::metadata`: an existing key is swapped with the last entry and
+/// the new value appended, exactly like `av_dict_set`'s overwrite path.
+fn dict_set(metadata: &mut Vec<(String, String)>, key: &str, value: &str) {
+    if let Some(i) = metadata.iter().position(|(k, _)| k.eq_ignore_ascii_case(key)) {
+        metadata.swap_remove(i);
+    }
+    metadata.push((key.to_string(), value.to_string()));
+}
+
+/// The post-`read_header` half of `avformat_open_input()` for the extra
+/// ID3v2 frames: `ff_id3v2_parse_apic()`, `ff_id3v2_parse_chapters()` and
+/// `ff_id3v2_parse_priv()` (in that order).
+fn apply_id3v2_extra(ctx: &mut AVFormatContext, extra: &[id3v2::Id3v2ExtraMeta]) {
+    // ff_id3v2_parse_apic(): ff_add_attached_pic(s, NULL, NULL, &apic->buf, 0)
+    // creates a video stream holding the picture in AVStream.attached_pic.
+    for pic in id3v2::id3v2_parse_apic(extra) {
+        let st = ctx.new_stream();
+        st.disposition |= disposition::ATTACHED_PIC;
+        st.codecpar.codec_type = AVMEDIA_TYPE_VIDEO;
+        let mut pkt = AVPacket::new(&pic.data);
+        pkt.stream_index = st.index;
+        pkt.flags |= pkt_flag::KEY;
+        st.attached_pic = Some(pkt);
+        // st->codecpar->codec_id = apic->id (the PNG signature override is
+        // already applied by the helper).
+        st.codecpar.codec_id = pic.codec_id;
+        if !pic.description.is_empty() {
+            dict_set(&mut st.metadata, "title", &pic.description);
+        }
+        dict_set(&mut st.metadata, "comment", pic.picture_type);
+    }
+
+    // ff_id3v2_parse_chapters() -> avpriv_new_chapter() with time_base
+    // 1/1000; a chapter whose end precedes its start is rejected.
+    for chap in id3v2::id3v2_parse_chapters(extra) {
+        if chap.start > chap.end {
+            continue;
+        }
+        ctx.chapters.push(AVChapter {
+            id: i64::from(chap.id),
+            time_base: chap.time_base,
+            start: chap.start,
+            end: chap.end,
+            metadata: chap.metadata,
+        });
+    }
+
+    // ff_id3v2_parse_priv(): `id3v2_priv.<owner>` with non-printable bytes
+    // escaped as \xXX, AV_DICT_DONT_OVERWRITE.
+    for meta in extra {
+        if let id3v2::Id3v2ExtraMetaData::Priv(priv_) = &meta.data {
+            let key = format!("id3v2_priv.{}", priv_.owner);
+            let mut escaped = String::new();
+            for &b in &priv_.data {
+                if !(32..=126).contains(&b) || b == b'\\' {
+                    let _ = write!(escaped, "\\x{b:02x}");
+                } else {
+                    escaped.push(b as char);
+                }
+            }
+            av_dict_set(
+                &mut ctx.metadata,
+                Some(&key),
+                Some(&escaped),
+                AV_DICT_DONT_OVERWRITE,
+            );
+        }
+    }
+}
+
 impl InputFormat for TtaDemuxer {
     fn probe(&self, data: &[u8]) -> i32 {
         probe_bytes(data)
@@ -167,13 +272,40 @@ impl InputFormat for TtaDemuxer {
     fn read_header(&mut self, ctx: &mut AVFormatContext, io: &mut dyn AvioRead) -> Result<(), i32> {
         self.load_all(io)?;
         let d = &self.data;
+
+        // avformat_open_input(): FF_INFMT_FLAG_ID3V2_AUTO (set by the TTA
+        // demuxer) runs ff_id3v2_read_dict() before read_header: leading
+        // ID3v2 tags are consumed, their text frames fill si->id3v2_meta and
+        // APIC/CHAP/PRIV frames go to the extra metadata list.
+        let (start, id3v2_extra) = {
+            let mut id3_io = MemoryIo::from_slice(d);
+            let res = id3v2::id3v2_read_dict(&mut id3_io, id3v2::ID3V2_DEFAULT_MAGIC);
+            for (key, value) in &res.metadata {
+                av_dict_set(
+                    &mut ctx.id3v2_meta,
+                    Some(key.as_str()),
+                    Some(value.as_str()),
+                    0,
+                );
+            }
+            // MemoryIo implements both AvioRead and AvioWrite.
+            let start = usize::try_from(AvioRead::avio_tell(&mut id3_io)).unwrap_or(0);
+            (start, res.extra_meta)
+        };
+
         // tta_read_header starts with ff_id3v1_read(s): parse the trailing
         // 128-byte ID3v1 tag (when the file is seekable, i.e. always here).
         id3v1::id3v1_read(d, &mut ctx.metadata);
-        if d.len() < 22 || &d[0..4] != b"TTA1" {
+
+        // ffio_read_size(s->pb, header, sizeof(header)): a short read is
+        // AVERROR_EOF; the magic check is AVERROR_INVALIDDATA.
+        if start + 22 > d.len() {
+            return Err(AVERROR_EOF);
+        }
+        let header = &d[start..start + 22];
+        if &header[0..4] != b"TTA1" {
             return Err(AVERROR_INVALIDDATA);
         }
-        let header = &d[..22];
         let channels = rl16(header, 6) as i32;
         let bps = rl16(header, 8) as i32;
         let samplerate = rl32(header, 10) as i32;
@@ -207,7 +339,8 @@ impl InputFormat for TtaDemuxer {
         self.total_frames = total_frames;
 
         // Seek table: total_frames u32 sizes + CRC32 over the table bytes.
-        let table_off = 22usize;
+        // framepos = avio_tell(pb) after the header, i.e. past any ID3v2 tag.
+        let table_off = start + 22;
         let table_len = total_frames * 4;
         if table_off + table_len + 4 > d.len() {
             return Err(AVERROR_INVALIDDATA);
@@ -264,6 +397,19 @@ impl InputFormat for TtaDemuxer {
         // the audio position.  The whole file is already loaded here, so the
         // parse never disturbs the packet cursor.
         apetag::ape_parse_tag(d, ctx);
+
+        // avformat_open_input() after read_header: the ID3v2 metadata is
+        // kept only when the demuxer produced none of its own, otherwise it
+        // is discarded ("Discarding ID3 tags because more suitable tags
+        // were found.").
+        if ctx.metadata.is_none() {
+            ctx.metadata = ctx.id3v2_meta.take();
+        } else {
+            ctx.id3v2_meta = None;
+        }
+        // ff_id3v2_parse_apic / ff_id3v2_parse_chapters / ff_id3v2_parse_priv.
+        apply_id3v2_extra(ctx, &id3v2_extra);
+
         self.started = true;
         Ok(())
     }
@@ -272,13 +418,33 @@ impl InputFormat for TtaDemuxer {
         if !self.started || self.current_frame >= self.total_frames {
             return Err(AVERROR_EOF);
         }
-        let idx = self.current_frame;
-        let size = self.frame_sizes[idx] as usize;
-        if size == 0 || self.pos + size > self.data.len() {
-            return Err(AVERROR_EOF);
+        // tta_read_packet: "Index entry disappeared".
+        if self.frame_sizes.len() < self.total_frames {
+            return Err(AVERROR_INVALIDDATA);
         }
-        let mut pkt = AVPacket::new(&self.data[self.pos..self.pos + size]);
-        pkt.stream_index = 0;
+        let idx = self.current_frame;
+        // int size = index_entries[idx].size: the seek-table value is stored
+        // in an int, so values >= 2^31 become negative.
+        let size = self.frame_sizes[idx] as i32;
+        let pos = self.pos;
+        // av_get_packet(): read up to `size` bytes at the current position.
+        // A short read keeps the bytes read and flags the packet corrupt, a
+        // zero-byte read returns an empty packet, and a negative size fails
+        // with AVERROR(EINVAL).
+        let mut pkt = AVPacket::new(&[]);
+        pkt.pos = pos as i64;
+        if size >= 0 {
+            let want = size as usize;
+            let avail = want.min(self.data.len().saturating_sub(pos));
+            if avail > 0 {
+                pkt = AVPacket::new(&self.data[pos..pos + avail]);
+                pkt.pos = pos as i64;
+                if avail < want {
+                    pkt.flags |= pkt_flag::CORRUPT;
+                }
+            }
+            self.pos += avail;
+        }
         let ts = idx as i64 * self.frame_size;
         pkt.dts = ts;
         pkt.pts = ts;
@@ -287,13 +453,16 @@ impl InputFormat for TtaDemuxer {
         } else {
             self.frame_size
         };
-        pkt.pos = self.pos as i64;
-        pkt.flags = pkt_flag::KEY;
+        pkt.stream_index = 0;
+        // compute_pkt_fields(): TTA is intra-only, so every packet is a keyframe.
+        pkt.flags |= pkt_flag::KEY;
         if let Some(st) = ctx.streams.first() {
             pkt.time_base = st.time_base;
         }
         self.current_frame += 1;
-        self.pos += size;
+        if size < 0 {
+            return Err(-22); // AVERROR(EINVAL)
+        }
         Ok(pkt)
     }
 
@@ -461,6 +630,22 @@ mod tests {
         d[8..10].copy_from_slice(&16u16.to_le_bytes());
         d[10..14].copy_from_slice(&44100u32.to_le_bytes());
         assert_eq!(probe_bytes(&d), 80);
+    }
+
+    #[test]
+    fn probe_strips_leading_id3v2() {
+        let mut d = vec![0u8; 22];
+        d[0..4].copy_from_slice(b"TTA1");
+        d[4..6].copy_from_slice(&1u16.to_le_bytes());
+        d[6..8].copy_from_slice(&2u16.to_le_bytes());
+        d[8..10].copy_from_slice(&16u16.to_le_bytes());
+        d[10..14].copy_from_slice(&44100u32.to_le_bytes());
+        // ID3v2.4 header with an empty 10-byte tag (footer flag clear).
+        let mut tagged = b"ID3\x04\x00\x00\x00\x00\x00\x00".to_vec();
+        tagged.extend_from_slice(&d);
+        assert_eq!(probe_bytes(&tagged), 80);
+        // The tag alone is not a TTA file.
+        assert_eq!(probe_bytes(&tagged[..10]), 0);
     }
 
     #[test]
