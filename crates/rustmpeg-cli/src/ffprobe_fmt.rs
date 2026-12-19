@@ -15,7 +15,9 @@
 
 use rustmpeg_codec_core::codec_id::*;
 use rustmpeg_format_core::context::{disposition as disp, AVFormatContext, AVStream};
-use rustmpeg_util::{av_get_sample_fmt_name, av_pix_fmt_name, AVFrame, AVPacket, AVRational, AV_NOPTS_VALUE};
+use rustmpeg_util::{av_err2str, av_get_sample_fmt_name, av_pix_fmt_name, AVFrame, AVPacket, AVRational, AV_NOPTS_VALUE};
+
+use crate::textformat;
 
 // ---------------------------------------------------------------- packets
 
@@ -98,6 +100,9 @@ pub enum OutFormat {
     Csv { prefix: bool },
     Json,
     Xml,
+    /// `flat[=<formatter args>]`: the args tail is parsed by the
+    /// `textformat` port (`sep_char`/`s`, `hierarchical`/`h`).
+    Flat { args: String },
 }
 
 impl OutFormat {
@@ -119,6 +124,9 @@ impl OutFormat {
             }
             "json" => Self::Json,
             "xml" => Self::Xml,
+            "flat" => Self::Flat {
+                args: spec.split_once('=').map_or(String::new(), |(_, a)| a.to_string()),
+            },
             "default" => {
                 let noprint = spec
                     .split(['=', ':'])
@@ -1581,7 +1589,6 @@ fn wants(entries: Option<&Entries>, section: &str, key: &str) -> bool {
 // ---------------------------------------------------------------- render
 
 /// Render the probe model in the requested output format.
-#[must_use]
 pub fn render(
     ctx: &AVFormatContext,
     packets: &[PacketInfo],
@@ -1589,14 +1596,15 @@ pub fn render(
     out: &OutFormat,
     sections: &[Section],
     entries: Option<&Entries>,
-) -> String {
+) -> Result<String, String> {
     let model = build_model(ctx, packets, extras);
-    match out {
+    Ok(match out {
         OutFormat::Json => render_json(&model, sections, entries),
         OutFormat::Xml => render_xml(&model, sections, entries),
         OutFormat::Csv { prefix } => render_csv(&model, sections, entries, *prefix),
         OutFormat::Default { noprint_wrappers } => render_default(&model, sections, entries, *noprint_wrappers),
-    }
+        OutFormat::Flat { args } => render_flat(&model, sections, entries, args)?,
+    })
 }
 
 fn render_default(model: &Model, sections: &[Section], entries: Option<&Entries>, noprint_wrappers: bool) -> String {
@@ -2153,6 +2161,398 @@ fn render_xml(model: &Model, sections: &[Section], entries: Option<&Entries>) ->
     }
     out.push_str("</ffprobe>\n");
     out
+}
+
+// ------------------------------------------------- flat (textformat port)
+
+// Section ids of the ffprobe.c section table subset this port can print.
+const SEC_ROOT: i32 = 0;
+const SEC_STREAMS: i32 = 1;
+const SEC_STREAM: i32 = 2;
+const SEC_STREAM_DISPOSITION: i32 = 3;
+const SEC_STREAM_TAGS: i32 = 4;
+const SEC_FORMAT: i32 = 5;
+const SEC_FORMAT_TAGS: i32 = 6;
+const SEC_PACKETS: i32 = 7;
+const SEC_PACKET: i32 = 8;
+const SEC_PACKET_SIDE_DATA_LIST: i32 = 9;
+const SEC_PACKET_SIDE_DATA: i32 = 10;
+const SEC_FRAMES: i32 = 11;
+const SEC_FRAME: i32 = 12;
+const SEC_PACKETS_AND_FRAMES: i32 = 13;
+const SEC_ERROR: i32 = 14;
+
+static CH_ROOT: [i32; 6] = [SEC_STREAMS, SEC_FORMAT, SEC_PACKETS, SEC_FRAMES, SEC_ERROR, -1];
+static CH_STREAMS: [i32; 2] = [SEC_STREAM, -1];
+static CH_STREAM: [i32; 3] = [SEC_STREAM_DISPOSITION, SEC_STREAM_TAGS, -1];
+static CH_FORMAT: [i32; 2] = [SEC_FORMAT_TAGS, -1];
+static CH_PACKETS: [i32; 2] = [SEC_PACKET, -1];
+static CH_PACKET: [i32; 2] = [SEC_PACKET_SIDE_DATA_LIST, -1];
+static CH_SIDE_DATA_LIST: [i32; 2] = [SEC_PACKET_SIDE_DATA, -1];
+static CH_FRAMES: [i32; 2] = [SEC_FRAME, -1];
+static CH_PACKETS_AND_FRAMES: [i32; 2] = [SEC_PACKET, -1];
+
+/// The ffprobe.c sections needed by the supported probe output, keeping
+/// upstream names/flags/unique names (which `-show_entries` matches on).
+static FLAT_SECTIONS: [textformat::Section; 15] = [
+    textformat::Section::new(
+        SEC_ROOT,
+        "root",
+        textformat::SECTION_FLAG_IS_WRAPPER,
+        &CH_ROOT,
+        None,
+        None,
+    ),
+    textformat::Section::new(
+        SEC_STREAMS,
+        "streams",
+        textformat::SECTION_FLAG_IS_ARRAY,
+        &CH_STREAMS,
+        None,
+        None,
+    ),
+    textformat::Section::new(SEC_STREAM, "stream", 0, &CH_STREAM, None, None),
+    textformat::Section::new(
+        SEC_STREAM_DISPOSITION,
+        "disposition",
+        0,
+        &[],
+        None,
+        Some("stream_disposition"),
+    ),
+    textformat::Section::new(
+        SEC_STREAM_TAGS,
+        "tags",
+        textformat::SECTION_FLAG_HAS_VARIABLE_FIELDS,
+        &[],
+        Some("tag"),
+        Some("stream_tags"),
+    ),
+    textformat::Section::new(SEC_FORMAT, "format", 0, &CH_FORMAT, None, None),
+    textformat::Section::new(
+        SEC_FORMAT_TAGS,
+        "tags",
+        textformat::SECTION_FLAG_HAS_VARIABLE_FIELDS,
+        &[],
+        Some("tag"),
+        Some("format_tags"),
+    ),
+    textformat::Section::new(
+        SEC_PACKETS,
+        "packets",
+        textformat::SECTION_FLAG_IS_ARRAY,
+        &CH_PACKETS,
+        None,
+        None,
+    ),
+    textformat::Section::new(SEC_PACKET, "packet", 0, &CH_PACKET, None, None),
+    textformat::Section::new(
+        SEC_PACKET_SIDE_DATA_LIST,
+        "side_data_list",
+        textformat::SECTION_FLAG_IS_ARRAY,
+        &CH_SIDE_DATA_LIST,
+        Some("side_data"),
+        Some("packet_side_data_list"),
+    ),
+    textformat::Section::new(
+        SEC_PACKET_SIDE_DATA,
+        "side_data",
+        textformat::SECTION_FLAG_HAS_VARIABLE_FIELDS | textformat::SECTION_FLAG_HAS_TYPE,
+        &[],
+        Some("side_datum"),
+        Some("packet_side_data"),
+    ),
+    textformat::Section::new(
+        SEC_FRAMES,
+        "frames",
+        textformat::SECTION_FLAG_IS_ARRAY,
+        &CH_FRAMES,
+        None,
+        None,
+    ),
+    textformat::Section::new(SEC_FRAME, "frame", 0, &[], None, None),
+    textformat::Section::new(
+        SEC_PACKETS_AND_FRAMES,
+        "packets_and_frames",
+        textformat::SECTION_FLAG_IS_ARRAY | textformat::SECTION_FLAG_NUMBERING_BY_TYPE,
+        &CH_PACKETS_AND_FRAMES,
+        None,
+        None,
+    ),
+    textformat::Section::new(SEC_ERROR, "error", 0, &[], None, None),
+];
+
+/// `EntrySelection` (ffprobe.c): which sections `-show_entries` selected and
+/// which keys they keep.
+#[derive(Clone, Default)]
+struct FlatSelection {
+    show_all: bool,
+    fields: Option<Vec<String>>,
+}
+
+fn mark_flat(
+    sel: &mut [FlatSelection],
+    sections: &[textformat::Section],
+    id: i32,
+    show_all: bool,
+    fields: &Option<Vec<String>>,
+) {
+    let idx = id as usize;
+    if show_all {
+        sel[idx].show_all = true;
+        for &child in sections[idx].children_ids {
+            if child >= 0 {
+                mark_flat(sel, sections, child, true, &None);
+            }
+        }
+    } else if let Some(fields) = fields {
+        match &mut sel[idx].fields {
+            Some(existing) => existing.extend(fields.iter().cloned()),
+            none => *none = Some(fields.clone()),
+        }
+    }
+}
+
+/// mark_section_show_entries() for every `-show_entries` item (or the
+/// `-show_*` roots when no entries were given).
+fn flat_selections(
+    entries: Option<&Entries>,
+    sections: &[textformat::Section],
+    requested: &[Section],
+) -> Vec<FlatSelection> {
+    let mut sel = vec![FlatSelection::default(); sections.len()];
+    match entries {
+        None => {
+            for s in requested {
+                let id = match s {
+                    Section::Streams => SEC_STREAMS,
+                    Section::Packets => SEC_PACKETS,
+                    Section::Frames => SEC_FRAMES,
+                    Section::Format => SEC_FORMAT,
+                };
+                mark_flat(&mut sel, sections, id, true, &None);
+            }
+        }
+        Some(entries) => {
+            for (name, fields) in &entries.sections {
+                for s in sections {
+                    if s.name == name || s.unique_name == Some(name.as_str()) {
+                        mark_flat(&mut sel, sections, s.id, fields.is_none(), fields);
+                    }
+                }
+            }
+        }
+    }
+    sel
+}
+
+fn flat_has_output(sel: &[FlatSelection], id: i32) -> bool {
+    let s = &sel[id as usize];
+    s.show_all || s.fields.as_ref().is_some_and(|f| !f.is_empty())
+}
+
+fn flat_subtree_has_output(sel: &[FlatSelection], sections: &[textformat::Section], id: i32) -> bool {
+    if flat_has_output(sel, id) {
+        return true;
+    }
+    sections[id as usize]
+        .children_ids
+        .iter()
+        .any(|&c| c >= 0 && flat_subtree_has_output(sel, sections, c))
+}
+
+/// is_key_selected_callback(): a key is printed when its section was selected
+/// with all entries, or when it is listed in the section's field filter.
+fn flat_key_selected(sel: &[FlatSelection], id: i32, key: &str) -> bool {
+    let s = &sel[id as usize];
+    if s.show_all {
+        return true;
+    }
+    s.fields.as_ref().is_some_and(|f| f.iter().any(|x| x == key))
+}
+
+fn flat_print_field(tf: &mut textformat::TextFormat<'_>, f: &Field) {
+    match &f.val {
+        Val::I(v) => tf.print_integer(&f.name, *v, 0),
+        Val::S(s) => {
+            let _ = tf.print_string(&f.name, s, 0);
+        }
+    }
+}
+
+fn flat_print_fields(
+    tf: &mut textformat::TextFormat<'_>,
+    fields: &[Field],
+    sel: &[FlatSelection],
+    id: i32,
+) {
+    for f in fields.iter().filter(|f| flat_key_selected(sel, id, &f.name)) {
+        flat_print_field(tf, f);
+    }
+}
+
+/// `flat` writer: drives the ported `avtextformat.c` framework with the
+/// ffprobe.c section tree and the fields already collected in [`Model`].
+fn render_flat(
+    model: &Model,
+    requested: &[Section],
+    entries: Option<&Entries>,
+    args: &str,
+) -> Result<String, String> {
+    let sections = &FLAT_SECTIONS;
+    let sel = flat_selections(entries, sections, requested);
+    let mut tf = textformat::TextFormat::flat(sections, args, textformat::Options::default())?;
+    tf.print_section_header(SEC_ROOT, None);
+
+    let want_packets = flat_subtree_has_output(&sel, sections, SEC_PACKETS);
+    let want_frames = flat_subtree_has_output(&sel, sections, SEC_FRAMES);
+    if want_packets || want_frames {
+        let both = want_packets
+            && want_frames
+            && tf.formatter_flags() & textformat::FORMATTER_FLAG_SUPPORTS_MIXED_ARRAY_CONTENT != 0;
+        let section_id = if both {
+            SEC_PACKETS_AND_FRAMES
+        } else if want_packets {
+            SEC_PACKETS
+        } else {
+            SEC_FRAMES
+        };
+        tf.print_section_header(section_id, None);
+
+        let mut frames_by_seq: std::collections::BTreeMap<usize, Vec<&PacketModel>> =
+            std::collections::BTreeMap::new();
+        if want_frames {
+            for fm in &model.frames {
+                frames_by_seq.entry(fm.seq).or_default().push(fm);
+            }
+        }
+        let print_packet = |tf: &mut textformat::TextFormat<'_>, pm: &PacketModel| {
+            tf.print_section_header(SEC_PACKET, None);
+            flat_print_fields(tf, &pm.fields, &sel, SEC_PACKET);
+            if !pm.side_data.is_empty()
+                && flat_subtree_has_output(&sel, sections, SEC_PACKET_SIDE_DATA_LIST)
+            {
+                tf.print_section_header(SEC_PACKET_SIDE_DATA_LIST, None);
+                for (skip, discard) in &pm.side_data {
+                    tf.print_section_header(SEC_PACKET_SIDE_DATA, Some("Skip Samples"));
+                    // print_pkt_side_data() for AV_PKT_DATA_SKIP_SAMPLES
+                    if flat_key_selected(&sel, SEC_PACKET_SIDE_DATA, "side_data_type") {
+                        let _ = tf.print_string("side_data_type", "Skip Samples", 0);
+                    }
+                    if flat_key_selected(&sel, SEC_PACKET_SIDE_DATA, "skip_samples") {
+                        tf.print_integer("skip_samples", *skip, 0);
+                    }
+                    if flat_key_selected(&sel, SEC_PACKET_SIDE_DATA, "discard_padding") {
+                        tf.print_integer("discard_padding", *discard, 0);
+                    }
+                    if flat_key_selected(&sel, SEC_PACKET_SIDE_DATA, "skip_reason") {
+                        tf.print_integer("skip_reason", 0, 0);
+                    }
+                    if flat_key_selected(&sel, SEC_PACKET_SIDE_DATA, "discard_reason") {
+                        tf.print_integer("discard_reason", 0, 0);
+                    }
+                    tf.print_section_footer();
+                }
+                tf.print_section_footer();
+            }
+            tf.print_section_footer();
+        };
+        let print_frame = |tf: &mut textformat::TextFormat<'_>, fm: &PacketModel| {
+            tf.print_section_header(SEC_FRAME, None);
+            flat_print_fields(tf, &fm.fields, &sel, SEC_FRAME);
+            tf.print_section_footer();
+        };
+        if want_packets {
+            for pm in &model.packets {
+                print_packet(&mut tf, pm);
+                if want_frames {
+                    if let Some(fms) = frames_by_seq.remove(&pm.seq) {
+                        for fm in fms {
+                            print_frame(&mut tf, fm);
+                        }
+                    }
+                }
+            }
+        }
+        if want_frames {
+            if want_packets {
+                for (_, fms) in frames_by_seq {
+                    for fm in fms {
+                        print_frame(&mut tf, fm);
+                    }
+                }
+            } else {
+                for fm in &model.frames {
+                    print_frame(&mut tf, fm);
+                }
+            }
+        }
+        tf.print_section_footer();
+    }
+
+    if flat_subtree_has_output(&sel, sections, SEC_STREAMS) {
+        tf.print_section_header(SEC_STREAMS, None);
+        for sm in &model.streams {
+            tf.print_section_header(SEC_STREAM, None);
+            flat_print_fields(&mut tf, &sm.fields, &sel, SEC_STREAM);
+            if flat_subtree_has_output(&sel, sections, SEC_STREAM_DISPOSITION) {
+                tf.print_section_header(SEC_STREAM_DISPOSITION, None);
+                for (n, v) in &sm.disposition {
+                    if flat_key_selected(&sel, SEC_STREAM_DISPOSITION, n) {
+                        tf.print_integer(n, *v, 0);
+                    }
+                }
+                tf.print_section_footer();
+            }
+            if flat_subtree_has_output(&sel, sections, SEC_STREAM_TAGS) {
+                tf.print_section_header(SEC_STREAM_TAGS, None);
+                for (k, v) in &sm.tags {
+                    if flat_key_selected(&sel, SEC_STREAM_TAGS, k) {
+                        let _ = tf.print_string(k, v, 0);
+                    }
+                }
+                tf.print_section_footer();
+            }
+            tf.print_section_footer();
+        }
+        tf.print_section_footer();
+    }
+
+    if flat_subtree_has_output(&sel, sections, SEC_FORMAT) {
+        tf.print_section_header(SEC_FORMAT, None);
+        flat_print_fields(&mut tf, &model.format_fields, &sel, SEC_FORMAT);
+        if flat_subtree_has_output(&sel, sections, SEC_FORMAT_TAGS) {
+            tf.print_section_header(SEC_FORMAT_TAGS, None);
+            for (k, v) in &model.format_tags {
+                if flat_key_selected(&sel, SEC_FORMAT_TAGS, k) {
+                    let _ = tf.print_string(k, v, 0);
+                }
+            }
+            tf.print_section_footer();
+        }
+        tf.print_section_footer();
+    }
+
+    tf.print_section_footer();
+    Ok(tf.finish())
+}
+
+/// `show_error()` for the flat writer.
+pub fn render_error_flat(err: i32) -> String {
+    let mut tf = textformat::TextFormat::flat(
+        &FLAT_SECTIONS,
+        "",
+        textformat::Options::default(),
+    )
+    .expect("flat formatter defaults are valid");
+    tf.print_section_header(SEC_ROOT, None);
+    tf.print_section_header(SEC_ERROR, None);
+    tf.print_integer("code", i64::from(err), 0);
+    let s = av_err2str(err);
+    let _ = tf.print_string("string", &s, 0);
+    tf.print_section_footer();
+    tf.print_section_footer();
+    tf.finish()
 }
 
 // ---------------------------------------------------------------- tags

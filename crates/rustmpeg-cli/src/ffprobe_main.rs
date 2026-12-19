@@ -8,16 +8,21 @@
 //! the container-specific approximations that remain).
 //!
 //! Remaining ffprobe.c gaps (the writers are separate PENDING files):
-//! `flat`/`ini`/`compact`/`mermaid` output, `-read_intervals`, `-show_data`
+//! `ini`/`compact`/`mermaid` output, `-read_intervals`, `-show_data`
 //! / `-data_dump_format`, `-show_log`, `-show_private_data`,
 //! `-show_program_version`/`-show_library_versions`/`-show_versions`,
 //! `-show_pixel_formats`, `-show_optional_fields`, `-pretty`, `-sections`
 //! and the unit/prefix/sexagesimal display options.
 //!
+//! `flat` is rendered by the literal `textformat` port
+//! (`avtextformat.c` + `tf_flat.c`), including `flat=...` formatter
+//! options (`sep_char`/`s`, `hierarchical`/`h`).
+//!
 //! There is no FLAC demuxer crate in this workspace, so the minimal
 //! native-FLAC header/frame scan needed for probing lives here.
 
 mod ffprobe_fmt;
+mod textformat;
 
 use ffprobe_fmt::{Entries, OutFormat, PacketInfo, ProbeExtras, Section};
 use rustmpeg_codec_core::codec_id::*;
@@ -780,7 +785,13 @@ pub fn run(args: &[String]) -> i32 {
         frames: frame_records,
         bitexact: opts.bitexact,
     };
-    let rendered = ffprobe_fmt::render(&ctx, &packets, &extras, &out_format, &sections, entries.as_ref());
+    let rendered = match ffprobe_fmt::render(&ctx, &packets, &extras, &out_format, &sections, entries.as_ref()) {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("{e}");
+            return 1;
+        }
+    };
     emit_output(opts.output_file.as_deref(), &rendered);
     0
 }
@@ -832,6 +843,7 @@ fn render_error_section(of: &str, err: i32) -> String {
         ),
         OutFormat::Csv { .. } => format!("error,{},{}\n", err, s),
         OutFormat::Default { .. } => format!("[ERROR]\ncode={}\nstring={}\n[/ERROR]\n", err, s),
+        OutFormat::Flat { .. } => ffprobe_fmt::render_error_flat(err),
     }
 }
 
@@ -2550,7 +2562,8 @@ mod tests {
             &OutFormat::Json,
             &sections,
             None,
-        );
+        )
+        .unwrap();
         assert!(json.contains("weird\\\"path,with,comma.mp4"), "json filename not escaped: {json}");
         assert!(json.contains("\"codec_name\": \"aac\""), "{json}");
         assert!(json.contains("\"nb_streams\": 1"), "{json}");
@@ -2563,7 +2576,8 @@ mod tests {
             &OutFormat::Csv { prefix: true },
             &sections,
             None,
-        );
+        )
+        .unwrap();
         assert!(csv.contains("\"mov,mp4,m4a,3gp,3g2,mj2\""), "csv format_name not quoted: {csv}");
         assert!(csv.starts_with("stream,0,aac,"), "{csv}");
         assert!(csv.contains("\nformat,"), "{csv}");
