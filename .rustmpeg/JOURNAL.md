@@ -3625,3 +3625,7 @@
 - [DONE] 4 entries -> codecs-image. 7 oracle tests vs compiled C and real zlib.
 - Trap: a truncated stored block can look complete because checked readers zero-fill past EOF - the bounded zlib inflate now compares consumed bits against the payload.
 - Limits: 50/270 rustmpeg-util pixfmt descriptors differ from upstream (excluded from the imgconvert oracle); deflate output is valid but not byte-identical; Adler-32 trailer unchecked.
+
+## wave-215 - filter batch 60: silenceremove/speechnorm/hdcd/abitscope/a3dscope (2026-12-19)
+- [DONE] af_silenceremove.c, af_speechnorm.c, af_hdcd.c, af_abitscope.c, af_a3dscope.c -> filters60.rs. 11 oracle tests byte-exact.
+- Traps: silenceremove reads the ring with the pre-call position and its FLT path rounds after every op; speechnorm output depends on input frame size; hdcd's mono scan strides 1 over interleaved data; abitscope consumes a partial EOF block.

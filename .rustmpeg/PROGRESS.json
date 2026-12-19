@@ -16898,10 +16898,10 @@
    "c_file": "libavfilter/af_hdcd.c",
    "library": "libavfilter",
    "target_crate": "rustmpeg-filter",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-filter/src/filters60.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-215: filter batch 60 (filters60.rs, audio) - 11 oracle tests byte-exact with -cpuflags 0 -filter_threads 1. hdcd: disable_autoconvert/process_stereo/cdt_ms/force_pe/analyze_mode/bits_per_sample. Traps: DBL_MIN period narrows to 0.0f in the float path; the mono code scan deliberately uses stride 1 over interleaved data; hdcd_scan mutates the detect timer even without a code. S16/S16P/S32/S32P -> S32. Limits: analyze modes implemented but not oracle-tested (libm sin); malformed rings exit early instead of asserting."
   },
   {
    "c_file": "libavfilter/af_headphone.c",
@@ -17006,10 +17006,10 @@
    "c_file": "libavfilter/af_silenceremove.c",
    "library": "libavfilter",
    "target_crate": "rustmpeg-filter",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-filter/src/filters60.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-215: filter batch 60 (filters60.rs, audio) - 11 oracle tests byte-exact with -cpuflags 0 -filter_threads 1. silenceremove: start/stop periods, durations, thresholds, modes, detection avg/rms/peak/median/ptp/dev, window, timestamp. Traps: queue_sample post-increments the ring position (read with the pre-call position); the FLT template rounds to f32 after EVERY operation. FLT/DBL."
   },
   {
    "c_file": "libavfilter/af_sofalizer.c",
@@ -17024,10 +17024,10 @@
    "c_file": "libavfilter/af_speechnorm.c",
    "library": "libavfilter",
    "target_crate": "rustmpeg-filter",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-filter/src/filters60.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-215: filter batch 60 (filters60.rs, audio) - 11 oracle tests byte-exact with -cpuflags 0 -filter_threads 1. speechnorm: peak/expansion/compression/threshold/raise/fall/channels/invert/link/rms with short aliases. Trap: output depends on input frame size (the oracle's aresample hands it 4096-sample frames; period splits change the interpolation denominator) - the test replays that framing. FLTP/DBLP."
   },
   {
    "c_file": "libavfilter/af_stereotools.c",
