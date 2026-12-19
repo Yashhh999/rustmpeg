@@ -3842,3 +3842,8 @@
 - swscale: 461 byte-exact fixtures now (float gray output + 16-bit packed YUV destinations YA16/Y210/Y212/Y216/XV30/V30X/XV36/XV48/AYUV64).
 - FLAC: ID3v2 pre-strip with the open_input merge rule, raw-frame sr_table time base, literal probe heuristics (probe scores equal ffprobe 100/100/13/50).
 - TTA: leading ID3v2 handling (metadata merge/discard, APIC/CHAP/PRIV), probe stripping, and read_packet/header audit fixes; 3 remux directions byte-identical (73 tests).
+
+## wave-264 - CLI text formatters (json/compact/csv/ini), WAV RF64+XMA2, subtitles STL/TTML (2026-12-20)
+- CLI: tf_json.c, tf_compact.c (compact+csv) and tf_ini.c ported onto the textformat framework; the hand-written json/csv writers were deleted (one shared render_textformat driver). 9 new oracle tests - stdout byte-identical to ffprobe 9.1 for json/compact/csv/ini variants, 11 show_entries specs each, side data, error sections. Traps: optional fields matter only for JSON; empty tags sections must be gated; packets/frames print before streams; JSON separators ignore compact; compact prefix sections inherit row_level and INI always prepends the parent prefix.
+- WAV: RF64 ds64 trailer patching + three-state rf64 option + seekable wav_write_trailer (rf64 always file reproduced BYTE-IDENTICALLY, 208 bytes) and XMA2 tag parsing with first-tag-wins gating (matches ffprobe). 39 + 1 + 13 tests.
+- Subtitles: stldec.c and ttmlenc.c ported (stl.rs, ttml.rs); TTML mux byte-identical for paragraph/language/document modes and STL packets match ffprobe on 6 fixtures. 137 tests in the crate.
