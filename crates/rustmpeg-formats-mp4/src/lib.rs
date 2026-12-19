@@ -6,8 +6,11 @@
 //! `keys` metadata (global and per-track), `covr` cover art as
 //! attached-picture streams, `loci` location, `HMMT`/`chpl` chapters, the
 //! `----` freeform atom (iTunSMPB priming), `mvhd`/`mdhd` creation time.
-//! Edit lists (`elst`) are parsed by mov.c but not applied here: packet
-//! timestamps stay in media time.
+//! Edit lists (`edts`/`elst`) are applied like `mov_fix_index()`: the sample
+//! index is rebuilt over the edit ranges, packet timestamps are shifted to
+//! the edited timeline, `initial_padding` comes from the accumulated skip,
+//! and `AV_PKT_DATA_SKIP_SAMPLES` carries the skip/discard values.
+//! `MovDemuxOptions::ignore_editlist` restores the raw media-time view.
 
 #![forbid(unsafe_code)]
 
@@ -31,5 +34,5 @@ pub mod movenccenc;
 pub mod movenchint;
 pub mod mux;
 
-pub use demux::MovDemuxer;
+pub use demux::{MovDemuxOptions, MovDemuxer};
 pub use mux::{finish_buffer, mov_flags, MovMode, MovMuxOptions, MovMuxer};

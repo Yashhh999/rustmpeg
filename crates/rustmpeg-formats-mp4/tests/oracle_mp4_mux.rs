@@ -20,7 +20,7 @@
 use rustmpeg_format_core::avio::MemoryIo;
 use rustmpeg_format_core::context::{InputFormat, OutputFormat, AVFormatContext};
 use rustmpeg_formats_mp4::mux::{mov_flags, MovMode, MovMuxOptions};
-use rustmpeg_formats_mp4::{finish_buffer, MovDemuxer, MovMuxer};
+use rustmpeg_formats_mp4::{finish_buffer, MovDemuxOptions, MovDemuxer, MovMuxer};
 use rustmpeg_util::{AVERROR_EOF, AV_NOPTS_VALUE};
 
 // ---------------------------------------------------------------------------
@@ -202,7 +202,12 @@ fn skip_side_data(skip: i64, discard: i64) -> Vec<u8> {
 // ---------------------------------------------------------------------------
 
 fn demux_all(data: &[u8]) -> (AVFormatContext, Vec<rustmpeg_util::AVPacket>) {
-    let mut demux = MovDemuxer::new();
+    // This test reproduces the fftools edit-list pre-processing itself (see
+    // `apply_edit_list` below), so the demuxer's own `mov_fix_index()`
+    // application is disabled, exactly like `ffmpeg -ignore_editlist 1`.
+    let mut demux = MovDemuxer::with_options(MovDemuxOptions {
+        ignore_editlist: true,
+    });
     let mut ctx = AVFormatContext::new("input");
     let mut io = MemoryIo::from_slice(data);
     demux.read_header(&mut ctx, &mut io).unwrap();

@@ -6,7 +6,10 @@ use rustmpeg_format_core::avformat::AVChapter;
 use rustmpeg_format_core::avio::AvioRead;
 use rustmpeg_format_core::context::{AVFormatContext, InputFormat};
 use rustmpeg_util::opt::{av_dict_set, av_dict_set_int, AVDictionary};
-use rustmpeg_util::{AVPacket, AVRational, AVERROR_EOF, AVERROR_INVALIDDATA};
+use rustmpeg_util::{
+    av_rescale, av_rescale_q, av_sat_add64, av_sat_sub64, AVPacket, AVRational, AV_NOPTS_VALUE,
+    AVERROR_EOF, AVERROR_INVALIDDATA,
+};
 
 use crate::isom::ff_mov_lang_to_iso639;
 use crate::mov_udta::{
@@ -68,6 +71,43 @@ fn box_end(b: &BoxHdr) -> usize {
     b.start + b.size
 }
 
+/// `AVINDEX_*` flags of an `AVIndexEntry`.
+const AVINDEX_KEYFRAME: i32 = 0x0001;
+const AVINDEX_DISCARD_FRAME: i32 = 0x0002;
+/// `AVSEEK_FLAG_*` used by `av_index_search_timestamp()`.
+const AVSEEK_FLAG_BACKWARD: i32 = 1;
+const AVSEEK_FLAG_ANY: i32 = 2;
+/// `AV_PKT_DATA_SKIP_SAMPLES` side-data type.
+const AV_PKT_DATA_SKIP_SAMPLES: i32 = 11;
+
+/// `MOVElst`: one edit list entry.
+#[derive(Debug, Clone, Copy, Default)]
+#[allow(dead_code)]
+struct MovElst {
+    duration: i64,
+    time: i64,
+    rate: f32,
+}
+
+/// `MOVTimeToSample`: one merged time-to-sample entry (after
+/// `mov_merge_tts_data()` each entry describes one sample, `count == 1`).
+#[derive(Debug, Clone, Copy, Default)]
+struct TimeToSample {
+    count: u32,
+    offset: i32,
+    duration: u32,
+}
+
+/// `AVIndexEntry`: one sample position/timestamp in the demuxer index.
+#[derive(Debug, Clone, Copy, Default)]
+struct IndexEntry {
+    pos: i64,
+    timestamp: i64,
+    size: i32,
+    min_distance: i32,
+    flags: i32,
+}
+
 #[derive(Debug, Clone, Default)]
 struct Track {
     track_id: i64,
@@ -98,8 +138,40 @@ struct Track {
     metadata: Option<AVDictionary>,
     /// `AVStream.attached_pic` (cover-art stream created by `mov_read_covr`).
     attached_pic: Option<AVPacket>,
-    /// `AVCodecParameters.initial_padding` (from `----`/`iTunSMPB`).
+    /// `AVCodecParameters.initial_padding` (from `----`/`iTunSMPB`, then
+    /// overwritten by `mov_fix_index()` from `FFStream.skip_samples`).
     initial_padding: i32,
+    /// `stss` atom present (even with zero entries): sets `keyframe_absent`.
+    stss_present: bool,
+    /// `MOVStreamContext.dts_shift` (largest negated negative `ctts` offset).
+    dts_shift: i32,
+    /// `MOVStreamContext.elst_data` (`edts/elst` entries).
+    elst: Vec<MovElst>,
+    /// `MOVStreamContext.tts_data` after the merge / `mov_fix_index()`.
+    tts: Vec<TimeToSample>,
+    /// `FFStream.index_entries` after `mov_build_index()`/`mov_fix_index()`.
+    index: Vec<IndexEntry>,
+    /// `FFStream.skip_samples` (becomes `initial_padding`).
+    skip_samples: i64,
+    /// `MOVStreamContext.min_corrected_pts` (initialised to -1).
+    min_corrected_pts: i64,
+    /// `AVStream.start_time` as written by `mov_fix_index()`.
+    start_time: i64,
+    /// `MOVStreamContext.current_sample`: read position in `index`.
+    current_sample: usize,
+    /// `MOVStreamContext.tts_index` / `tts_sample`.
+    tts_index: usize,
+    tts_sample: u32,
+    /// `MOVStreamContext.ctts_count != 0` / `stts_count != 0` after the merge.
+    has_ctts: bool,
+    has_stts: bool,
+    /// `FFStream.first_discard_sample` / `last_discard_sample` (audio tail,
+    /// consumed by the `AV_PKT_DATA_SKIP_SAMPLES` layer).
+    first_discard_sample: i64,
+    last_discard_sample: i64,
+    /// Read packets from `index`/`tts` (an edit list was applied) instead of
+    /// the legacy per-`stsz` cursor.
+    index_ready: bool,
 }
 
 /// The stream `mov_read_covr()` creates for one cover picture.
@@ -128,6 +200,14 @@ fn track_smpb(track: &Track, time_base: AVRational) -> SmpbStream {
     }
 }
 
+/// Demuxer options (`MOVContext` fields that change the read path).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct MovDemuxOptions {
+    /// `ignore_editlist`: skip `edts/elst` entirely (packets stay in media
+    /// time and no index is rebuilt).
+    pub ignore_editlist: bool,
+}
+
 #[derive(Debug)]
 pub struct MovDemuxer {
     data: Vec<u8>,
@@ -142,6 +222,10 @@ pub struct MovDemuxer {
     udta: UdtaState,
     /// `AVFormatContext.chapters` created while walking `udta` (`chpl`).
     chapters: Vec<AVChapter>,
+    /// `MOVContext.ignore_editlist`.
+    ignore_editlist: bool,
+    /// `MOVContext.time_scale` (`mvhd` timescale).
+    movie_timescale: i64,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -160,6 +244,12 @@ impl Default for MovDemuxer {
 impl MovDemuxer {
     #[must_use]
     pub fn new() -> Self {
+        Self::with_options(MovDemuxOptions::default())
+    }
+
+    /// Construct with explicit options (e.g. `ignore_editlist`).
+    #[must_use]
+    pub fn with_options(opts: MovDemuxOptions) -> Self {
         Self {
             data: Vec::new(),
             tracks: Vec::new(),
@@ -169,6 +259,8 @@ impl MovDemuxer {
             isom: false,
             udta: UdtaState::default(),
             chapters: Vec::new(),
+            ignore_editlist: opts.ignore_editlist,
+            movie_timescale: 0,
         }
     }
 
@@ -395,6 +487,8 @@ impl MovDemuxer {
     fn parse_trak(&mut self, data: &[u8], start: usize, end: usize) -> Result<(), i32> {
         let mut track = Track::default();
         track.sample_fmt = -1;
+        track.min_corrected_pts = -1;
+        track.start_time = AV_NOPTS_VALUE;
         let trak_index = self.tracks.len() as i32;
         let mut covers: Vec<CoverArt> = Vec::new();
         let mut p = start;
@@ -505,6 +599,21 @@ impl MovDemuxer {
                         q = mend;
                     }
                 }
+                b"edts" => {
+                    // mov_read_elst(): the edit list lives in trak/edts.
+                    let mut q = b.start + b.header;
+                    while q < bend {
+                        let eb = match read_box(data, q, bend) {
+                            Some(x) => x,
+                            None => break,
+                        };
+                        let eend = box_end(&eb).min(bend);
+                        if &eb.typ == b"elst" {
+                            self.parse_elst(data, &eb, eend, &mut track)?;
+                        }
+                        q = eend;
+                    }
+                }
                 b"udta" => {
                     // Inside a trak the stream's time base is still the
                     // avformat_new_stream() default (1/90000): mov_read_trak
@@ -549,6 +658,10 @@ impl MovDemuxer {
         if track.codec_id == AV_CODEC_ID_AAC {
             track.sample_fmt = rustmpeg_util::AV_SAMPLE_FMT_FLTP;
         }
+        if !track.elst.is_empty() && !self.ignore_editlist {
+            let codec_type = track_codec_type(&track);
+            self.build_index_and_fix(&mut track, codec_type);
+        }
         self.tracks.push(track);
         // mov_read_covr() creates the attached-picture stream right after the
         // stream of the trak being parsed.
@@ -578,17 +691,25 @@ impl MovDemuxer {
                 }
             }
             b"ctts" => {
+                // mov_read_ctts(): entries with count <= 0 are dropped, and
+                // every offset but the last two feeds mov_update_dts_shift().
                 if body + 4 <= end {
                     let n = be32(data, body) as usize;
                     let mut p = body + 4;
-                    for _ in 0..n {
+                    for i in 0..n {
                         if p + 8 > end {
                             break;
                         }
-                        track
-                            .ctts
-                            .push((be32(data, p) as i32, be32(data, p + 4) as i32));
+                        let count = be32(data, p) as i32;
+                        let offset = be32(data, p + 4) as i32;
                         p += 8;
+                        if i + 2 < n {
+                            mov_update_dts_shift(track, offset);
+                        }
+                        if count <= 0 {
+                            continue;
+                        }
+                        track.ctts.push((count, offset));
                     }
                 }
             }
@@ -682,6 +803,9 @@ impl MovDemuxer {
                 }
             }
             b"stss" => {
+                // mov_read_stss(): an empty stss sets keyframe_absent.
+                track.stss_present = true;
+                track.stss.clear();
                 if body + 4 <= end {
                     let n = be32(data, body) as usize;
                     let mut p = body + 4;
@@ -695,6 +819,216 @@ impl MovDemuxer {
                 }
             }
             _ => {}
+        }
+    }
+
+    /// `mov_read_elst()`: parse one edit-list entry array into the track.
+    fn parse_elst(
+        &self,
+        data: &[u8],
+        b: &BoxHdr,
+        end: usize,
+        track: &mut Track,
+    ) -> Result<(), i32> {
+        if self.ignore_editlist {
+            return Ok(());
+        }
+        let body = b.start + b.header;
+        if body + 8 > end {
+            return Ok(());
+        }
+        let version = data[body];
+        let mut edit_count = be32(data, body + 4) as i64;
+        let mut atom_size = (end - body - 8) as i64;
+        let elst_entry_size: i64 = if version == 1 { 20 } else { 12 };
+        if atom_size != edit_count * elst_entry_size {
+            // Default strict_std_compliance is NORMAL: shrink to the atom.
+            edit_count = atom_size / elst_entry_size;
+        }
+        if edit_count == 0 {
+            return Ok(());
+        }
+        track.elst.clear();
+        let mut p = body + 8;
+        let mut i: i64 = 0;
+        while i < edit_count && atom_size > 0 && p < end {
+            let (duration, time) = if version == 1 {
+                if p + 16 > end {
+                    break;
+                }
+                let d = be64(data, p) as i64;
+                let t = be64(data, p + 8) as i64;
+                p += 16;
+                atom_size -= 16;
+                (d, t)
+            } else {
+                if p + 8 > end {
+                    break;
+                }
+                let d = be32(data, p) as i64; // unsigned in C
+                let t = be32(data, p + 4) as i32 as i64; // (int32_t) cast
+                p += 8;
+                atom_size -= 8;
+                (d, t)
+            };
+            let rate = if p + 4 <= end {
+                let r = f64::from(be32(data, p)) / 65536.0;
+                p += 4;
+                atom_size -= 4;
+                r
+            } else {
+                0.0
+            };
+            // Strict compliance rejects a negative media time (other than
+            // -1); the default NORMAL compliance only warns.
+            if duration < 0 {
+                return Err(AVERROR_INVALIDDATA);
+            }
+            track.elst.push(MovElst {
+                duration,
+                time,
+                rate: rate as f32,
+            });
+            i += 1;
+        }
+        Ok(())
+    }
+
+    /// `mov_build_index()` (sample-table branch) followed by
+    /// `mov_fix_index()` when the track carries an edit list. The
+    /// "uncompressed audio" fast path is intentionally left on the legacy
+    /// sample cursor.
+    fn build_index_and_fix(&mut self, track: &mut Track, codec_type: i32) {
+        if codec_type == AVMEDIA_TYPE_AUDIO && track.stts.len() == 1 && track.stts[0].1 == 1 {
+            return;
+        }
+        let sample_count = track.stsz.len();
+        if sample_count == 0 {
+            return;
+        }
+
+        // mov_merge_tts_data(MOV_MERGE_CTTS | MOV_MERGE_STTS): expand the
+        // run-length tables to one entry per sample.
+        let mut tts = vec![TimeToSample::default(); sample_count];
+        let mut idx = 0usize;
+        for &(count, offset) in &track.ctts {
+            for _ in 0..count {
+                if idx >= sample_count {
+                    break;
+                }
+                tts[idx].offset = offset;
+                tts[idx].count = 1;
+                idx += 1;
+            }
+        }
+        let tts_count = idx;
+        let mut idx = 0usize;
+        for &(count, duration) in &track.stts {
+            for _ in 0..count {
+                if idx >= sample_count {
+                    break;
+                }
+                tts[idx].duration = duration as u32;
+                tts[idx].count = 1;
+                idx += 1;
+            }
+        }
+        let tts_count = tts_count.max(idx);
+        track.has_ctts = !track.ctts.is_empty();
+        track.has_stts = !track.stts.is_empty();
+        if tts_count == 0 {
+            return;
+        }
+        // The merged table stays on the stream even when the index build
+        // bails out early (upstream assigned it before the chunk loop).
+        track.tts = tts.clone();
+
+        let keyframe_absent = track.stss_present && track.stss.is_empty();
+        let key_off = i32::from(!track.stss.is_empty() && track.stss[0] > 0);
+        let mut stss_index = 0usize;
+        let mut distance = 0i32;
+        let mut current_sample = 0usize;
+        let mut current_dts = 0i64.wrapping_sub(track.dts_shift as i64);
+        let mut stts_index = 0usize;
+        let mut stts_sample = 0u32;
+        let mut stsc_index = 0usize;
+        let mut stream_size: u64 = 0;
+
+        for i in 0..track.stco.len() {
+            let mut current_offset = track.stco[i];
+            while stsc_index + 1 < track.stsc.len()
+                && (i as i32 + 1) == track.stsc[stsc_index + 1].0
+            {
+                stsc_index += 1;
+            }
+            let chunk_samples = track.stsc.get(stsc_index).map_or(0, |e| e.1);
+            for j in 0..chunk_samples {
+                if current_sample >= sample_count {
+                    // "wrong sample count": keep the partial index.
+                    return;
+                }
+                let mut keyframe = false;
+                if !keyframe_absent
+                    && (track.stss.is_empty()
+                        || (current_sample as i32 + key_off) == track.stss[stss_index])
+                {
+                    keyframe = true;
+                    if stss_index + 1 < track.stss.len() {
+                        stss_index += 1;
+                    }
+                }
+                if keyframe_absent && (codec_type == AVMEDIA_TYPE_AUDIO || (i == 0 && j == 0)) {
+                    keyframe = true;
+                }
+                if keyframe {
+                    distance = 0;
+                }
+                let sample_size = track.stsz[current_sample];
+                if sample_size > 0x3FFF_FFFF {
+                    return;
+                }
+                if current_offset > i64::MAX - i64::from(sample_size) {
+                    return;
+                }
+                track.index.push(IndexEntry {
+                    pos: current_offset,
+                    timestamp: current_dts,
+                    size: sample_size,
+                    min_distance: distance,
+                    flags: if keyframe { AVINDEX_KEYFRAME } else { 0 },
+                });
+                current_offset += i64::from(sample_size);
+                stream_size += sample_size as u64;
+                let dur = tts.get(stts_index).map_or(0, |t| t.duration) as i64;
+                if current_dts > i64::MAX - dur {
+                    return;
+                }
+                current_dts += dur;
+                distance += 1;
+                stts_sample += 1;
+                current_sample += 1;
+                if stts_index + 1 < tts.len() && stts_sample == tts[stts_index].count {
+                    stts_sample = 0;
+                    stts_index += 1;
+                }
+            }
+        }
+        track.tts = tts;
+        if track.duration > 0 {
+            let time_scale = if track.timescale > 0 {
+                track.timescale
+            } else {
+                1
+            };
+            let br = (stream_size as i128) * 8 * (time_scale as i128) / (track.duration as i128);
+            track.bit_rate = br as i64;
+        }
+
+        if !track.elst.is_empty() {
+            mov_fix_index(track, self.movie_timescale, codec_type);
+            // Even an empty rebuilt index is authoritative (an edit list with
+            // only empty entries drops every sample upstream).
+            track.index_ready = true;
         }
     }
 
@@ -767,6 +1101,121 @@ impl MovDemuxer {
         self.cursors[ti].sample_in_chunk = sample_in_chunk;
         Some(pkt)
     }
+
+    /// `mov_finalize_packet()` for an index-based track, plus the
+    /// `AV_PKT_DATA_SKIP_SAMPLES` side data that `libavformat/demux.c` derives
+    /// from `skip_samples` / `first_discard_sample` / `last_discard_sample`.
+    fn take_index_packet(&mut self, ti: usize) -> Option<AVPacket> {
+        let sample = *self.tracks[ti].index.get(self.tracks[ti].current_sample)?;
+        let pos = sample.pos;
+        let size = sample.size as usize;
+        if pos < 0 || (pos as usize).checked_add(size)? > self.data.len() {
+            return None;
+        }
+        let payload = self.data[pos as usize..pos as usize + size].to_vec();
+        let codec_type = track_codec_type(&self.tracks[ti]);
+        let sample_rate = self.tracks[ti].sample_rate.max(1);
+        let tb = stream_tb(&self.tracks[ti]);
+        let sr_tb = AVRational::new(1, sample_rate);
+
+        let mut pkt = AVPacket::new(&payload);
+        pkt.stream_index = ti as i32;
+        pkt.dts = sample.timestamp;
+        pkt.time_base = tb;
+        if sample.flags & AVINDEX_DISCARD_FRAME != 0 {
+            pkt.flags |= rustmpeg_util::pkt_flag::DISCARD;
+        }
+
+        let track = &mut self.tracks[ti];
+        track.current_sample += 1;
+        if track.has_stts && track.tts_index < track.tts.len() {
+            pkt.duration = i64::from(track.tts[track.tts_index].duration);
+        }
+        if track.has_ctts && track.tts_index < track.tts.len() {
+            pkt.pts = av_sat_add64(
+                pkt.dts,
+                av_sat_add64(
+                    i64::from(track.dts_shift),
+                    i64::from(track.tts[track.tts_index].offset),
+                ),
+            );
+        } else {
+            if pkt.duration == 0 {
+                let next_dts = if track.current_sample < track.index.len() {
+                    track.index[track.current_sample].timestamp
+                } else {
+                    track.duration
+                };
+                if next_dts >= pkt.dts {
+                    pkt.duration = next_dts - pkt.dts;
+                }
+            }
+            pkt.pts = pkt.dts;
+        }
+
+        // mov_finalize_packet(): audio tail bookkeeping for the discard
+        // padding computed in libavformat/demux.c. The local `duration` is
+        // never written back to pkt->duration upstream either.
+        if codec_type == AVMEDIA_TYPE_AUDIO && track.current_sample >= track.index.len() {
+            let pts = av_rescale_q(pkt.pts, tb, sr_tb);
+            let total = av_rescale_q(track.duration, tb, sr_tb);
+            let mut duration = pkt.duration;
+            if track.duration < pkt.pts {
+                duration = 0;
+            } else {
+                duration = duration.min(track.duration - pkt.pts);
+            }
+            duration = av_rescale_q(duration, tb, sr_tb);
+            if track.first_discard_sample == 0 {
+                track.first_discard_sample = av_sat_add64(pts, duration);
+            }
+            if track.last_discard_sample == 0 {
+                track.last_discard_sample = total;
+            }
+        }
+
+        // Update the tts context for the next sample.
+        if track.tts_index < track.tts.len() {
+            track.tts_sample += 1;
+            if track.tts[track.tts_index].count == track.tts_sample {
+                track.tts_index += 1;
+                track.tts_sample = 0;
+            }
+        }
+
+        if sample.flags & AVINDEX_KEYFRAME != 0 {
+            pkt.flags |= rustmpeg_util::pkt_flag::KEY;
+        }
+        pkt.pos = sample.pos;
+
+        // libavformat/demux.c: turn the mov.c skip/discard bookkeeping into
+        // AV_PKT_DATA_SKIP_SAMPLES (10 bytes: u32 skip, u32 discard, 2 zero).
+        let mut discard_padding = 0i64;
+        if track.first_discard_sample != 0 && pkt.pts != AV_NOPTS_VALUE {
+            let sample_n = av_rescale_q(pkt.pts, tb, sr_tb);
+            // AVCodecParameters.frame_size is not parsed by this demuxer.
+            let frame_size = 0i64;
+            let duration = frame_size.max(av_rescale_q(pkt.duration, tb, sr_tb));
+            let end_sample = av_sat_add64(sample_n, duration);
+            if duration > 0
+                && end_sample >= track.first_discard_sample
+                && sample_n < track.last_discard_sample
+            {
+                discard_padding = (end_sample - track.first_discard_sample).min(duration);
+            }
+        }
+        track.skip_samples = track.skip_samples.max(0);
+        if track.skip_samples != 0 || discard_padding != 0 {
+            let mut sd = Vec::with_capacity(10);
+            sd.extend_from_slice(&(track.skip_samples as u32).to_le_bytes());
+            sd.extend_from_slice(&(discard_padding as u32).to_le_bytes());
+            sd.push(0);
+            sd.push(0);
+            pkt.side_data.push((AV_PKT_DATA_SKIP_SAMPLES, sd));
+            track.skip_samples = 0;
+        }
+        Some(pkt)
+    }
 }
 
 fn stream_tb(track: &Track) -> AVRational {
@@ -775,6 +1224,435 @@ fn stream_tb(track: &Track) -> AVRational {
     } else {
         AVRational::new(1, 1000)
     }
+}
+
+/// The media type mov.c derives from `hdlr`/sample entries.
+fn track_codec_type(track: &Track) -> i32 {
+    if track.handler == *b"vide" || is_video_tag(&track.codec_tag.to_be_bytes()) {
+        AVMEDIA_TYPE_VIDEO
+    } else if track.handler == *b"soun"
+        || matches!(track.codec_id, AV_CODEC_ID_AAC | AV_CODEC_ID_PCM_S16LE)
+    {
+        AVMEDIA_TYPE_AUDIO
+    } else {
+        AVMEDIA_TYPE_DATA
+    }
+}
+
+/// `mov_update_dts_shift()`.
+fn mov_update_dts_shift(track: &mut Track, duration: i32) {
+    if duration < 0 {
+        let duration = if duration == i32::MIN {
+            i32::MAX
+        } else {
+            -duration
+        };
+        track.dts_shift = track.dts_shift.max(duration);
+    }
+}
+
+/// `ff_index_search_timestamp()` (libavformat/seek.c).
+fn ff_index_search_timestamp(entries: &[IndexEntry], wanted_timestamp: i64, flags: i32) -> i64 {
+    let nb_entries = entries.len() as i64;
+    let mut a: i64 = -1;
+    let mut b: i64 = nb_entries;
+
+    // Optimize appending index entries at the end.
+    if b != 0 && entries[(b - 1) as usize].timestamp < wanted_timestamp {
+        a = b - 1;
+    }
+
+    while b - a > 1 {
+        let mut m = (a + b) >> 1;
+
+        // Search for the next non-discarded packet.
+        while (entries[m as usize].flags & AVINDEX_DISCARD_FRAME) != 0
+            && m < b
+            && m < nb_entries - 1
+        {
+            m += 1;
+            if m == b && entries[m as usize].timestamp >= wanted_timestamp {
+                m = b - 1;
+                break;
+            }
+        }
+
+        let timestamp = entries[m as usize].timestamp;
+        if timestamp >= wanted_timestamp {
+            b = m;
+        }
+        if timestamp <= wanted_timestamp {
+            a = m;
+        }
+    }
+    let mut m = if flags & AVSEEK_FLAG_BACKWARD != 0 {
+        a
+    } else {
+        b
+    };
+
+    if flags & AVSEEK_FLAG_ANY == 0 {
+        while m >= 0
+            && m < nb_entries
+            && (entries[m as usize].flags & AVINDEX_KEYFRAME) == 0
+        {
+            m += if flags & AVSEEK_FLAG_BACKWARD != 0 {
+                -1
+            } else {
+                1
+            };
+        }
+    }
+
+    if m == nb_entries {
+        return -1;
+    }
+    m
+}
+
+/// `find_prev_closest_index()`: return `(index, tts_index, tts_sample)`.
+fn find_prev_closest_index(
+    e_old: &[IndexEntry],
+    tts_data: &[TimeToSample],
+    timestamp_pts: i64,
+    flag: i32,
+    dts_shift: i32,
+    has_ctts: bool,
+) -> Option<(i64, i64, i64)> {
+    let mut timestamp_pts = timestamp_pts;
+    // Index timestamps are DTS; decrement the searched PTS by dts_shift.
+    if dts_shift > 0 {
+        timestamp_pts -= i64::from(dts_shift);
+    }
+
+    let mut index = ff_index_search_timestamp(e_old, timestamp_pts, flag | AVSEEK_FLAG_BACKWARD);
+
+    // Keep going backwards until the timestamp is the same.
+    if index >= 0 {
+        let mut i = index;
+        while i > 0 && e_old[i as usize].timestamp == e_old[(i - 1) as usize].timestamp {
+            if (flag & AVSEEK_FLAG_ANY) != 0
+                || (e_old[(i - 1) as usize].flags & AVINDEX_KEYFRAME) != 0
+            {
+                index = i - 1;
+            }
+            i -= 1;
+        }
+    }
+
+    // Refine the search over PTS (index timestamp + ctts offset).
+    let mut tts_index: i64 = 0;
+    let mut tts_sample: i64 = 0;
+    if has_ctts && !tts_data.is_empty() && index >= 0 {
+        tts_index = index.min(tts_data.len() as i64);
+        tts_sample = 0;
+        while index >= 0 && tts_index >= 0 && tts_index < tts_data.len() as i64 {
+            if e_old[index as usize]
+                .timestamp
+                .wrapping_add(i64::from(tts_data[tts_index as usize].offset))
+                <= timestamp_pts
+                && (e_old[index as usize].flags & AVINDEX_KEYFRAME) != 0
+            {
+                break;
+            }
+            index -= 1;
+            if tts_sample == 0 {
+                tts_index -= 1;
+                if tts_index >= 0 {
+                    tts_sample = i64::from(tts_data[tts_index as usize].count) - 1;
+                }
+            } else {
+                tts_sample -= 1;
+            }
+        }
+    }
+
+    if index >= 0 {
+        Some((index, tts_index, tts_sample))
+    } else {
+        None
+    }
+}
+
+/// `fix_index_entry_timestamps()`: rewrite timestamps of the last
+/// `frame_duration_buffer.len()` entries ending at `end_index`.
+fn fix_index_entry_timestamps(
+    index: &mut [IndexEntry],
+    mut end_ts: i64,
+    frame_duration_buffer: &[i64],
+) {
+    let end_index = index.len();
+    for i in 0..frame_duration_buffer.len() {
+        end_ts = end_ts.wrapping_sub(frame_duration_buffer[frame_duration_buffer.len() - 1 - i]);
+        if let Some(e) = index.get_mut(end_index.wrapping_sub(1 + i)) {
+            e.timestamp = end_ts;
+        }
+    }
+}
+
+/// `mov_fix_index()` (libavformat/mov.c, release/9.1): rebuild the sample index
+/// from the edit list, keeping only the entries needed by the edit ranges and
+/// rewriting their timestamps to the edited timeline.
+fn mov_fix_index(track: &mut Track, movie_timescale: i64, codec_type: i32) {
+    let e_old = std::mem::take(&mut track.index);
+    let nb_old = e_old.len() as i64;
+    let tts_data_old = std::mem::take(&mut track.tts);
+    let tts_count_old = tts_data_old.len() as i64;
+    let has_ctts = track.has_ctts;
+    let time_scale = if track.timescale > 0 {
+        track.timescale
+    } else {
+        1
+    };
+
+    if track.elst.is_empty() || nb_old <= 0 {
+        track.index = e_old;
+        track.tts = tts_data_old;
+        return;
+    }
+
+    let max_entries = nb_old * 16 + (1 << 16);
+    let mut tts_index_old: i64;
+    let mut tts_sample_old: i64;
+    track.tts_index = 0;
+    track.tts_sample = 0;
+    track.min_corrected_pts = -1;
+
+    let mut edit_list_dts_counter: i64;
+    let mut edit_list_dts_entry_end = 0i64;
+    if track.dts_shift > 0 {
+        edit_list_dts_entry_end -= i64::from(track.dts_shift);
+    }
+    let start_dts = edit_list_dts_entry_end;
+    let mut empty_edits_sum_duration = 0i64;
+    let mut edit_list_index = 0usize;
+    let mut found_non_empty_edit = false;
+    let mut first_non_zero_audio_edit = -1i32;
+    let mut frame_duration_buffer: Vec<i64> = Vec::new();
+    let mut index_ranges: Vec<(i64, i64)> = Vec::new();
+    let mut cur_range: Option<usize> = None;
+
+    'edits: while edit_list_index < track.elst.len() {
+        let edit_list_media_time = track.elst[edit_list_index].time;
+        let mut edit_list_duration = track.elst[edit_list_index].duration;
+        // get_edit_list_entry(): duration is in the movie timescale.
+        if movie_timescale == 0 {
+            break;
+        }
+        edit_list_duration = av_rescale(edit_list_duration, time_scale, movie_timescale);
+        if edit_list_duration < 0 || edit_list_media_time > i64::MAX - edit_list_duration {
+            edit_list_duration = 0;
+        }
+        edit_list_index += 1;
+        edit_list_dts_counter = edit_list_dts_entry_end;
+        edit_list_dts_entry_end = av_sat_add64(edit_list_dts_entry_end, edit_list_duration);
+        if edit_list_dts_entry_end == i64::MAX {
+            break;
+        }
+        if edit_list_media_time == -1 {
+            if !found_non_empty_edit {
+                empty_edits_sum_duration =
+                    empty_edits_sum_duration.wrapping_add(edit_list_duration);
+            }
+            continue;
+        }
+        found_non_empty_edit = true;
+
+        if codec_type == AVMEDIA_TYPE_AUDIO {
+            if first_non_zero_audio_edit < 0 {
+                first_non_zero_audio_edit = 1;
+            } else {
+                first_non_zero_audio_edit = 0;
+            }
+            if first_non_zero_audio_edit > 0 {
+                track.skip_samples = 0;
+                track.initial_padding = 0;
+            }
+        }
+
+        let mut search_timestamp = edit_list_media_time;
+        if codec_type == AVMEDIA_TYPE_AUDIO {
+            search_timestamp =
+                av_sat_sub64(search_timestamp, time_scale).max(e_old[0].timestamp);
+        }
+        let (mut index, ti_found, ts_found) = match find_prev_closest_index(
+            &e_old,
+            &tts_data_old,
+            search_timestamp,
+            0,
+            track.dts_shift,
+            has_ctts,
+        ) {
+            Some(v) => v,
+            None => match find_prev_closest_index(
+                &e_old,
+                &tts_data_old,
+                search_timestamp,
+                AVSEEK_FLAG_ANY,
+                track.dts_shift,
+                has_ctts,
+            ) {
+                Some(v) => v,
+                None => (0, 0, 0),
+            },
+        };
+        tts_index_old = ti_found;
+        tts_sample_old = ts_found;
+        let mut edit_list_start_tts_sample = tts_sample_old;
+        let mut edit_list_start_encountered = false;
+        let mut found_keyframe_after_edit = false;
+
+        while index < nb_old {
+            if track.index.len() as i64 >= max_entries {
+                break 'edits;
+            }
+            let cur = e_old[index as usize];
+            let frame_duration = if index + 1 < nb_old {
+                e_old[index as usize + 1].timestamp.wrapping_sub(cur.timestamp)
+            } else {
+                edit_list_duration
+            };
+            let mut flags = cur.flags;
+            let mut curr_cts = cur.timestamp.wrapping_add(i64::from(track.dts_shift));
+            let mut curr_ctts = 0i64;
+            if !tts_data_old.is_empty() && tts_index_old < tts_count_old {
+                let t = tts_data_old[tts_index_old as usize];
+                curr_ctts = i64::from(t.offset);
+                curr_cts = curr_cts.wrapping_add(curr_ctts);
+                tts_sample_old += 1;
+                if tts_sample_old == i64::from(t.count) {
+                    let count = tts_sample_old - edit_list_start_tts_sample;
+                    track.tts.push(TimeToSample {
+                        count: count as u32,
+                        offset: t.offset,
+                        duration: t.duration,
+                    });
+                    tts_index_old += 1;
+                    tts_sample_old = 0;
+                    edit_list_start_tts_sample = 0;
+                }
+            }
+
+            if curr_cts < edit_list_media_time
+                || curr_cts >= edit_list_duration.wrapping_add(edit_list_media_time)
+            {
+                if codec_type == AVMEDIA_TYPE_AUDIO
+                    && track.codec_id != AV_CODEC_ID_VORBIS
+                    && curr_cts < edit_list_media_time
+                    && curr_cts.wrapping_add(frame_duration) > edit_list_media_time
+                    && first_non_zero_audio_edit > 0
+                {
+                    let packet_skip_samples = edit_list_media_time - curr_cts;
+                    track.skip_samples = track.skip_samples.wrapping_add(packet_skip_samples);
+                    edit_list_dts_counter = edit_list_dts_counter.wrapping_sub(packet_skip_samples);
+                    if !edit_list_start_encountered {
+                        edit_list_start_encountered = true;
+                        if !frame_duration_buffer.is_empty() {
+                            fix_index_entry_timestamps(
+                                &mut track.index,
+                                edit_list_dts_counter,
+                                &frame_duration_buffer,
+                            );
+                            frame_duration_buffer.clear();
+                        }
+                    }
+                } else {
+                    flags |= AVINDEX_DISCARD_FRAME;
+                    if !edit_list_start_encountered {
+                        frame_duration_buffer.push(frame_duration);
+                        if codec_type == AVMEDIA_TYPE_AUDIO
+                            && first_non_zero_audio_edit > 0
+                            && track.codec_id != AV_CODEC_ID_VORBIS
+                        {
+                            track.skip_samples = track.skip_samples.wrapping_add(frame_duration);
+                        }
+                    }
+                }
+            } else {
+                let corrected = edit_list_dts_counter
+                    .wrapping_add(curr_ctts)
+                    .wrapping_add(i64::from(track.dts_shift));
+                if track.min_corrected_pts < 0 {
+                    track.min_corrected_pts = corrected;
+                } else {
+                    track.min_corrected_pts = track.min_corrected_pts.min(corrected);
+                }
+                if !edit_list_start_encountered {
+                    edit_list_start_encountered = true;
+                    if !frame_duration_buffer.is_empty() {
+                        fix_index_entry_timestamps(
+                            &mut track.index,
+                            edit_list_dts_counter,
+                            &frame_duration_buffer,
+                        );
+                        frame_duration_buffer.clear();
+                    }
+                }
+            }
+
+            track.index.push(IndexEntry {
+                pos: cur.pos,
+                timestamp: edit_list_dts_counter,
+                size: cur.size,
+                min_distance: cur.min_distance,
+                flags,
+            });
+
+            let need_new_range = match cur_range {
+                None => true,
+                Some(r) => index != index_ranges[r].1,
+            };
+            if need_new_range {
+                index_ranges.push((index, 0));
+                cur_range = Some(index_ranges.len() - 1);
+            }
+            index_ranges[cur_range.unwrap()].1 = index + 1;
+
+            if edit_list_start_encountered {
+                edit_list_dts_counter = edit_list_dts_counter.wrapping_add(frame_duration);
+            }
+
+            // Break when the first key frame after the edit entry completion
+            // is found.
+            if curr_cts.wrapping_add(frame_duration)
+                >= edit_list_duration.wrapping_add(edit_list_media_time)
+                && ((flags & AVINDEX_KEYFRAME) != 0 || codec_type == AVMEDIA_TYPE_AUDIO)
+            {
+                if has_ctts {
+                    if codec_type != AVMEDIA_TYPE_AUDIO && !found_keyframe_after_edit {
+                        found_keyframe_after_edit = true;
+                        index += 1;
+                        continue;
+                    }
+                    if tts_sample_old != 0 {
+                        if let Some(t) = tts_data_old.get(tts_index_old as usize) {
+                            track.tts.push(TimeToSample {
+                                count: (tts_sample_old - edit_list_start_tts_sample) as u32,
+                                offset: t.offset,
+                                duration: t.duration,
+                            });
+                        }
+                    }
+                }
+                break;
+            }
+            index += 1;
+        }
+    }
+
+    // Empty edits may make min_corrected_pts positive on purpose.
+    track.min_corrected_pts = track.min_corrected_pts.wrapping_sub(empty_edits_sum_duration);
+    if codec_type == AVMEDIA_TYPE_VIDEO && track.min_corrected_pts > 0 {
+        for e in &mut track.index {
+            e.timestamp = e.timestamp.wrapping_sub(track.min_corrected_pts);
+        }
+    }
+    // Start time is zero or the duration of any empty edits.
+    track.start_time = empty_edits_sum_duration;
+    track.duration = track
+        .duration
+        .min(edit_list_dts_entry_end.wrapping_sub(start_dts));
+    track.initial_padding = track.skip_samples as i32;
 }
 
 fn dts_for_sample(track: &Track, idx: usize) -> (i64, i32) {
@@ -1233,6 +2111,8 @@ impl InputFormat for MovDemuxer {
                     let base = b.start + b.header + if ver == 1 { 20 } else { 12 };
                     if base + 8 <= bend {
                         timescale = be32(&data, base) as i64;
+                        // MOVContext.time_scale, used by mov_fix_index().
+                        self.movie_timescale = timescale;
                         let dur = be32(&data, base + 4) as i64;
                         ctx.duration = if timescale > 0 {
                             dur * 1_000_000 / timescale
@@ -1304,6 +2184,13 @@ impl InputFormat for MovDemuxer {
         ctx.chapters.append(&mut self.chapters);
         ctx.format_name = "mov,mp4,m4a,3gp,3g2,mj2".to_string();
         ctx.format_long_name = "QuickTime / MOV".to_string();
+        // mov_read_header(): AAC streams carry initial_padding into
+        // FFStream.skip_samples for the packet side-data layer.
+        for tr in &mut self.tracks {
+            if track_codec_type(tr) == AVMEDIA_TYPE_AUDIO && tr.codec_id == AV_CODEC_ID_AAC {
+                tr.skip_samples = i64::from(tr.initial_padding);
+            }
+        }
         for tr in &self.tracks {
             let st = ctx.new_stream();
             if let Some(pic) = &tr.attached_pic {
@@ -1321,16 +2208,7 @@ impl InputFormat for MovDemuxer {
                 st.attached_pic = Some(pkt);
                 continue;
             }
-            st.codecpar.codec_type =
-                if tr.handler == *b"vide" || is_video_tag(&tr.codec_tag.to_be_bytes()) {
-                    AVMEDIA_TYPE_VIDEO
-                } else if tr.handler == *b"soun"
-                    || matches!(tr.codec_id, AV_CODEC_ID_AAC | AV_CODEC_ID_PCM_S16LE)
-                {
-                    AVMEDIA_TYPE_AUDIO
-                } else {
-                    AVMEDIA_TYPE_DATA
-                };
+            st.codecpar.codec_type = track_codec_type(tr);
             st.codecpar.codec_id = tr.codec_id;
             st.codecpar.codec_tag = tr.codec_tag;
             st.codecpar.width = tr.width;
@@ -1377,6 +2255,7 @@ impl InputFormat for MovDemuxer {
             st.id = tr.track_id as i32;
             st.time_base = stream_tb(tr);
             st.duration = tr.duration;
+            st.start_time = tr.start_time;
             let _ = timescale;
         }
         // mov.c: square-pixel SAR when display aspect == coded aspect is
@@ -1415,32 +2294,35 @@ impl InputFormat for MovDemuxer {
         _ctx: &mut AVFormatContext,
         _io: &mut dyn AvioRead,
     ) -> Result<AVPacket, i32> {
-        let mut best: Option<(i64, AVPacket)> = None;
+        // Pick the stream whose next sample has the smallest DTS (the legacy
+        // cursor path is peeked and rewound; the index path is read-only).
+        let mut best: Option<(i64, usize)> = None;
         for ti in 0..self.tracks.len() {
-            let saved = (
-                self.cursors[ti].sample_index,
-                self.cursors[ti].chunk_index,
-                self.cursors[ti].sample_in_chunk,
-            );
-            if let Some(pkt) = self.next_sample(ti) {
-                let dts = pkt.dts;
-                self.cursors[ti].sample_index = saved.0;
-                self.cursors[ti].chunk_index = saved.1;
-                self.cursors[ti].sample_in_chunk = saved.2;
-                let better = match &best {
-                    None => true,
-                    Some((bdts, _)) => dts < *bdts,
-                };
-                if better {
-                    best = Some((dts, pkt));
+            let dts = if self.tracks[ti].index_ready {
+                self.tracks[ti]
+                    .index
+                    .get(self.tracks[ti].current_sample)
+                    .map(|e| e.timestamp)
+            } else {
+                let saved = self.cursors[ti].clone();
+                let dts = self.next_sample(ti).map(|p| p.dts);
+                self.cursors[ti] = saved;
+                dts
+            };
+            if let Some(dts) = dts {
+                if best.map_or(true, |(bdts, _)| dts < bdts) {
+                    best = Some((dts, ti));
                 }
             }
         }
         match best {
-            Some((_, pkt)) => {
-                let ti = pkt.stream_index as usize;
-                let _again = self.next_sample(ti);
-                Ok(pkt)
+            Some((_, ti)) => {
+                let pkt = if self.tracks[ti].index_ready {
+                    self.take_index_packet(ti)
+                } else {
+                    self.next_sample(ti)
+                };
+                pkt.ok_or(AVERROR_EOF)
             }
             None => Err(AVERROR_EOF),
         }

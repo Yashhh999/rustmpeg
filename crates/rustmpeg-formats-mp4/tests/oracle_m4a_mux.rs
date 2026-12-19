@@ -4,13 +4,17 @@
 use rustmpeg_codec_core::codec_id::*;
 use rustmpeg_format_core::avio::MemoryIo;
 use rustmpeg_format_core::context::{InputFormat, OutputFormat, AVFormatContext};
-use rustmpeg_formats_mp4::{finish_buffer, MovDemuxer, MovMuxer};
+use rustmpeg_formats_mp4::{finish_buffer, MovDemuxOptions, MovDemuxer, MovMuxer};
 use rustmpeg_util::{AVPacket, AVERROR_EOF};
 
 #[test]
 fn mp4_mux_roundtrip_aac() {
     let data = std::fs::read("tests/tone_oracle.m4a").unwrap();
-    let mut demux = MovDemuxer::new();
+    // The roundtrip checks muxer/remux parity; keep the pre-edit-list media
+    // timestamps (the edit-list application is covered by oracle_mov_extra7).
+    let mut demux = MovDemuxer::with_options(MovDemuxOptions {
+        ignore_editlist: true,
+    });
     let mut ctx = AVFormatContext::new("in.m4a");
     let mut io = MemoryIo::from_slice(&data);
     demux.read_header(&mut ctx, &mut io).unwrap();
