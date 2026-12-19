@@ -787,3 +787,247 @@ fn channel_layout_table_literal() {
         [0x3, 0x4, 0x3, 0x7, 0x103, 0x107, 0x603, 0x607]
     );
 }
+
+/// A demuxer case whose probe score is not the full extension score, with
+/// every expected value taken from ffprobe 9.1.
+struct ProbeCase {
+    name: &'static str,
+    hex: &'static str,
+    /// `ac3_eac3_probe()` score for the combined single demuxer.
+    probe: i32,
+    format_name: &'static str,
+    codec_id: i32,
+    sample_rate: i32,
+    channels: i32,
+    layout_mask: u64,
+    /// `AVCodecParameters.bit_rate` (N/A -> 0).
+    bit_rate: i64,
+    /// `AVFormatContext.bit_rate` after `update_stream_timings()`.
+    format_bit_rate: i64,
+    duration_ts: i64,
+    duration_us: i64,
+    packets: &'static [Pkt],
+}
+
+fn check_with_probe(f: &ProbeCase) {
+    let data = load_hex(f.hex);
+    assert_eq!(Ac3Demuxer::probe_bytes(&data), f.probe, "{} probe", f.name);
+
+    let mut d = Ac3Demuxer::new();
+    let mut ctx = AVFormatContext::new(f.name);
+    let mut io = MemoryIo::from_slice(&data);
+    d.read_header(&mut ctx, &mut io)
+        .unwrap_or_else(|e| panic!("{} header: {e}", f.name));
+
+    assert_eq!(ctx.format_name, f.format_name, "{} fmt name", f.name);
+    assert_eq!(ctx.start_time, 0, "{} ctx start", f.name);
+    assert_eq!(ctx.duration, f.duration_us, "{} ctx duration", f.name);
+    assert_eq!(ctx.bit_rate, f.format_bit_rate, "{} ctx bitrate", f.name);
+
+    let st = &ctx.streams[0];
+    assert_eq!(st.codecpar.codec_id, f.codec_id, "{} codec", f.name);
+    assert_eq!(st.codecpar.sample_rate, f.sample_rate, "{} rate", f.name);
+    assert_eq!(
+        st.codecpar.ch_layout.nb_channels, f.channels,
+        "{} ch",
+        f.name
+    );
+    assert_eq!(st.codecpar.ch_layout.mask, f.layout_mask, "{} mask", f.name);
+    assert_eq!(st.codecpar.bit_rate, f.bit_rate, "{} st bitrate", f.name);
+    assert_eq!(st.duration, f.duration_ts, "{} duration_ts", f.name);
+
+    let mut packets = Vec::new();
+    for (i, &(size, pts, dur, pos)) in f.packets.iter().enumerate() {
+        let p = d
+            .read_packet(&mut ctx, &mut io)
+            .unwrap_or_else(|e| panic!("{} pkt {i}: {e}", f.name));
+        assert_eq!(p.size(), size, "{} pkt {i} size", f.name);
+        assert_eq!(p.pts, pts, "{} pkt {i} pts", f.name);
+        assert_eq!(p.dts, pts, "{} pkt {i} dts", f.name);
+        assert_eq!(p.duration, dur, "{} pkt {i} duration", f.name);
+        assert_eq!(p.pos, pos, "{} pkt {i} pos", f.name);
+        assert_eq!(p.flags, pkt_flag::KEY, "{} pkt {i} flags", f.name);
+        assert_eq!(
+            p.data(),
+            &data[pos as usize..pos as usize + size],
+            "{} pkt {i} data",
+            f.name
+        );
+        packets.push(p);
+    }
+    assert_eq!(
+        d.read_packet(&mut ctx, &mut io).unwrap_err(),
+        AVERROR_EOF,
+        "{} eof",
+        f.name
+    );
+
+    // The packets tile the whole input, so the passthrough muxer reproduces
+    // the file byte for byte (ffmpeg 9.1 `-c copy`).
+    let mut out = MemoryIo::new_writable();
+    let mut mctx = AVFormatContext::new("out");
+    mctx.new_stream().codecpar = ctx.streams[0].codecpar.clone();
+    let mut mux: Box<dyn OutputFormat> = if f.codec_id == AV_CODEC_ID_EAC3 {
+        Box::new(Eac3Muxer::new())
+    } else {
+        Box::new(Ac3Muxer::new())
+    };
+    mux.write_header(&mut mctx, &mut out).unwrap();
+    for p in &packets {
+        mux.write_packet(&mut mctx, &mut out, p).unwrap();
+    }
+    mux.write_trailer(&mut mctx, &mut out).unwrap();
+    assert_eq!(out.into_bytes(), data, "{} remux", f.name);
+}
+
+/// Parser packet assembly: dependent E-AC-3 substreams are folded into their
+/// independent frame's packet, and everything after the last frame ends up in
+/// the final flushed packet.
+///
+/// * `super_two` - two `[independent + dependent]` superframes: no packet can
+///   be committed (the parameter block stops at the dependent header), so
+///   sample rate and bit rate stay unset and every packet has no timestamp.
+/// * `super_plain` - a superframe then a plain frame: the plain frame is only
+///   flushed at EOF, so nothing is committed either, but the probe decoder
+///   decodes it and leaves its sample rate / bit rate.
+/// * `super_surround` - the channel layout comes from the independent frame
+///   (5.1), not from the mono dependent substreams, with no sample rate.
+/// * `one_junk` - the single packet is the frame plus trailing junk; the
+///   probe decoder fails on the junk, leaving only the layout.
+/// * `two_junk` - the second packet is the last frame plus junk and keeps the
+///   previous packet's duration; the duration estimate uses the file size.
+/// * `frame_junk_frame` - junk between frames: the first packet holds
+///   `frame + junk` and neither commits, but the probe decoder accepts the
+///   first frame (the 16-byte tail is padding) so the 1536-sample fallback
+///   duration is used for both packets.
+/// * `trunc` - a truncated final frame is flushed with its real size and the
+///   previous duration.
+///
+/// All values are ffprobe 9.1 output for the composed bytes.
+#[test]
+fn oracle_superframes_and_trailing_junk() {
+    const SUPER_TWO: &[(usize, i64, i64, i64)] =
+        &[(832, AV_NOPTS_VALUE, 0, 0), (832, AV_NOPTS_VALUE, 0, 832)];
+    const SUPER_PLAIN: &[(usize, i64, i64, i64)] =
+        &[(832, AV_NOPTS_VALUE, 0, 0), (768, AV_NOPTS_VALUE, 0, 832)];
+    const SUPER_SURROUND: &[(usize, i64, i64, i64)] = &[
+        (1600, AV_NOPTS_VALUE, 0, 0),
+        (1600, AV_NOPTS_VALUE, 0, 1600),
+    ];
+    const ONE_JUNK: &[(usize, i64, i64, i64)] = &[(868, AV_NOPTS_VALUE, 0, 0)];
+    const TWO_JUNK: &[(usize, i64, i64, i64)] = &[(768, 0, 2880, 0), (868, 2880, 2880, 768)];
+    const FRAME_JUNK_FRAME: &[(usize, i64, i64, i64)] =
+        &[(784, 0, 2880, 0), (768, 2880, 2880, 784)];
+    const TRUNC: &[(usize, i64, i64, i64)] = &[(768, 0, 2880, 0), (500, 2880, 2880, 768)];
+
+    let cases = [
+        ProbeCase {
+            name: "super_two.eac3",
+            hex: "tests/super/super_two.eac3.hex",
+            probe: 1,
+            format_name: "eac3",
+            codec_id: AV_CODEC_ID_EAC3,
+            sample_rate: 0,
+            channels: 2,
+            layout_mask: 0x3,
+            bit_rate: 0,
+            format_bit_rate: 0,
+            duration_ts: AV_NOPTS_VALUE,
+            duration_us: AV_NOPTS_VALUE,
+            packets: SUPER_TWO,
+        },
+        ProbeCase {
+            name: "super_plain.eac3",
+            hex: "tests/super/super_plain.eac3.hex",
+            probe: 1,
+            format_name: "eac3",
+            codec_id: AV_CODEC_ID_EAC3,
+            sample_rate: 48000,
+            channels: 2,
+            layout_mask: 0x3,
+            bit_rate: 192000,
+            format_bit_rate: 191999,
+            duration_ts: 6000,
+            duration_us: 66667,
+            packets: SUPER_PLAIN,
+        },
+        ProbeCase {
+            name: "super_surround.eac3",
+            hex: "tests/super/super_surround.eac3.hex",
+            probe: 1,
+            format_name: "eac3",
+            codec_id: AV_CODEC_ID_EAC3,
+            sample_rate: 0,
+            channels: 6,
+            layout_mask: 0x60F,
+            bit_rate: 0,
+            format_bit_rate: 0,
+            duration_ts: AV_NOPTS_VALUE,
+            duration_us: AV_NOPTS_VALUE,
+            packets: SUPER_SURROUND,
+        },
+        ProbeCase {
+            name: "one_junk.ac3",
+            hex: "tests/junk/one_junk.ac3.hex",
+            probe: 1,
+            format_name: "ac3",
+            codec_id: AV_CODEC_ID_AC3,
+            sample_rate: 0,
+            channels: 2,
+            layout_mask: 0x3,
+            bit_rate: 0,
+            format_bit_rate: 0,
+            duration_ts: AV_NOPTS_VALUE,
+            duration_us: AV_NOPTS_VALUE,
+            packets: ONE_JUNK,
+        },
+        ProbeCase {
+            name: "two_junk.ac3",
+            hex: "tests/junk/two_junk.ac3.hex",
+            probe: 1,
+            format_name: "ac3",
+            codec_id: AV_CODEC_ID_AC3,
+            sample_rate: 48000,
+            channels: 2,
+            layout_mask: 0x3,
+            bit_rate: 192000,
+            format_bit_rate: 191999,
+            duration_ts: 6135,
+            duration_us: 68167,
+            packets: TWO_JUNK,
+        },
+        ProbeCase {
+            name: "frame_junk_frame.ac3",
+            hex: "tests/junk/frame_junk_frame.ac3.hex",
+            probe: 1,
+            format_name: "ac3",
+            codec_id: AV_CODEC_ID_AC3,
+            sample_rate: 48000,
+            channels: 2,
+            layout_mask: 0x3,
+            bit_rate: 192000,
+            format_bit_rate: 191999,
+            duration_ts: 5820,
+            duration_us: 64667,
+            packets: FRAME_JUNK_FRAME,
+        },
+        ProbeCase {
+            name: "trunc.ac3",
+            hex: "tests/junk/trunc.ac3.hex",
+            probe: 1,
+            format_name: "ac3",
+            codec_id: AV_CODEC_ID_AC3,
+            sample_rate: 48000,
+            channels: 2,
+            layout_mask: 0x3,
+            bit_rate: 192000,
+            format_bit_rate: 192001,
+            duration_ts: 4755,
+            duration_us: 52833,
+            packets: TRUNC,
+        },
+    ];
+    for f in &cases {
+        check_with_probe(f);
+    }
+}

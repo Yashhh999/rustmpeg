@@ -1,16 +1,25 @@
 //! Raw AC-3/E-AC-3 container - port of `libavformat/ac3dec.c`:
-//! probe by syncword + frame-size chain validation, packets are whole
-//! syncframes split by the header `frame_size`.
+//! probe by syncword + frame-size chain validation, packets come from the
+//! AC-3 parser (`libavcodec/aac_ac3_parser.c` + `ac3_parser.c`): one packet
+//! runs up to the next header the parser accepts, so dependent E-AC-3
+//! substreams are folded into their independent frame's packet and trailing
+//! bytes after the last frame end up in the final flushed packet.
 //!
 //! Stream parameters and duration follow `avformat_find_stream_info()`:
-//! * `avctx->sample_rate` is updated by the AC-3 parser (`ff_aac_ac3_parse`)
-//!   for every committed frame, so the last one wins;
-//! * `avctx->ch_layout` likewise comes from the last committed frame for
-//!   AC-3, while for E-AC-3 the parser skips it and the first decoded frame
-//!   (the probe decoder stops once the parameters are complete) leaves it;
+//! * `avctx->sample_rate` is updated by the parser for every committed
+//!   packet (its header walk completed), so the last one wins; when nothing
+//!   commits, the probe decoder's successful decode fills it in;
+//! * `avctx->ch_layout` likewise comes from the last committed packet for
+//!   AC-3, while for E-AC-3 the parser skips it and the probe decoder's first
+//!   decoded frame (it stops once the parameters are complete) leaves it;
 //! * the parser keeps a running average of the per-frame `hdr.bit_rate` for
-//!   AC-3, while E-AC-3 deliberately skips it and the first decoded frame's
-//!   rate stays;
+//!   AC-3, while E-AC-3 deliberately skips it and the probe decoder's rate
+//!   stays;
+//! * packet durations are the parser duration rescaled with the sample rate
+//!   in effect, or `av_get_audio_frame_duration()`'s fixed 1536 samples for
+//!   AC-3 before the first commit; the final packet keeps the previous
+//!   duration, and duration-less packets are back-filled from the first
+//!   packet that has one (`update_initial_durations()`);
 //! * the raw demuxer reports no duration, so `estimate_timings_from_bit_rate()`
 //!   derives it from the file size and that bit rate (then
 //!   `update_stream_timings()` recomputes the format bit rate from the
@@ -133,6 +142,11 @@ pub const AC3_CHANNEL_LAYOUT_TAB: [u16; 8] = [
 /// `eac3_blocks` (`ac3_parser.c`): numblkscod -> number of 256-sample blocks.
 const EAC3_BLOCKS: [i32; 4] = [1, 2, 3, 6];
 
+/// `EAC3_FRAME_TYPE_DEPENDENT` (ac3.h).
+const EAC3_FRAME_TYPE_DEPENDENT: u32 = 1;
+/// `EAC3_FRAME_TYPE_AC3_CONVERT` (ac3.h); also what `ff_ac3_parse_header()`
+/// reports for plain AC-3.
+const EAC3_FRAME_TYPE_AC3_CONVERT: u32 = 2;
 /// `EAC3_FRAME_TYPE_RESERVED` (ac3.h).
 const EAC3_FRAME_TYPE_RESERVED: u32 = 3;
 
@@ -148,6 +162,9 @@ struct HdrInfo {
     bit_rate: i32,
     /// 256-sample blocks in this frame (always 6 for AC-3).
     num_blocks: i32,
+    /// `AC3HeaderInfo.frame_type`: 0 independent, 1 dependent, 2 AC-3
+    /// converted (plain AC-3 always reports 2).
+    frame_type: u32,
 }
 
 /// True when `data[off..]` starts with a (possibly byte-swapped) AC-3
@@ -216,7 +233,8 @@ fn parse_hdr_inner(d: &[u8], swapped: bool) -> Option<HdrInfo> {
         if frame_type == EAC3_FRAME_TYPE_RESERVED {
             return None; // AC3_PARSE_ERROR_FRAME_TYPE
         }
-        if get(18, 3) != 0 {
+        let substreamid = get(18, 3) as i32;
+        if substreamid != 0 {
             return None; // eac3_parse_header rejects dependent substreams
         }
         let frame_size = ((get(21, 11) as usize) + 1) << 1;
@@ -251,6 +269,7 @@ fn parse_hdr_inner(d: &[u8], swapped: bool) -> Option<HdrInfo> {
                 | if lfe_on { AV_CH_LOW_FREQUENCY } else { 0 },
             bit_rate,
             num_blocks,
+            frame_type,
         });
     }
 
@@ -290,33 +309,96 @@ fn parse_hdr_inner(d: &[u8], swapped: bool) -> Option<HdrInfo> {
             | if lfe_on { AV_CH_LOW_FREQUENCY } else { 0 },
         bit_rate: (BITRATE_TAB[fsc >> 1] * 1000) >> sr_shift,
         num_blocks: 6,
+        frame_type: EAC3_FRAME_TYPE_AC3_CONVERT,
     })
 }
 
-/// One syncframe of the frame chain, as the AC-3 parser walks it.
+/// `avpriv_ac3_parse_header()`: always big-endian, no byte-swap detection.
+fn parse_hdr_be(d: &[u8]) -> Option<HdrInfo> {
+    if d.len() < 7 {
+        return None;
+    }
+    parse_hdr_inner(d, false)
+}
+
+/// `av_crc(AV_CRC_16_ANSI, 0, frame + 2, frame_size - 2) == 0` over one frame.
+fn frame_crc_ok(frame: &[u8]) -> bool {
+    let Some(tab) = rustmpeg_util::av_crc_get_table(rustmpeg_util::AvCrcId::Crc16Ansi) else {
+        return false;
+    };
+    rustmpeg_util::av_crc(tab, 0, &frame[2..]) == 0
+}
+
+/// One packet emitted by the AC-3 parser (`ff_aac_ac3_parse()` +
+/// `ff_combine_frame()`), as a byte range of the input.
 #[derive(Debug, Clone, Copy)]
-struct ChainFrame {
-    hdr: HdrInfo,
-    /// Offset of the syncword within the input.
+struct PacketSpan {
     start: usize,
+    end: usize,
+}
+
+/// What the parser and the probe decoder learn from one packet.
+#[derive(Debug, Clone, Copy, Default)]
+struct SpanAnalysis {
+    /// First header of the packet (`ff_ac3_find_syncword()` then
+    /// `ff_ac3_parse_header()`), when the probe decoder gets that far (the
+    /// syncword must be within the first 10 bytes).
+    first_hdr: Option<HdrInfo>,
+    /// Header committed by the `got_frame` parameter block of
+    /// `ff_aac_ac3_parse()`: the block walks every frame in the packet and
+    /// only completes when the last one exactly fills it and its CRC is 0.
+    commit: Option<HdrInfo>,
+    /// The packet is exactly one complete frame, which the probe decoder
+    /// decodes successfully (`ac3_decode_frame()` returns a frame).
+    decoded: bool,
+}
+
+/// The `AVCodecContext` fields `avformat_find_stream_info()` leaves behind,
+/// simulated packet by packet.
+#[derive(Debug, Default)]
+struct StreamState {
+    /// `avctx->codec_id`, latched to E-AC-3 by the parser once a committed
+    /// frame has `bsid > 10`.
+    codec_id: i32,
+    sample_rate: i32,
+    /// `avctx->ch_layout` as a mask; 0 means `AV_CHANNEL_ORDER_UNSPEC` with
+    /// [`Self::channels`] coded channels.
+    layout_mask: u16,
+    channels: i32,
+    bit_rate: i64,
+    /// `AACAC3ParseContext.frame_number`.
+    frame_number: i64,
+    /// `AVCodecParserContext.duration` in samples.
+    parser_duration: i64,
+}
+
+impl StreamState {
+    /// `has_codec_parameters()` for an opened audio decoder: `sample_fmt`
+    /// comes from `ac3_decode_init()` and `frame_size` is not required for
+    /// AC-3 (`determinable_frame_size()` only covers MPEG audio).
+    fn has_codec_parameters(&self) -> bool {
+        self.sample_rate > 0 && self.channels > 0
+    }
+}
+
+/// One packet the demuxer returns, with the timestamps `av_read_frame()`
+/// ends up reporting for it.
+#[derive(Debug, Clone, Copy)]
+struct DemuxPacket {
+    pos: i64,
+    size: usize,
+    duration: i64,
+    pts: i64,
 }
 
 #[derive(Debug, Default)]
 pub struct Ac3Demuxer {
     data: Vec<u8>,
-    pos: usize,
-    next_pts: i64,
     started: bool,
-    /// Frames the AC-3 parser commits before EOF (every frame but the final
-    /// flushed one).
-    committed: usize,
+    /// Packets in output order, timestamps already resolved.
+    packets: Vec<DemuxPacket>,
     /// Index of the next packet in [`Self::read_packet`] order.
     packet_index: usize,
-    /// `avctx->sample_rate` and `s1->duration` (in samples) left by the last
-    /// committed frame: the values the parser still holds when it flushes the
-    /// final frame.
-    last_committed_rate: i32,
-    last_committed_samples: i64,
 }
 
 impl Ac3Demuxer {
@@ -473,52 +555,278 @@ impl Ac3Demuxer {
         }
     }
 
-    /// Syncframes chained from `start`, mirroring the parser's
-    /// resync-and-advance loop. A truncated final frame is included: the
-    /// parser still flushes it at EOF (that is what its packet duration
-    /// counts).
-    fn scan_chain(&self, mut start: usize) -> Vec<ChainFrame> {
-        let mut frames = Vec::new();
-        loop {
-            while start + 1 < self.data.len() && sync_at(&self.data, start).is_none() {
-                start += 1;
-            }
-            if start + 1 >= self.data.len() {
-                break;
-            }
-            let Some(hdr) = parse_hdr(&self.data[start..]) else {
-                break;
-            };
-            frames.push(ChainFrame { hdr, start });
-            if hdr.frame_size < 7 || start + hdr.frame_size > self.data.len() {
-                break;
-            }
-            start += hdr.frame_size;
+    /// Port of `ac3_sync()` (`ac3_parser.c`): the sliding-window header
+    /// check. Returns the frame size plus the flags the parser's search loop
+    /// uses. `state` is the last 8 bytes, big-endian.
+    fn ac3_sync(state: u64) -> Option<(usize, bool, bool)> {
+        let mut tmp = state.to_be_bytes();
+        if tmp[1] == 0x77 && tmp[2] == 0x0B {
+            // byte-swapped AC-3: swap the header words
+            tmp.swap(1, 2);
+            tmp.swap(3, 4);
+            tmp.swap(5, 6);
         }
-        frames
+        let hdr = parse_hdr_inner(&tmp[1..], false)?;
+        let new_frame_start = hdr.frame_type != EAC3_FRAME_TYPE_DEPENDENT;
+        let need_next_header = new_frame_start || hdr.frame_type != EAC3_FRAME_TYPE_AC3_CONVERT;
+        Some((hdr.frame_size, new_frame_start, need_next_header))
     }
 
-    /// `avctx->bit_rate` after `avformat_find_stream_info()` for the frames
-    /// the AC-3 parser committed, i.e. the value `ff_aac_ac3_parse()` leaves in
-    /// the codec context (later copied to `AVCodecParameters.bit_rate` and used
-    /// to estimate the duration).
-    ///
-    /// AC-3 averages `avctx->bit_rate += (bit_rate - avctx->bit_rate) /
-    /// frame_number` over the committed frames. Once `avctx->codec_id` has
-    /// latched to E-AC-3 the average stops being updated (it is *not* reset to
-    /// that frame's rate): `if (!CONFIG_EAC3_DECODER || avctx->codec_id !=
-    /// AV_CODEC_ID_EAC3)`. The frame counter keeps advancing regardless.
-    fn parser_bit_rate(committed: &[ChainFrame]) -> i64 {
-        let mut rate = 0i64;
-        let mut frame_number = 0i64;
-        for f in committed {
-            frame_number += 1;
-            if f.hdr.bsid > 10 {
-                continue;
+    /// Port of `ff_ac3_find_syncword()` (`ac3_parser.c`): find a (possibly
+    /// byte-swapped) syncword. The C loop only looks at one parity and relies
+    /// on input padding for `buf[i+1]`; an out-of-range byte reads as zero,
+    /// which never matches, so it is simply skipped here.
+    fn find_syncword(buf: &[u8]) -> Option<usize> {
+        let mut i = 1usize;
+        while i < buf.len() {
+            if buf[i] == 0x77 || buf[i] == 0x0B {
+                if (buf[i] ^ buf[i - 1]) == (0x77 ^ 0x0B) {
+                    return Some(i - 1);
+                }
+                if i + 1 < buf.len() && (buf[i] ^ buf[i + 1]) == (0x77 ^ 0x0B) {
+                    return Some(i);
+                }
             }
-            rate += (i64::from(f.hdr.bit_rate) - rate) / frame_number;
+            i += 2;
         }
-        rate
+        None
+    }
+
+    /// Emit the packets `ff_aac_ac3_parse()` produces when it is fed the
+    /// whole input: the parser's sync search (`ac3_sync()` over a sliding
+    /// window) decides where one packet ends and the next begins. A packet
+    /// runs up to the next header the parser accepts, so dependent E-AC-3
+    /// substreams (whose header `ff_ac3_parse_header()` rejects) are folded
+    /// into the packet of their independent frame, and trailing bytes after
+    /// the last frame end up in the final flushed packet.
+    ///
+    /// `start` is the first syncword (the demuxer resyncs there, discarding
+    /// any leading junk). Feeding one big chunk is equivalent to the
+    /// demuxer's 1024-byte reads: the search always continues at the same
+    /// absolute offset and the sliding window only depends on position.
+    fn parse_spans(&self, start: usize) -> Vec<PacketSpan> {
+        let data = &self.data;
+        let mut spans = Vec::new();
+        let mut pos = start;
+        let mut remaining = 0usize; // s->remaining_size
+        let mut need_next = false; // s->need_next_header
+        let mut state = 0u64;
+
+        while pos < data.len() {
+            // The `get_next` loop of ff_aac_ac3_parse().
+            let emit = loop {
+                if remaining != 0 && !need_next {
+                    let n = remaining;
+                    remaining = 0;
+                    break n;
+                }
+                let mut found = None;
+                let mut i = remaining;
+                while pos + i < data.len() {
+                    state = (state << 8) | u64::from(data[pos + i]);
+                    if let Some(sync) = Self::ac3_sync(state) {
+                        found = Some((i, sync));
+                        break;
+                    }
+                    i += 1;
+                }
+                let Some((i, (frame_size, new_frame_start, need_next_header))) = found else {
+                    // No further header: everything left is buffered and
+                    // flushed at EOF (pc->index > 0).
+                    spans.push(PacketSpan {
+                        start: pos,
+                        end: data.len(),
+                    });
+                    return spans;
+                };
+                state = 0;
+                need_next = need_next_header;
+                // i is the index of the last header byte; the header starts
+                // AC3_HEADER_SIZE-1 bytes earlier.
+                let hdr_start = i as isize - 6;
+                remaining = frame_size;
+                if !new_frame_start || hdr_start <= 0 {
+                    // pc->index is 0 here, so `pc->index + i <= 0` is `i <= 0`.
+                    remaining = (remaining as isize + hdr_start) as usize;
+                    continue;
+                }
+                break hdr_start as usize;
+            };
+            spans.push(PacketSpan {
+                start: pos,
+                end: pos + emit,
+            });
+            pos += emit;
+        }
+        spans
+    }
+
+    /// Classify one parser packet the way the `got_frame` block of
+    /// `ff_aac_ac3_parse()` and the probe decoder (`ac3_decode_frame()`) do.
+    /// `is_flush` marks the final packet, which is emitted by the EOF flush
+    /// call: its `got_frame` block never runs, so it never commits.
+    fn analyze_span(data: &[u8], span: PacketSpan, is_flush: bool) -> SpanAnalysis {
+        let buf = &data[span.start..span.end];
+        let Some(off) = Self::find_syncword(buf) else {
+            return SpanAnalysis::default();
+        };
+        // ac3_decode_frame() gives up when the syncword is not within the
+        // first 10 bytes; the parser's header walk also starts there.
+        let first_hdr = if off <= 10 {
+            parse_hdr_be(&buf[off..])
+        } else {
+            None
+        };
+
+        // The parser's parameter walk: every frame in the packet must parse,
+        // and the last one must exactly fill it with a valid CRC.
+        let mut commit = None;
+        if !is_flush {
+            let mut b = off;
+            let mut size = buf.len() - off;
+            while size > 0 {
+                let Some(h) = parse_hdr_be(&buf[b..]) else {
+                    break;
+                };
+                if h.frame_size > size {
+                    break;
+                }
+                if size > h.frame_size {
+                    b += h.frame_size;
+                    size -= h.frame_size;
+                    continue;
+                }
+                if frame_crc_ok(&buf[b..b + h.frame_size]) {
+                    commit = Some(h);
+                }
+                break;
+            }
+        }
+
+        // The probe decoder succeeds when the packet is one complete frame
+        // with at most 16 trailing bytes (ac3_decode_frame() treats a short
+        // tail as padding and still outputs the frame).
+        let decoded = first_hdr.is_some_and(|h| {
+            off <= 10 && h.frame_size <= buf.len() - off && buf.len() - off - h.frame_size <= 16
+        });
+        SpanAnalysis {
+            first_hdr,
+            commit,
+            decoded,
+        }
+    }
+
+    /// Simulate `avformat_find_stream_info()`'s packet loop over the parser
+    /// packets and return the final codec-context state plus the duration
+    /// (1/90000 time base) assigned to each packet.
+    ///
+    /// Per packet: the parser's `got_frame` block updates the context first,
+    /// then `try_decode_frame()` runs the probe decoder while the parameters
+    /// are incomplete (or for the very first packet,
+    /// `AV_CODEC_CAP_CHANNEL_CONF`). The parser duration is rescaled with the
+    /// sample rate in effect *before* that decode.
+    fn find_stream_info_state(analyses: &[SpanAnalysis], is_eac3: bool) -> (StreamState, Vec<i64>) {
+        let mut st = StreamState {
+            codec_id: if is_eac3 {
+                AV_CODEC_ID_EAC3
+            } else {
+                AV_CODEC_ID_AC3
+            },
+            ..StreamState::default()
+        };
+        let mut durations = Vec::with_capacity(analyses.len());
+        for (idx, a) in analyses.iter().enumerate() {
+            if let Some(c) = a.commit {
+                st.frame_number += 1;
+                st.sample_rate = c.sample_rate;
+                if c.bsid > 10 {
+                    st.codec_id = AV_CODEC_ID_EAC3;
+                }
+                if st.codec_id != AV_CODEC_ID_EAC3 {
+                    st.layout_mask = c.channel_layout;
+                    st.channels = if c.channel_layout != 0 {
+                        i32::try_from(c.channel_layout.count_ones()).unwrap_or_default()
+                    } else {
+                        c.channels
+                    };
+                    st.bit_rate += (i64::from(c.bit_rate) - st.bit_rate) / st.frame_number;
+                }
+                st.parser_duration = i64::from(c.num_blocks) * 256;
+            }
+            durations.push(if st.sample_rate > 0 {
+                st.parser_duration * 90_000 / i64::from(st.sample_rate)
+            } else {
+                0
+            });
+            // compute_frame_duration() fallback when the parser has no
+            // duration yet: av_get_audio_frame_duration() knows a fixed 1536
+            // samples for AC-3 (not for E-AC-3).
+            let last = durations.len() - 1;
+            if durations[last] == 0 && st.sample_rate > 0 && st.codec_id == AV_CODEC_ID_AC3 {
+                durations[last] = 1536 * 90_000 / i64::from(st.sample_rate);
+            }
+            // try_decode_frame() runs the probe decoder while the codec
+            // parameters are incomplete, and for the first packet
+            // (AV_CODEC_CAP_CHANNEL_CONF).
+            let probe_hdr = if idx == 0 || !st.has_codec_parameters() {
+                a.first_hdr
+            } else {
+                None
+            };
+            if let Some(h) = probe_hdr {
+                st.layout_mask = h.channel_layout;
+                st.channels = if h.channel_layout != 0 {
+                    i32::try_from(h.channel_layout.count_ones()).unwrap_or_default()
+                } else {
+                    h.channels
+                };
+                if a.decoded {
+                    st.sample_rate = h.sample_rate;
+                    st.bit_rate = i64::from(h.bit_rate);
+                }
+            }
+        }
+        (st, durations)
+    }
+
+    /// `compute_pkt_fields()` for parsed audio: the first packet with a
+    /// duration back-fills the earlier duration-less packets
+    /// (`update_initial_durations()`, they were still queued while
+    /// `avformat_find_stream_info()` buffered the stream), then timestamps
+    /// are interpolated from the running duration. The relative timestamp
+    /// base cancels out at output (`av_read_frame()`), so values start at 0.
+    /// Returns the final packet durations and pts.
+    fn assign_timestamps(durations: &[i64]) -> (Vec<i64>, Vec<i64>) {
+        let mut durations = durations.to_vec();
+        let mut pts = vec![rustmpeg_util::AV_NOPTS_VALUE; durations.len()];
+        let mut cur_dts = 0i64; // RELATIVE_TS_BASE, relative form
+        let mut queue: Vec<usize> = Vec::new();
+        for k in 0..durations.len() {
+            if durations[k] > 0 && !queue.is_empty() && cur_dts == 0 {
+                let d = durations[k];
+                let mut c = 0i64;
+                let mut filled = 0;
+                for &q in &queue {
+                    if durations[q] == 0 && pts[q] == rustmpeg_util::AV_NOPTS_VALUE {
+                        durations[q] = d;
+                        pts[q] = c;
+                        c += d;
+                        filled += 1;
+                    } else {
+                        break;
+                    }
+                }
+                if filled == queue.len() {
+                    cur_dts = c;
+                }
+            }
+            if durations[k] > 0 {
+                pts[k] = cur_dts;
+                cur_dts += durations[k];
+            }
+            queue.push(k);
+        }
+        (durations, pts)
     }
 }
 
@@ -544,48 +852,38 @@ impl InputFormat for Ac3Demuxer {
         if parse_hdr(&self.data[start..]).is_none() {
             return Err(AVERROR_INVALIDDATA);
         }
-        self.pos = start;
 
-        let frames = self.scan_chain(start);
+        // Parser packets: dependent E-AC-3 substreams stay inside their
+        // independent frame's packet, and trailing bytes after the last frame
+        // end up in the final flushed packet.
+        let spans = self.parse_spans(start);
+        let last = spans.len().saturating_sub(1);
+        let analyses: Vec<SpanAnalysis> = spans
+            .iter()
+            .enumerate()
+            .map(|(i, &s)| Self::analyze_span(&self.data, s, i == last))
+            .collect();
 
         // The stream codec id is the raw demuxer's: `ac3` unless the probe
         // latched E-AC-3 (then `eac3` wins). Upstream's probe only sees a
         // bounded prefix, but the whole input is loaded here, so the latch is
-        // taken over the frame chain (the same decision for well-formed
+        // taken over the parsed headers (the same decision for well-formed
         // streams); this crate exposes both demuxers through one type.
-        let is_eac3 = frames.iter().any(|f| f.hdr.bsid > 10);
+        let is_eac3 = analyses
+            .iter()
+            .any(|a| a.first_hdr.is_some_and(|h| h.bsid > 10));
         let codec_id = if is_eac3 {
             AV_CODEC_ID_EAC3
         } else {
             AV_CODEC_ID_AC3
         };
 
-        // The parser commits every frame but the final one, which is only
-        // flushed at EOF (its `got_frame` block never runs). A lone frame
-        // ending exactly at EOF is not committed either: the probe decoder
-        // decodes it instead, leaving the same values as counting it.
-        let committed = frames.len().saturating_sub(1);
-        let effective =
-            if frames.len() == 1 && frames[0].start + frames[0].hdr.frame_size == self.data.len() {
-                1
-            } else {
-                committed
-            };
+        let (state, durations) = Self::find_stream_info_state(&analyses, is_eac3);
+        let (durations, pts) = Self::assign_timestamps(&durations);
 
         // avformat_find_stream_info(): the raw demuxer reports no duration,
         // so the bit rate drives estimate_timings_from_bit_rate().
-        let bit_rate = if is_eac3 {
-            // E-AC-3 skips the parser average; the probe decoder decodes the
-            // first packet (it is what fills in the missing channel layout)
-            // and leaves that frame's bit rate behind.
-            if effective > 0 {
-                i64::from(frames[0].hdr.bit_rate)
-            } else {
-                0
-            }
-        } else {
-            Self::parser_bit_rate(&frames[..effective])
-        };
+        let bit_rate = state.bit_rate;
         let filesize = self.data.len() as i64;
         // st->duration = av_rescale(filesize, 8 * tb.den, bit_rate * tb.num)
         let duration_ts = if bit_rate > 0 {
@@ -594,52 +892,19 @@ impl InputFormat for Ac3Demuxer {
             rustmpeg_util::AV_NOPTS_VALUE
         };
 
-        // State the parser leaves for the final flushed packet.
-        self.committed = committed;
-        self.packet_index = 0;
-        if committed > 0 {
-            let last = &frames[committed - 1].hdr;
-            self.last_committed_rate = last.sample_rate;
-            self.last_committed_samples = i64::from(last.num_blocks) * 256;
-        } else {
-            self.last_committed_rate = 0;
-            self.last_committed_samples = 0;
-        }
-
-        // `avctx->sample_rate` follows the parser for every committed frame
-        // (E-AC-3 included); with none committed it stays 0 (the probe
-        // decoder only fills it on a full decode).
-        let sample_rate = if effective > 0 {
-            frames[effective - 1].hdr.sample_rate
-        } else {
-            0
-        };
-        // Channel layout: AC-3 gets it from the parser's last committed frame.
-        // E-AC-3 skips it in the parser, so the probe decoder's first decoded
-        // frame leaves it; with no committed frame even AC-3 keeps that
-        // partial decode's layout (the decoder runs, then fails).
-        let layout_idx = if is_eac3 {
-            0
-        } else {
-            effective.saturating_sub(1)
-        };
-        let layout = frames.get(layout_idx).map(|f| f.hdr);
-
         let st = ctx.new_stream();
         st.codecpar.codec_id = codec_id;
         st.codecpar.codec_type = AVMEDIA_TYPE_AUDIO;
-        st.codecpar.sample_rate = sample_rate;
-        if let Some(h) = layout {
-            if h.channel_layout != 0 {
-                // av_channel_layout_from_mask(): nb_channels is the popcount.
-                st.codecpar.ch_layout.nb_channels =
-                    i32::try_from(h.channel_layout.count_ones()).unwrap_or_default();
-                st.codecpar.ch_layout.mask = u64::from(h.channel_layout);
-            } else {
-                // AV_CHANNEL_ORDER_UNSPEC keeps the coded channel count.
-                st.codecpar.ch_layout.nb_channels = h.channels;
-                st.codecpar.ch_layout.mask = 0;
-            }
+        st.codecpar.sample_rate = state.sample_rate;
+        if state.layout_mask != 0 {
+            // av_channel_layout_from_mask(): nb_channels is the popcount.
+            st.codecpar.ch_layout.nb_channels =
+                i32::try_from(state.layout_mask.count_ones()).unwrap_or_default();
+            st.codecpar.ch_layout.mask = u64::from(state.layout_mask);
+        } else {
+            // AV_CHANNEL_ORDER_UNSPEC keeps the coded channel count.
+            st.codecpar.ch_layout.nb_channels = state.channels;
+            st.codecpar.ch_layout.mask = 0;
         }
         st.codecpar.format = rustmpeg_util::AV_SAMPLE_FMT_FLTP;
         st.codecpar.bit_rate = bit_rate;
@@ -673,6 +938,19 @@ impl InputFormat for Ac3Demuxer {
         } else {
             "raw AC-3".to_string()
         };
+
+        self.packets = spans
+            .iter()
+            .zip(durations)
+            .zip(pts)
+            .map(|((s, duration), pts)| DemuxPacket {
+                pos: s.start as i64,
+                size: s.end - s.start,
+                duration,
+                pts,
+            })
+            .collect();
+        self.packet_index = 0;
         self.started = true;
         Ok(())
     }
@@ -685,47 +963,20 @@ impl InputFormat for Ac3Demuxer {
         if !self.started {
             return Err(AVERROR_INVALIDDATA);
         }
-        let mut start = self.pos;
-        loop {
-            if start + 1 >= self.data.len() {
-                return Err(AVERROR_EOF);
-            }
-            if sync_at(&self.data, start).is_some() {
-                break;
-            }
-            start += 1;
-        }
-        let hdr = parse_hdr(&self.data[start..]).ok_or(AVERROR_INVALIDDATA)?;
-        let len = hdr.frame_size.min(self.data.len() - start);
-        if len < 7 {
+        let Some(p) = self.packets.get(self.packet_index) else {
             return Err(AVERROR_EOF);
-        }
-        let mut pkt = AVPacket::new(&self.data[start..start + len]);
+        };
+        self.packet_index += 1;
+        let mut pkt = AVPacket::new(&self.data[p.pos as usize..p.pos as usize + p.size]);
         pkt.stream_index = 0;
-        pkt.pts = self.next_pts;
-        pkt.dts = self.next_pts;
-        // Parser duration: num_blocks * 256 samples rescaled to the 1/90000
-        // time base with the current frame's sample rate (AV_ROUND_DOWN). The
-        // final frame is flushed with the parser's stale values: the previous
-        // committed frame's duration and sample rate (0 when none committed).
-        let (rate, samples) = if self.packet_index < self.committed {
-            (hdr.sample_rate, i64::from(hdr.num_blocks) * 256)
-        } else {
-            (self.last_committed_rate, self.last_committed_samples)
-        };
-        pkt.duration = if rate > 0 {
-            samples * 90_000 / i64::from(rate)
-        } else {
-            0
-        };
-        pkt.pos = start as i64;
+        pkt.pts = p.pts;
+        pkt.dts = p.pts;
+        pkt.duration = p.duration;
+        pkt.pos = p.pos;
         pkt.flags = pkt_flag::KEY;
         if let Some(st) = ctx.streams.first_mut() {
             pkt.time_base = st.time_base;
         }
-        self.next_pts += pkt.duration;
-        self.packet_index += 1;
-        self.pos = start + len;
         Ok(pkt)
     }
 }
@@ -1147,6 +1398,20 @@ mod tests {
             .handle_packet(&mut ts, &[0x03, 0x03, 5], RTP_FLAG_MARKER)
             .unwrap();
         assert_eq!(out.as_deref(), Some(&[1u8, 2, 3, 4, 5][..]));
+    }
+
+    #[test]
+    fn back_fill_gives_early_packets_the_first_duration() {
+        // [superframe (no duration), plain (2880), plain (2880)]: the first
+        // duration back-fills the queued superframe, exactly like
+        // update_initial_durations().
+        let (durations, pts) = Ac3Demuxer::assign_timestamps(&[0, 2880, 2880]);
+        assert_eq!(durations, [2880, 2880, 2880]);
+        assert_eq!(pts, [0, 2880, 5760]);
+        // Nothing ever has a duration: no timestamp is invented.
+        let (durations, pts) = Ac3Demuxer::assign_timestamps(&[0, 0]);
+        assert_eq!(durations, [0, 0]);
+        assert_eq!(pts, [rustmpeg_util::AV_NOPTS_VALUE; 2]);
     }
 
     #[test]
