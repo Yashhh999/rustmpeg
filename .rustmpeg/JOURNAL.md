@@ -3781,3 +3781,8 @@
 - chapters.rs: cue entries become AVChapter (tb 1/rate, end NOPTS) with adtl/labl titles, via a literal avpriv_new_chapter port (monotonic ids, duplicate replacement, dict swap-remove semantics).
 - Oracle: the 808-byte ffmpeg bext.wav is reproduced BYTE-IDENTICALLY and its tags match ffprobe; cue/adtl chapters match ffprobe (starts 800/1600/3200, titles Intro/Middle/End). 34 lib + 1 + 11 oracle tests green.
 - Traps: text fields use ffio_read_size (short = INVALIDDATA) while numerics are lenient; UMID parts go through strtoull with overflow saturation; adtl is only consumed if a chapter already exists; odd labl padding uses absolute position parity.
+
+## wave-253 - MXF: AES-128 triplet decryption + AVDISCARD_ALL (2026-12-19)
+- mxf_decrypt_triplet key path ported with set_decryption_key/clear_decryption_key (the local AVFormatContext has no key field), and mxf_read_packet now skips AVDISCARD_ALL streams.
+- Oracle: a real OP1a MXF plus two encrypted triplets - ffprobe 9.1 with -cryptokey yields MD5 94ff9b../dd6abb.. which our demuxer reproduces exactly, each decrypted packet equal to the plaintext prefix; wrong/cleared keys match the unkeyed hashes. 47 tests green.
+- Traps: the CLI option is -cryptokey (not -decryption_key, which is the crypto protocol); the essence CBC IV is the ciphertext of the check block; the decrypt count is (data.len()-plaintext_size)>>4; without a key ffprobe still succeeds and returns ciphertext.
