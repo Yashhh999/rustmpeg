@@ -3922,3 +3922,9 @@
 - formats-raw: FSB, HXVS, IDCIN demuxers (23 fixtures vs ffprobe).
 - DSF/IFF: ID3v2 parsing (APIC streams, chapters) with the AIFF-audited port.
 - MP3: VBRI/iTunSMPB/Xing extras (61 tests).
+
+## wave-279 - Ogg: ReplayGain export + OGM chapters (read/write) (2026-12-20)
+- vorbis_header now calls ff_replaygain_export (payload on OggStream::replaygain; only the Vorbis mapping, like upstream). CHAPTERxxx/CHAPTERxxxNAME tags become AVChapter in every mapping's comment parser (consumed, never metadata) and the chapter trailer is written (1000 cap, dict guard) - Opus only, as oggenc passes chapters only there.
+- Oracle: meta_vorbis.ogg and meta_opus.ogg remux BYTE-IDENTICALLY (Vorbis drops chapters, Opus writes them into OpusTags), ReplayGain values -723000/50000/-650000/90000 match. Full crate 114 tests green.
+- Traps: the trailer is written only when the dictionary is non-NULL (empty metadata writes count 0 and no chapters); av_rescale rounds the seconds field so 1500 ms writes 00:00:02.500; chapter tag numbers use the index not the id (renumbered on remux); %03d counts the sign.
+- Limit: picture queueing on seek stays documented (read_seek bypasses the av_seek_frame wrapper).
