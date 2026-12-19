@@ -28,6 +28,7 @@ use std::sync::Arc;
 use crate::error::averror;
 use crate::log::{av_log, AV_LOG_ERROR};
 use crate::opt::{AVClass, OptObject};
+use crate::version::LIBAVUTIL_VERSION_INT;
 
 // POSIX errno values (the table `rustmpeg-util`'s error strings describe).
 pub const ENOENT: i32 = 2;
@@ -41,10 +42,6 @@ pub const ENOSPC: i32 = 28;
 pub const EPIPE: i32 = 32;
 pub const ERANGE: i32 = 34;
 pub const ENOSYS: i32 = 38;
-
-/// `LIBAVUTIL_VERSION_INT` of release/9.1 (61.19.100): classes compare
-/// against it before honouring `log_level_offset_offset`.
-pub const LIBAVUTIL_VERSION_INT: i32 = (61 << 16) | (19 << 8) | 100;
 
 // POSIX <fcntl.h> bits (the C file includes the platform's fcntl.h; callers
 // only test bits, so the values are our own contract).

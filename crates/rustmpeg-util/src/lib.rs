@@ -196,6 +196,7 @@ pub use rational::{
 
 pub mod timestamp;
 pub mod utils;
+pub mod version;
 pub mod video_enc_params;
 pub mod video_hint;
 
@@ -205,6 +206,12 @@ pub use timestamp::{
 pub use utils::{
     av_assert0_fpu, av_fourcc_make_string, av_get_media_type_string, av_get_picture_type_char,
     av_get_time_base_q, media_type, AV_FOURCC_MAX_STRING_SIZE, AV_TIME_BASE,
+};
+pub use version::{
+    av_version_info, avutil_configuration, avutil_license, avutil_version,
+    AV_UTIL_FFVERSION, FFMPEG_CONFIGURATION, FFMPEG_LICENSE, FFMPEG_VERSION, LIBAVUTIL_BUILD,
+    LIBAVUTIL_IDENT, LIBAVUTIL_VERSION, LIBAVUTIL_VERSION_INT, LIBAVUTIL_VERSION_MAJOR,
+    LIBAVUTIL_VERSION_MICRO, LIBAVUTIL_VERSION_MINOR,
 };
 pub use video_enc_params::{
     av_set_video_enc_params_block, av_set_video_enc_params_header, av_video_enc_params_alloc,
@@ -216,6 +223,9 @@ pub use video_hint::{
     av_video_hint_create_side_data, av_video_hint_get_rect, av_video_hint_header,
     video_hint_type, AVVideoHint, AVVideoRect,
 };
+
+pub mod xga_font_data;
+pub use xga_font_data::{avpriv_cga_font_get, avpriv_vga16_font_get};
 
 pub use pixfmt::{
     av_pix_fmt_flags, av_pix_fmt_from_name, av_pix_fmt_is_planar, av_pix_fmt_name,
@@ -434,9 +444,8 @@ pub use fifo::{
 };
 pub use file::{av_file_map, av_file_map_shared, av_file_unmap, av_file_unmap_shared};
 pub use file_open::{
-    avpriv_fopen_utf8, avpriv_open, avpriv_tempfile, file_log_ctx, from_io_error,
-    LIBAVUTIL_VERSION_INT, O_APPEND, O_BINARY, O_CLOEXEC, O_CREAT, O_EXCL, O_NOINHERIT, O_RDONLY,
-    O_RDWR, O_TRUNC, O_WRONLY,
+    avpriv_fopen_utf8, avpriv_open, avpriv_tempfile, file_log_ctx, from_io_error, O_APPEND,
+    O_BINARY, O_CLOEXEC, O_CREAT, O_EXCL, O_NOINHERIT, O_RDONLY, O_RDWR, O_TRUNC, O_WRONLY,
 };
 pub use fixed_dsp::{
     avpriv_alloc_fixed_dsp, butterflies_fixed, fixed_sqrt, scalarproduct_fixed,
@@ -471,6 +480,8 @@ pub mod reverse;
 pub mod slicethread;
 pub mod threadmessage;
 pub mod time;
+pub mod tx;
+mod tx_template;
 
 pub use pca::{ff_pca, ff_pca_add, ff_pca_free, ff_pca_init, PCA};
 pub use pixelutils::{av_pixelutils_get_sad_fn, AvPixelutilsSadFn};
