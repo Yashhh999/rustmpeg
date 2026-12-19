@@ -6,16 +6,23 @@
 //! * [`mux`]: STREAMINFO/VORBIS_COMMENT/PADDING/PICTURE header emission,
 //!   packet queueing for attached pictures, trailer STREAMINFO rewrite.
 //! * [`picture`]: picture-block parser into an attached-pic stream.
+//! * [`metadata`]: VORBIS_COMMENT/CUESHEET/SEEKTABLE payload processing
+//!   (tags, chapters, cover art, channel mask, ReplayGain, seek index).
 
 #![forbid(unsafe_code)]
 
 mod dict;
 
 pub mod demux;
+pub mod metadata;
 pub mod mux;
 pub mod picture;
 
 pub use demux::{frame_len, parse_streaminfo_body, FlacDemuxer, FlacStreamInfo};
+pub use metadata::{
+    apply_channel_mask, new_chapter, parse_block_header, parse_cuesheet, parse_seektable,
+    parse_vorbis_comment, ChapterIdState, SEEKPOINT_SIZE, VORBISCOMMENT_METADATA_CONV,
+};
 pub use mux::{
     flac_is_native_layout, streaminfo_body, write_streaminfo, AvioWriteSeek, FlacMuxer, SeekPoint,
     AV_PKT_DATA_NEW_EXTRADATA, FLAC_STREAMINFO_SIZE, LIBAVFORMAT_IDENT,

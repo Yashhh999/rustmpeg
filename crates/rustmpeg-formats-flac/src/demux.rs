@@ -6,12 +6,46 @@
 //! materializing samples; this mirrors upstream's
 //! `ff_flac_parse_file`-style sync search closely enough that packet
 //! sizes/pts match `ffprobe -show_packets` on conforming files.
+//!
+//! The metadata loop is the literal `flac_read_header` switch: STREAMINFO
+//! (extradata, time base, duration), CUESHEET → chapters, PICTURE →
+//! attached-pic streams, SEEKTABLE → keyframe index entries (with
+//! `AVFMT_FLAG_FAST_SEEK`), VORBIS_COMMENT → `AVFormatContext.metadata`
+//! (tags, `CHAPTERxxx` chapters, base64 cover art,
+//! `WAVEFORMATEXTENSIBLE_CHANNEL_MASK`); see [`crate::metadata`]. The
+//! seekable index is exposed through [`FlacDemuxer::seek_points`] and
+//! [`InputFormat::read_seek`] because the local `AVStream` has no
+//! `index_entries` field.
+//!
+//! # Adaptations
+//!
+//! * The local `AVStream` has no `index_entries`/`attached_pic`, so the
+//!   SEEKTABLE index lives on [`FlacDemuxer`] and picture payloads go to
+//!   `codecpar.extradata` (see [`crate::picture`]).
+//! * ReplayGain is exposed as [`FlacDemuxer::replaygain`] instead of
+//!   `AV_PKT_DATA_REPLAYGAIN` coded side data.
+//! * `AVFormatContext.event_flags` (`AVFMT_EVENT_FLAG_METADATA_UPDATED`) is
+//!   not modelled.
+//! * ID3v2 tag stripping before `read_header` (`FF_INFMT_FLAG_ID3V2_AUTO`)
+//!   and the raw-frame `sr_table` time base are not ported; a file without
+//!   the `fLaC` marker is handled by peeking its first frame header.
+//! * [`FlacDemuxer::probe_bytes`] is the crate's documented heuristic, not
+//!   the full 9.1 `flac_probe` checks.
 
 use rustmpeg_bitstream::reader::GetBitContext;
 use rustmpeg_codec_core::codec_id::*;
-use rustmpeg_format_core::avio::AvioRead;
-use rustmpeg_format_core::context::{InputFormat, AVFormatContext};
-use rustmpeg_util::{pkt_flag, AVPacket, AVERROR_EOF, AVERROR_INVALIDDATA, AV_NOPTS_VALUE};
+use rustmpeg_format_core::avio::{AvioRead, AVSEEK_FLAG_BYTE};
+use rustmpeg_format_core::context::{flags, InputFormat, AVFormatContext};
+use rustmpeg_format_core::replaygain::{ff_replaygain_export, AVReplayGain};
+use rustmpeg_format_core::seek::{ff_index_search_timestamp, AVIndexEntry};
+use rustmpeg_util::{pkt_flag, AVPacket, AVERROR_EOF, AVERROR_INVALIDDATA, AVRational, AV_NOPTS_VALUE};
+
+use crate::metadata::{
+    apply_channel_mask, parse_block_header, parse_cuesheet, parse_seektable, parse_vorbis_comment,
+    ChapterIdState, FLAC_METADATA_TYPE_CUESHEET, FLAC_METADATA_TYPE_PICTURE,
+    FLAC_METADATA_TYPE_SEEKTABLE, FLAC_METADATA_TYPE_STREAMINFO, FLAC_METADATA_TYPE_VORBIS_COMMENT,
+};
+use crate::picture::{parse_picture_with_options, PictureParseOptions};
 
 #[derive(Debug, Clone, Default)]
 pub struct FlacStreamInfo {
@@ -55,6 +89,21 @@ pub struct FlacDemuxer {
     pub error_recognition: i32,
     /// `AVFormatContext.strict_std_compliance` (picture truncation workaround).
     pub strict_std_compliance: i32,
+    /// `FLACDecContext.found_seektable` (read_seek requires it).
+    pub found_seektable: bool,
+    /// ReplayGain exported from the VorbisComment tags
+    /// (`ff_replaygain_export`). Upstream attaches the payload as
+    /// `AV_PKT_DATA_REPLAYGAIN` coded side data on the stream; the local
+    /// `AVCodecParameters` has no coded side data, so the value is exposed
+    /// here instead.
+    pub replaygain: Option<AVReplayGain>,
+    /// `AVStream.index_entries` built from the SEEKTABLE (the local
+    /// `AVStream` has no index field; see [`FlacDemuxer::seek_points`]).
+    seek_entries: Vec<AVIndexEntry>,
+    seek_nb: i32,
+    seek_allocated: u32,
+    /// `FormatContextInternal.chapter_ids_monotonic` for `avpriv_new_chapter`.
+    chapter_state: ChapterIdState,
 }
 
 impl Default for FlacDemuxer {
@@ -68,6 +117,12 @@ impl Default for FlacDemuxer {
             started: false,
             error_recognition: crate::picture::AV_EF_CRCCHECK,
             strict_std_compliance: crate::picture::FF_COMPLIANCE_NORMAL,
+            found_seektable: false,
+            replaygain: None,
+            seek_entries: Vec::new(),
+            seek_nb: 0,
+            seek_allocated: 0,
+            chapter_state: ChapterIdState::default(),
         }
     }
 }
@@ -114,42 +169,144 @@ impl FlacDemuxer {
         Ok(())
     }
 
-    /// Skip `fLaC` metadata blocks; capture the first STREAMINFO and the
-    /// offsets of picture blocks (parsed once the audio stream exists).
-    /// Returns the offset of the first audio frame.
-    fn skip_metadata(&mut self) -> Result<(usize, Vec<(usize, usize)>), i32> {
-        let mut pictures = Vec::new();
-        let d = &self.data;
-        if d.len() < 4 || &d[0..4] != b"fLaC" {
-            return Ok((0, pictures));
-        }
-        let mut pos = 4usize;
+    /// The SEEKTABLE-derived index entries (`AVStream.index_entries`
+    /// upstream), with absolute byte positions after `reset_index_position`.
+    #[must_use]
+    pub fn seek_points(&self) -> &[AVIndexEntry] {
+        &self.seek_entries[..self.seek_nb.max(0) as usize]
+    }
+
+    /// `flac_read_header`'s metadata loop. The audio stream already exists
+    /// (upstream creates it first), so blocks are processed in file order
+    /// exactly like the C switch. Returns the offset of the first audio
+    /// frame (= `avio_tell(s->pb)` at the end).
+    fn read_metadata(&mut self, ctx: &mut AVFormatContext) -> Result<usize, i32> {
+        // Borrow the file bytes independently of `&mut self` while the
+        // block handlers mutate the demuxer state.
+        let d = std::mem::take(&mut self.data);
+        let r = self.read_metadata_inner(ctx, &d);
+        self.data = d;
+        r
+    }
+
+    fn read_metadata_inner(&mut self, ctx: &mut AVFormatContext, d: &[u8]) -> Result<usize, i32> {
+        let mut pos = 4usize; // after the fLaC marker
+        let mut found_streaminfo = false;
         loop {
             if pos + 4 > d.len() {
-                return Err(AVERROR_INVALIDDATA);
+                // avio_read() of the 4-byte header returned short -> EOF.
+                return Err(AVERROR_EOF);
             }
-            let last = d[pos] & 0x80 != 0;
-            let typ = d[pos] & 0x7F;
-            let size = ((d[pos + 1] as usize) << 16) | ((d[pos + 2] as usize) << 8) | d[pos + 3] as usize;
+            let (last, typ, size) =
+                parse_block_header(&[d[pos], d[pos + 1], d[pos + 2], d[pos + 3]]);
             let body = pos + 4;
+            let buffered = matches!(
+                typ,
+                FLAC_METADATA_TYPE_STREAMINFO
+                    | FLAC_METADATA_TYPE_SEEKTABLE
+                    | FLAC_METADATA_TYPE_VORBIS_COMMENT
+                    | FLAC_METADATA_TYPE_CUESHEET
+                    | FLAC_METADATA_TYPE_PICTURE
+            );
             if body + size > d.len() {
-                return Err(AVERROR_INVALIDDATA);
+                // Buffered types fail ffio_read_size with INVALIDDATA; the
+                // others are skipped with avio_skip, whose partial success is
+                // tolerated (the next loop sees EOF) - but the STREAMINFO
+                // check still runs in the same C iteration.
+                if buffered || !found_streaminfo {
+                    return Err(AVERROR_INVALIDDATA);
+                }
+                return Ok(d.len());
             }
-            if typ == 0 && size >= 34 && self.info.is_none() {
-                let b = &d[body..body + 34];
-                self.info = parse_streaminfo_body(b);
-                self.streaminfo_body = b.to_vec();
-            } else if typ == 6 {
-                // METADATA_BLOCK_PICTURE, parsed after the audio stream is
-                // created so stream indices match upstream (audio first).
-                pictures.push((body, size));
+            let block = &d[body..body + size];
+
+            match typ {
+                FLAC_METADATA_TYPE_STREAMINFO => {
+                    // STREAMINFO can only occur once, and must be 34 bytes.
+                    if found_streaminfo || size != 34 {
+                        return Err(AVERROR_INVALIDDATA);
+                    }
+                    found_streaminfo = true;
+                    self.info = parse_streaminfo_body(block);
+                    self.streaminfo_body = block.to_vec();
+                    let st = &mut ctx.streams[0];
+                    st.codecpar.extradata = block.to_vec();
+                    // sample rate and sample count from the STREAMINFO header
+                    if let Some(i) = &self.info {
+                        if i.sample_rate > 0 {
+                            st.time_base = AVRational::new(1, i.sample_rate);
+                            if i.total_samples > 0 {
+                                st.duration = i.total_samples;
+                            }
+                        }
+                    }
+                }
+                FLAC_METADATA_TYPE_CUESHEET => {
+                    let tb = ctx
+                        .streams
+                        .first()
+                        .map_or(AVRational::new(0, 1), |st| st.time_base);
+                    parse_cuesheet(ctx, &mut self.chapter_state, block, tb)?;
+                }
+                FLAC_METADATA_TYPE_PICTURE => {
+                    let opts = PictureParseOptions {
+                        error_recognition: self.error_recognition,
+                        truncate_workaround: true,
+                        strict_std_compliance: self.strict_std_compliance,
+                    };
+                    parse_picture_with_options(ctx, block, size, opts)?;
+                }
+                FLAC_METADATA_TYPE_SEEKTABLE => {
+                    self.found_seektable = true;
+                    if ctx.flags & flags::FAST_SEEK != 0 {
+                        parse_seektable(
+                            &mut self.seek_entries,
+                            &mut self.seek_nb,
+                            &mut self.seek_allocated,
+                            block,
+                        );
+                    }
+                }
+                FLAC_METADATA_TYPE_VORBIS_COMMENT => {
+                    // STREAMINFO must be the first block for this branch.
+                    if !found_streaminfo {
+                        return Err(AVERROR_INVALIDDATA);
+                    }
+                    let opts = PictureParseOptions {
+                        error_recognition: self.error_recognition,
+                        truncate_workaround: false,
+                        strict_std_compliance: self.strict_std_compliance,
+                    };
+                    // ff_vorbis_comment() mutates s->metadata while creating
+                    // picture streams; split the borrow like the C pointer.
+                    let mut meta = ctx.metadata.take();
+                    let ret = parse_vorbis_comment(
+                        ctx,
+                        &mut meta,
+                        block,
+                        true,
+                        opts,
+                        &mut self.chapter_state,
+                    );
+                    ctx.metadata = meta;
+                    // A parse error only logs a warning; a positive return
+                    // sets AVFMT_EVENT_FLAG_METADATA_UPDATED (no local field).
+                    let _ = ret;
+                    apply_channel_mask(ctx);
+                }
+                _ => {
+                    // STREAMINFO must be the first block.
+                    if !found_streaminfo {
+                        return Err(AVERROR_INVALIDDATA);
+                    }
+                }
             }
             pos = body + size;
             if last {
                 break;
             }
         }
-        Ok((pos, pictures))
+        Ok(pos)
     }
 }
 
@@ -169,10 +326,40 @@ impl InputFormat for FlacDemuxer {
         if self.data.is_empty() {
             return Err(AVERROR_INVALIDDATA);
         }
-        let (first_frame_off, pictures) = self.skip_metadata()?;
-        self.pos = first_frame_off;
 
-        // Stream parameters: STREAMINFO if present, else first frame header.
+        // avformat_new_stream() at the top of flac_read_header: the audio
+        // stream exists before any metadata block is parsed, so picture
+        // streams always come after it.
+        {
+            let st = ctx.new_stream();
+            st.codecpar.codec_id = AV_CODEC_ID_FLAC;
+            st.codecpar.codec_type = AVMEDIA_TYPE_AUDIO;
+        }
+
+        let has_marker = self.data.len() >= 4 && self.data[0..4] == *b"fLaC";
+        if has_marker {
+            let first_frame_off = self.read_metadata(ctx)?;
+            self.pos = first_frame_off;
+            // reset_index_position(): seek point offsets are relative to the
+            // first frame, the index stores absolute file positions.
+            let head = first_frame_off as i64;
+            let nb = self.seek_nb.max(0) as usize;
+            for e in &mut self.seek_entries[..nb] {
+                if i64::MAX - head < e.pos {
+                    return Err(AVERROR_INVALIDDATA);
+                }
+                e.pos += head;
+            }
+            // ff_replaygain_export(st, s->metadata)
+            self.replaygain = ff_replaygain_export(ctx.metadata.as_ref());
+        } else {
+            // "if fLaC marker is not found, assume there is no header"
+            self.pos = 0;
+        }
+
+        // Stream parameters: STREAMINFO if present, else the first frame
+        // header (upstream leaves them to the FLAC parser; the local demuxer
+        // walks frames itself).
         let (mut sr, mut ch, mut bps) = match &self.info {
             Some(i) => (i.sample_rate, i.channels, i.bps),
             None => (0, 0, 0),
@@ -187,12 +374,17 @@ impl InputFormat for FlacDemuxer {
         if sr <= 0 || ch <= 0 {
             return Err(AVERROR_INVALIDDATA);
         }
-        let st = ctx.new_stream();
-        st.codecpar.codec_id = AV_CODEC_ID_FLAC;
-        st.codecpar.codec_type = AVMEDIA_TYPE_AUDIO;
+        let st = &mut ctx.streams[0];
         st.codecpar.sample_rate = sr;
+        // A VORBIS_COMMENT channel mask survives when it describes the same
+        // channel count; otherwise the FLAC decoder's default layout wins.
+        let tag_mask = st.codecpar.ch_layout.mask;
+        st.codecpar.ch_layout.mask = if tag_mask != 0 && tag_mask.count_ones() as i32 == ch {
+            tag_mask
+        } else {
+            default_mask(ch)
+        };
         st.codecpar.ch_layout.nb_channels = ch;
-        st.codecpar.ch_layout.mask = default_mask(ch);
         st.codecpar.bits_per_raw_sample = bps;
         st.codecpar.bits_per_coded_sample = bps;
         st.codecpar.format = if bps <= 16 {
@@ -200,7 +392,6 @@ impl InputFormat for FlacDemuxer {
         } else {
             rustmpeg_util::AV_SAMPLE_FMT_S32P
         };
-        st.codecpar.extradata = self.streaminfo_body.clone();
         st.time_base = rustmpeg_util::AVRational::new(1, sr);
         st.start_time = 0;
         if let Some(i) = &self.info {
@@ -209,20 +400,39 @@ impl InputFormat for FlacDemuxer {
                 ctx.duration = i.total_samples * 1_000_000 / sr as i64;
             }
         }
-        // METADATA_BLOCK_PICTURE blocks become attached-pic streams (audio
-        // stream index 0 first, like upstream's stream creation order).
-        let pic_opts = crate::picture::PictureParseOptions {
-            error_recognition: self.error_recognition,
-            truncate_workaround: true,
-            strict_std_compliance: self.strict_std_compliance,
-        };
-        for (off, size) in pictures {
-            crate::picture::parse_picture_with_options(ctx, &self.data[off..], size, pic_opts)?;
-        }
         ctx.format_name = "flac".to_string();
         ctx.start_time = 0;
         self.started = true;
         Ok(())
+    }
+
+    /// `flac_seek`: only with a SEEKTABLE index and `AVFMT_FLAG_FAST_SEEK`.
+    /// The local signature only carries the byte-seek bit of the C flags;
+    /// `AVSEEK_FLAG_BACKWARD` has no counterpart here.
+    fn read_seek(
+        &mut self,
+        ctx: &mut AVFormatContext,
+        io: &mut dyn AvioRead,
+        ts: i64,
+        by_bytes: bool,
+    ) -> Result<(), i32> {
+        if !self.found_seektable || ctx.flags & flags::FAST_SEEK == 0 {
+            return Err(-1);
+        }
+        let seek_flags = if by_bytes { AVSEEK_FLAG_BYTE } else { 0 };
+        let index = ff_index_search_timestamp(&self.seek_entries, self.seek_nb, ts, seek_flags);
+        if index < 0 || index >= self.seek_nb {
+            return Err(-1);
+        }
+        let e = self.seek_entries[index as usize];
+        match io.avio_seek(e.pos, 0) {
+            Ok(pos) if pos >= 0 => {
+                self.pos = e.pos.max(0) as usize;
+                self.next_pts = e.timestamp;
+                Ok(())
+            }
+            _ => Err(-1),
+        }
     }
 
     fn read_packet(&mut self, ctx: &mut AVFormatContext, _io: &mut dyn AvioRead) -> Result<AVPacket, i32> {
@@ -232,7 +442,7 @@ impl InputFormat for FlacDemuxer {
         // sync-scan to next frame (tolerates padding between frames)
         let mut start = self.pos;
         loop {
-            if start + 2 > self.data.len() {
+            if start.saturating_add(2) > self.data.len() {
                 return Err(AVERROR_EOF);
             }
             if self.data[start] == 0xFF && (self.data[start + 1] & 0xFE) == 0xF8 {
@@ -531,6 +741,7 @@ pub fn frame_len(data: &[u8], info_bps: i32, info_sr: i32) -> Option<(usize, i64
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rustmpeg_format_core::avio::MemoryIo;
 
     #[test]
     fn probe_scores() {
@@ -542,5 +753,96 @@ mod tests {
         assert_eq!(FlacDemuxer::probe_bytes(&v), 100);
         assert_eq!(FlacDemuxer::probe_bytes(&[0xFF, 0xF8, 0x69]), 50);
         assert_eq!(FlacDemuxer::probe_bytes(b"RIFF...."), 0);
+    }
+
+    fn streaminfo_body() -> Vec<u8> {
+        let mut b = vec![0u8; 34];
+        b[0..2].copy_from_slice(&4096u16.to_be_bytes());
+        b[2..4].copy_from_slice(&4096u16.to_be_bytes());
+        let sr = 44100u32;
+        b[10] = (sr >> 12) as u8;
+        b[11] = ((sr >> 4) & 0xFF) as u8;
+        b[12] = (((sr & 0xF) as u8) << 4) | (1 << 1) | 0; // stereo, 16 bps
+        b[13] = 0xF0;
+        b
+    }
+
+    fn flac_with(blocks: &[(u8, Vec<u8>)]) -> Vec<u8> {
+        let mut v = b"fLaC".to_vec();
+        for (i, (typ, body)) in blocks.iter().enumerate() {
+            v.push(if i + 1 == blocks.len() { 0x80 } else { 0 } | typ);
+            let n = body.len();
+            v.extend_from_slice(&[(n >> 16) as u8, (n >> 8) as u8, n as u8]);
+            v.extend_from_slice(body);
+        }
+        v
+    }
+
+    fn open(data: &[u8]) -> Result<AVFormatContext, i32> {
+        let mut io = MemoryIo::from_slice(data);
+        let mut demux = FlacDemuxer::new();
+        let mut ctx = AVFormatContext::new("t.flac");
+        demux.read_header(&mut ctx, &mut io)?;
+        Ok(ctx)
+    }
+
+    #[test]
+    fn metadata_error_paths() {
+        let si = streaminfo_body();
+        // Duplicate STREAMINFO.
+        let data = flac_with(&[(0, si.clone()), (0, si.clone())]);
+        assert_eq!(open(&data).err(), Some(AVERROR_INVALIDDATA));
+        // STREAMINFO must be 34 bytes.
+        let data = flac_with(&[(0, vec![0; 33])]);
+        assert_eq!(open(&data).err(), Some(AVERROR_INVALIDDATA));
+        // Unsupported block before STREAMINFO.
+        let data = flac_with(&[(1, vec![0; 4]), (0, si.clone())]);
+        assert_eq!(open(&data).err(), Some(AVERROR_INVALIDDATA));
+        // VORBIS_COMMENT before STREAMINFO.
+        let data = flac_with(&[(4, vec![0; 8]), (0, si.clone())]);
+        assert_eq!(open(&data).err(), Some(AVERROR_INVALIDDATA));
+        // A truncated 4-byte block header is EOF.
+        let mut data = b"fLaC".to_vec();
+        data.extend_from_slice(&[0, 0, 0]);
+        assert_eq!(open(&data).err(), Some(AVERROR_EOF));
+        // A truncated buffered block body is INVALIDDATA.
+        let mut data = flac_with(&[(0, si.clone())]);
+        data.truncate(data.len() - 4);
+        assert_eq!(open(&data).err(), Some(AVERROR_INVALIDDATA));
+    }
+
+    #[test]
+    fn picture_before_streaminfo_is_allowed() {
+        // flac_picture.c runs even before STREAMINFO; the audio stream is
+        // still created first by flac_read_header.
+        let si = streaminfo_body();
+        let mut pic = Vec::new();
+        pic.extend_from_slice(&3u32.to_be_bytes()); // Cover (front)
+        pic.extend_from_slice(&9u32.to_be_bytes());
+        pic.extend_from_slice(b"image/png");
+        pic.extend_from_slice(&0u32.to_be_bytes()); // description
+        pic.extend_from_slice(&8u32.to_be_bytes()); // width
+        pic.extend_from_slice(&8u32.to_be_bytes()); // height
+        pic.extend_from_slice(&24u32.to_be_bytes()); // depth
+        pic.extend_from_slice(&0u32.to_be_bytes()); // colors
+        pic.extend_from_slice(&3u32.to_be_bytes()); // data length
+        pic.extend_from_slice(&[0x89, b'P', b'N']); // not a full PNG signature
+        let data = flac_with(&[(6, pic), (0, si)]);
+        let ctx = open(&data).unwrap();
+        assert_eq!(ctx.streams.len(), 2);
+        assert_eq!(ctx.streams[0].codecpar.codec_id, AV_CODEC_ID_FLAC);
+        assert_eq!(ctx.streams[1].codecpar.codec_id, AV_CODEC_ID_PNG);
+        assert_eq!(ctx.streams[1].codecpar.sample_rate, 0);
+    }
+
+    #[test]
+    fn truncated_unsupported_block_is_tolerated() {
+        // avio_skip() partial success, then EOF: flac_read_header returns 0.
+        let si = streaminfo_body();
+        let mut data = flac_with(&[(0, si), (2, vec![0; 2])]);
+        let n = data.len();
+        data.truncate(n - 2); // APPLICATION body short
+        let ctx = open(&data).unwrap();
+        assert_eq!(ctx.streams.len(), 1);
     }
 }
