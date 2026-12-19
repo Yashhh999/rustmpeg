@@ -2,9 +2,10 @@
 //! `libavformat/ivfenc.c` (FFmpeg release/9.1).
 //!
 //! Scope notes:
-//! - `ff_codec_bmp_tags` is represented by the IVF-relevant subset
-//!   ([`IVF_CODEC_TAGS`]): VP80/VP90/AV01. Other BMP tags map to
-//!   `AV_CODEC_ID_NONE` here where upstream's full table might know them.
+//! - The demuxer resolves the header fourcc against the full
+//!   `ff_codec_bmp_tags` table ([`FF_CODEC_BMP_TAGS`], ported literally in
+//!   `codec_tags.rs`), exactly like `ivfdec.c`'s `codec_tag` declaration.
+//!   The muxer keeps its own three-entry `codec_ivf_tags` table.
 //! - `read_header` sets `need_parsing = AVSTREAM_PARSE_HEADERS`, so
 //!   libavformat runs the libavcodec parser over every packet. This crate
 //!   has no separate parser stage, so the parser-derived
@@ -28,6 +29,8 @@
 
 #![forbid(unsafe_code)]
 
+mod codec_tags;
+
 use rustmpeg_codec_core::codec_id::{
     AV_CODEC_ID_AV1, AV_CODEC_ID_NONE, AV_CODEC_ID_VP8, AV_CODEC_ID_VP9, AVMEDIA_TYPE_VIDEO,
 };
@@ -35,6 +38,8 @@ use rustmpeg_format_core::avio::{AvioRead, AvioWrite};
 use rustmpeg_format_core::context::{AVFormatContext, InputFormat, OutputFormat};
 use rustmpeg_util::intreadwrite::{av_rl16, av_rl32, av_rl64, av_wl16, av_wl32, av_wl64};
 use rustmpeg_util::{AVERROR_EOF, AVERROR_INVALIDDATA, AVPacket, AVRational, pkt_flag};
+
+pub use codec_tags::FF_CODEC_BMP_TAGS;
 
 /// `AVPROBE_SCORE_MAX` (libavformat/avformat.h).
 pub const AVPROBE_SCORE_MAX: i32 = 100;
@@ -48,14 +53,8 @@ pub const IVF_FRAME_HEADER_SIZE: i64 = 12;
 /// `MKTAG('D','K','I','F')` as read by `AV_RL32`.
 pub const DKIF_TAG: u32 = u32::from_le_bytes(*b"DKIF");
 
-/// The IVF-relevant entries of `ff_codec_bmp_tags` (libavformat/riff.c),
-/// terminated like the C array.
-pub const IVF_CODEC_TAGS: &[(i32, u32)] = &[
-    (AV_CODEC_ID_VP8, u32::from_le_bytes(*b"VP80")),
-    (AV_CODEC_ID_VP9, u32::from_le_bytes(*b"VP90")),
-    (AV_CODEC_ID_AV1, u32::from_le_bytes(*b"AV01")),
-    (AV_CODEC_ID_NONE, 0),
-];
+/// Historical name for [`FF_CODEC_BMP_TAGS`] (the demuxer's codec-tag list).
+pub const IVF_CODEC_TAGS: &[(i32, u32)] = FF_CODEC_BMP_TAGS;
 
 /// `avpriv_toupper4`: uppercase each of the four tag bytes.
 fn toupper4(tag: u32) -> u32 {
@@ -71,7 +70,7 @@ fn toupper4(tag: u32) -> u32 {
 /// case-insensitive pass.
 #[must_use]
 pub fn ivf_codec_get_id(tag: u32) -> i32 {
-    for &(id, t) in IVF_CODEC_TAGS {
+    for &(id, t) in FF_CODEC_BMP_TAGS {
         if id == AV_CODEC_ID_NONE {
             break;
         }
@@ -80,7 +79,7 @@ pub fn ivf_codec_get_id(tag: u32) -> i32 {
         }
     }
     let upper = toupper4(tag);
-    for &(id, t) in IVF_CODEC_TAGS {
+    for &(id, t) in FF_CODEC_BMP_TAGS {
         if id == AV_CODEC_ID_NONE {
             break;
         }
@@ -811,7 +810,25 @@ mod tests {
             ivf_codec_get_id(u32::from_le_bytes(*b"AVO1")),
             AV_CODEC_ID_NONE
         );
-        assert_eq!(ivf_codec_get_id(0), AV_CODEC_ID_NONE);
+        // The full ff_codec_bmp_tags table: non-IFV fourccs resolve too.
+        use rustmpeg_codec_core::codec_id::{
+            AV_CODEC_ID_H264, AV_CODEC_ID_MPEG4, AV_CODEC_ID_RAWVIDEO,
+        };
+        assert_eq!(
+            ivf_codec_get_id(u32::from_le_bytes(*b"H264")),
+            AV_CODEC_ID_H264
+        );
+        // Case-insensitive second pass.
+        assert_eq!(
+            ivf_codec_get_id(u32::from_le_bytes(*b"h264")),
+            AV_CODEC_ID_H264
+        );
+        assert_eq!(
+            ivf_codec_get_id(u32::from_le_bytes(*b"XVID")),
+            AV_CODEC_ID_MPEG4
+        );
+        // MKTAG(0,0,0,0) hits the rawvideo entry before the NONE terminator.
+        assert_eq!(ivf_codec_get_id(0), AV_CODEC_ID_RAWVIDEO);
     }
 
     #[test]
