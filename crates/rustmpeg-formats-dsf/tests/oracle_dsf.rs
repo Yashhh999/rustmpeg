@@ -115,13 +115,19 @@ fn check(f: &Fixture) {
         "{}",
         f.name
     );
+    // avpriv_set_pts_info(st, 64, 1, sample_rate) also sets the wrap bits.
+    assert_eq!(st.pts_wrap_bits, 64, "{}", f.name);
     // dsfdec.c contract: format is the DSD sample format and the demuxer
     // does not set a duration or a bit depth (ffprobe's values for those
     // come from the decoder).
     assert_eq!(st.codecpar.format, rustmpeg_util::AV_SAMPLE_FMT_DSD, "{}", f.name);
     assert_eq!(st.codecpar.bits_per_coded_sample, 0, "{}", f.name);
     assert_eq!(st.duration, AV_NOPTS_VALUE, "{}", f.name);
-    assert_eq!(mask.count_ones() as i32, st.codecpar.ch_layout.nb_channels, "{}", f.name);
+    // A mask of 0 is the UNSPEC channel order (no layout table match): the
+    // channel count then comes from the fmt chunk field.
+    if mask != 0 {
+        assert_eq!(mask.count_ones() as i32, st.codecpar.ch_layout.nb_channels, "{}", f.name);
+    }
     match st.codecpar.codec_id {
         AV_CODEC_ID_DSD_LSBF_PLANAR | AV_CODEC_ID_DSD_MSBF_PLANAR => {}
         other => panic!("{}: unexpected codec {other}", f.name),
@@ -227,6 +233,77 @@ fn dsf_header_validation() {
     assert_eq!(run(&bad), Err(AVERROR_INVALIDDATA));
     // truncated before the ID3 pointer.
     assert_eq!(run(&base[..20]), Err(AVERROR_INVALIDDATA));
+}
+
+/// `channel_type` 0 is the UNSPEC entry of `dsf_channel_layout[]` and any
+/// value past the 8-entry table leaves the layout untouched: the mask stays
+/// empty and the channel count comes from the fmt chunk field.
+///
+/// Oracle: `ffprobe -show_streams` on the patched `dsf_stereo_msb.dsf`
+/// reports `channels=2 channel_layout=unknown`, the same `sample_rate`,
+/// `bit_rate` and `time_base`, and the identical packet list.
+#[test]
+fn dsf_channel_type_unspec_uses_fmt_channels() {
+    for channel_type in [0u32, 8] {
+        let mut data = FIXTURES[0].dsf.to_vec();
+        data[48..52].copy_from_slice(&channel_type.to_le_bytes());
+        let mut demux = DsfDemuxer::new();
+        let mut ctx = AVFormatContext::new("t.dsf");
+        let mut io = MemoryIo::from_slice(&data);
+        demux.read_header(&mut ctx, &mut io).unwrap();
+        let st = &ctx.streams[0];
+        assert_eq!(st.codecpar.ch_layout.mask, 0, "channel type {channel_type}");
+        assert_eq!(st.codecpar.ch_layout.nb_channels, 2, "channel type {channel_type}");
+        assert_eq!(st.time_base, AVRational::new(1, 352800));
+        assert_eq!(st.pts_wrap_bits, 64);
+        let stream_tb = st.time_base;
+
+        // Packets are unaffected: compare against the original sidecar.
+        let mut lines = FIXTURES[0].txt.lines();
+        let _stream = lines.next().unwrap();
+        let mut off = 0usize;
+        for (idx, line) in lines.enumerate() {
+            let p = demux.read_packet(&mut ctx, &mut io).unwrap();
+            let size: usize = num(line, "size");
+            assert_eq!(p.size(), size, "pkt {idx}");
+            assert_eq!(p.pts, num::<i64>(line, "pts"), "pkt {idx}");
+            assert_eq!(p.duration, num::<i64>(line, "duration"), "pkt {idx}");
+            assert_eq!(p.pos, num::<i64>(line, "pos"), "pkt {idx}");
+            assert_eq!(p.time_base, stream_tb, "pkt {idx}");
+            assert_eq!(p.data(), &FIXTURES[0].pkts[off..off + size], "pkt {idx}");
+            off += size;
+        }
+        assert_eq!(off, FIXTURES[0].pkts.len());
+        assert_eq!(demux.read_packet(&mut ctx, &mut io).unwrap_err(), AVERROR_EOF);
+    }
+}
+
+/// A data chunk truncated inside the second packet: `av_get_packet`'s short
+/// read keeps the bytes it got and sets `AV_PKT_FLAG_CORRUPT`; the next call
+/// is AVERROR_EOF (never a zero-size packet loop).
+///
+/// Oracle: `ffprobe -show_packets -of compact` on `dsf_stereo_msb.dsf`
+/// truncated to 9284 bytes reports the second packet as
+/// `size=1000 pts=4096 duration=4096 pos=8284 flags=K_C` and then EOF.
+#[test]
+fn dsf_truncated_data_returns_short_corrupt_packet() {
+    let data = &FIXTURES[0].dsf[..9284];
+    let mut demux = DsfDemuxer::new();
+    let mut ctx = AVFormatContext::new("t.dsf");
+    let mut io = MemoryIo::from_slice(data);
+    demux.read_header(&mut ctx, &mut io).unwrap();
+
+    let p0 = demux.read_packet(&mut ctx, &mut io).unwrap();
+    assert_eq!((p0.size(), p0.pts, p0.duration, p0.pos), (8192, 0, 4096, 92));
+    assert_eq!(p0.flags, 0);
+    assert_eq!(p0.data(), &FIXTURES[0].pkts[..8192]);
+
+    let p1 = demux.read_packet(&mut ctx, &mut io).unwrap();
+    assert_eq!((p1.size(), p1.pts, p1.duration, p1.pos), (1000, 4096, 4096, 8284));
+    assert_eq!(p1.flags & rustmpeg_util::pkt_flag::CORRUPT, rustmpeg_util::pkt_flag::CORRUPT);
+    assert_eq!(p1.data(), &FIXTURES[0].pkts[8192..9192]);
+
+    assert_eq!(demux.read_packet(&mut ctx, &mut io).unwrap_err(), AVERROR_EOF);
 }
 
 #[test]

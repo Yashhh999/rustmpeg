@@ -721,6 +721,58 @@ fn iff_probe_rejects_unknown_forms() {
     assert_eq!(IffDemuxer::new().probe(&d), 0);
 }
 
+/// `parse_dsd_prop`'s ABSS chunk: hour/min/sec and the 32-bit sample count
+/// become `absolute_start_time`, formatted exactly like C's
+/// `snprintf(abss, sizeof(abss) == 24, "%02dh:%02dm:%02ds:%d", ...)` - i.e.
+/// truncated to 23 bytes.
+///
+/// The chunk is appended to the PROP payload of `dsd_dff.dff` (PROP size
+/// updated) with hour=65535, min=255, sec=255, sample=0x80000000.
+/// Oracle: `ffprobe -show_streams` on the patched file prints
+/// `TAG:absolute_start_time=65535h:255m:255s:-21474` (and the unchanged
+/// `TAG:comment_time=2028-01-01 01:01`).
+#[test]
+fn iff_abss_metadata_truncates_like_snprintf() {
+    let data = IFF_FIXTURES[0].data;
+    let prop = data.windows(4).position(|w| w == b"PROP").unwrap();
+    let prop_size = u64::from_be_bytes(data[prop + 4..prop + 12].try_into().unwrap());
+    let prop_end = prop + 12 + prop_size as usize;
+
+    let mut abss = Vec::new();
+    abss.extend_from_slice(b"ABSS");
+    abss.extend_from_slice(&8u64.to_be_bytes());
+    abss.extend_from_slice(&[0xff, 0xff, 0xff, 0xff, 0x80, 0, 0, 0]);
+
+    let mut patched = Vec::new();
+    patched.extend_from_slice(&data[..prop_end]);
+    patched.extend_from_slice(&abss);
+    patched.extend_from_slice(&data[prop_end..]);
+    patched[prop + 4..prop + 12]
+        .copy_from_slice(&(prop_size + abss.len() as u64).to_be_bytes());
+    // Keep the outer FRM8 chunk size consistent (the demuxer skips it).
+    let frm8_size = u64::from_be_bytes(patched[4..12].try_into().unwrap());
+    patched[4..12].copy_from_slice(&(frm8_size + abss.len() as u64).to_be_bytes());
+
+    let mut demux = IffDemuxer::new();
+    let mut ctx = AVFormatContext::new("t.dff");
+    let mut io = MemoryIo::from_slice(&patched);
+    demux.read_header(&mut ctx, &mut io).unwrap();
+    assert_eq!(
+        ctx.streams[0].metadata,
+        vec![
+            (
+                "absolute_start_time".to_string(),
+                "65535h:255m:255s:-21474".to_string()
+            ),
+            ("comment_time".to_string(), "2028-01-01 01:01".to_string()),
+        ]
+    );
+    // The audio packets are unaffected: still the DSD body.
+    let p = demux.read_packet(&mut ctx, &mut io).unwrap();
+    assert_eq!(p.stream_index, 0);
+    assert_eq!(p.size(), 3000);
+}
+
 #[test]
 fn iff_oracle_maud_alaw() {
     check_iff(&IFF_FIXTURES[7]);

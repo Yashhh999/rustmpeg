@@ -17,6 +17,9 @@
 //! * Compressed ID3v2 frames are skipped: the reference FFmpeg build has zlib,
 //!   but this workspace has no zlib implementation to port against.
 //!   Encrypted frames are skipped exactly like upstream.
+//! * The deprecated `AVFMT_FLAG_LEGACY_ID3V2_COMM_KEYS` export of COMM
+//!   descriptors as metadata keys is not modelled (the flag is off by
+//!   default).
 //! * `AVFormatContext` metadata is the port's `AVDictionary`; the `ID3 `
 //!   chunk metadata is written there (upstream `s->metadata`). `AVStream` and
 //!   `AVChapter` metadata use the port's `Vec<(String, String)>` dictionary
@@ -45,7 +48,8 @@ use rustmpeg_format_core::avio::AvioRead;
 use rustmpeg_format_core::context::{disposition, AVFormatContext};
 use rustmpeg_util::opt::{AV_DICT_DEDUP, AV_DICT_DONT_OVERWRITE, AV_DICT_MATCH_CASE, AV_DICT_MULTIKEY};
 use rustmpeg_util::{
-    av_dict_get, av_dict_set, pkt_flag, AVDictionary, AVERROR_INVALIDDATA, AVPacket, AVRational,
+    av_dict_get, av_dict_set, pkt_flag, AVDictionary, AVERROR_INVALIDDATA, AV_NOPTS_VALUE, AVPacket,
+    AVRational,
 };
 
 /// `ID3v2_HEADER_SIZE`.
@@ -707,6 +711,10 @@ fn decode_str(io: &mut dyn AvioRead, encoding: i32, maxread: &mut i32) -> Result
 
     if ch != 0 {
         out.push(0);
+    } else if out.is_empty() {
+        // avio_close_dyn_buf() returns 0 when nothing was written: C frees the
+        // buffer and returns AVERROR(ENOMEM) without updating *maxread.
+        return Err(-12);
     }
     *maxread = left;
     Ok(out)
@@ -1763,7 +1771,7 @@ fn new_chapter(
     end: i64,
     title: &str,
 ) -> Option<usize> {
-    if start > end {
+    if end != AV_NOPTS_VALUE && start > end {
         return None;
     }
     let mut idx: Option<usize> = None;

@@ -26,15 +26,14 @@
 
 use rustmpeg_codec_core::avcodec::av_get_bits_per_sample;
 use rustmpeg_codec_core::codec_id::*;
+use rustmpeg_format_core::avformat::avpriv_set_pts_info;
 use rustmpeg_format_core::avio::AvioRead;
 use rustmpeg_format_core::context::{AVFormatContext, InputFormat, AVStream};
 use rustmpeg_util::opt::av_dict_set;
 use rustmpeg_util::pixfmt::{
     AV_PIX_FMT_ABGR, AV_PIX_FMT_ARGB, AV_PIX_FMT_BGRA, AV_PIX_FMT_RGB24, AV_PIX_FMT_RGBA,
 };
-use rustmpeg_util::{
-    AVERROR_EOF, AVERROR_INVALIDDATA, AVERROR_PATCHWELCOME, AVPacket, AVRational,
-};
+use rustmpeg_util::{AVERROR_EOF, AVERROR_INVALIDDATA, AVERROR_PATCHWELCOME, AVPacket};
 
 const fn fourcc(s: [u8; 4]) -> u32 {
     u32::from_le_bytes(s)
@@ -221,7 +220,9 @@ fn ffio_read_size(io: &mut dyn AvioRead, buf: &mut [u8]) -> i32 {
     AVERROR_INVALIDDATA
 }
 
-/// `av_get_packet`: read up to `size` bytes; an empty result is AVERROR_EOF.
+/// `av_get_packet`: read up to `size` bytes; a short read sets
+/// `AV_PKT_FLAG_CORRUPT` and an empty result is AVERROR_EOF (C returns 0 with
+/// an unref'd packet, which the core drops and retries until EOF).
 fn av_get_packet(io: &mut dyn AvioRead, size: i32) -> Result<AVPacket, i32> {
     if size < 0 || size > i32::MAX - AV_INPUT_BUFFER_PADDING_SIZE as i32 {
         return Err(EINVAL);
@@ -234,6 +235,9 @@ fn av_get_packet(io: &mut dyn AvioRead, size: i32) -> Result<AVPacket, i32> {
     }
     data.truncate(ret);
     let mut pkt = AVPacket::new(&data);
+    if ret < size as usize {
+        pkt.flags |= rustmpeg_util::pkt_flag::CORRUPT;
+    }
     pkt.pos = pos;
     Ok(pkt)
 }
@@ -368,16 +372,6 @@ fn new_stream(
     }
 }
 
-/// `avpriv_set_pts_info(st, bits, 1, rate)`.
-fn set_pts_info(st: &mut AVStream, pts_wrap_bits: i32, rate: u32) {
-    if rate == 0 {
-        // av_reduce rejects a zero denominator; the C helper returns early.
-        return;
-    }
-    st.time_base = AVRational::new(1, rate as i32);
-    st.pts_wrap_bits = pts_wrap_bits;
-}
-
 impl IffDemuxer {
     #[must_use]
     pub fn new() -> Self {
@@ -492,7 +486,7 @@ impl IffDemuxer {
                     let hour = avio_rb16(io);
                     let min = avio_r8(io);
                     let sec = avio_r8(io);
-                    let abss = format!(
+                    let mut abss = format!(
                         "{:02}h:{:02}m:{:02}s:{}",
                         hour,
                         min,
@@ -500,6 +494,9 @@ impl IffDemuxer {
                         // C passes unsigned avio_rb32() to %d.
                         avio_rb32(io) as i32
                     );
+                    // snprintf(abss, sizeof(abss) == 24, ...) truncates to 23
+                    // bytes (all fields are ASCII).
+                    abss.truncate(23);
                     stream_dict_set(&mut ctx.streams[st], "absolute_start_time", &abss);
                 }
                 t if t == fourcc(*b"CHNL") => {
@@ -1023,7 +1020,7 @@ impl InputFormat for IffDemuxer {
                     }
                     let sr = avio_rb32(io);
                     ctx.streams[i].codecpar.sample_rate = sr as i32;
-                    set_pts_info(&mut ctx.streams[i], 64, sr);
+                    avpriv_set_pts_info(&mut ctx.streams[i], 64, 1, sr);
                     avio_skip(io, 2);
                 }
                 ID_ANNO | ID_TEXT => metadata_tag = Some("comment"),
@@ -1151,7 +1148,7 @@ impl InputFormat for IffDemuxer {
 
         if let Some(i) = sta {
             let st = &mut ctx.streams[i];
-            set_pts_info(st, 32, st.codecpar.sample_rate as u32);
+            avpriv_set_pts_info(st, 32, 1, st.codecpar.sample_rate as u32);
             if st.codecpar.codec_id != AV_CODEC_ID_NONE {
                 // codec_id already set by PROP or SXHD chunk
             } else if self.form_tag == ID_16SV {
@@ -1193,7 +1190,7 @@ impl InputFormat for IffDemuxer {
         if let Some(i) = stv {
             self.bpp = ctx.streams[i].codecpar.bits_per_coded_sample as u32;
             if self.form_tag == ID_ANIM {
-                set_pts_info(&mut ctx.streams[i], 32, 60);
+                avpriv_set_pts_info(&mut ctx.streams[i], 32, 1, 60);
             }
             if (screenmode & 0x800) != 0 && self.bpp <= 8 {
                 self.ham = if self.bpp > 6 { 6 } else { 4 };

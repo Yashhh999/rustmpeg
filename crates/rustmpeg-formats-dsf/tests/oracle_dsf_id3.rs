@@ -165,6 +165,70 @@ fn dsdiff_id3_chunk_metadata_apic_and_packets() {
     assert_eq!(demux.read_packet(&mut ctx, &mut io).unwrap_err(), AVERROR_EOF);
 }
 
+fn syncsafe(n: u32) -> [u8; 4] {
+    [
+        (n >> 21) as u8 & 0x7f,
+        (n >> 14) as u8 & 0x7f,
+        (n >> 7) as u8 & 0x7f,
+        n as u8 & 0x7f,
+    ]
+}
+
+/// A CHAP frame in the DSF ID3 tag becomes a chapter through `read_id3`
+/// (`ff_id3v2_parse_chapters`), without touching the audio packets.
+///
+/// The tag is appended to `dsf_stereo_msb.dsf` and the ID3 pointer in the
+/// DSD chunk updated.  Oracle: `ffprobe -show_chapters` on that file reports
+/// `id=0 time_base=1/1000 start=100 end=400 TAG:title=Chapter 1`.
+#[test]
+fn dsf_id3_chap_creates_chapter() {
+    let mut data = include_bytes!("data/dsf_stereo_msb.dsf").to_vec();
+
+    // CHAP frame: element id "ch1", start 100, end 400, 8 skipped bytes,
+    // then an embedded v2.4 TIT2 frame.
+    let mut chap = Vec::new();
+    chap.extend_from_slice(b"ch1\0");
+    chap.extend_from_slice(&100u32.to_be_bytes());
+    chap.extend_from_slice(&400u32.to_be_bytes());
+    chap.extend_from_slice(&[0u8; 8]);
+    let payload = b"\x03Chapter 1\0";
+    chap.extend_from_slice(b"TIT2");
+    chap.extend_from_slice(&syncsafe(payload.len() as u32));
+    chap.extend_from_slice(&[0, 0]);
+    chap.extend_from_slice(payload);
+
+    let mut body = Vec::new();
+    body.extend_from_slice(b"CHAP");
+    body.extend_from_slice(&syncsafe(chap.len() as u32));
+    body.extend_from_slice(&[0, 0]);
+    body.extend_from_slice(&chap);
+
+    let mut tag = b"ID3\x04\x00\x00".to_vec();
+    tag.extend_from_slice(&syncsafe(body.len() as u32));
+    tag.extend_from_slice(&body);
+
+    let id3pos = data.len() as u64;
+    data.extend_from_slice(&tag);
+    data[20..28].copy_from_slice(&id3pos.to_le_bytes());
+
+    let mut demux = DsfDemuxer::new();
+    let mut ctx = AVFormatContext::new("t.dsf");
+    let mut io = MemoryIo::from_slice(&data);
+    demux.read_header(&mut ctx, &mut io).unwrap();
+
+    assert_eq!(ctx.chapters.len(), 1);
+    let ch = &ctx.chapters[0];
+    assert_eq!(ch.id, 0);
+    assert_eq!(ch.time_base, rustmpeg_util::AVRational::new(1, 1000));
+    assert_eq!(ch.start, 100);
+    assert_eq!(ch.end, 400);
+    assert_eq!(ch.metadata, pairs(&[("title", "Chapter 1")]));
+
+    // The audio packets end before the tag.
+    let p = demux.read_packet(&mut ctx, &mut io).unwrap();
+    assert_eq!(p.size(), 8192);
+}
+
 /// An `ID3 ` chunk smaller than the tag it contains: `ff_id3v2_read` parses
 /// the tag anyway (max_search_size only bounds the search start), and iff.c
 /// then rejects the chunk because more bytes were consumed than declared.

@@ -22,6 +22,62 @@
 //! - The last-packet path (data chunk larger than the audio described by
 //!   `sample count`, i.e. padded final block and/or trailing tag bytes)
 //!   follows the C per-channel read/skip loop literally.
+//!
+//! # Upstream audit (FFmpeg release/9.1)
+//!
+//! Every function of the ported C files was compared line by line with
+//! release/9.1.  "ported" means the control flow, side effects and return
+//! values match the C; deviations are listed under each table.
+//!
+//! ## `libavformat/dsfdec.c`
+//!
+//! | C | Rust | Status |
+//! |---|---|---|
+//! | `dsf_probe` | [`probe_bytes`] | ported |
+//! | `dsf_channel_layout[]` | [`DSF_CHANNEL_LAYOUT_MASKS`] | ported (masks; the UNSPEC entry has no mask in the local layout model) |
+//! | `read_id3` | `read_id3` | ported; the `AVIO_SEEKABLE_NORMAL` guard is approximated by the failing seek |
+//! | `dsf_read_header` | [`DsfDemuxer::read_header`] | ported |
+//! | `dsf_read_packet` | [`DsfDemuxer::read_packet`] | ported |
+//! | `ff_dsf_demuxer` | `impl InputFormat for DsfDemuxer` | ported; `AVFMT_GENERIC_INDEX`/`AVFMT_NO_BYTE_SEEK` are not modelled (there is no read seek) |
+//!
+//! Deviations:
+//! - `pkt->dts` is set to `pts`.  `dsfdec.c` leaves `AV_NOPTS_VALUE`; the local
+//!   model stores what the core's `compute_pkt_fields` would synthesize, and
+//!   the oracle sidecars only carry `pts`.
+//! - In the last-packet path a `packet_size` above `INT_MAX` is rejected with
+//!   `AVERROR_INVALIDDATA`; C truncates the `int64_t` to the `int` parameter
+//!   of `av_new_packet`/`avio_read`.
+//!
+//! ## `libavformat/iff.c` ([`iff`])
+//!
+//! | C | Rust | Status |
+//! |---|---|---|
+//! | `get_metadata` | `IffDemuxer::get_metadata` | ported (av_dict_set errors are propagated; C ignores them) |
+//! | `iff_probe` | `IffDemuxer::probe` | ported |
+//! | `parse_dsd_diin` | `IffDemuxer::parse_dsd_diin` | ported |
+//! | `parse_dsd_prop` | `IffDemuxer::parse_dsd_prop` | ported (CHNL sets mask+channels only) |
+//! | `read_dst_frame` | `IffDemuxer::read_dst_frame` | ported |
+//! | `new_stream` | `new_stream` | ported (allocation cannot fail in the local model) |
+//! | `iff_read_header` | `IffDemuxer::read_header` | ported |
+//! | `get_anim_duration` | `IffDemuxer::get_anim_duration` | ported (including the `size + size & 1` == 0 precedence quirk) |
+//! | `get_sbdy_offset` | `IffDemuxer::get_sbdy_offset` | ported (same quirk) |
+//! | `iff_read_packet` | `IffDemuxer::read_packet` | ported (`av_assert0(0)` returns `AVERROR_INVALIDDATA` because it is unreachable after header validation) |
+//! | `ff_iff_demuxer` | `impl InputFormat for IffDemuxer` | ported; the demuxer flags are not modelled |
+//!
+//! The `av_log`/`avpriv_request_sample` side effects are not reproduced (the
+//! error codes are).  `AVStream`/`AVChapter` metadata uses the local
+//! `Vec<(String, String)>` dictionary, whose `av_dict_set` overwrite order
+//! (swap-with-last, then append) matches `libavutil/dict.c`.
+//!
+//! ## Other modules
+//!
+//! [`dss`] ports every function of `libavformat/dss.c`; [`id3v2`] ports the
+//! `libavformat/id3v2.c` functions the DSF/DSDIFF paths call: `ff_id3v2_match`,
+//! `ff_id3v2_tag_len`, `id3v2_parse`, `read_ttag`, `read_lang_descr_tag`,
+//! `read_geobtag`, `read_apic`, `read_priv`, `read_chapter`, `decode_str`,
+//! `get_size`, `check_tag`, `merge_date`, `ff_metadata_conv`, `ff_id3v2_read`,
+//! `ff_id3v2_parse_apic` and `ff_id3v2_parse_chapters` (compressed frames are
+//! skipped because the workspace has no zlib port; see [`id3v2`]'s docs).
 
 #![forbid(unsafe_code)]
 
@@ -30,9 +86,10 @@ pub mod id3v2;
 pub mod iff;
 
 use rustmpeg_codec_core::codec_id::*;
+use rustmpeg_format_core::avformat::avpriv_set_pts_info;
 use rustmpeg_format_core::avio::AvioRead;
 use rustmpeg_format_core::context::{InputFormat, AVFormatContext};
-use rustmpeg_util::{AVPacket, AVERROR_EOF, AVERROR_INVALIDDATA, AVRational};
+use rustmpeg_util::{AVPacket, AVERROR_EOF, AVERROR_INVALIDDATA};
 
 fn rl32(d: &[u8], o: usize) -> u32 {
     u32::from_le_bytes([d[o], d[o + 1], d[o + 2], d[o + 3]])
@@ -168,7 +225,7 @@ impl InputFormat for DsfDemuxer {
     }
 
     fn read_header(&mut self, ctx: &mut AVFormatContext, io: &mut dyn AvioRead) -> Result<(), i32> {
-        skip(io, 4)?; // "DSD " (probe already matched it)
+        let _ = skip(io, 4); // "DSD " (probe already matched it)
         if read_rl64(io)? != 28 {
             return Err(AVERROR_INVALIDDATA);
         }
@@ -176,7 +233,7 @@ impl InputFormat for DsfDemuxer {
         // Primary stream is created before any ID3 cover-art streams.
         ctx.new_stream();
 
-        skip(io, 8)?; // file size
+        let _ = skip(io, 8); // file size
         let id3pos = read_rl64(io)?;
         read_id3(ctx, io, id3pos);
         let _ = io.avio_seek(28, 0);
@@ -227,12 +284,10 @@ impl InputFormat for DsfDemuxer {
         }
         st.codecpar.block_align = block_align * channels;
         st.codecpar.bit_rate = i64::from(channels) * 8 * i64::from(sample_rate);
-        if sample_rate > 0 {
-            // avpriv_set_pts_info(st, 64, 1, sample_rate); den 0 leaves the
-            // stream time base untouched (av_reduce rejects it).
-            st.time_base = AVRational::new(1, sample_rate);
-        }
-        skip(io, 4)?; // reserved
+        // avpriv_set_pts_info(st, 64, 1, sample_rate): av_reduce()s the time
+        // base (den 0 is rejected) and sets pts_wrap_bits = 64.
+        avpriv_set_pts_info(st, 64, 1, sample_rate as u32);
+        let _ = skip(io, 4); // reserved
 
         // data chunk
         self.data_end = io.avio_tell() as u64;
@@ -285,7 +340,7 @@ impl InputFormat for DsfDemuxer {
                     return Err(AVERROR_EOF);
                 }
                 dst += n;
-                skip(io, skip_ch as i64)?;
+                let _ = skip(io, skip_ch as i64);
             }
             let mut pkt = AVPacket::new(&data);
             pkt.pos = pos;
@@ -303,8 +358,18 @@ impl InputFormat for DsfDemuxer {
         let size = (self.data_end.wrapping_sub(pos as u64)).min(block_align as u64) as usize;
         let mut data = vec![0u8; size];
         let n = read_up_to(io, &mut data)?;
+        if n == 0 {
+            // av_get_packet() unrefs the packet and returns 0; the core drops
+            // the empty packet and the next avio_read hits EOF. Returning EOF
+            // here is the observable equivalent (and never loops).
+            return Err(AVERROR_EOF);
+        }
         data.truncate(n);
         let mut pkt = AVPacket::new(&data);
+        // append_packet_chunked(): a short read marks the packet corrupt.
+        if n < size {
+            pkt.flags |= rustmpeg_util::pkt_flag::CORRUPT;
+        }
         pkt.pos = pos;
         pkt.stream_index = 0;
         pkt.pts = (pos - self.data_offset) / i64::from(channels);
