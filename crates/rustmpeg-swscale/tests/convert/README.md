@@ -42,6 +42,16 @@ Bayer sources have no testsrc2 counterpart; their `.src` is a gray/gray16
 ramp reinterpreted as raw Bayer data, and the reference is generated from
 that exact file:
 
+The packed-RGB(A) fixtures whose name contains `_alpha` use a source with a
+synthetic alpha ramp (testsrc2's alpha channel is constant 255), so the alpha
+readers are exercised with non-trivial values:
+
+```sh
+ffmpeg -f lavfi -i testsrc2=size=64x48 -frames:v 1 \
+       -vf "format=rgba,geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='X*4+Y*2'" \
+       -pix_fmt rgba NAME.src
+```
+
 ## Matrix
 
 | fixture | path exercised |
@@ -128,17 +138,38 @@ Newer additions (the second wave):
 | `abgr_to_rgb24`, `rgb24_to_abgr`, `rgb555le_to_bgr32_1` | `ALT32_CORR` pointer adjustments of `rgbToRgbWrapper` (`*_1` formats) |
 | `ya8_to_rgba`, `ya8_to_bgra`, `ya8_to_rgb24`, `ya8_to_rgba_80x60_bicubic` | YA8 through the general graph (luma = even bytes, alpha = odd bytes) |
 
+Newer additions (the third wave - planar RGB output, packed-RGB alpha input,
+16-bit big-endian packed RGB input and the 8/4/48-bit direct converters):
+
+| fixture | path exercised |
+| --- | --- |
+| `ya8_to_gbrp/gbrap`, `gray8_to_gbrp`, `yuv420p_to_gbrp`, `yuva420p_to_gbrp`, `yuv420p16le_to_gbrp`, `x2rgb10le_to_gbrp`, `rgb48le/be_to_gbrp`, `rgb565be_to_gbrp`, `p010le_to_gbrp`, `yuv444p_to_gbrp_37x23_bicubic`, `yuv420p_to_gbrp_{80x60_bicubic,80x60_fastbilin,37x23_bicubic}`, `yuv422p_to_gbrp`, `yuv420p_to_gbrp_37x24`, `yuv422p_to_gbrp_37x24` | `yuv2gbrp_full_X_c`: planar RGB output of the general graph (G/B/R plane order, 8-bit) |
+| `yuv420p_to_gbrap`, `yuva420p_to_gbrap`, `yuv420p_to_gbrp10le/12le/14be/16le/16be`, `yuv420p_to_gbrp16le_80x60_bicubic`, `yuv420p_to_gbrp16be_80x60_bicubic`, `yuv420p_to_gbrp10msble`, `yuv420p_to_gbrp10msble_80x60_bicubic` | planar RGB output at 9-16 bit and the MSB variants (`yuv2gbrpmsb_full_X_c`), both endiannesses |
+| `yuva420p16le_to_gbrap16le`, `yuva420p_to_gbrap12be` | `yuv2gbrp16_full_X_c` (16-bit) and the 9-14-bit alpha path of `yuv2gbrp_full_X_c` |
+| `rgba_to_yuva420p`, `bgra_to_yuva420p`, `rgba64le/be_to_yuva420p`, `rgba64le_to_gbrap`, `rgba_to_gbrap16le`, `rgba64le_to_gbrap16le`, `rgba64be_to_gbrap16be` | packed-RGB alpha input to an alpha destination (`rgbaToA_c`, `rgba64leToA_c`, `rgba64beToA_c`) |
+| `rgba/bgra/argb/abgr_alpha_to_yuva420p`, `rgba64le_alpha_to_gbrap16le`, `rgba64be_alpha_to_gbrap16be`, `rgba_alpha_to_gbrap16le` | same paths with a non-constant alpha ramp in the source (see Generation) |
+| `argb_to_yuv420p/yuv444p/yuva420p`, `abgr_to_yuv420p/yuva420p` | ARGB/ABGR as general-graph input (`rgb32`/`bgr32` parameter blocks with `shp = 8`) and `abgrToA_c` alpha |
+| `rgb565be/bgr565be/rgb555be/bgr555be/rgb444be/bgr444be_to_yuv420p` | big-endian 15/16/12-bit packed RGB input (`rgb16be`/`bgr16be`/... readers) |
+| `yuv420p_to_rgb8/bgr8/rgb4/bgr4/rgb4_byte/bgr4_byte`, `yuv422p_to_rgb8/rgb4` | `yuv2rgb_c_8_ordered_dither`, `..._4_ordered_dither`, `..._4b_ordered_dither` (`ff_dither_8x8_32/73/220`) |
+| `yuv420p_to_rgb48le/rgb48be/bgr48le`, `yuv422p_to_rgb48le`, `yuv420p_to_rgb48le_37x24` | `yuv2rgb_c_48` / `yuv2rgb_c_bgr48` / `yuv422p_rgb48_c` (`PUTRGB48`/`PUTBGR48`) |
+| `yuv420p_to_gbrp` (unscaled), `yuv422p_to_gbrp` (unscaled) | `yuv420p_gbrp_c` / `yuv422p_gbrp_c` (`PUTGBRP` direct converters) |
+| `rgb48le_to_gbrp12le`, `rgba64le_to_gbrp9le`, `gbrp14le_to_rgb48le` | `Rgb16ToPlanarRgb16Wrapper` / `planarRgb16ToRgb16Wrapper` for the gbrp9/12/14 destinations (format ids 134-137) |
+| `yuv444p_to_yuv420p` | full-resolution chroma through the vertical scaler |
+
 ## Limits
 
-* Planar RGB output (GBRP/GBRAP) from the general graph is not ported:
-  `ya8 -> gbrp`, `x2rgb10le -> gbrp` and similar are rejected at context
-  init.
-* Packed-RGB alpha input to an alpha destination is not ported.
-* 16-bit packed RGB sources are accepted by the general graph only in their
-  little-endian variants (`rgb565le`, `rgb555le`, `rgb444le`, ...).
-* The direct YUV -> packed RGB converters for 8-bit/4-bit and 48-bit RGB
-  (`yuv2rgb_c_8_ordered_dither`, `yuv2rgb_c_4*`, `yuv2rgb_c_48`, ...) are not
-  ported; only the 24/32-bit and 15/16/12-bit ordered-dither converters are.
+* Planar RGB(A) as general-graph *input* (e.g. `gbrp -> yuv420p`) is not
+  ported (`readLumPlanar`/`readChrPlanar`/`readAlpPlanar`); planar RGB is
+  supported as an output and through the unscaled RGB wrappers.
+* The partial-width tails of the 8/4-bit ordered-dither direct converters
+  (`yuv2rgb_c_{8,4,4b}_ordered_dither`) are not oracle-comparable for widths
+  that are not a multiple of 8: upstream's tail blocks leave bytes unwritten
+  (the reference then contains leftover buffer content), and odd widths force
+  full-chroma interpolation which selects a different output path. Fixtures
+  use widths divisible by 8.
+* Planar YUV output depths 9-14 are only reached through
+  `planarCopyWrapper`; the general-graph planar writer handles 8 and 16 bit
+  (plus the planar-RGB X writer, which covers 8-16).
 * The YA8 kernels inside `palToRgbWrapper`/`palToGbrpWrapper` are
   unreachable in 9.1 (`usePal` does not list YA8); YA8 is handled by the
   general graph instead, with fixtures above.

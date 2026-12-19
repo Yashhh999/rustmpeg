@@ -212,6 +212,29 @@ fn read_u16_at(data: &[u8], idx: usize, be: bool) -> u16 {
     }
 }
 
+/// 15/16/12-bit packed RGB input parameters, for both endiannesses. The
+/// component masks are endian-independent: `read_packed` reads the 16-bit
+/// sample with the byte order of `Rgb32Params::be` first.
+fn rgb16_params(fmt: i32) -> Option<Rgb32Params> {
+    let (mut p, be) = match fmt {
+        AV_PIX_FMT_RGB565LE => (RGB16_PARAMS_RGB565, false),
+        crate::fmt::AV_PIX_FMT_RGB565BE => (RGB16_PARAMS_RGB565, true),
+        AV_PIX_FMT_BGR565LE => (RGB16_PARAMS_BGR565, false),
+        crate::fmt::AV_PIX_FMT_BGR565BE => (RGB16_PARAMS_BGR565, true),
+        AV_PIX_FMT_RGB555LE => (RGB16_PARAMS_RGB555, false),
+        crate::fmt::AV_PIX_FMT_RGB555BE => (RGB16_PARAMS_RGB555, true),
+        AV_PIX_FMT_BGR555LE => (RGB16_PARAMS_BGR555, false),
+        crate::fmt::AV_PIX_FMT_BGR555BE => (RGB16_PARAMS_BGR555, true),
+        crate::fmt::AV_PIX_FMT_RGB444LE => (RGB16_PARAMS_RGB444, false),
+        crate::fmt::AV_PIX_FMT_RGB444BE => (RGB16_PARAMS_RGB444, true),
+        crate::fmt::AV_PIX_FMT_BGR444LE => (RGB16_PARAMS_BGR444, false),
+        crate::fmt::AV_PIX_FMT_BGR444BE => (RGB16_PARAMS_BGR444, true),
+        _ => return None,
+    };
+    p.be = be;
+    Some(p)
+}
+
 // Parameter blocks for the 32-bit RGB input templates. Note the upstream
 // naming: `rgb32ToY` is applied to AV_PIX_FMT_BGR32 (RGBA on LE) and
 // `bgr32ToY` to AV_PIX_FMT_RGB32 (BGRA on LE).
@@ -236,6 +259,40 @@ const RGB32_PARAMS_BGRA: Rgb32Params = Rgb32Params {
     shg: 0,
     shb: 0,
     shp: 0,
+    maskr: 0xFF0000,
+    maskg: 0xFF00,
+    maskb: 0x00FF,
+    rsh: 8,
+    gsh: 0,
+    bsh: 8,
+    s: 23,
+    step: 4,
+    be: false,
+    origin_565: false,
+};
+// `rgb32`/`bgr32` (32-bit RGB with the first byte skipped by `shp = 8`):
+// ARGB has alpha first, ABGR has alpha last.
+const RGB32_PARAMS_ARGB: Rgb32Params = Rgb32Params {
+    shr: 0,
+    shg: 0,
+    shb: 16,
+    shp: 8,
+    maskr: 0x00FF,
+    maskg: 0xFF00,
+    maskb: 0xFF0000,
+    rsh: 8,
+    gsh: 0,
+    bsh: 8,
+    s: 23,
+    step: 4,
+    be: false,
+    origin_565: false,
+};
+const RGB32_PARAMS_ABGR: Rgb32Params = Rgb32Params {
+    shr: 16,
+    shg: 0,
+    shb: 0,
+    shp: 8,
     maskr: 0xFF0000,
     maskg: 0xFF00,
     maskb: 0x00FF,
@@ -469,6 +526,9 @@ impl PackedYuv {
 pub enum Out {
     /// Planar YUV / gray destination at the given bit depth.
     Planar { depth: i32 },
+    /// Planar RGB(A) destination (`yuv2gbrp_full_X_c`, `yuv2gbrpmsb_full_X_c`
+    /// and `yuv2gbrp16_full_X_c`) at the given bit depth.
+    PlanarRgb { depth: i32, msb: bool },
     /// Packed 8-bit RGB destination.
     Packed8 { target: Packed8, full: bool },
     /// Packed YUV422 destination (`yuv2422` writers; never "full").
@@ -536,14 +596,13 @@ impl GeneralCtx {
                 AV_PIX_FMT_BGR24 => LumIn::Bgr24,
                 AV_PIX_FMT_RGBA => LumIn::Rgb32(RGB32_PARAMS_RGBA),
                 AV_PIX_FMT_BGRA => LumIn::Rgb32(RGB32_PARAMS_BGRA),
+                AV_PIX_FMT_ARGB => LumIn::Rgb32(RGB32_PARAMS_ARGB),
+                AV_PIX_FMT_ABGR => LumIn::Rgb32(RGB32_PARAMS_ABGR),
                 fmt::AV_PIX_FMT_X2RGB10LE => LumIn::Rgb32(RGB32_PARAMS_X2RGB10),
                 fmt::AV_PIX_FMT_X2BGR10LE => LumIn::Rgb32(RGB32_PARAMS_X2BGR10),
-                AV_PIX_FMT_RGB565LE => LumIn::Rgb32(RGB16_PARAMS_RGB565),
-                AV_PIX_FMT_BGR565LE => LumIn::Rgb32(RGB16_PARAMS_BGR565),
-                AV_PIX_FMT_RGB555LE => LumIn::Rgb32(RGB16_PARAMS_RGB555),
-                AV_PIX_FMT_BGR555LE => LumIn::Rgb32(RGB16_PARAMS_BGR555),
-                fmt::AV_PIX_FMT_RGB444LE => LumIn::Rgb32(RGB16_PARAMS_RGB444),
-                fmt::AV_PIX_FMT_BGR444LE => LumIn::Rgb32(RGB16_PARAMS_BGR444),
+                _ if rgb16_params(src_fmt).is_some() => {
+                    LumIn::Rgb32(rgb16_params(src_fmt).expect("checked"))
+                }
                 AV_PIX_FMT_YUYV422 => LumIn::Yuyv422,
                 fmt::AV_PIX_FMT_YVYU422 => LumIn::Yuyv422,
                 AV_PIX_FMT_UYVY422 => LumIn::Uyvy422,
@@ -595,6 +654,20 @@ impl GeneralCtx {
                         ChrIn::Rgb32Full(RGB32_PARAMS_BGRA)
                     }
                 }
+                AV_PIX_FMT_ARGB => {
+                    if sws.chr_src_h_sub > 0 {
+                        ChrIn::Rgb32Half(RGB32_PARAMS_ARGB)
+                    } else {
+                        ChrIn::Rgb32Full(RGB32_PARAMS_ARGB)
+                    }
+                }
+                AV_PIX_FMT_ABGR => {
+                    if sws.chr_src_h_sub > 0 {
+                        ChrIn::Rgb32Half(RGB32_PARAMS_ABGR)
+                    } else {
+                        ChrIn::Rgb32Full(RGB32_PARAMS_ABGR)
+                    }
+                }
                 fmt::AV_PIX_FMT_X2RGB10LE => {
                     if sws.chr_src_h_sub > 0 {
                         ChrIn::Rgb32Half(RGB32_PARAMS_X2RGB10)
@@ -609,16 +682,8 @@ impl GeneralCtx {
                         ChrIn::Rgb32Full(RGB32_PARAMS_X2BGR10)
                     }
                 }
-                AV_PIX_FMT_RGB565LE | AV_PIX_FMT_BGR565LE | AV_PIX_FMT_RGB555LE
-                | AV_PIX_FMT_BGR555LE | fmt::AV_PIX_FMT_RGB444LE | fmt::AV_PIX_FMT_BGR444LE => {
-                    let p = match src_fmt {
-                        AV_PIX_FMT_RGB565LE => RGB16_PARAMS_RGB565,
-                        AV_PIX_FMT_BGR565LE => RGB16_PARAMS_BGR565,
-                        AV_PIX_FMT_RGB555LE => RGB16_PARAMS_RGB555,
-                        AV_PIX_FMT_BGR555LE => RGB16_PARAMS_BGR555,
-                        fmt::AV_PIX_FMT_RGB444LE => RGB16_PARAMS_RGB444,
-                        _ => RGB16_PARAMS_BGR444,
-                    };
+                _ if rgb16_params(src_fmt).is_some() => {
+                    let p = rgb16_params(src_fmt).expect("checked");
                     if sws.chr_src_h_sub > 0 {
                         ChrIn::Rgb32Half(p)
                     } else {
@@ -669,27 +734,16 @@ impl GeneralCtx {
             return Err(SwsError(-22));
         }
 
-        // Packed RGB alpha input is not ported: upstream reads it through
-        // the unscaled rgb2rgb wrappers rather than the general graph.
-        if sws.need_alpha
-            && matches!(
-                src_fmt,
-                AV_PIX_FMT_RGBA
-                    | AV_PIX_FMT_BGRA
-                    | fmt::AV_PIX_FMT_RGBA64LE
-                    | fmt::AV_PIX_FMT_RGBA64BE
-                    | fmt::AV_PIX_FMT_BGRA64LE
-                    | fmt::AV_PIX_FMT_BGRA64BE
-            )
-        {
-            return Err(SwsError(-22));
-        }
-
         // ---- output functions ------------------------------------------
         let out = if let Some(target) = PackedYuv::from_fmt(dst_fmt) {
             Out::PackedYuv { target }
         } else if dst_fmt == fmt::AV_PIX_FMT_YA8 {
             Out::Ya8
+        } else if fmt::is_planar_rgb(dst_fmt) && !fmt::is_float(dst_fmt) {
+            Out::PlanarRgb {
+                depth: fmt::depth(dst_fmt),
+                msb: fmt::is_data_in_high_bits(dst_fmt),
+            }
         } else if fmt::is_any_rgb(dst_fmt) {
             let target = Packed8::from_fmt(dst_fmt).ok_or(SwsError(-22))?;
             Out::Packed8 {
@@ -704,15 +758,17 @@ impl GeneralCtx {
 
         // ---- colour conversion tables ----------------------------------
         let yuv2rgb = match out {
-            Out::Packed8 { .. } => Some(crate::yuv2rgb::yuv2rgb_c_init_tables(
-                dst_fmt,
-                src_fmt,
-                fmt::get_coefficients(fmt::SWS_CS_DEFAULT),
-                sws.src_range,
-                0,
-                1 << 16,
-                1 << 16,
-            )),
+            Out::Packed8 { .. } | Out::PlanarRgb { .. } => {
+                Some(crate::yuv2rgb::yuv2rgb_c_init_tables(
+                    dst_fmt,
+                    src_fmt,
+                    fmt::get_coefficients(fmt::SWS_CS_DEFAULT),
+                    sws.src_range,
+                    0,
+                    1 << 16,
+                    1 << 16,
+                ))
+            }
             Out::Planar { .. } => None,
             Out::PackedYuv { .. } => None,
             Out::Ya8 => None,
@@ -988,8 +1044,8 @@ impl GeneralCtx {
             for i in 0..width as usize {
                 let px0 = (read(2 * i) >> p.shp) as i32;
                 let px1 = (read(2 * i + 1) >> p.shp) as i32;
-                let mut g = (px0 & maskgx) + (px1 & maskgx);
-                let rb = px0 + px1 - g;
+                let mut g = (px0 & maskgx).wrapping_add(px1 & maskgx);
+                let rb = px0.wrapping_add(px1).wrapping_sub(g);
                 let b = (rb & maskb2) >> p.shb;
                 if p.shp != 0 || p.origin_565 {
                     g >>= p.shg;
@@ -1293,6 +1349,48 @@ impl GeneralCtx {
             }
             return out;
         }
+        if matches!(
+            self.src_fmt,
+            AV_PIX_FMT_RGBA | AV_PIX_FMT_BGRA | AV_PIX_FMT_ARGB | AV_PIX_FMT_ABGR
+        ) {
+            // `rgbaToA_c` (alpha at byte 3) / `abgrToA_c` (alpha at byte 0):
+            // expand the 8-bit alpha to 15 bits, then the 16-bit hscale
+            // (packed RGB sources have srcBpc = 16).
+            let data = self.src_row(src, 0, y);
+            let alpha_first = matches!(self.src_fmt, AV_PIX_FMT_ARGB | AV_PIX_FMT_ABGR);
+            let a: Vec<u16> = (0..self.src_w as usize)
+                .map(|i| {
+                    let v = data[4 * i + if alpha_first { 0 } else { 3 }] as u16;
+                    (v << 6) | (v >> 2)
+                })
+                .collect();
+            if self.dst_bpc <= 14 {
+                hscale::hscale16to15(&mut out, &a, &self.h_lum, 8, true);
+            } else {
+                hscale::hscale16to19(&mut out, &a, &self.h_lum, 8, true);
+            }
+            return out;
+        }
+        if matches!(
+            self.src_fmt,
+            crate::fmt::AV_PIX_FMT_RGBA64LE
+                | crate::fmt::AV_PIX_FMT_RGBA64BE
+                | crate::fmt::AV_PIX_FMT_BGRA64LE
+                | crate::fmt::AV_PIX_FMT_BGRA64BE
+        ) {
+            // `rgba64leToA_c` / `rgba64beToA_c`: the raw 16-bit alpha sample.
+            let data = self.src_row(src, 0, y);
+            let be = fmt::is_be(self.src_fmt);
+            let a: Vec<u16> = (0..self.src_w as usize)
+                .map(|i| read_u16_at(data, 4 * i + 3, be))
+                .collect();
+            if self.dst_bpc <= 14 {
+                hscale::hscale16to15(&mut out, &a, &self.h_lum, 16, true);
+            } else {
+                hscale::hscale16to19(&mut out, &a, &self.h_lum, 16, true);
+            }
+            return out;
+        }
         let data = self.src_row(src, 3, y);
         if self.src_depth <= 8 {
             if self.dst_bpc <= 14 {
@@ -1581,6 +1679,15 @@ impl GeneralCtx {
             Out::Planar { depth } => {
                 self.run_planar(&lum_lines, &chr_u, &chr_v, &alpha_lines, dst, depth)
             }
+            Out::PlanarRgb { depth, msb } => self.run_planar_rgb(
+                &lum_lines,
+                &chr_u,
+                &chr_v,
+                &alpha_lines,
+                dst,
+                depth,
+                msb,
+            ),
             Out::Packed8 { target, full } => {
                 self.run_packed(&lum_lines, &chr_u, &chr_v, &alpha_lines, dst, target, full)
             }
@@ -1705,6 +1812,269 @@ impl GeneralCtx {
             }
         }
         Ok(())
+    }
+
+    /// `yuv2gbrp_full_X_c` (+ `yuv2gbrpmsb_full_X_c`) and
+    /// `yuv2gbrp16_full_X_c`: the planar RGB(A) output stage.
+    #[allow(clippy::too_many_arguments)]
+    fn run_planar_rgb(
+        &self,
+        lum_lines: &[Vec<i32>],
+        chr_u: &[Vec<i32>],
+        chr_v: &[Vec<i32>],
+        alpha_lines: &[Vec<i32>],
+        dst: &mut PlaneBufs,
+        depth: i32,
+        msb: bool,
+    ) -> Result<(), SwsError> {
+        if !self.has_alpha && !dst.data[3].is_empty() {
+            // `ff_swscale`: an alpha destination without an alpha source is
+            // filled with the maximum value (`fillPlane16(..., alpha = 1)`).
+            if depth > 8 {
+                let val: u16 = (0xFFFFu32 >> (16 - depth)) as u16;
+                let bytes = if fmt::is_be(self.dst_fmt) {
+                    val.to_be_bytes()
+                } else {
+                    val.to_le_bytes()
+                };
+                for c in dst.data[3].chunks_exact_mut(2) {
+                    c.copy_from_slice(&bytes);
+                }
+            } else {
+                dst.data[3].fill(255);
+            }
+        }
+        let stride = dst.stride;
+        for y in 0..self.dst_h {
+            let ly = y as usize;
+            let lfsize = self.v_lum.size as usize;
+            let lfirst = self.v_lum.pos[ly] as usize;
+            let lfilter = &self.v_lum.coeff[ly * lfsize..(ly + 1) * lfsize];
+            let cy = (y >> self.chr_dst_v_sub) as usize;
+            let cfsize = self.v_chr.size as usize;
+            let cfirst = self.v_chr.pos[cy] as usize;
+            let cfilter = &self.v_chr.coeff[cy * cfsize..(cy + 1) * cfsize];
+
+            let lum_src: Vec<&[i32]> =
+                (0..lfsize).map(|j| lum_lines[lfirst + j].as_slice()).collect();
+            let u_src: Vec<&[i32]> = (0..cfsize).map(|j| chr_u[cfirst + j].as_slice()).collect();
+            let v_src: Vec<&[i32]> = (0..cfsize).map(|j| chr_v[cfirst + j].as_slice()).collect();
+            let a_src: Vec<&[i32]> = if self.has_alpha {
+                (0..lfsize).map(|j| alpha_lines[lfirst + j].as_slice()).collect()
+            } else {
+                Vec::new()
+            };
+
+            if depth == 16 {
+                self.gbrp16_x(
+                    dst, y, stride, &lum_src, lfilter, &u_src, &v_src, cfilter, &a_src,
+                );
+            } else {
+                self.gbrp_x(
+                    dst, y, stride, depth, msb, &lum_src, lfilter, &u_src, &v_src, cfilter,
+                    &a_src,
+                );
+            }
+        }
+        Ok(())
+    }
+
+    /// One pixel of `yuv2gbrp_full_X_c`'s YUV -> RGB stage, shared by the
+    /// planar-RGB writers: returns `(R, G, B, A)` at the writer's precision.
+    #[allow(clippy::too_many_arguments)]
+    fn gbrp_pixel(
+        &self,
+        i: usize,
+        lum: &[&[i32]],
+        lum_filter: &[i16],
+        u: &[&[i32]],
+        v: &[&[i32]],
+        chr_filter: &[i16],
+        alpha: &[&[i32]],
+        sh: i32,
+    ) -> (i32, i32, i32, i32) {
+        let t = self.yuv2rgb.as_ref().expect("tables");
+        let mut yy: i32 = 1 << 9;
+        let mut uu: i32 = (1 << 9) - (128 << 19);
+        let mut vv: i32 = (1 << 9) - (128 << 19);
+        for j in 0..lum.len() {
+            yy = yy.wrapping_add(lum[j][i].wrapping_mul(lum_filter[j] as i32));
+        }
+        for j in 0..u.len() {
+            uu = uu.wrapping_add(u[j][i].wrapping_mul(chr_filter[j] as i32));
+            vv = vv.wrapping_add(v[j][i].wrapping_mul(chr_filter[j] as i32));
+        }
+        yy >>= 10;
+        uu >>= 10;
+        vv >>= 10;
+        let mut aa = 0i32;
+        if self.has_alpha {
+            aa = 1 << 18;
+            for j in 0..alpha.len() {
+                aa = aa.wrapping_add(alpha[j][i].wrapping_mul(lum_filter[j] as i32));
+            }
+            if aa & 0xF800_0000u32 as i32 != 0 {
+                aa = clip_uintp2(aa, 27);
+            }
+        }
+        yy = yy.wrapping_sub(t.yuv2rgb_y_offset);
+        yy = yy.wrapping_mul(t.yuv2rgb_y_coeff);
+        yy = yy.wrapping_add(1 << (sh - 1));
+        let mut r = (yy as u32)
+            .wrapping_add((vv as u32).wrapping_mul(t.yuv2rgb_v2r_coeff as u32)) as i32;
+        let mut g = (yy as u32)
+            .wrapping_add((vv as u32).wrapping_mul(t.yuv2rgb_v2g_coeff as u32))
+            .wrapping_add((uu as u32).wrapping_mul(t.yuv2rgb_u2g_coeff as u32)) as i32;
+        let mut b = (yy as u32)
+            .wrapping_add((uu as u32).wrapping_mul(t.yuv2rgb_u2b_coeff as u32)) as i32;
+        if ((r | g | b) as u32) & 0xC000_0000 != 0 {
+            r = clip_uintp2(r, 30);
+            g = clip_uintp2(g, 30);
+            b = clip_uintp2(b, 30);
+        }
+        (r, g, b, aa)
+    }
+
+    /// `yuv2gbrp_full_X_c` for 8..14-bit planar RGB(A) destinations, plus the
+    /// `yuv2gbrpmsb_full_X_c` left-shift post-pass.
+    #[allow(clippy::too_many_arguments)]
+    fn gbrp_x(
+        &self,
+        dst: &mut PlaneBufs,
+        y: i32,
+        stride: [i32; 4],
+        depth: i32,
+        msb: bool,
+        lum: &[&[i32]],
+        lum_filter: &[i16],
+        u: &[&[i32]],
+        v: &[&[i32]],
+        chr_filter: &[i16],
+        alpha: &[&[i32]],
+    ) {
+        let sh = 22 + 8 - depth;
+        let be = fmt::is_be(self.dst_fmt);
+        let has_alpha = self.has_alpha;
+        let y = y as usize;
+        for i in 0..self.dst_w as usize {
+            let (r, g, b, aa) = self.gbrp_pixel(i, lum, lum_filter, u, v, chr_filter, alpha, sh);
+            if sh != 22 {
+                let gv = (g >> sh) as u16;
+                let bv = (b >> sh) as u16;
+                let rv = (r >> sh) as u16;
+                let write = |data: &mut [u8], off: usize, val: u16| {
+                    let bytes = if be { val.to_be_bytes() } else { val.to_le_bytes() };
+                    data[off..off + 2].copy_from_slice(&bytes);
+                };
+                write(&mut dst.data[0], y * stride[0] as usize + 2 * i, gv);
+                write(&mut dst.data[1], y * stride[1] as usize + 2 * i, bv);
+                write(&mut dst.data[2], y * stride[2] as usize + 2 * i, rv);
+                if has_alpha {
+                    write(
+                        &mut dst.data[3],
+                        y * stride[3] as usize + 2 * i,
+                        (aa >> (sh - 3)) as u16,
+                    );
+                }
+            } else {
+                dst.data[0][y * stride[0] as usize + i] = (g >> 22) as u8;
+                dst.data[1][y * stride[1] as usize + i] = (b >> 22) as u8;
+                dst.data[2][y * stride[2] as usize + i] = (r >> 22) as u8;
+                if has_alpha {
+                    dst.data[3][y * stride[3] as usize + i] = (aa >> 19) as u8;
+                }
+            }
+        }
+        if msb && depth > 8 {
+            let shift = 16 - depth;
+            let planes = if has_alpha { 4 } else { 3 };
+            for p in 0..planes {
+                let s = stride[p] as usize;
+                for i in 0..self.dst_w as usize {
+                    let off = y * s + 2 * i;
+                    let val = if be {
+                        u16::from_be_bytes([dst.data[p][off], dst.data[p][off + 1]])
+                    } else {
+                        u16::from_le_bytes([dst.data[p][off], dst.data[p][off + 1]])
+                    };
+                    let out = val << shift;
+                    let bytes = if be { out.to_be_bytes() } else { out.to_le_bytes() };
+                    dst.data[p][off..off + 2].copy_from_slice(&bytes);
+                }
+            }
+        }
+    }
+
+    /// `yuv2gbrp16_full_X_c`: 16-bit planar RGB(A) destinations.
+    #[allow(clippy::too_many_arguments)]
+    fn gbrp16_x(
+        &self,
+        dst: &mut PlaneBufs,
+        y: i32,
+        stride: [i32; 4],
+        lum: &[&[i32]],
+        lum_filter: &[i16],
+        u: &[&[i32]],
+        v: &[&[i32]],
+        chr_filter: &[i16],
+        alpha: &[&[i32]],
+    ) {
+        let t = self.yuv2rgb.as_ref().expect("tables");
+        let be = fmt::is_be(self.dst_fmt);
+        let has_alpha = self.has_alpha;
+        let y = y as usize;
+        for i in 0..self.dst_w as usize {
+            let mut yy: i32 = -0x4000_0000;
+            let mut uu: i32 = -(128 << 23);
+            let mut vv: i32 = -(128 << 23);
+            for j in 0..lum.len() {
+                yy = yy.wrapping_add(lum[j][i].wrapping_mul(lum_filter[j] as i32));
+            }
+            for j in 0..u.len() {
+                uu = uu.wrapping_add(u[j][i].wrapping_mul(chr_filter[j] as i32));
+                vv = vv.wrapping_add(v[j][i].wrapping_mul(chr_filter[j] as i32));
+            }
+            yy >>= 14;
+            yy = yy.wrapping_add(0x10000);
+            uu >>= 14;
+            vv >>= 14;
+            let mut aa = 0i32;
+            if has_alpha {
+                aa = -0x4000_0000;
+                for j in 0..alpha.len() {
+                    aa = aa.wrapping_add(alpha[j][i].wrapping_mul(lum_filter[j] as i32));
+                }
+                aa >>= 1;
+                aa = aa.wrapping_add(0x2000_2000);
+            }
+            yy = yy.wrapping_sub(t.yuv2rgb_y_offset);
+            yy = yy.wrapping_mul(t.yuv2rgb_y_coeff);
+            yy = yy.wrapping_add((1 << 13) - (1 << 29));
+            let r = (vv as u32).wrapping_mul(t.yuv2rgb_v2r_coeff as u32) as i32;
+            let g = (vv as u32)
+                .wrapping_mul(t.yuv2rgb_v2g_coeff as u32)
+                .wrapping_add((uu as u32).wrapping_mul(t.yuv2rgb_u2g_coeff as u32))
+                as i32;
+            let b = (uu as u32).wrapping_mul(t.yuv2rgb_u2b_coeff as u32) as i32;
+            let clip16 = |val: i64| -> u16 { clip_uintp2(((val >> 14) as i32) + (1 << 15), 16) as u16 };
+            let rv = clip16(yy as i64 + r as i64);
+            let gv = clip16(yy as i64 + g as i64);
+            let bv = clip16(yy as i64 + b as i64);
+            let write = |data: &mut [u8], off: usize, val: u16| {
+                let bytes = if be { val.to_be_bytes() } else { val.to_le_bytes() };
+                data[off..off + 2].copy_from_slice(&bytes);
+            };
+            write(&mut dst.data[0], y * stride[0] as usize + 2 * i, gv);
+            write(&mut dst.data[1], y * stride[1] as usize + 2 * i, bv);
+            write(&mut dst.data[2], y * stride[2] as usize + 2 * i, rv);
+            if has_alpha {
+                write(
+                    &mut dst.data[3],
+                    y * stride[3] as usize + 2 * i,
+                    (clip_uintp2(aa, 30) >> 14) as u16,
+                );
+            }
+        }
     }
 
     fn run_packed(

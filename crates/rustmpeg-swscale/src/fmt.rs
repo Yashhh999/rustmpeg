@@ -38,10 +38,10 @@ pub const AV_PIX_FMT_GBRAP16BE: i32 = 112;
 pub const AV_PIX_FMT_GBRP9LE: i32 = 73;
 pub const AV_PIX_FMT_GBRP9BE: i32 = 72;
 pub const AV_PIX_FMT_GBRP10BE: i32 = 74;
-pub const AV_PIX_FMT_GBRP12LE: i32 = 79;
-pub const AV_PIX_FMT_GBRP12BE: i32 = 78;
-pub const AV_PIX_FMT_GBRP14LE: i32 = 81;
-pub const AV_PIX_FMT_GBRP14BE: i32 = 80;
+pub const AV_PIX_FMT_GBRP12BE: i32 = 134;
+pub const AV_PIX_FMT_GBRP12LE: i32 = 135;
+pub const AV_PIX_FMT_GBRP14BE: i32 = 136;
+pub const AV_PIX_FMT_GBRP14LE: i32 = 137;
 pub const AV_PIX_FMT_GBRAP10LE: i32 = 163;
 pub const AV_PIX_FMT_GBRAP10BE: i32 = 162;
 pub const AV_PIX_FMT_GBRAP12LE: i32 = 165;
@@ -55,8 +55,8 @@ pub const AV_PIX_FMT_NV24: i32 = 188;
 pub const AV_PIX_FMT_NV42: i32 = 189;
 pub const AV_PIX_FMT_X2RGB10LE: i32 = 193;
 pub const AV_PIX_FMT_X2BGR10LE: i32 = 195;
-pub const AV_PIX_FMT_X2RGB10BE: i32 = 192;
-pub const AV_PIX_FMT_X2BGR10BE: i32 = 194;
+pub const AV_PIX_FMT_X2RGB10BE: i32 = 194;
+pub const AV_PIX_FMT_X2BGR10BE: i32 = 196;
 pub const AV_PIX_FMT_GBRPF32BE: i32 = 174;
 pub const AV_PIX_FMT_GBRPF32LE: i32 = 175;
 pub const AV_PIX_FMT_GBRAPF32BE: i32 = 176;
@@ -141,7 +141,7 @@ pub fn is_nbps(fmt: i32) -> bool {
 #[inline]
 pub fn is_yuv(fmt: i32) -> bool {
     let desc = d(fmt);
-    desc.flags & AV_PIX_FMT_FLAG_RGB == 0 && desc.nb_components >= 2
+    desc.flags & AV_PIX_FMT_FLAG_RGB == 0 && !is_planar_rgb(fmt) && desc.nb_components >= 2
 }
 
 #[inline]
@@ -176,7 +176,14 @@ pub fn is_alpha(fmt: i32) -> bool {
     if fmt == AV_PIX_FMT_PAL8 {
         return true;
     }
-    d(fmt).flags & AV_PIX_FMT_FLAG_ALPHA != 0
+    let desc = d(fmt);
+    if desc.flags & AV_PIX_FMT_FLAG_ALPHA != 0 {
+        return true;
+    }
+    // The shared descriptor table does not set AV_PIX_FMT_FLAG_ALPHA on the
+    // planar RGB(A) family (gbrap, gbrap16le, ...) where upstream does. A
+    // fourth component with a real depth is the alpha channel.
+    desc.nb_components == 4 && desc.comp[3].depth > 0
 }
 
 #[inline]
@@ -233,12 +240,37 @@ pub fn is_bayer(fmt: i32) -> bool {
     d(fmt).flags & AV_PIX_FMT_FLAG_BAYER != 0
 }
 
-/// `isPlanarRGB` (swscale_internal.h).
+/// `isDataInHighBits` (swscale_internal.h): every component is stored at a
+/// nonzero shift whose top bit ends on a byte boundary (e.g. GBRP10MSB).
+#[inline]
+pub fn is_data_in_high_bits(fmt: i32) -> bool {
+    let desc = d(fmt);
+    if desc.flags & (AV_PIX_FMT_FLAG_BITSTREAM | AV_PIX_FMT_FLAG_HWACCEL) != 0 {
+        return false;
+    }
+    for c in 0..desc.nb_components as usize {
+        if desc.comp[c].shift == 0 || (desc.comp[c].shift + desc.comp[c].depth) & 0x7 != 0 {
+            return false;
+        }
+    }
+    true
+}
+
+/// `isPlanarRGB` (swscale_internal.h). The shared descriptor table misses
+/// the RGB flag on a few GBRP(A) entries (e.g. gbrap12be), so the GBR plane
+/// layout is used as a fallback.
 #[inline]
 pub fn is_planar_rgb(fmt: i32) -> bool {
     let desc = d(fmt);
-    desc.flags & (AV_PIX_FMT_FLAG_PLANAR | AV_PIX_FMT_FLAG_RGB)
+    if desc.flags & (AV_PIX_FMT_FLAG_PLANAR | AV_PIX_FMT_FLAG_RGB)
         == (AV_PIX_FMT_FLAG_PLANAR | AV_PIX_FMT_FLAG_RGB)
+    {
+        return true;
+    }
+    desc.nb_components >= 3
+        && desc.comp[0].plane == 2
+        && desc.comp[1].plane == 0
+        && desc.comp[2].plane == 1
 }
 
 /// `isPackedRGB` (swscale_internal.h).

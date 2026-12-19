@@ -80,6 +80,9 @@ fn is_rgb(dst_format: i32) -> bool {
         || dst_format == AV_PIX_FMT_RGB555LE
         || dst_format == fmt::AV_PIX_FMT_RGB444BE
         || dst_format == fmt::AV_PIX_FMT_RGB444LE
+        || dst_format == fmt::AV_PIX_FMT_RGB8
+        || dst_format == fmt::AV_PIX_FMT_RGB4
+        || dst_format == fmt::AV_PIX_FMT_RGB4_BYTE
 }
 
 /// `AV_PIX_FMT_NE(be, le)` on this little-endian host resolves to the second
@@ -190,6 +193,54 @@ pub fn yuv2rgb_c_init_tables(
                 out.table_rv[i] += yoffs as i32;
                 out.table_gu[i] += yoffs as i32;
                 out.table_bu[i] += yoffs as i32;
+            }
+            out.y_table = y_table;
+        }
+        4 => {
+            let rbase = if is_rgb { 3 } else { 0 };
+            let gbase = 1i32;
+            let bbase = if is_rgb { 0 } else { 3 };
+            let mut y_table = vec![0u32; plane * 3];
+            let mut yb = -(384 << 16) - YUVRGB_TABLE_LUMA_HEADROOM as i64 * cy - oy;
+            for i in 0..plane - 110 {
+                let yval = av_clip_uint8(((yb + 0x8000) >> 16) as i32) as u32;
+                y_table[i + 110] = (yval >> 7) << rbase;
+                y_table[i + 37 + plane] = ((yval + 43) / 85) << gbase;
+                y_table[i + 110 + 2 * plane] = (yval >> 7) << bbase;
+                yb += cy;
+            }
+            fill_table(&mut out.table_rv, crv);
+            fill_table(&mut out.table_gu, cgu);
+            fill_table(&mut out.table_bu, cbu);
+            fill_gv_table(&mut out.table_gv, cgv);
+            for i in 0..TABLE_SIZE {
+                out.table_rv[i] += yoffs as i32;
+                out.table_gu[i] += yoffs as i32 + plane as i32;
+                out.table_bu[i] += yoffs as i32 + 2 * plane as i32;
+            }
+            out.y_table = y_table;
+        }
+        8 => {
+            let rbase = if is_rgb { 5 } else { 0 };
+            let gbase = if is_rgb { 2 } else { 3 };
+            let bbase = if is_rgb { 0 } else { 6 };
+            let mut y_table = vec![0u32; plane * 3];
+            let mut yb = -(384 << 16) - YUVRGB_TABLE_LUMA_HEADROOM as i64 * cy - oy;
+            for i in 0..plane - 38 {
+                let yval = av_clip_uint8(((yb + 0x8000) >> 16) as i32) as u32;
+                y_table[i + 16] = ((yval + 18) / 36) << rbase;
+                y_table[i + 16 + plane] = ((yval + 18) / 36) << gbase;
+                y_table[i + 37 + 2 * plane] = ((yval + 43) / 85) << bbase;
+                yb += cy;
+            }
+            fill_table(&mut out.table_rv, crv);
+            fill_table(&mut out.table_gu, cgu);
+            fill_table(&mut out.table_bu, cbu);
+            fill_gv_table(&mut out.table_gv, cgv);
+            for i in 0..TABLE_SIZE {
+                out.table_rv[i] += yoffs as i32;
+                out.table_gu[i] += yoffs as i32 + plane as i32;
+                out.table_bu[i] += yoffs as i32 + 2 * plane as i32;
             }
             out.y_table = y_table;
         }
@@ -317,7 +368,14 @@ pub fn yuv2rgb_c_init_tables(
             }
             out.y_table = y_table;
         }
-        bpp => panic!("yuv2rgb table depth not ported: {bpp} bpp"),
+        bpp => {
+            // `ff_yuv2rgb_c_init_tables` returns AVERROR(EINVAL) here, which
+            // the caller ignores. The planar RGB writers only use the
+            // coefficient fields, so an empty luma table is fine.
+            if !(fmt::is_planar(dst_format) && bpp > 24) {
+                panic!("yuv2rgb table depth not ported: {bpp} bpp");
+            }
+        }
     }
     out
 }
@@ -345,6 +403,45 @@ pub const DITHER_4X4_16: [[u8; 8]; 5] = [
     [8, 4, 11, 7, 8, 4, 11, 7],
 ];
 
+/// `ff_dither_8x8_32` (output.c), used by the 8-bit RGB dither converter.
+pub const DITHER_8X8_32: [[u8; 8]; 9] = [
+    [17, 9, 23, 15, 16, 8, 22, 14],
+    [5, 29, 3, 27, 4, 28, 2, 26],
+    [21, 13, 19, 11, 20, 12, 18, 10],
+    [0, 24, 6, 30, 1, 25, 7, 31],
+    [16, 8, 22, 14, 17, 9, 23, 15],
+    [4, 28, 2, 26, 5, 29, 3, 27],
+    [20, 12, 18, 10, 21, 13, 19, 11],
+    [1, 25, 7, 31, 0, 24, 6, 30],
+    [17, 9, 23, 15, 16, 8, 22, 14],
+];
+
+/// `ff_dither_8x8_73` (output.c), the green / 4-bit dither.
+pub const DITHER_8X8_73: [[u8; 8]; 9] = [
+    [0, 55, 14, 68, 3, 58, 17, 72],
+    [37, 18, 50, 32, 40, 22, 54, 35],
+    [9, 64, 5, 59, 13, 67, 8, 63],
+    [46, 27, 41, 23, 49, 31, 44, 26],
+    [2, 57, 16, 71, 1, 56, 15, 70],
+    [39, 21, 52, 34, 38, 19, 51, 33],
+    [11, 66, 7, 62, 10, 65, 6, 60],
+    [48, 30, 43, 25, 47, 29, 42, 24],
+    [0, 55, 14, 68, 3, 58, 17, 72],
+];
+
+/// `ff_dither_8x8_220` (output.c), the red/blue / 4-bit dither.
+pub const DITHER_8X8_220: [[u8; 8]; 9] = [
+    [117, 62, 158, 103, 113, 58, 155, 100],
+    [34, 199, 21, 186, 31, 196, 17, 182],
+    [144, 89, 131, 76, 141, 86, 127, 72],
+    [0, 165, 41, 206, 10, 175, 52, 217],
+    [110, 55, 151, 96, 120, 65, 162, 107],
+    [28, 193, 14, 179, 38, 203, 24, 189],
+    [138, 83, 124, 69, 148, 93, 134, 79],
+    [7, 172, 48, 213, 3, 168, 45, 210],
+    [117, 62, 158, 103, 113, 58, 155, 100],
+];
+
 /// One `AVPixFmtDescriptor`-driven dither row read: C indexes a row pointer as
 /// `row[idx]`, which for `idx >= 8` continues into the next row of the flat
 /// array.
@@ -354,12 +451,19 @@ fn dither_at(table: &[[u8; 8]], row: usize, idx: usize) -> i32 {
     table[flat / 8][flat % 8] as i32
 }
 
-/// 15/16/12-bit packed RGB targets of the direct dither converters.
+/// Packed RGB targets of the direct dither converters.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum DitherTarget {
     Rgb565,
     Rgb555,
     Rgb444,
+    /// 8-bit pseudo-RGB (`yuv2rgb_c_8_ordered_dither`; the table encodes
+    /// whether the destination is RGB8 or BGR8).
+    Rgb8,
+    /// 4-bit packed nibbles, two pixels per byte (`yuv2rgb_c_4_ordered_dither`).
+    Rgb4,
+    /// 4 bits expanded to one byte per pixel (`yuv2rgb_c_4b_ordered_dither`).
+    Rgb4Byte,
 }
 
 /// Write one pixel pair of the ordered-dither converters at `pair`-th pair of
@@ -383,58 +487,111 @@ fn put_dither_pair(
     let b_off = t.table_bu[(u + YUVRGB_TABLE_HEADROOM) as usize];
     let y1 = lum[lum_off] as i32;
     let y2 = lum[lum_off + 1] as i32;
-    let (p1, p2) = match target {
-        DitherTarget::Rgb565 => {
-            let dr1 = dither_at(&DITHER_2X2_8, yrow & 1, o);
-            let dg1 = dither_at(&DITHER_2X2_4, yrow & 1, o);
-            let db1 = dither_at(&DITHER_2X2_8, (yrow & 1) ^ 1, o);
-            let dr2 = dither_at(&DITHER_2X2_8, yrow & 1, o + 1);
-            let dg2 = dither_at(&DITHER_2X2_4, yrow & 1, o + 1);
-            let db2 = dither_at(&DITHER_2X2_8, (yrow & 1) ^ 1, o + 1);
-            (
-                (t.y_table[(r_off + y1 + dr1) as usize] as u16)
-                    .wrapping_add(t.y_table[(g_off + y1 + dg1) as usize] as u16)
-                    .wrapping_add(t.y_table[(b_off + y1 + db1) as usize] as u16),
-                (t.y_table[(r_off + y2 + dr2) as usize] as u16)
-                    .wrapping_add(t.y_table[(g_off + y2 + dg2) as usize] as u16)
-                    .wrapping_add(t.y_table[(b_off + y2 + db2) as usize] as u16),
-            )
+    let get = |off: i32, yy: i32, d: usize| -> u8 { t.y_table[(off + yy + d as i32) as usize] as u8 };
+    match target {
+        DitherTarget::Rgb565 | DitherTarget::Rgb555 | DitherTarget::Rgb444 => {
+            let (p1, p2) = match target {
+                DitherTarget::Rgb565 => {
+                    let dr1 = dither_at(&DITHER_2X2_8, yrow & 1, o);
+                    let dg1 = dither_at(&DITHER_2X2_4, yrow & 1, o);
+                    let db1 = dither_at(&DITHER_2X2_8, (yrow & 1) ^ 1, o);
+                    let dr2 = dither_at(&DITHER_2X2_8, yrow & 1, o + 1);
+                    let dg2 = dither_at(&DITHER_2X2_4, yrow & 1, o + 1);
+                    let db2 = dither_at(&DITHER_2X2_8, (yrow & 1) ^ 1, o + 1);
+                    (
+                        (t.y_table[(r_off + y1 + dr1) as usize] as u16)
+                            .wrapping_add(t.y_table[(g_off + y1 + dg1) as usize] as u16)
+                            .wrapping_add(t.y_table[(b_off + y1 + db1) as usize] as u16),
+                        (t.y_table[(r_off + y2 + dr2) as usize] as u16)
+                            .wrapping_add(t.y_table[(g_off + y2 + dg2) as usize] as u16)
+                            .wrapping_add(t.y_table[(b_off + y2 + db2) as usize] as u16),
+                    )
+                }
+                DitherTarget::Rgb555 => {
+                    let dr1 = dither_at(&DITHER_2X2_8, yrow & 1, o);
+                    let dg1 = dither_at(&DITHER_2X2_8, yrow & 1, o + 1);
+                    let db1 = dither_at(&DITHER_2X2_8, (yrow & 1) ^ 1, o);
+                    let dr2 = dither_at(&DITHER_2X2_8, yrow & 1, o + 1);
+                    let dg2 = dither_at(&DITHER_2X2_8, yrow & 1, o);
+                    let db2 = dither_at(&DITHER_2X2_8, (yrow & 1) ^ 1, o + 1);
+                    (
+                        (t.y_table[(r_off + y1 + dr1) as usize] as u16)
+                            .wrapping_add(t.y_table[(g_off + y1 + dg1) as usize] as u16)
+                            .wrapping_add(t.y_table[(b_off + y1 + db1) as usize] as u16),
+                        (t.y_table[(r_off + y2 + dr2) as usize] as u16)
+                            .wrapping_add(t.y_table[(g_off + y2 + dg2) as usize] as u16)
+                            .wrapping_add(t.y_table[(b_off + y2 + db2) as usize] as u16),
+                    )
+                }
+                _ => {
+                    let dr1 = dither_at(&DITHER_4X4_16, yrow & 3, o);
+                    let dr2 = dither_at(&DITHER_4X4_16, yrow & 3, o + 1);
+                    (
+                        (t.y_table[(r_off + y1 + dr1) as usize] as u16)
+                            .wrapping_add(t.y_table[(g_off + y1 + dr1) as usize] as u16)
+                            .wrapping_add(t.y_table[(b_off + y1 + dr1) as usize] as u16),
+                        (t.y_table[(r_off + y2 + dr2) as usize] as u16)
+                            .wrapping_add(t.y_table[(g_off + y2 + dr2) as usize] as u16)
+                            .wrapping_add(t.y_table[(b_off + y2 + dr2) as usize] as u16),
+                    )
+                }
+            };
+            let off = base + 2 * lum_off;
+            if off + 2 <= dst.len() {
+                dst[off..off + 2].copy_from_slice(&p1.to_le_bytes());
+            }
+            if off + 4 <= dst.len() {
+                dst[off + 2..off + 4].copy_from_slice(&p2.to_le_bytes());
+            }
         }
-        DitherTarget::Rgb555 => {
-            let dr1 = dither_at(&DITHER_2X2_8, yrow & 1, o);
-            let dg1 = dither_at(&DITHER_2X2_8, yrow & 1, o + 1);
-            let db1 = dither_at(&DITHER_2X2_8, (yrow & 1) ^ 1, o);
-            let dr2 = dither_at(&DITHER_2X2_8, yrow & 1, o + 1);
-            let dg2 = dither_at(&DITHER_2X2_8, yrow & 1, o);
-            let db2 = dither_at(&DITHER_2X2_8, (yrow & 1) ^ 1, o + 1);
-            (
-                (t.y_table[(r_off + y1 + dr1) as usize] as u16)
-                    .wrapping_add(t.y_table[(g_off + y1 + dg1) as usize] as u16)
-                    .wrapping_add(t.y_table[(b_off + y1 + db1) as usize] as u16),
-                (t.y_table[(r_off + y2 + dr2) as usize] as u16)
-                    .wrapping_add(t.y_table[(g_off + y2 + dg2) as usize] as u16)
-                    .wrapping_add(t.y_table[(b_off + y2 + db2) as usize] as u16),
-            )
+        DitherTarget::Rgb8 => {
+            let d32 = |k: usize| dither_at(&DITHER_8X8_32, yrow & 7, k) as usize;
+            let d64 = |k: usize| dither_at(&DITHER_8X8_73, yrow & 7, k) as usize;
+            let p1 = get(r_off, y1, d32(o))
+                .wrapping_add(get(g_off, y1, d32(o)))
+                .wrapping_add(get(b_off, y1, d64(o)));
+            let p2 = get(r_off, y2, d32(o + 1))
+                .wrapping_add(get(g_off, y2, d32(o + 1)))
+                .wrapping_add(get(b_off, y2, d64(o + 1)));
+            let off = base + lum_off;
+            if off < dst.len() {
+                dst[off] = p1;
+            }
+            if off + 1 < dst.len() {
+                dst[off + 1] = p2;
+            }
         }
-        DitherTarget::Rgb444 => {
-            let dr1 = dither_at(&DITHER_4X4_16, yrow & 3, o);
-            let dr2 = dither_at(&DITHER_4X4_16, yrow & 3, o + 1);
-            (
-                (t.y_table[(r_off + y1 + dr1) as usize] as u16)
-                    .wrapping_add(t.y_table[(g_off + y1 + dr1) as usize] as u16)
-                    .wrapping_add(t.y_table[(b_off + y1 + dr1) as usize] as u16),
-                (t.y_table[(r_off + y2 + dr2) as usize] as u16)
-                    .wrapping_add(t.y_table[(g_off + y2 + dr2) as usize] as u16)
-                    .wrapping_add(t.y_table[(b_off + y2 + dr2) as usize] as u16),
-            )
+        DitherTarget::Rgb4 => {
+            let d64 = |k: usize| dither_at(&DITHER_8X8_73, yrow & 7, k) as usize;
+            let d128 = |k: usize| dither_at(&DITHER_8X8_220, yrow & 7, k) as usize;
+            let p1 = get(r_off, y1, d128(o))
+                .wrapping_add(get(g_off, y1, d64(o)))
+                .wrapping_add(get(b_off, y1, d128(o)));
+            let p2 = get(r_off, y2, d128(o + 1))
+                .wrapping_add(get(g_off, y2, d64(o + 1)))
+                .wrapping_add(get(b_off, y2, d128(o + 1)));
+            let off = base + lum_off / 2;
+            if off < dst.len() {
+                dst[off] = p1 | (p2 << 4);
+            }
         }
-    };
-    let off = base + 2 * lum_off;
-    if off + 2 <= dst.len() {
-        dst[off..off + 2].copy_from_slice(&p1.to_le_bytes());
-    }
-    if off + 4 <= dst.len() {
-        dst[off + 2..off + 4].copy_from_slice(&p2.to_le_bytes());
+        DitherTarget::Rgb4Byte => {
+            let d64 = |k: usize| dither_at(&DITHER_8X8_73, yrow & 7, k) as usize;
+            let d128 = |k: usize| dither_at(&DITHER_8X8_220, yrow & 7, k) as usize;
+            let p1 = get(r_off, y1, d128(o))
+                .wrapping_add(get(g_off, y1, d64(o)))
+                .wrapping_add(get(b_off, y1, d128(o)));
+            let p2 = get(r_off, y2, d128(o + 1))
+                .wrapping_add(get(g_off, y2, d64(o + 1)))
+                .wrapping_add(get(b_off, y2, d128(o + 1)));
+            let off = base + lum_off;
+            if off < dst.len() {
+                dst[off] = p1;
+            }
+            if off + 1 < dst.len() {
+                dst[off + 1] = p2;
+            }
+        }
     }
 }
 
@@ -575,33 +732,71 @@ fn put_dither_single(
         + t.table_gv[(v + YUVRGB_TABLE_HEADROOM) as usize];
     let b_off = t.table_bu[(u + YUVRGB_TABLE_HEADROOM) as usize];
     let yy = lum[lum_off] as i32;
-    let p = match target {
-        DitherTarget::Rgb565 => {
-            let dr = dither_at(&DITHER_2X2_8, yrow & 1, o);
-            let dg = dither_at(&DITHER_2X2_4, yrow & 1, o);
-            let db = dither_at(&DITHER_2X2_8, (yrow & 1) ^ 1, o);
-            (t.y_table[(r_off + yy + dr) as usize] as u16)
-                .wrapping_add(t.y_table[(g_off + yy + dg) as usize] as u16)
-                .wrapping_add(t.y_table[(b_off + yy + db) as usize] as u16)
+    let get = |off: i32, d: usize| -> u8 { t.y_table[(off + yy + d as i32) as usize] as u8 };
+    match target {
+        DitherTarget::Rgb565 | DitherTarget::Rgb555 | DitherTarget::Rgb444 => {
+            let p = match target {
+                DitherTarget::Rgb565 => {
+                    let dr = dither_at(&DITHER_2X2_8, yrow & 1, o);
+                    let dg = dither_at(&DITHER_2X2_4, yrow & 1, o);
+                    let db = dither_at(&DITHER_2X2_8, (yrow & 1) ^ 1, o);
+                    (t.y_table[(r_off + yy + dr) as usize] as u16)
+                        .wrapping_add(t.y_table[(g_off + yy + dg) as usize] as u16)
+                        .wrapping_add(t.y_table[(b_off + yy + db) as usize] as u16)
+                }
+                DitherTarget::Rgb555 => {
+                    let dr = dither_at(&DITHER_2X2_8, yrow & 1, o);
+                    let dg = dither_at(&DITHER_2X2_8, yrow & 1, o + 1);
+                    let db = dither_at(&DITHER_2X2_8, (yrow & 1) ^ 1, o);
+                    (t.y_table[(r_off + yy + dr) as usize] as u16)
+                        .wrapping_add(t.y_table[(g_off + yy + dg) as usize] as u16)
+                        .wrapping_add(t.y_table[(b_off + yy + db) as usize] as u16)
+                }
+                _ => {
+                    let dd = dither_at(&DITHER_4X4_16, yrow & 3, o);
+                    (t.y_table[(r_off + yy + dd) as usize] as u16)
+                        .wrapping_add(t.y_table[(g_off + yy + dd) as usize] as u16)
+                        .wrapping_add(t.y_table[(b_off + yy + dd) as usize] as u16)
+                }
+            };
+            let off = base + 2 * lum_off;
+            if off + 2 <= dst.len() {
+                dst[off..off + 2].copy_from_slice(&p.to_le_bytes());
+            }
         }
-        DitherTarget::Rgb555 => {
-            let dr = dither_at(&DITHER_2X2_8, yrow & 1, o);
-            let dg = dither_at(&DITHER_2X2_8, yrow & 1, o + 1);
-            let db = dither_at(&DITHER_2X2_8, (yrow & 1) ^ 1, o);
-            (t.y_table[(r_off + yy + dr) as usize] as u16)
-                .wrapping_add(t.y_table[(g_off + yy + dg) as usize] as u16)
-                .wrapping_add(t.y_table[(b_off + yy + db) as usize] as u16)
+        DitherTarget::Rgb8 => {
+            let d32 = |k: usize| dither_at(&DITHER_8X8_32, yrow & 7, k) as usize;
+            let d64 = |k: usize| dither_at(&DITHER_8X8_73, yrow & 7, k) as usize;
+            let p = get(r_off, d32(o))
+                .wrapping_add(get(g_off, d32(o)))
+                .wrapping_add(get(b_off, d64(o)));
+            let off = base + lum_off;
+            if off < dst.len() {
+                dst[off] = p;
+            }
         }
-        DitherTarget::Rgb444 => {
-            let dd = dither_at(&DITHER_4X4_16, yrow & 3, o);
-            (t.y_table[(r_off + yy + dd) as usize] as u16)
-                .wrapping_add(t.y_table[(g_off + yy + dd) as usize] as u16)
-                .wrapping_add(t.y_table[(b_off + yy + dd) as usize] as u16)
+        DitherTarget::Rgb4 => {
+            let d64 = |k: usize| dither_at(&DITHER_8X8_73, yrow & 7, k) as usize;
+            let d128 = |k: usize| dither_at(&DITHER_8X8_220, yrow & 7, k) as usize;
+            let p = get(r_off, d128(o))
+                .wrapping_add(get(g_off, d64(o)))
+                .wrapping_add(get(b_off, d128(o)));
+            let off = base + lum_off / 2;
+            if off < dst.len() {
+                dst[off] = p << 4;
+            }
         }
-    };
-    let off = base + 2 * lum_off;
-    if off + 2 <= dst.len() {
-        dst[off..off + 2].copy_from_slice(&p.to_le_bytes());
+        DitherTarget::Rgb4Byte => {
+            let d64 = |k: usize| dither_at(&DITHER_8X8_73, yrow & 7, k) as usize;
+            let d128 = |k: usize| dither_at(&DITHER_8X8_220, yrow & 7, k) as usize;
+            let p = get(r_off, d128(o))
+                .wrapping_add(get(g_off, d64(o)))
+                .wrapping_add(get(b_off, d128(o)));
+            let off = base + lum_off;
+            if off < dst.len() {
+                dst[off] = p;
+            }
+        }
     }
 }
 
@@ -687,6 +882,29 @@ pub fn yuv2rgb_direct(
                         row[base + 5] = r2;
                     }
                 }
+            } else if bpp == 6 {
+                // `PUTRGB48` / `PUTBGR48` (`yuv2rgb_c_48` / `yuv2rgb_c_bgr48`
+                // and the 422 variants): each 8-bit component is duplicated
+                // into both bytes of the 16-bit sample, so the byte order of
+                // the destination does not matter.
+                let rgb = target == AV_PIX_FMT_RGB48LE || target == AV_PIX_FMT_RGB48BE;
+                let base = i as usize * 12;
+                let mut put = |at: usize, yy: i32| {
+                    let (r, g, b) = (
+                        table_get(t, r_off, yy) as u8,
+                        table_get(t, g_off, yy) as u8,
+                        table_get(t, b_off, yy) as u8,
+                    );
+                    let comps = if rgb { [r, g, b] } else { [b, g, r] };
+                    for (k, val) in comps.iter().enumerate() {
+                        row[at + 2 * k] = *val;
+                        row[at + 2 * k + 1] = *val;
+                    }
+                };
+                put(base, y1);
+                if x2 < dst_w {
+                    put(base + 6, y2);
+                }
             } else {
                 let base = i as usize * 8;
                 let mut p1 =
@@ -713,6 +931,50 @@ pub fn yuv2rgb_direct(
 /// `AV_PIX_FMT_RGB32` etc. are endian aliases; the test set only uses the
 /// 24/32-bit packed formats, so only their LE identities matter here.
 pub use crate::fmt::{AV_PIX_FMT_BGR32, AV_PIX_FMT_BGR32_1, AV_PIX_FMT_RGB32, AV_PIX_FMT_RGB32_1};
+
+/// Direct YUV -> planar GBRP converter (`yuv420p_gbrp_c` / `yuv422p_gbrp_c`,
+/// i.e. `YUV420FUNC`/`YUV422FUNC` with the `PUTGBRP` macro). Plane order is
+/// G, B, R; the 16-bit/alpha variants are not part of this converter family.
+#[allow(clippy::too_many_arguments)]
+pub fn yuv2rgb_direct_gbrp(
+    t: &Yuv2RgbTables,
+    src: [PlaneRow<'_>; 3],
+    dst: [&mut [u8]; 3],
+    dst_stride: [usize; 3],
+    dst_w: i32,
+    dst_h: i32,
+    yuv420: bool,
+) {
+    let pairs = (dst_w + 1) >> 1;
+    for y in 0..dst_h {
+        let py = y as i64;
+        let cy = if yuv420 { (y >> 1) as i64 } else { y as i64 };
+        for i in 0..pairs {
+            let x1 = 2 * i;
+            let x2 = 2 * i + 1;
+            let y1 = src[0].byte(py * src[0].stride + x1 as i64) as i32;
+            let y2 = if x2 < dst_w {
+                src[0].byte(py * src[0].stride + x2 as i64) as i32
+            } else {
+                0
+            };
+            let u = src[1].byte(cy * src[1].stride + i as i64) as i32;
+            let v = src[2].byte(cy * src[2].stride + i as i64) as i32;
+            let r_off = t.table_rv[(v + YUVRGB_TABLE_HEADROOM) as usize];
+            let g_off = t.table_gu[(u + YUVRGB_TABLE_HEADROOM) as usize]
+                + t.table_gv[(v + YUVRGB_TABLE_HEADROOM) as usize];
+            let b_off = t.table_bu[(u + YUVRGB_TABLE_HEADROOM) as usize];
+            let n = if x2 < dst_w { 2usize } else { 1 };
+            for k in 0..n {
+                let yy = if k == 0 { y1 } else { y2 };
+                let x = 2 * i as usize + k;
+                dst[0][y as usize * dst_stride[0] + x] = table_get(t, g_off, yy) as u8;
+                dst[1][y as usize * dst_stride[1] + x] = table_get(t, b_off, yy) as u8;
+                dst[2][y as usize * dst_stride[2] + x] = table_get(t, r_off, yy) as u8;
+            }
+        }
+    }
+}
 
 #[cfg(test)]
 mod tests {

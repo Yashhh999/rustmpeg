@@ -34,17 +34,18 @@
 //!   (yuyv422/yvyu422/uyvy422/vyu444/ya8), semi-planar inputs and outputs
 //!   (nv12/nv21/nv24/nv42/p010le/p016le), 8/15/16/12/30-bit packed RGB
 //!   inputs and outputs (including the ordered-dither writers), 16-bit
-//!   packed RGB inputs (rgb48/bgr48/rgba64/bgra64), gray, alpha sources
-//!   (yuva420p -> rgba/bgra), and 9-16 bit little/big-endian planar sources,
-//!   with bilinear/bicubic/point filters, including full-chroma-interpolation
-//!   outputs and range conversion.
+//!   packed RGB inputs (rgb48/bgr48/rgba64/bgra64, both endiannesses), gray,
+//!   alpha sources (yuva420p -> rgba/bgra, packed RGB(A) -> alpha
+//!   destinations), 9-16 bit little/big-endian planar sources, and planar
+//!   RGB(A) outputs (`yuv2gbrp_full_X_c`, `yuv2gbrpmsb_full_X_c`,
+//!   `yuv2gbrp16_full_X_c`) with bilinear/bicubic/point filters, including
+//!   full-chroma-interpolation outputs and range conversion.
 //!
-//! Not ported: the direct YUV -> packed RGB converters for 8/4-bit and
-//! 48-bit RGB destinations, planar RGB (GBRP/GBRAP) as a general-graph
-//! *output*, packed-RGB alpha input to an alpha destination, 16-bit packed
-//! RGB big-endian sources in the general graph, and the YA8 palette cases
+//! Not ported: direct YUV -> packed RGB converters for the remaining exotic
+//! depths, planar RGB(A) as a general-graph *input*, the YA8 palette cases
 //! (unreachable upstream: `usePal` does not list YA8 - YA8 is handled by the
-//! general graph instead).
+//! general graph instead), and the partial-width tails of the 8/4-bit dither
+//! converters (see `tests/convert/README.md`).
 //!
 //! See `tests/convert/README.md` for the oracle fixture matrix.
 

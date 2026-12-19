@@ -100,6 +100,8 @@ pub struct Sws {
 pub enum DirectConv {
     /// 24/32-bit RGB (`yuv2rgb_c_24_*`, `yuv2rgb_c_32`, `yuva2*`).
     Byte,
+    /// Planar GBRP (`yuv420p_gbrp_c` / `yuv422p_gbrp_c`, `PUTGBRP`).
+    Gbrp,
     /// 15/16/12-bit ordered dither converters.
     Dither(crate::yuv2rgb::DitherTarget),
 }
@@ -235,6 +237,12 @@ impl Sws {
                 flags |= crate::scale::SWS_FULL_CHR_H_INT;
             }
         }
+        // Planar RGB output only exists in the full-chroma X writers
+        // (utils.c forces SWS_FULL_CHR_H_INT for isPlanarRGB destinations).
+        if fmt::is_planar_rgb(dst_fmt) && !full_chr_h_int {
+            full_chr_h_int = true;
+            flags |= crate::scale::SWS_FULL_CHR_H_INT;
+        }
         // Reuse chroma for 2 pixels RGB/BGR unless the user wants full chroma
         // interpolation *and* the destination has a full-chroma writer
         // (utils.c). The formats with one are listed by upstream; everything
@@ -276,10 +284,21 @@ impl Sws {
         if matches!(dst_fmt, 36|37|38|39|40|41|42|43|52|53|54|55) { full_chr_h_int = false; chr_dst_h_sub = 1; }
 
         // Drop every other pixel for chroma calculation unless the user wants
-        // full chroma input (utils.c).
+        // full chroma input (utils.c). The formats whose chroma reader already
+        // produces full-resolution chroma are excluded upstream.
         if fmt::is_any_rgb(src_fmt)
             && src_w & 1 == 0
             && flags & crate::scale::SWS_FULL_CHR_H_INP == 0
+            && !fmt::is_planar_rgb(src_fmt)
+            && !matches!(
+                src_fmt,
+                crate::fmt::AV_PIX_FMT_RGB8
+                    | crate::fmt::AV_PIX_FMT_BGR8
+                    | crate::fmt::AV_PIX_FMT_RGB4
+                    | crate::fmt::AV_PIX_FMT_BGR4
+                    | crate::fmt::AV_PIX_FMT_RGB4_BYTE
+                    | crate::fmt::AV_PIX_FMT_BGR4_BYTE
+            )
             && ((dst_w >> chr_dst_h_sub) <= (src_w >> 1)
                 || flags & crate::scale::SWS_FAST_BILINEAR != 0)
         {
@@ -504,7 +523,7 @@ impl Sws {
         }
         // X2RGB10 -> planar RGB16 (Rgb16ToPlanarRgb16Wrapper,
         // packed30togbra10)
-        if fmt::depth(src_fmt) >= 10
+        if fmt::depth(dst_fmt) >= 10
             && fmt::is_planar_rgb(dst_fmt)
             && !fmt::is_float(dst_fmt)
             && matches!(src_fmt, fmt::AV_PIX_FMT_X2RGB10LE | fmt::AV_PIX_FMT_X2BGR10LE)
@@ -516,7 +535,7 @@ impl Sws {
             return Some(Op::PlanarRgb16ToRgb16);
         }
         // planar RGB16 -> X2RGB10 (planarRgb16ToRgb16Wrapper, gbr16ptopacked30)
-        if fmt::depth(dst_fmt) >= 10
+        if fmt::depth(src_fmt) >= 10
             && fmt::is_planar_rgb(src_fmt)
             && !fmt::is_float(src_fmt)
             && matches!(dst_fmt, fmt::AV_PIX_FMT_X2RGB10LE | fmt::AV_PIX_FMT_X2BGR10LE)
@@ -643,12 +662,61 @@ impl Sws {
     }
 
     fn try_yuv2rgb_tables(&self) -> Option<(Yuv2RgbTables, DirectConv)> {
+        // `ff_yuv2rgb_get_func_ptr` only knows GBRP among the planar RGB
+        // destinations (GBRAP falls through to the general graph).
+        if self.dst_fmt == AV_PIX_FMT_GBRP {
+            return Some((
+                yuv2rgb::yuv2rgb_c_init_tables(
+                    self.dst_fmt,
+                    self.src_fmt,
+                    fmt::get_coefficients(fmt::SWS_CS_DEFAULT),
+                    self.src_range,
+                    0,
+                    1 << 16,
+                    1 << 16,
+                ),
+                DirectConv::Gbrp,
+            ));
+        }
         let bpp = fmt::bits_per_pixel(self.dst_fmt);
         let conv = match bpp {
-            24 | 32 => DirectConv::Byte,
+            24 | 32
+                if matches!(
+                    self.dst_fmt,
+                    AV_PIX_FMT_RGB24
+                        | AV_PIX_FMT_BGR24
+                        | AV_PIX_FMT_RGBA
+                        | AV_PIX_FMT_BGRA
+                        | AV_PIX_FMT_ARGB
+                        | AV_PIX_FMT_ABGR
+                ) =>
+            {
+                DirectConv::Byte
+            }
             12 => DirectConv::Dither(yuv2rgb::DitherTarget::Rgb444),
             15 => DirectConv::Dither(yuv2rgb::DitherTarget::Rgb555),
             16 => DirectConv::Dither(yuv2rgb::DitherTarget::Rgb565),
+            8 if matches!(self.dst_fmt, fmt::AV_PIX_FMT_RGB8 | fmt::AV_PIX_FMT_BGR8) => {
+                DirectConv::Dither(yuv2rgb::DitherTarget::Rgb8)
+            }
+            4 if matches!(self.dst_fmt, fmt::AV_PIX_FMT_RGB4 | fmt::AV_PIX_FMT_BGR4) => {
+                DirectConv::Dither(yuv2rgb::DitherTarget::Rgb4)
+            }
+            4 if matches!(
+                self.dst_fmt,
+                fmt::AV_PIX_FMT_RGB4_BYTE | fmt::AV_PIX_FMT_BGR4_BYTE
+            ) =>
+            {
+                DirectConv::Dither(yuv2rgb::DitherTarget::Rgb4Byte)
+            }
+            48 if matches!(
+                self.dst_fmt,
+                AV_PIX_FMT_RGB48LE | AV_PIX_FMT_RGB48BE | crate::fmt::AV_PIX_FMT_BGR48LE
+                    | crate::fmt::AV_PIX_FMT_BGR48BE
+            ) =>
+            {
+                DirectConv::Byte
+            }
             _ => return None,
         };
         Some((
@@ -824,6 +892,18 @@ impl Sws {
                     self.dst_h,
                     yuv420,
                     self.dst_fmt,
+                );
+            }
+            DirectConv::Gbrp => {
+                let [d0, d1, d2, _d3] = &mut dst.data;
+                yuv2rgb::yuv2rgb_direct_gbrp(
+                    tables,
+                    src_rows,
+                    [d0, d1, d2],
+                    [dst.stride[0] as usize, dst.stride[1] as usize, dst.stride[2] as usize],
+                    self.dst_w,
+                    self.dst_h,
+                    yuv420,
                 );
             }
             DirectConv::Dither(target) => {

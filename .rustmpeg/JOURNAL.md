@@ -3592,3 +3592,8 @@
 - [DONE] 3 entries -> rustmpeg-format-core. 34 oracle tests (specifier functions also verified against a verbatim C harness on 70 cases and ffprobe -select_streams).
 - Traps: av_find_best_stream's retry-without-program branch is unreachable; find_program_from_stream uses pointer identity; whitelists copy before the recursion check (recursion_limit 10); rawutils stride comes from the packet size and the palette return is 2.
 - Context model extended (AVStream discard/event_flags/pts_wrap_bits/attached_pic, AVFormatContext metadata/programs/chapters/stream_groups/packet queues/whitelists).
+
+## wave-203 - swscale continuation 5 (2026-12-19)
+- 309 fixtures now BYTE-EXACT (74 added): planar RGB(A) OUTPUT (G/B/R order, MSB variants, 10-16-bit LE/BE, alpha), packed-RGB alpha input to alpha destinations, ARGB/ABGR graph input, BE 15/16/12-bit packed RGB input, 8/4-bit ordered dither, 48-bit RGB, yuv444p->yuv420p, corrected Gbrp9/12/14 wrapper routing.
+- Traps: fmt.rs had wrong ids for GBRP12/14 and X2RGB10BE; isPlanarRGB destinations force SWS_FULL_CHR_H_INT; ff_yuv2rgb_get_func_ptr only knows GBRP so GBRAP must use the general graph; packed RGB forces srcBpc=16; the half-chroma RGB32 reader does unsigned mask arithmetic; testsrc2 alpha is constant so alpha fixtures need a ramp source.
+- Remaining: planar RGB as general-graph INPUT (attempted, reverted as inexact for 4:2:0/4:2:2), dither tails for widths not divisible by 8, general-graph 9-14-bit planar YUV output.
