@@ -23,14 +23,17 @@
 #   PACKET|stream|pts|dts|size|duration|flags      (N = AV_NOPTS_VALUE)
 #   END
 #
-# The attached picture is also returned by ffprobe as a first packet
-# (stream 1, pts/dts N/A, size 102, flags K__): that packet comes from the
-# generic avformat_queue_attached_pictures() layer, not from the Ogg demuxer,
-# so it is not part of the PACKET records. Its payload is checked through the
-# stream's attached_pic (size + md5) instead.
+# The attached picture is returned by ffprobe as the first packet from the
+# very start of the file (stream 1, pts/dts N/A, size 102, flags K__): that
+# packet comes from avformat_queue_attached_pictures(), which
+# avformat_open_input() runs right after read_header(). The Ogg demuxer
+# models that step (OggDemuxer::queue_attached_pictures_open), so the record
+# is part of the PACKET list. Its payload is also checked through the
+# stream's attached_pic (size + md5).
 FILE|pic_vorbis.ogg.hex
 STREAM|0|vorbis|audio|0|0|0|-1|||
 STREAM|1|png|video|16|16|1|102|2f5cf0fcacdd96b2c39f78aaab671cb6|Cover (front)|Ogg test cover
+PACKET|1|N|N|102|N|K
 PACKET|0|-128|-128|31|128|K
 PACKET|0|0|0|60|576|K
 PACKET|0|576|576|39|1024|K

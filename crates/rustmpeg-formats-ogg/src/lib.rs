@@ -46,6 +46,10 @@
 //!   `METADATA_BLOCK_PICTURE` comments become attached-picture streams
 //!   (`src/picture.rs`, called from every Ogg mapping that parses Vorbis
 //!   comments).
+//! - `avformat_queue_attached_pictures()` (`demux_utils.c`): after
+//!   `read_header` (open) and after a successful seek the attached pictures
+//!   are queued into the raw packet buffer, so `av_read_frame` returns them
+//!   before any demuxed packet (`src/demux.rs`, `src/seek.rs`).
 //! - `libavformat/replaygain.c` through `rustmpeg-format-core`: the Vorbis
 //!   comment header exports the ReplayGain tags (`ff_replaygain_export`) as
 //!   per-stream `OggStream::replaygain` (the local `AVCodecParameters` has no

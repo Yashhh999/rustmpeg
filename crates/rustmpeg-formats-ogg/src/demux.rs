@@ -10,7 +10,7 @@ use std::collections::VecDeque;
 
 use rustmpeg_codec_core::codec_id::*;
 use rustmpeg_format_core::avio::AvioRead;
-use rustmpeg_format_core::context::{flags, InputFormat, AVFormatContext};
+use rustmpeg_format_core::context::{discard, disposition, flags, InputFormat, AVFormatContext};
 use rustmpeg_util::crc::{av_crc_with, AvCrcId};
 use rustmpeg_util::{
     av_add_stable, av_mul_q, pkt_flag, AVPacket, AVRational, AVERROR_BUG, AVERROR_EOF,
@@ -174,9 +174,10 @@ pub struct OggDemuxer {
     page_pos: i64,
     pub(crate) data_offset: i64,
     state: Option<Box<OggState>>,
-    /// Packets queued by the `av_seek_frame` wrapper
-    /// (`avformat_queue_attached_pictures`), returned by [`Self::read_packet`]
-    /// before any demuxed packet - the `raw_packet_buffer` of `av_read_frame`.
+    /// Packets queued by `avformat_queue_attached_pictures`
+    /// (`avformat_open_input` after `read_header`, and the `av_seek_frame`
+    /// wrapper), returned by [`Self::read_packet`] before any demuxed
+    /// packet - the `raw_packet_buffer` of `av_read_frame`.
     pub(crate) packet_queue: VecDeque<QueuedPacket>,
 }
 
@@ -205,6 +206,47 @@ impl OggDemuxer {
     #[must_use]
     pub fn data_offset(&self) -> i64 {
         self.data_offset
+    }
+
+    /// `avformat_queue_attached_pictures()` (`libavformat/demux_utils.c`),
+    /// run by `avformat_open_input()` right after `read_header()`: every
+    /// attached picture (`AV_DISPOSITION_ATTACHED_PIC`, not
+    /// `AVDISCARD_ALL`, non-empty packet) is referenced into the raw packet
+    /// buffer, so `av_read_frame()` returns it before any demuxed packet.
+    ///
+    /// The local model keeps the raw packet buffer in
+    /// [`Self::packet_queue`] (the queue the seek path also fills) and the
+    /// per-stream `FFStream` state in [`OggStream`] (`cur_dts`/`first_dts`).
+    /// Attached pictures always get a fresh `AVStream` from
+    /// `ff_add_attached_pic`, so they normally have no `OggStream` and use the
+    /// `avformat_new_stream()` defaults (`RELATIVE_TS_BASE`,
+    /// `AV_NOPTS_VALUE`).
+    pub(crate) fn queue_attached_pictures_open(&mut self, ctx: &AVFormatContext) {
+        for (i, st) in ctx.streams.iter().enumerate() {
+            if st.disposition & disposition::ATTACHED_PIC == 0 || st.discard >= discard::ALL {
+                continue;
+            }
+            // C: attached_pic.size <= 0 (data == NULL) -> warning, ignored.
+            let Some(pic) = st.attached_pic.as_ref() else {
+                continue;
+            };
+            if pic.size() == 0 {
+                continue;
+            }
+            let (cur_dts, first_dts) = self
+                .streams
+                .get(i)
+                .map_or((RELATIVE_TS_BASE, AV_NOPTS_VALUE), |os| {
+                    (os.cur_dts, os.first_dts)
+                });
+            // ff_packet_list_put(..., av_packet_ref, 0): Clone is the
+            // refcount bump of the shared AVBuffer.
+            self.packet_queue.push_back(QueuedPacket {
+                pkt: pic.clone(),
+                cur_dts,
+                first_dts,
+            });
+        }
     }
 
     /// `ogg_probe` on a leading probe buffer.
@@ -899,6 +941,10 @@ impl InputFormat for OggDemuxer {
             }
         }
         self.get_length(ctx, io)?;
+        // avformat_open_input(): avformat_queue_attached_pictures() runs
+        // after read_header(), so the cover art is the first packet
+        // av_read_frame() returns.
+        self.queue_attached_pictures_open(ctx);
         Ok(())
     }
 
@@ -1093,6 +1139,46 @@ mod tests {
         let mut d = OggDemuxer::new();
         let err = d.read_header(&mut ctx, &mut io).unwrap_err();
         assert_eq!(err, AVERROR_EOF);
+    }
+
+    #[test]
+    fn open_queue_attached_pictures_conditions() {
+        use rustmpeg_format_core::context::{discard, disposition};
+
+        let mut ctx = AVFormatContext::new("t.ogg");
+        let st = ctx.new_stream();
+        st.disposition |= disposition::ATTACHED_PIC;
+        st.attached_pic = Some(AVPacket::new(b"png"));
+
+        // Queued with the avformat_new_stream() FFStream defaults; the
+        // picture stream has no OggStream.
+        let mut d = OggDemuxer::new();
+        d.queue_attached_pictures_open(&ctx);
+        assert_eq!(d.packet_queue.len(), 1);
+        let q = &d.packet_queue[0];
+        assert_eq!(q.pkt.data(), b"png");
+        assert_eq!(q.cur_dts, RELATIVE_TS_BASE);
+        assert_eq!(q.first_dts, AV_NOPTS_VALUE);
+
+        // AVStream.discard >= AVDISCARD_ALL is skipped.
+        ctx.streams[0].discard = discard::ALL;
+        let mut d = OggDemuxer::new();
+        d.queue_attached_pictures_open(&ctx);
+        assert!(d.packet_queue.is_empty());
+
+        // attached_pic.size <= 0 (data == NULL) is skipped.
+        ctx.streams[0].discard = discard::DEFAULT;
+        ctx.streams[0].attached_pic = None;
+        let mut d = OggDemuxer::new();
+        d.queue_attached_pictures_open(&ctx);
+        assert!(d.packet_queue.is_empty());
+
+        // No attached-pic disposition: nothing queued.
+        ctx.streams[0].attached_pic = Some(AVPacket::new(b"png"));
+        ctx.streams[0].disposition = 0;
+        let mut d = OggDemuxer::new();
+        d.queue_attached_pictures_open(&ctx);
+        assert!(d.packet_queue.is_empty());
     }
 
     #[test]

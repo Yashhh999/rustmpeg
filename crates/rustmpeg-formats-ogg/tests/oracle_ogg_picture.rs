@@ -5,11 +5,12 @@
 //! `pic_vorbis.ogg` was produced by the Gyan FFmpeg 9.1 (see
 //! `tests/fixtures/ogg_picture_oracle.txt` for the exact commands). The
 //! embedded fixture is compared against the ffprobe 9.1 record (streams,
-//! tags and every audio packet) and against the attached picture extracted
-//! with `ffmpeg -i pic.ogg -map 0:v -c copy extract.png` (size + MD5). The
-//! remaining tests pin the error paths of `vorbis_parse_single_comment`:
-//! invalid base64, short or truncated picture blocks and unknown mimetypes
-//! never add a stream, never become metadata tags and never panic.
+//! tags and the full packet list from open, cover art first) and against the
+//! attached picture extracted with `ffmpeg -i pic.ogg -map 0:v -c copy
+//! extract.png` (size + MD5). The remaining tests pin the error paths of
+//! `vorbis_parse_single_comment`: invalid base64, short or truncated picture
+//! blocks and unknown mimetypes never add a stream, never become metadata
+//! tags and never panic.
 
 use std::path::PathBuf;
 
@@ -97,9 +98,8 @@ struct Oracle {
     packets: Vec<PktRec>,
 }
 
-fn load_oracle() -> Oracle {
-    let text = std::fs::read_to_string(fixture_dir().join("ogg_picture_oracle.txt"))
-        .expect("oracle text");
+fn load_oracle(name: &str) -> Oracle {
+    let text = std::fs::read_to_string(fixture_dir().join(name)).expect("oracle text");
     let mut out = Oracle::default();
     for line in text.lines() {
         if line.is_empty() || line.starts_with('#') || line == "END" {
@@ -137,6 +137,7 @@ fn load_oracle() -> Oracle {
 fn codec_name(id: i32) -> &'static str {
     match id {
         AV_CODEC_ID_VORBIS => "vorbis",
+        AV_CODEC_ID_OPUS => "opus",
         AV_CODEC_ID_PNG => "png",
         _ => "none",
     }
@@ -157,10 +158,9 @@ fn tag<'a>(st: &'a rustmpeg_format_core::context::AVStream, key: &str) -> &'a st
         .map_or("", |(_, v)| v.as_str())
 }
 
-#[test]
-fn demux_matches_ffprobe_oracle() {
-    let o = load_oracle();
-    assert_eq!(o.name, "pic_vorbis.ogg.hex");
+fn check_demux_oracle(oracle_file: &str, fixture: &str) {
+    let o = load_oracle(oracle_file);
+    assert_eq!(o.name, fixture);
     let data = fixture_bytes(&o.name);
 
     let mut io = MemoryIo::from_slice(&data);
@@ -242,6 +242,50 @@ fn demux_matches_ffprobe_oracle() {
     for (i, (a, b)) in ours.iter().zip(o.packets.iter()).enumerate() {
         assert_eq!(a, b, "packet {i}");
     }
+}
+
+#[test]
+fn demux_matches_ffprobe_oracle() {
+    check_demux_oracle("ogg_picture_oracle.txt", "pic_vorbis.ogg.hex");
+}
+
+#[test]
+fn demux_opus_picture_matches_ffprobe_oracle() {
+    // A second mapping (OpusTags) embedding the same FLAC picture comment:
+    // the cover art is still the first packet from open.
+    check_demux_oracle("ogg_picture_opus_oracle.txt", "opus_pic.ogg.hex");
+}
+
+#[test]
+fn open_queues_attached_picture_like_ffprobe() {
+    // avformat_open_input() calls avformat_queue_attached_pictures() after
+    // read_header(). System ffprobe 9.1 on pic_vorbis.ogg from the very start:
+    //   ffprobe -show_entries packet=stream_index,pts,dts,duration,size,flags,pos
+    //   stream 1: pts/dts/duration/pos N/A, size 102, flags K__
+    //   stream 0: -128/-128/128, size 31, flags K__
+    let data = fixture_bytes("pic_vorbis.ogg.hex");
+    let mut io = MemoryIo::from_slice(&data);
+    let mut demux = OggDemuxer::new();
+    let mut ctx = AVFormatContext::new("pic.ogg");
+    demux.read_header(&mut ctx, &mut io).unwrap();
+
+    let p = demux.read_packet(&mut ctx, &mut io).unwrap();
+    assert_eq!(p.stream_index, 1, "cover art is the first packet");
+    assert_eq!(p.pts, AV_NOPTS_VALUE);
+    assert_eq!(p.dts, AV_NOPTS_VALUE);
+    assert_eq!(p.duration, 0);
+    let pic = ctx.streams[1].attached_pic.as_ref().expect("attached pic");
+    assert_eq!(p.size(), pic.size());
+    assert_eq!(md5_hex(p.data()), md5_hex(pic.data()));
+    assert_ne!(p.flags & pkt_flag::KEY, 0);
+    assert_eq!(p.pos, -1, "attached pic has no byte position");
+
+    // The queue is drained once: the next packet comes from the demuxer.
+    let p = demux.read_packet(&mut ctx, &mut io).unwrap();
+    assert_eq!(p.stream_index, 0);
+    assert_eq!((p.pts, p.dts), (-128, -128));
+    assert_eq!(p.duration, 128);
+    assert_eq!(p.size(), 31);
 }
 
 /// Minimal `AVFormatContext` with one stream, as `ogg_new_stream` creates it.

@@ -30,13 +30,17 @@
 //!   `avformat_seek_file(s, -1, -INT64_MAX, ts, INT64_MAX, 0)` it resolves the
 //!   default stream with `av_find_default_stream_index` and seeks backwards;
 //!   `by_bytes` is the `AVSEEK_FLAG_BYTE` path (`seek_frame_byte`).
-//! * `av_seek_frame`'s `avformat_queue_attached_pictures` step is modelled:
-//!   after a successful seek the attached pictures are queued (with the
-//!   per-stream `cur_dts`/`first_dts` `avpriv_update_cur_dts` left) and
+//! * `avformat_queue_attached_pictures` is modelled both at open time
+//!   (`avformat_open_input` calls it after `read_header`, see
+//!   [`crate::demux::OggDemuxer`]) and after a successful seek: the attached
+//!   pictures are queued (with the per-stream `cur_dts`/`first_dts`
+//!   `avpriv_update_cur_dts` leaves) and
 //!   [`crate::demux::OggDemuxer::read_packet`] drains them through the
 //!   `compute_pkt_fields()` port of `rustmpeg-format-core`, exactly like
-//!   `av_read_frame`. This is what makes the first post-seek packet of a file
-//!   with cover art the picture packet with interpolated timestamps.
+//!   `av_read_frame`. This is what makes the first packet of a file with
+//!   cover art the picture packet - with no timestamps at open time (the
+//!   picture stream is still fresh), and with interpolated timestamps after
+//!   a seek.
 //! * The generic index that `av_read_frame` builds for
 //!   `AVFMT_GENERIC_INDEX` formats is not modelled by the local demux
 //!   driver, so the search starts from an empty index (`ff_gen_search`

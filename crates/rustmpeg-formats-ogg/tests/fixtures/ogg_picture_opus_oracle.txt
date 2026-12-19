@@ -1,0 +1,55 @@
+# Ogg attached-picture open oracle, captured with the Gyan FFmpeg/ffprobe 9.1.
+#
+# Fixture generation (opus_pic.ogg, embedded as opus_pic.ogg.hex):
+#   ffmpeg -f lavfi -i sine=frequency=440:sample_rate=48000:duration=0.5 \
+#          -c:a libopus -b:a 32k base.ogg
+#   ffmpeg -f lavfi -i color=c=green:s=24x16 -frames:v 1 cover.png
+#   # FLAC picture block: type 3 (Cover (front)), mime image/png,
+#   # description "opus cover", 24x16, depth 24, colors 0, PNG payload,
+#   # base64-encoded into a Vorbis comment:
+#   ffmpeg -i base.ogg -c copy \
+#          -metadata:s:a:0 "METADATA_BLOCK_PICTURE=<base64>" opus_pic.ogg
+#
+# Oracle commands:
+#   ffprobe -show_streams -show_packets opus_pic.ogg
+#
+# Record format:
+#   FILE|name
+#   STREAM|index|codec|type|width|height|attached_pic|attached_size|attached_md5|comment|title
+#   PACKET|stream|pts|dts|size|duration|flags      (N = AV_NOPTS_VALUE / 0 duration)
+#   END
+#
+# As in ogg_picture_oracle.txt, the first PACKET is the cover art queued by
+# avformat_open_input() (avformat_queue_attached_pictures after read_header):
+# pts/dts/duration N/A, size 106, flags K__.
+FILE|opus_pic.ogg.hex
+STREAM|0|opus|audio|0|0|0|-1|||
+STREAM|1|png|video|24|16|1|106|0c3109a38245e7c4379fcfdb4727a900|Cover (front)|opus cover
+PACKET|1|N|N|106|N|K
+PACKET|0|-312|-312|115|960|K
+PACKET|0|648|648|73|960|K
+PACKET|0|1608|1608|73|960|K
+PACKET|0|2568|2568|75|960|K
+PACKET|0|3528|3528|81|960|K
+PACKET|0|4488|4488|74|960|K
+PACKET|0|5448|5448|77|960|K
+PACKET|0|6408|6408|74|960|K
+PACKET|0|7368|7368|72|960|K
+PACKET|0|8328|8328|74|960|K
+PACKET|0|9288|9288|75|960|K
+PACKET|0|10248|10248|76|960|K
+PACKET|0|11208|11208|73|960|K
+PACKET|0|12168|12168|74|960|K
+PACKET|0|13128|13128|74|960|K
+PACKET|0|14088|14088|74|960|K
+PACKET|0|15048|15048|70|960|K
+PACKET|0|16008|16008|114|960|K
+PACKET|0|16968|16968|97|960|K
+PACKET|0|17928|17928|94|960|K
+PACKET|0|18888|18888|95|960|K
+PACKET|0|19848|19848|95|960|K
+PACKET|0|20808|20808|94|960|K
+PACKET|0|21768|21768|95|960|K
+PACKET|0|22728|22728|95|960|K
+PACKET|0|23688|23688|157|312|K
+END
