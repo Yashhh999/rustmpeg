@@ -32,11 +32,15 @@
 //!   SMAF rates and stereo is gated behind
 //!   `strict_std_compliance <= FF_COMPLIANCE_EXPERIMENTAL` (`-strict -2`),
 //!   mirroring `mmf_write_header`.
-//! - `AVIOContext` here is forward-only (`AvioWrite` has no seek), so the
+//! - `AvioWrite` is forward-only in this model, so for write-only outputs the
 //!   trailer's seek-back length patches are applied by [`MmfMuxer::patch`] on
-//!   the finished buffer (same pattern as the AU muxer's `patch_sizes`).
-//!   `write_trailer` itself only flushes. Like `mmf_write_trailer`, `patch`
-//!   only runs when the output is `AVIO_SEEKABLE_NORMAL` (see
+//!   the finished buffer (same pattern as the AU muxer's `patch_sizes`);
+//!   `write_trailer` itself only flushes. When the output also supports
+//!   seeking ([`AvioWriteSeek`], e.g. the read/write `MemoryIo`),
+//!   [`MmfMuxer::write_trailer_seekable`] is the literal `mmf_write_trailer`
+//!   port: `end_tag_be` seeks back and patches the `Awa`/`ATR`/`MMMD` sizes and
+//!   the `Atsq` sequence exactly like upstream, no full-buffer copy needed.
+//!   Both paths only run when the output is `AVIO_SEEKABLE_NORMAL` (see
 //!   [`MmfMuxer::pb_seekable`]): on a pipe upstream leaves every length field
 //!   untouched, including the `Awa` size placeholder `0xffffffff` written by
 //!   `ff_start_tag`.
@@ -69,7 +73,7 @@ use rustmpeg_codec_core::codec_id::{
 use rustmpeg_codec_core::codec_par::{AVCodecParameters, ChannelLayout};
 use rustmpeg_format_core::avformat::avpriv_set_pts_info;
 use rustmpeg_format_core::avio::{AvioRead, AvioWrite, AVIO_SEEKABLE_NORMAL};
-use rustmpeg_format_core::aviobuf::SEEK_CUR;
+use rustmpeg_format_core::aviobuf::{SEEK_CUR, SEEK_SET};
 use rustmpeg_format_core::context::{flags, AVFormatContext, AVStream, InputFormat, OutputFormat};
 use rustmpeg_format_core::demux::{is_relative, RELATIVE_TS_BASE};
 use rustmpeg_format_core::format::{AVFMT_GENERIC_INDEX, OutputFormatDesc};
@@ -595,6 +599,34 @@ impl SeekFormat for MmfSeekable {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Seekable output (the avio_seek half of AVIOContext)
+// ---------------------------------------------------------------------------
+
+/// `avio_seek()` on a writable `AVIOContext`.
+///
+/// [`AvioWrite`] is forward-only in this model (mirroring a pipe), but
+/// `mmf_write_trailer` seeks back over the header to patch the chunk sizes.
+/// Any context that is both writable and seekable - the read/write
+/// [`MemoryIo`](rustmpeg_format_core::avio::MemoryIo) - gets this trait through
+/// the blanket impl, so [`MmfMuxer::write_trailer_seekable`] can run the
+/// literal upstream seek sequence.
+pub trait AvioWriteSeek: AvioWrite {
+    /// `avio_seek(pb, offset, whence)`.
+    ///
+    /// # Errors
+    /// Returns the underlying `AVIOContext` seek error (a negative
+    /// `AVERROR`) when the target is out of range or the protocol cannot
+    /// seek.
+    fn avio_seek(&mut self, offset: i64, whence: i32) -> Result<i64, i32>;
+}
+
+impl<T: AvioWrite + AvioRead + ?Sized> AvioWriteSeek for T {
+    fn avio_seek(&mut self, offset: i64, whence: i32) -> Result<i64, i32> {
+        AvioRead::avio_seek(self, offset, whence)
+    }
+}
+
 /// `put_varlength`: SMAF variable-length symbol.
 pub fn put_varlength(out: &mut Vec<u8>, val: i32) {
     if val < 128 {
@@ -604,6 +636,23 @@ pub fn put_varlength(out: &mut Vec<u8>, val: i32) {
         out.push((0x80 | (val >> 7)) as u8);
         out.push((0x7f & val) as u8);
     }
+}
+
+/// The `Atsq` sequence payload `mmf_write_trailer` writes: the "play wav"
+/// event (start time 0, `(channel << 6) | wavenum` with wavenum 1, duration
+/// `gatetime`), the "nop" event (start time `gatetime`, command `ff 00`) and
+/// "end of sequence" (`00 00 00 00`). At most 12 bytes; the chunk reserves 16
+/// and the remainder stays zero.
+#[must_use]
+pub fn atsq_sequence(stereo: i32, gatetime: i32) -> Vec<u8> {
+    let mut seq = Vec::with_capacity(12);
+    seq.push(0); // start time
+    seq.push(((stereo << 6) | 1) as u8); // (channel << 6) | wavenum
+    put_varlength(&mut seq, gatetime); // duration
+    put_varlength(&mut seq, gatetime); // nop start time
+    seq.extend_from_slice(&[0xff, 0x00]); // nop
+    seq.extend_from_slice(&[0, 0, 0, 0]); // end of sequence
+    seq
 }
 
 fn write_be32_at(buf: &mut [u8], off: usize, v: u32) {
@@ -619,6 +668,23 @@ fn wb32(io: &mut dyn AvioWrite, v: u32) -> Result<(), i32> {
     let mut b = [0u8; 4];
     av_wb32(&mut b, v);
     io.avio_write(&b).map(|_| ())
+}
+
+/// `end_tag_be()` from `mmf.c` (a copy of `end_tag()` from `avienc.c` for a
+/// big-endian chunk size): overwrite the size at `start - 4` with the current
+/// position minus `start`, then seek back to the saved position.
+///
+/// Upstream ignores the `avio_seek` return values; the Rust port surfaces a
+/// seek failure as an error (only reachable on invalid muxer state, since a
+/// valid seekable output can always seek inside itself).
+fn end_tag_be(io: &mut dyn AvioWriteSeek, start: i64) -> Result<(), i32> {
+    let pos = io.avio_tell();
+    io.avio_seek(start - 4, SEEK_SET)?;
+    let mut b = [0u8; 4];
+    av_wb32(&mut b, (pos - start) as u32);
+    io.avio_write(&b)?;
+    io.avio_seek(pos, SEEK_SET)?;
+    Ok(())
 }
 
 /// Yamaha SMAF muxer state (`MMFContext` write side + positions for the
@@ -682,18 +748,56 @@ impl MmfMuxer {
         if self.sample_rate > 0 && self.atsqpos >= 0 {
             let size = pos - self.awapos;
             let gatetime = (size * 500 / i64::from(self.sample_rate)) as i32;
-            let mut seq = Vec::with_capacity(12);
-            seq.push(0); // start time
-            seq.push(((self.stereo << 6) | 1) as u8); // (channel << 6) | wavenum
-            put_varlength(&mut seq, gatetime); // duration
-            put_varlength(&mut seq, gatetime); // nop start time
-            seq.extend_from_slice(&[0xff, 0x00]); // nop
-            seq.extend_from_slice(&[0, 0, 0, 0]); // end of sequence
+            let seq = atsq_sequence(self.stereo, gatetime);
             let off = self.atsqpos as usize;
             if let Some(dst) = buf.get_mut(off..off + seq.len()) {
                 dst.copy_from_slice(&seq);
             }
         }
+    }
+
+    /// Literal `mmf_write_trailer` for a seekable output: `end_tag_be` patches
+    /// the `Awa`, `ATR` and `MMMD` sizes in place, then the `Atsq` "play wav /
+    /// nop / end of sequence" bytes are written at `atsqpos` and the position
+    /// is restored. Same bytes as [`MmfMuxer::patch`] on the finished buffer,
+    /// but without holding the whole output.
+    ///
+    /// Like upstream, nothing but the flush happens unless `pb_seekable` has
+    /// `AVIO_SEEKABLE_NORMAL`.
+    ///
+    /// # Errors
+    /// Propagates a seek or write error from the output (a valid seekable
+    /// output cannot fail inside its own written range) and the flush error.
+    pub fn write_trailer_seekable(
+        &mut self,
+        ctx: &mut AVFormatContext,
+        io: &mut dyn AvioWriteSeek,
+    ) -> Result<(), i32> {
+        if self.pb_seekable & AVIO_SEEKABLE_NORMAL != 0 {
+            // Fill in length fields.
+            end_tag_be(io, self.awapos)?;
+            end_tag_be(io, self.atrpos)?;
+            end_tag_be(io, 8)?;
+
+            let pos = io.avio_tell();
+            let size = pos - self.awapos;
+
+            // Fill Atsq chunk.
+            io.avio_seek(self.atsqpos, SEEK_SET)?;
+            let sample_rate = ctx
+                .streams
+                .first()
+                .map_or(0, |st| st.codecpar.sample_rate);
+            // C would divide by zero here without a stream; write_header has
+            // already rejected every rate that is not in mmf_rates.
+            let gatetime = (size * 500)
+                .checked_div(i64::from(sample_rate))
+                .unwrap_or(0) as i32;
+            let seq = atsq_sequence(self.stereo, gatetime);
+            io.avio_write(&seq)?;
+            io.avio_seek(pos, SEEK_SET)?;
+        }
+        io.avio_flush()
     }
 }
 
@@ -1255,6 +1359,98 @@ mod tests {
             bytes.len() - 8
         );
         assert_eq!(u32::from_be_bytes(bytes[88..92].try_into().unwrap()), 1024);
+    }
+
+    #[test]
+    fn atsq_sequence_events() {
+        // "play wav" (0, wavenum 1, 64, 64), "nop" (ff 00), end of sequence.
+        assert_eq!(
+            atsq_sequence(0, 64),
+            [0, 1, 64, 64, 0xff, 0x00, 0, 0, 0, 0]
+        );
+        // Two-byte varlength plus the stereo channel bit.
+        assert_eq!(
+            atsq_sequence(1, 640),
+            [0, 0x41, 0x84, 0x00, 0x84, 0x00, 0xff, 0x00, 0, 0, 0, 0]
+        );
+        // Real ffmpeg 9.1 output for a 3 s stereo 8000 Hz file: size 24576,
+        // 24576 * 500 / 8000 = 1536 = 0x8b 0x00 in varlength.
+        assert_eq!(
+            atsq_sequence(1, 1536),
+            [0, 0x41, 0x8b, 0x00, 0x8b, 0x00, 0xff, 0x00, 0, 0, 0, 0]
+        );
+    }
+
+    /// Mux with `write_trailer` + `patch`, or with the literal seekable
+    /// `write_trailer_seekable`.
+    fn mux_bytes(
+        rate: i32,
+        channels: i32,
+        audio: &[u8],
+        packets: usize,
+        seekable_trailer: bool,
+    ) -> Vec<u8> {
+        let mut mux = MmfMuxer::new();
+        if channels > 1 {
+            mux.strict_std_compliance = FF_COMPLIANCE_EXPERIMENTAL;
+        }
+        let mut ctx = mux_ctx(AV_CODEC_ID_ADPCM_YAMAHA, rate, channels);
+        let mut io = MemoryIo::new_writable();
+        mux.write_header(&mut ctx, &mut io).unwrap();
+        for _ in 0..packets {
+            mux.write_packet(&mut ctx, &mut io, &AVPacket::new(audio))
+                .unwrap();
+        }
+        if seekable_trailer {
+            mux.write_trailer_seekable(&mut ctx, &mut io).unwrap();
+            io.into_bytes()
+        } else {
+            mux.write_trailer(&mut ctx, &mut io).unwrap();
+            let mut bytes = io.into_bytes();
+            mux.patch(&mut bytes);
+            bytes
+        }
+    }
+
+    #[test]
+    fn seekable_trailer_matches_patch() {
+        // 1- and 2-byte varlengths, mono/stereo and every rate class.
+        for &(rate, channels, len, packets) in &[
+            (8000, 1, 1024usize, 1usize),
+            (8000, 1, 1024, 2),
+            (8000, 2, 1024, 1),
+            (44100, 1, 3072, 1),
+            (4000, 1, 1024, 1),
+            // gatetime = 10240 * 500 / 8000 = 640 -> two-byte varlength.
+            (8000, 1, 10240, 1),
+        ] {
+            let audio = vec![0x11u8; len];
+            let patched = mux_bytes(rate, channels, &audio, packets, false);
+            let seekable = mux_bytes(rate, channels, &audio, packets, true);
+            assert_eq!(
+                seekable, patched,
+                "rate {rate} ch {channels} len {len} pkts {packets}"
+            );
+        }
+    }
+
+    #[test]
+    fn seekable_trailer_gated_on_seekable_output() {
+        // A pipe output: the upstream `if (seekable & AVIO_SEEKABLE_NORMAL)`
+        // block does not run, so every field keeps its placeholder.
+        let mut mux = MmfMuxer::new();
+        mux.pb_seekable = 0;
+        let mut ctx = mux_ctx(AV_CODEC_ID_ADPCM_YAMAHA, 8000, 1);
+        let mut io = MemoryIo::new_writable();
+        mux.write_header(&mut ctx, &mut io).unwrap();
+        mux.write_packet(&mut ctx, &mut io, &AVPacket::new(&[0x11u8; 1024]))
+            .unwrap();
+        mux.write_trailer_seekable(&mut ctx, &mut io).unwrap();
+        let bytes = io.into_bytes();
+        assert_eq!(&bytes[4..8], &[0, 0, 0, 0]); // MMMD size
+        assert_eq!(&bytes[50..54], &[0, 0, 0, 0]); // ATR size
+        assert_eq!(&bytes[68..84], &[0u8; 16]); // Atsq payload
+        assert_eq!(&bytes[88..92], &[0xff; 4]); // Awa size placeholder
     }
 
     #[test]

@@ -273,6 +273,43 @@ fn layout(channels: i32) -> rustmpeg_codec_core::codec_par::ChannelLayout {
     }
 }
 
+fn mux_fixture(f: &Fixture, packets: &[Vec<u8>], seekable_trailer: bool) -> Vec<u8> {
+    let mut out = MemoryIo::new_writable();
+    let mut mux = MmfMuxer::new();
+    if f.strict {
+        mux.strict_std_compliance = FF_COMPLIANCE_EXPERIMENTAL;
+    }
+    mux.pb_seekable = if f.seekable { AVIO_SEEKABLE_NORMAL } else { 0 };
+    let mut mctx = AVFormatContext::new("out.mmf");
+    if f.bitexact {
+        mctx.flags |= flags::BITEXACT;
+    }
+    {
+        let st = mctx.new_stream();
+        st.codecpar = AVCodecParameters::new(AVMEDIA_TYPE_AUDIO, AV_CODEC_ID_ADPCM_YAMAHA);
+        st.codecpar.sample_rate = f.sample_rate;
+        st.codecpar.ch_layout = layout(f.channels);
+    }
+    mux.write_header(&mut mctx, &mut out)
+        .unwrap_or_else(|e| panic!("{} mux header: {e}", f.name));
+    for p in packets {
+        mux.write_packet(&mut mctx, &mut out, &AVPacket::new(p))
+            .unwrap_or_else(|e| panic!("{} mux pkt: {e}", f.name));
+    }
+    if seekable_trailer {
+        // Literal mmf_write_trailer: avio_seek back over the header.
+        mux.write_trailer_seekable(&mut mctx, &mut out)
+            .unwrap_or_else(|e| panic!("{} seekable trailer: {e}", f.name));
+        out.into_bytes()
+    } else {
+        // Forward-only output: the caller applies the trailer patches.
+        mux.write_trailer(&mut mctx, &mut out).unwrap();
+        let mut bytes = out.into_bytes();
+        mux.patch(&mut bytes);
+        bytes
+    }
+}
+
 fn check(f: &Fixture) {
     let data = load_hex(f.hex);
     let mut ctx = AVFormatContext::new(f.name);
@@ -322,34 +359,18 @@ fn check(f: &Fixture) {
         f.name
     );
 
-    // Re-mux and require byte-identical output to the oracle.
-    let mut out = MemoryIo::new_writable();
-    let mut mux = MmfMuxer::new();
-    if f.strict {
-        mux.strict_std_compliance = FF_COMPLIANCE_EXPERIMENTAL;
-    }
-    mux.pb_seekable = if f.seekable { AVIO_SEEKABLE_NORMAL } else { 0 };
-    let mut mctx = AVFormatContext::new("out.mmf");
-    if f.bitexact {
-        mctx.flags |= flags::BITEXACT;
-    }
-    {
-        let st = mctx.new_stream();
-        st.codecpar = AVCodecParameters::new(AVMEDIA_TYPE_AUDIO, AV_CODEC_ID_ADPCM_YAMAHA);
-        st.codecpar.sample_rate = f.sample_rate;
-        st.codecpar.ch_layout = layout(f.channels);
-    }
-    mux.write_header(&mut mctx, &mut out)
-        .unwrap_or_else(|e| panic!("{} mux header: {e}", f.name));
-    for p in &packets {
-        mux.write_packet(&mut mctx, &mut out, &AVPacket::new(p))
-            .unwrap_or_else(|e| panic!("{} mux pkt: {e}", f.name));
-    }
-    mux.write_trailer(&mut mctx, &mut out).unwrap();
-    let mut bytes = out.into_bytes();
-    mux.patch(&mut bytes);
+    // Re-mux and require byte-identical output to the oracle, through both
+    // the forward-only `patch` path and the literal seekable trailer.
     let oracle = load_hex(f.remux_hex);
+    let bytes = mux_fixture(f, &packets, false);
     assert_eq!(bytes, oracle, "{}", diff_report(f.name, &bytes, &oracle));
+    let seekable = mux_fixture(f, &packets, true);
+    assert_eq!(
+        seekable,
+        oracle,
+        "{} (write_trailer_seekable)",
+        diff_report(f.name, &seekable, &oracle)
+    );
 }
 
 #[test]
