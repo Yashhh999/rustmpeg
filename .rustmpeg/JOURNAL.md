@@ -3614,3 +3614,14 @@
 ## wave-209 - format-core batch 6: rmsipr.c, qtpalette.c, dvbtxt.c (2026-12-19)
 - [DONE] 3 entries -> rustmpeg-format-core. 5 oracle tests (compiled C goldens + ffprobe for dvbtxt: probe 50, dvb_teletext).
 - Traps: the QT palette keeps the top byte of each BE 16-bit channel and greyscale is 0x20 (Cinepak+greyscale returns 0 before the depth check); SIPR reorder is an involution; the dvbtxt probe checks the size modulo before reading buf[0].
+
+## wave-212 - MP4 continuation 4: MOV metadata (udta/ilst/keys/meta) + stz2 (2026-12-19)
+- Every mov*/isom* registry entry was already DONE, so mov.c was extended instead: mov_read_udta_string + mac/int8/trkn/disk/gnre helpers, mov_read_keys/ilst/meta, hdlr metadata and mov_read_ftyp (brands + isom flag) fill AVFormatContext and AVStream metadata; stz2 (compact sample sizes, fields 4/8/16/32) added to mov_read_stsz.
+- Oracle: 57 tag values compared exactly (incl. dictionary order) across 5 real files, and 23 stz2 packets x 2 field sizes are identical to the stsz source. 2 tests.
+- Traps: av_dict_set overwrite moves entries to the end (tag order depends on it); track tags are written to the global dictionary; iTunes index atoms are BE numbers read as LE; meta is a full box scanned for hdlr; keys only counts with a root mdta hdlr; mdhd language 0x7fff must emit NO tag.
+- Limits: covr/loci/----/XMP/chpl and creation_time not ported; elst not applied (timestamps relative to the first packet).
+
+## wave-213 - image batch 22: to_upper4/imgconvert/aandcttab/zlib_wrapper (2026-12-19)
+- [DONE] 4 entries -> codecs-image. 7 oracle tests vs compiled C and real zlib.
+- Trap: a truncated stored block can look complete because checked readers zero-fill past EOF - the bounded zlib inflate now compares consumed bits against the payload.
+- Limits: 50/270 rustmpeg-util pixfmt descriptors differ from upstream (excluded from the imgconvert oracle); deflate output is valid but not byte-identical; Adler-32 trailer unchecked.

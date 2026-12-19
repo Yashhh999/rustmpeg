@@ -98,6 +98,10 @@ pub mod vc2enc_dwt;
 pub mod pngdsp;
 pub mod flvenc;
 pub mod dvbsubenc;
+pub mod to_upper4;
+pub mod imgconvert;
+pub mod zlib_wrapper;
+pub mod aandcttab;
 
 mod inflate_safe;
 

@@ -281,6 +281,15 @@ impl<'a> Inflater<'a> {
 /// zlib-wrapped inflate requiring a complete stream (upstream `inflate(...,
 /// Z_FINISH) == Z_STREAM_END`), with the output capped at `max_out` bytes.
 pub fn inflate_zlib_bounded(data: &[u8], max_out: usize) -> Result<Vec<u8>, i32> {
+    inflate_zlib_bounded_ex(data, max_out).map(|(out, _bits)| out)
+}
+
+/// Like [`inflate_zlib_bounded`] but also returns the number of deflate bits
+/// consumed. The checked bit reader zero-fills past the end, so a truncated
+/// stream can look complete (e.g. a stored block claiming its full length);
+/// callers that need to distinguish that from a real end of stream compare
+/// the consumed bits against the available payload.
+pub fn inflate_zlib_bounded_ex(data: &[u8], max_out: usize) -> Result<(Vec<u8>, usize), i32> {
     if data.len() < 6 {
         return Err(AVERROR_INVALIDDATA);
     }
@@ -292,7 +301,8 @@ pub fn inflate_zlib_bounded(data: &[u8], max_out: usize) -> Result<Vec<u8>, i32>
     let mut out = Vec::new();
     loop {
         if inf.one_block(&mut out)? {
-            return Ok(out);
+            let bits = inf.gb.get_bits_count().max(0) as usize;
+            return Ok((out, bits));
         }
     }
 }

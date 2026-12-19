@@ -986,10 +986,10 @@
    "c_file": "libavcodec/aandcttab.c",
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-codecs-image/src/aandcttab.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-213: image batch 22 (codecs-image). to_upper4 matches compiled C over 2080 cases; imgconvert (avcodec_find_best_pix_fmt_of_list and the loss-aware av_find_best_pix_fmt_of_2) matches over 4000 random lists of 220 formats; aandcttab all 128 entries match; zlib_wrapper lifecycle, 8 chunked streams and 5 corrupt streams match real zlib. Trap: a truncated stored block can masquerade as complete because the checked reader zero-fills past EOF - inflate_zlib_bounded_ex compares consumed bits against the payload. Limits: 50 of 270 rustmpeg-util pixel-format descriptors differ from upstream 9.1 and are excluded from the imgconvert oracle; deflate output is valid zlib but not byte-identical (fixed/stored Huffman), and the Adler-32 trailer is not checked."
   },
   {
    "c_file": "libavcodec/aarch64/aacencdsp_init.c",
@@ -6566,10 +6566,10 @@
    "c_file": "libavcodec/imgconvert.c",
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-codecs-image/src/imgconvert.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-213: image batch 22 (codecs-image). to_upper4 matches compiled C over 2080 cases; imgconvert (avcodec_find_best_pix_fmt_of_list and the loss-aware av_find_best_pix_fmt_of_2) matches over 4000 random lists of 220 formats; aandcttab all 128 entries match; zlib_wrapper lifecycle, 8 chunked streams and 5 corrupt streams match real zlib. Trap: a truncated stored block can masquerade as complete because the checked reader zero-fills past EOF - inflate_zlib_bounded_ex compares consumed bits against the payload. Limits: 50 of 270 rustmpeg-util pixel-format descriptors differ from upstream 9.1 and are excluded from the imgconvert oracle; deflate output is valid zlib but not byte-identical (fixed/stored Huffman), and the Adler-32 trailer is not checked."
   },
   {
    "c_file": "libavcodec/imm4.c",
@@ -13028,10 +13028,10 @@
    "c_file": "libavcodec/to_upper4.c",
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-codecs-image/src/to_upper4.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-213: image batch 22 (codecs-image). to_upper4 matches compiled C over 2080 cases; imgconvert (avcodec_find_best_pix_fmt_of_list and the loss-aware av_find_best_pix_fmt_of_2) matches over 4000 random lists of 220 formats; aandcttab all 128 entries match; zlib_wrapper lifecycle, 8 chunked streams and 5 corrupt streams match real zlib. Trap: a truncated stored block can masquerade as complete because the checked reader zero-fills past EOF - inflate_zlib_bounded_ex compares consumed bits against the payload. Limits: 50 of 270 rustmpeg-util pixel-format descriptors differ from upstream 9.1 and are excluded from the imgconvert oracle; deflate output is valid zlib but not byte-identical (fixed/stored Huffman), and the Adler-32 trailer is not checked."
   },
   {
    "c_file": "libavcodec/tpeldsp.c",
@@ -15692,10 +15692,10 @@
    "c_file": "libavcodec/zlib_wrapper.c",
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-codecs-image/src/zlib_wrapper.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-213: image batch 22 (codecs-image). to_upper4 matches compiled C over 2080 cases; imgconvert (avcodec_find_best_pix_fmt_of_list and the loss-aware av_find_best_pix_fmt_of_2) matches over 4000 random lists of 220 formats; aandcttab all 128 entries match; zlib_wrapper lifecycle, 8 chunked streams and 5 corrupt streams match real zlib. Trap: a truncated stored block can masquerade as complete because the checked reader zero-fills past EOF - inflate_zlib_bounded_ex compares consumed bits against the payload. Limits: 50 of 270 rustmpeg-util pixel-format descriptors differ from upstream 9.1 and are excluded from the imgconvert oracle; deflate output is valid zlib but not byte-identical (fixed/stored Huffman), and the Adler-32 trailer is not checked."
   },
   {
    "c_file": "libavcodec/zmbv.c",
