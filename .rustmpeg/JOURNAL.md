@@ -3972,3 +3972,8 @@
 - Oracle: real native ADTS PCE files (2.1 and 10ch, -aac_pce 1) match ffprobe on every stream field and packet; an HE-AAC LATM (mono44 payload remuxed with an explicit HE ASC) matches 44100 Hz stereo, seek_preroll 4096, extradata 2b8a080f and packet duration (frame_size 2048). 19 + 15 + 24 tests green.
 - Traps: a non-byte-aligned ASC bleeds into extradata (the last byte mixes ASC padding with frameLengthType), explicit AOT 5 keeps sbr=1 even at equal rates, the multiplier ignores the actual extension rate (core 44100+48000 -> 88200), PCE alignment is relative to the decoder start, and the native encoder emits channel_configuration 0 for non-standard layouts.
 - Limits: in-band SBR without ASC signalling and a PCE after the first element are not parsed (need the SBR/element decoder).
+
+## wave-289 - DSF/DSS/IFF audit complete (2026-12-20)
+- Full audit table for dsfdec.c, iff.c, dss.c and the id3v2 functions used (recorded in crate docs). Fixes: avpriv_set_pts_info (pts_wrap_bits 64 + av_reduce), av_get_packet short-read CORRUPT / zero-read EOF, ignored avio_skip, ABSS 23-byte truncation, IFF corrupt flag, decode_str empty -> ENOMEM, chapter end guard.
+- Oracle: all committed sidecars re-validated against ffprobe; new UNSPEC channel-type, ABSS truncation and CHAP chapter coverage. 60 tests.
+- Traps: (size+size)&1 never skips ANIM padding; snprintf truncates ABSS; chunk skip arithmetic wraps; av_dict_set overwrite is swap-with-last then append; 1024*block_align is an int multiply; FRTE multiplies before dividing by 75.
