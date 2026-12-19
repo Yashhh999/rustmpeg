@@ -17,6 +17,63 @@
 //!   on the finished buffer because `AvioWrite` is write-only.
 //! - `ff_pcm_read_seek` ignores `AVSEEK_FLAG_BYTE` upstream, so
 //!   `read_seek`'s `by_bytes` flag does not change the result.
+//!
+//! ## Port audit (`release/9.1`)
+//!
+//! Every function of `libavformat/au.c` and `libavformat/tests/auenc.c` is
+//! accounted for below. "Ported" means the Rust item reproduces the C control
+//! flow; the notes after the tables list the deviations that the local model
+//! forces or that are deliberate.
+//!
+//! | Upstream (`libavformat/au.c`) | Rust item | Status |
+//! | --- | --- | --- |
+//! | `codec_au_tags[]` | `AU_CODEC_TAGS` | ported |
+//! | `au_probe` | `AuDemuxer::probe_bytes` | ported |
+//! | `au_read_annotation` | `AuDemuxer::read_annotation` | ported |
+//! | `au_read_header` | `AuDemuxer::read_header` | ported |
+//! | `au_get_annotations` | `AuMuxer::get_annotations` | ported |
+//! | `au_g726le_tag` | `AuMuxer::g726le_tag` | ported |
+//! | `au_write_header` | `AuMuxer::write_header` | ported |
+//! | `au_write_trailer` | `AuMuxer::patch_sizes` + `AuMuxer::write_trailer` | ported (buffer patch) |
+//! | `ff_raw_write_packet` | `AuMuxer::write_packet` | ported |
+//! | `ff_au_demuxer` registration | `impl InputFormat for AuDemuxer` | ported (see notes) |
+//! | `ff_au_muxer` registration | `impl OutputFormat for AuMuxer` | ported (see notes) |
+//!
+//! | Upstream (`libavformat/pcm.c`) | Rust item | Status |
+//! | --- | --- | --- |
+//! | `ff_pcm_default_packet_size` | `pcm_default_packet_size` | ported |
+//! | `ff_pcm_read_packet` | `pcm_read_packet` | ported |
+//! | `ff_pcm_read_seek` | `pcm_read_seek` | ported |
+//!
+//! | Upstream (`libavformat/tests/auenc.c`) | Rust item | Status |
+//! | --- | --- | --- |
+//! | `cases[][3]` | `auenc::CASES` | ported |
+//! | `run_case` (mux half) | `auenc::mux_case` / `mux_case_with_payload` | ported |
+//! | `run_case` (demux half) | `auenc::demux_case` | ported |
+//! | `run_case` (classification) | `auenc::run_case` / `CaseResult` | ported |
+//! | `main` | `auenc::run_all` | ported |
+//!
+//! Audit notes:
+//! - Annotation metadata is stored on stream 0 instead of the format context,
+//!   and annotation bytes go through `String::from_utf8_lossy` (upstream keeps
+//!   raw bytes in `AVDictionary`).
+//! - `au_write_trailer` seeks back to offset 8 upstream; `AvioWrite` is
+//!   write-only here, so the same patch is applied to the finished buffer by
+//!   `AuMuxer::patch_sizes` and `write_trailer` only flushes.
+//! - `au_g726le_tag` returns the Sun tag instead of mutating
+//!   `par->codec_tag`; `write_header` assigns it.
+//! - Format registration metadata (mime type `audio/basic`, `au` extension,
+//!   default `PCM_S16BE` audio codec, `AVFMT_NOTIMESTAMPS`,
+//!   `FF_OFMT_FLAG_MAX_ONE_OF_EACH`) has no representation in the
+//!   `InputFormat` / `OutputFormat` traits.
+//! - `bits_per_sample` folds in `av_get_bits_per_sample`, and
+//!   `audio_frame_duration` folds in `av_get_audio_frame_duration2` (including
+//!   the `ch < 32768` guard). `pcm_read_packet` also folds the generic
+//!   `compute_pkt_fields` duration/`pts`/`pos` handling.
+//! - `pcm_read_seek` returns `-1` when an overflowing `av_rescale_rnd` yields a
+//!   negative position; upstream would multiply the overflow sentinel (UB).
+//! - In `auenc`, `av_channel_layout_default` is modelled by the channel count
+//!   alone, and a demux failure panics where the C test returns 1.
 
 #![forbid(unsafe_code)]
 
@@ -176,7 +233,10 @@ pub fn pcm_default_packet_size(
 fn audio_frame_duration(par: &rustmpeg_codec_core::codec_par::AVCodecParameters, frame_bytes: usize) -> i64 {
     let ch = par.ch_layout.nb_channels;
     let bps = bits_per_sample(par.codec_id);
-    if bps > 0 && ch > 0 && frame_bytes > 0 {
+    // Upstream guards the exact-bps formula with `ch < 32768 && bps < 32768`;
+    // beyond that it falls through to the per-codec cases (0 for PCM), so a
+    // forged AU header with huge channel counts has zero packet duration.
+    if bps > 0 && ch > 0 && frame_bytes > 0 && ch < 32768 && bps < 32768 {
         return frame_bytes as i64 * 8 / (i64::from(bps) * i64::from(ch));
     }
     let bps = par.bits_per_coded_sample;
@@ -442,7 +502,11 @@ impl InputFormat for AuDemuxer {
         st.codecpar.ch_layout.nb_channels = channels as i32;
         st.codecpar.sample_rate = rate as i32;
         st.codecpar.bits_per_coded_sample = bps;
-        st.codecpar.bit_rate = i64::from(channels) * i64::from(rate) * i64::from(bps);
+        // C: `channels * rate * bps` with channels/rate `unsigned int`, i.e.
+        // 32-bit wrapping arithmetic, then assigned to the int64_t bit_rate.
+        // ffprobe 9.1 confirms the wrap (512 ch * 2000000 Hz * 64 bps ->
+        // 1111490560).
+        st.codecpar.bit_rate = i64::from(channels.wrapping_mul(rate).wrapping_mul(bps as u32));
         st.codecpar.block_align = if ba != 0 { ba } else { ((bps * channels as i32) / 8).max(1) };
         if data_size as u32 != AU_UNKNOWN_SIZE {
             st.duration = (i64::from(data_size) << 3) / (i64::from(channels) * i64::from(bps));
@@ -839,6 +903,23 @@ mod tests {
     use rustmpeg_format_core::avio::MemoryIo;
 
     #[test]
+    fn au_codec_tags_roundtrip() {
+        for &(cid, tag) in AU_CODEC_TAGS {
+            if cid == AV_CODEC_ID_NONE {
+                break;
+            }
+            assert_eq!(au_codec_get_id(tag), cid, "tag {tag}");
+            // G.726LE has four tags; get_tag returns the first one, which
+            // must still map back to the same codec.
+            assert_eq!(au_codec_get_id(au_codec_get_tag(cid)), cid, "codec {cid}");
+        }
+        assert_eq!(au_codec_get_id(0xdead_beef), AV_CODEC_ID_NONE);
+        assert_eq!(au_codec_get_tag(AV_CODEC_ID_PCM_S16LE), 0);
+        assert_eq!(au_codec_get_tag(AV_CODEC_ID_ADPCM_G726LE), 23);
+        assert_eq!(au_codec_get_id(0x3732_3632), AV_CODEC_ID_ADPCM_G726LE);
+    }
+
+    #[test]
     fn au_probe_scores() {
         let mut f = Vec::new();
         f.extend_from_slice(b".snd");
@@ -886,6 +967,22 @@ mod tests {
         assert_eq!(p.data().len(), 8);
         assert_eq!(p.duration, 4);
         assert_eq!(d.read_packet(&mut ctx, &mut io).unwrap_err(), AVERROR_EOF);
+    }
+
+    #[test]
+    fn pcm_frame_duration_skips_huge_channel_counts() {
+        // av_get_audio_frame_duration applies the exact-bps formula only for
+        // ch < 32768; above that the PCM cases fall through and return 0.
+        // ffprobe cannot serve as oracle here: the decoder rejects streams
+        // with more than FF_SANE_NB_CHANNELS channels.
+        let mut par = rustmpeg_codec_core::codec_par::AVCodecParameters::new(
+            AVMEDIA_TYPE_AUDIO,
+            AV_CODEC_ID_PCM_S8,
+        );
+        par.ch_layout.nb_channels = 32767;
+        assert_eq!(audio_frame_duration(&par, 1_000_000), 30);
+        par.ch_layout.nb_channels = 32768;
+        assert_eq!(audio_frame_duration(&par, 1_000_000), 0);
     }
 
     #[test]

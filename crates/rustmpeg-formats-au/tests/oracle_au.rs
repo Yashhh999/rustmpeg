@@ -456,6 +456,31 @@ fn oracle_au_g722() {
     check(&AU_FIXTURES[7]);
 }
 
+/// `au_read_header` computes `bit_rate = channels * rate * bps` in 32-bit
+/// unsigned arithmetic. This crafted 32-byte file (512 channels, 2 MHz,
+/// `pcm_f64be`) is the smallest header where the product overflows:
+/// 512 * 2000000 * 64 = 65536000000 wraps to 1111490560. ffprobe 9.1 reports
+/// exactly `bit_rate=1111490560`. Only the header is read: the default packet
+/// size for 512 channels is ~512 MiB.
+#[test]
+fn oracle_au_bit_rate_wraps_u32() {
+    let data = load_hex("tests/fixtures/wrap_bit_rate.au.hex");
+    let mut ctx = AVFormatContext::new("wrap.au");
+    let mut io = MemoryIo::from_slice(&data);
+    let mut d = AuDemuxer::new();
+    d.read_header(&mut ctx, &mut io).unwrap();
+    let st = &ctx.streams[0];
+    assert_eq!(st.codecpar.codec_id, AV_CODEC_ID_PCM_F64BE);
+    assert_eq!(st.codecpar.codec_tag, 7);
+    assert_eq!(st.codecpar.sample_rate, 2_000_000);
+    assert_eq!(st.codecpar.ch_layout.nb_channels, 512);
+    assert_eq!(st.codecpar.bits_per_coded_sample, 64);
+    assert_eq!(st.codecpar.block_align, 4096);
+    assert_eq!(st.codecpar.bit_rate, 1_111_490_560);
+    assert_eq!(st.duration, 0);
+    assert_eq!(st.time_base, AVRational::new(1, 2_000_000));
+}
+
 #[test]
 fn oracle_sox_mono32() {
     check(&SOX_FIXTURES[0]);

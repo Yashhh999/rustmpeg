@@ -4111,3 +4111,6 @@
 - [DONE] the Opus decode path (dec/celt/dec_celt/dsp/pvq/silk/rc/parse/tab/frame_duration_tab) -> codecs-audio (opus.rs + 6 submodules, 10256-line tables). 26 oracle tests: BIT-EXACT, max error 0, 1,454,280 samples/channel over 23 fixtures (SILK NB/MB/WB 10-60ms mono/stereo + LBRR, CELT 2.5-20ms transient/long VBR/CBR, hybrid, 5.1 mapping family 1 both CELT and SILK, FEC, no extradata, garbage/truncation).
 - Traps: the range decoder's CDF search starts at index 1; celt_cwrsi mixes N-row and K-row indexing and reuses p; vector_fmul_window writes at dst[len+j]; C double literals; iMDCT length is the transform length; extrabits/mbits bookkeeping; overlapping PVQ rows; mono packets still get two output pointers.
 - Limits: decoder only, no PLC (upstream has none), no DRED/extensions, mapping family 2 unfixtured, scalar C paths, unreachable C OOB reads clamped.
+
+## wave-317 - AU audit (2026-12-20)
+- AU demuxer audit: 32-bit wrapping bit_rate in au_read_header (C unsigned math), the ch < 32768 guard in audio_frame_duration, the audit table in the crate docs and unit tests for the codec-tag table and channel guard. The agent's final report never arrived; I verified its work in-tree: 9 lib + 13 oracle_au + 5 oracle_auenc tests pass, including an ffprobe-verified wrapping bit_rate fixture (512 ch x 2000000 Hz x 64 bps -> 1111490560).
