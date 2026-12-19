@@ -3717,3 +3717,9 @@
 - APE: demuxer tag streams (attached pic / attachment) with ffprobe-exact order (4 tests).
 - MXF: HDR mastering-display parse/write, content light demux; video remux byte-identical (5 tests).
 - Audio parsers: SIPR/AHX/XMA (7 tests; 2111 golden rows from the real C parsers).
+
+## wave-238/239/240 - subtitle demuxers, MP3 extras, DSS/IFF, VOC compliance (2026-12-19)
+- [DONE] mpl2dec, pjsdec, realtextdec -> formats-subs (7 oracle tests; demux-only upstream).
+- [DONE] MP3 extras: VBRI, iTunSMPB gapless, Xing Info CBR, concatenation detection, id3v2enc helpers + the 3 upstream id3v2 test programs as Rust tests (10 oracle tests).
+- [DONE] dss.c and iff.c -> formats-dsf (25 oracle tests; DSS PCM byte-identical, seek matches ffprobe intervals; IFF/DSDIFF metadata and packets exact).
+- [DONE] VOC: audio_codec_id fallback for unknown tags and strict_std_compliance for codec-tag validation (3 oracle tests).

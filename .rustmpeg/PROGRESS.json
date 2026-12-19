@@ -22731,9 +22731,9 @@
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
    "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-239: dss.rs (formats-dsf): probe/header (version*512, author/date/comment), codec 0 (DSS SP) and 2 (G.723.1), per-block 6-byte skip, alternating 42/40-byte swap, read_seek (SP and 723 formulas, swap flag, EAGAIN reset). Oracle: 3 DSS files - stream fields/packets match ffprobe, payloads byte-identical, decoded PCM equal to ffmpeg, seek reproduces the ffprobe interval list and an EAGAIN swap-byte case. Traps: SP swap toggles the read size; seek needs header[1] >= 3; date is sscanf %2d with year+2000."
   },
   {
    "c_file": "libavformat/dtsdec.c",
@@ -23523,9 +23523,9 @@
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
    "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-239: iff.rs (formats-dsf): probe for all IFF/DSDIFF forms, 8SVX/16SV, MAUD, ILBM/PBM/DEEP/RGB8/ANIM stills and video with SBDY audio, DSDIFF (DIIN/PROP SND: FS/CHNL/CMPR/LSCO/ID3/DSD/DST/DSTF/FRTE/COMT/FVER), 41-byte video extradata. Oracle: 10 IFF/DSDIFF fixtures match ffprobe (fields, metadata, packets; payloads byte-identical). Traps: `size + size & 1` never skips padding (parsed as (size+size)&1 == 0); SBDY scan stride is 8 bytes; LSCO overrides CHNL; FRTE duration applies during packet reads; DPEL needs a stream from BMHD/DGBL/DLOC; body_size truncates to u32. Limits: ID3v2 metadata/APIC not exposed; av_assert0 maps to INVALIDDATA."
   },
   {
    "c_file": "libavformat/ifv.c",
@@ -24361,8 +24361,8 @@
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
    "rust_module": "crates/rustmpeg-formats-mp3/src/lib.rs (+ ffprobe ID3v2 tags in ffprobe_fmt.rs)",
    "status": "DONE",
-   "oracle": "KAT_PASS",
-   "notes": "Wave-17: Layer I/II/III float decoder + reservoir, IMDCT36/12, antialias, synth filterbank (literal ports); oracle_mp3 corr=1.00000 rel~1e-4 mono/stereo/MP2; demuxer probe/Xing/Info, packets+frames+streams byte-identical vs oracle ffprobe 9.1; CLI mp3->wav \u00c2\u00b11 LSB."
+   "oracle": "PASS",
+   "notes": "wave-238: extended - VBRI header (base+36, v1, bytes+frames), iTunSMPB gapless (priming = decoder delay; remainder = trailing_padding; 2^40 cap, 16-digit shift rejection), Xing Info keeps the header bitrate when CBR, concatenated detection drops the Xing frame count when the file exceeds it by >1/16, VBR bitrate by av_rescale and format bitrate from size/duration. Oracle: 4 ffmpeg-made files re-probed to the stored ffprobe text exactly (VBRI duration_ts 1474560, iTunSMPB start 675840, Info start 353600 bit_rate 128000). Traps: the VBR tag frame is skipped for VBRI too (bitrate uses post-skip bytes); iTunSMPB is ignored when a LAME tag set start_skip_samples. Limits: Xing TOC not turned into index entries; mp3_seek/mp3_sync not ported."
   },
   {
    "c_file": "libavformat/mp3enc.c",
@@ -24370,8 +24370,8 @@
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
    "rust_module": "crates/rustmpeg-formats-mp3/src/lib.rs (Mp3Muxer passthrough only)",
    "status": "DONE",
-   "oracle": "KAT_PASS",
-   "notes": "Wave-17: passthrough muxer (raw frame copy) only; no Xing/ID3v1 writing. Stream-copy mp3->mp3 byte-identical frames."
+   "oracle": "PASS",
+   "notes": "wave-238: mp3enc surface - ff_id3v2_start/finish exposed as literal free functions over Id3v2EncContext (Id3v2Writer delegates). The muxer remains passthrough (no Xing/ID3v1 writing)."
   },
   {
    "c_file": "libavformat/mpc.c",
@@ -24477,9 +24477,9 @@
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
    "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-238: mpl2.rs (formats-subs): 6 fixtures match ffprobe 9.1 (packet fields, tb, codec, extradata, probe). Traps: read_ts advances by %n-1 so the %c char stays in the payload; probe's %c can match a newline; the BOM is consumed via rb24 + seek-back (pos shifts by 3); backwards/overflowing spans become duration -1. Demux-only upstream."
   },
   {
    "c_file": "libavformat/mpsubdec.c",
@@ -25008,9 +25008,9 @@
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
    "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-238: pjs.rs: 4 fixtures match ffprobe. Traps: a valid timestamp with no quote queues an EMPTY packet; duration is int so > INT_MAX or backwards spans are rejected; probe needs the closing quote before CR/LF. Demux-only upstream."
   },
   {
    "c_file": "libavformat/pmpdec.c",
@@ -25188,9 +25188,9 @@
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
    "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-238: realtext.rs: 3 fixtures match ffprobe. Traps: text before any <time> yields AVPacket defaults (pts 0, duration 0, pos -1); pos = ff_text_pos() - (c != 0) for the lookahead; a second <window> is INVALIDDATA; extradata is NUL-terminated (len+1); duration strings use the sscanf cascade with a wrapping strtoll*100 fallback. Demux-only upstream."
   },
   {
    "c_file": "libavformat/redspark.c",
@@ -26501,28 +26501,28 @@
    "c_file": "libavformat/tests/id3v2.c",
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-formats-mp3/tests/oracle_mp3_extra.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-238: ported as a Rust oracle test (id3v2_read_harness_port) in formats-mp3."
   },
   {
    "c_file": "libavformat/tests/id3v2chap.c",
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-formats-mp3/tests/oracle_mp3_extra.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-238: ported as Rust oracle tests (id3v2chap roundtrip v3/v4 and the ambiguous v4 case)."
   },
   {
    "c_file": "libavformat/tests/id3v2enc.c",
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-formats-mp3/tests/oracle_mp3_extra.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-238: ported as a Rust oracle test (id3v2enc_context_reuse_port)."
   },
   {
    "c_file": "libavformat/tests/imf.c",
@@ -26954,7 +26954,7 @@
    "rust_module": "rustmpeg-formats-voc (lib.rs)",
    "status": "DONE",
    "oracle": "PASS",
-   "notes": "wave-57c: ff_voc_get_packet ported (continuation-block spanning, 2048-byte cap, partial/CORRUPT payload on short reads, EOF r8=0 terminator detection); oracle-covered by the VOC suite."
+   "notes": "wave-240: audio_codec_id fallback in ff_voc_get_packet - VocDemuxer::audio_codec_id (default NONE) stands in for AVFormatContext.audio_codec_id; an unknown tag warns and returns the packet when set, else EINVAL; force_codec_ids stays core-side so codecpar.codec_id stays NONE like upstream. Oracle: an unknown-tag VOC gives ffmpeg error -22 with 'Audio: none' while ffprobe still lists the packet (the next read succeeds without re-parsing) - both paths asserted. Trap: the error happens after remaining_size/codecpar are set."
   },
   {
    "c_file": "libavformat/vocdec.c",
