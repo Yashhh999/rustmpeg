@@ -9,10 +9,11 @@
 //! `pkt->pos` is left at -1 like upstream `ape_read_packet`.
 
 use rustmpeg_codec_core::codec_id::{AVMEDIA_TYPE_AUDIO, AV_CODEC_ID_APE};
+use rustmpeg_format_core::avformat::avpriv_set_pts_info;
 use rustmpeg_format_core::avio::{AvioRead, AVSEEK_FLAG_BACKWARD, AVSEEK_FLAG_BYTE};
 use rustmpeg_format_core::context::{InputFormat, AVFormatContext, AV_TIME_BASE_Q};
 use rustmpeg_util::{
-    av_rescale_q, mktag, pkt_flag, AVPacket, AVRational, AVERROR_EOF, AVERROR_INVALIDDATA,
+    av_rescale_q, mktag, pkt_flag, AVPacket, AVERROR_EOF, AVERROR_INVALIDDATA,
     AVERROR_PATCHWELCOME, AV_NOPTS_VALUE,
 };
 
@@ -141,12 +142,19 @@ impl ApeDemuxer {
 
     /// `ape_probe` on leading bytes: 100 when the magic matches and the
     /// version is supported, 25 for a foreign version, 0 otherwise.
+    ///
+    /// The C probe reads `AV_RL32(p->buf)` / `AV_RL16(p->buf+4)` from the
+    /// zero-padded probe buffer (`AVPROBE_PADDING_SIZE`), so a buffer that
+    /// ends after `"MAC "` yields version 0 (score 25), not 0.
     #[must_use]
     pub fn probe_bytes(data: &[u8]) -> i32 {
-        if data.len() < 6 || &data[0..4] != b"MAC " {
+        if data.len() < 4 || &data[0..4] != b"MAC " {
             return 0;
         }
-        let version = i16::from_le_bytes([data[4], data[5]]);
+        let version = i16::from_le_bytes([
+            data.get(4).copied().unwrap_or(0),
+            data.get(5).copied().unwrap_or(0),
+        ]);
         if !(APE_MIN_VERSION..=APE_MAX_VERSION).contains(&version) {
             return AVPROBE_SCORE_MAX / 4;
         }
@@ -397,13 +405,21 @@ impl ApeDemuxer {
             st.nb_frames = i64::from(h.totalframes);
             st.start_time = 0;
             st.duration = total_blocks;
-            st.time_base = AVRational::new(1, h.samplerate as i32);
+            // avformat_new_stream() gives every input stream the MPEG-like
+            // default time base, then ape_read_header() calls
+            // avpriv_set_pts_info(st, 64, 1, samplerate). The second call is
+            // ignored for an invalid time base (sample rate 0), leaving the
+            // default - exactly like upstream ("Ignoring attempt to set
+            // invalid timebase 1/0 for st:0").
+            avpriv_set_pts_info(st, 33, 1, 90000);
+            avpriv_set_pts_info(st, 64, 1, h.samplerate);
             let mut extradata = Vec::with_capacity(APE_EXTRADATA_SIZE);
             extradata.extend_from_slice(&h.fileversion.to_le_bytes());
             extradata.extend_from_slice(&h.compressiontype.to_le_bytes());
             extradata.extend_from_slice(&h.formatflags.to_le_bytes());
             st.codecpar.extradata = extradata;
         }
+        let stream_time_base = ctx.streams.first().map_or(AV_TIME_BASE_Q, |st| st.time_base);
 
         let mut pts = 0i64;
         for frame in &mut frames {
@@ -414,12 +430,11 @@ impl ApeDemuxer {
         ctx.format_name = "ape".to_string();
         ctx.format_long_name = "Monkey's Audio".to_string();
         ctx.start_time = 0;
-        ctx.duration = if h.samplerate > 0 {
-            av_rescale_q(
-                total_blocks,
-                AVRational::new(1, h.samplerate as i32),
-                AV_TIME_BASE_Q,
-            )
+        // update_stream_timings(): duration only when it is positive, else
+        // AV_NOPTS_VALUE stays.
+        let duration = av_rescale_q(total_blocks, stream_time_base, AV_TIME_BASE_Q);
+        ctx.duration = if duration > 0 {
+            duration
         } else {
             AV_NOPTS_VALUE
         };
@@ -481,12 +496,26 @@ impl ApeDemuxer {
         data[4..8].copy_from_slice(&frame.skip.to_le_bytes());
 
         let mut total = 0usize;
+        let mut error = 0i32;
         while total < size {
-            let n = io.avio_read(&mut data[APE_PKT_HEADER_SIZE + total..])?;
-            if n == 0 {
-                break;
+            match io.avio_read(&mut data[APE_PKT_HEADER_SIZE + total..]) {
+                Ok(0) => break,
+                Ok(n) => total += n,
+                Err(e) => {
+                    error = e;
+                    break;
+                }
             }
-            total += n;
+        }
+        if total == 0 {
+            // avio_read() reports the error only when nothing was consumed,
+            // and returns AVERROR_EOF at EOF (aviobuf.c).
+            if error != 0 {
+                return Err(error);
+            }
+            if io.avio_eof() {
+                return Err(AVERROR_EOF);
+            }
         }
 
         let mut pkt = AVPacket::new(&data[..total + APE_PKT_HEADER_SIZE]);

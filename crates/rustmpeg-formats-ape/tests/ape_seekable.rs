@@ -271,17 +271,19 @@ fn known_size_stream_trap_without_the_gate() {
 
     // Leaving the default (seekable) on such an IO triggers exactly the
     // trap the C guard prevents: ff_ape_parse_tag forward-seeks to the
-    // footer by reading the stream, the rewind fails, and the first packet's
-    // backward seek is then impossible.
+    // footer by reading the stream, the seek back to the items fails
+    // (avio_seek's error is ignored, as in C), and the field read that
+    // follows starts at EOF and returns AVERROR_EOF. The stream is left at
+    // EOF, so the packet read reports EOF instead of the first frame.
     let mut demux = ApeDemuxer::new();
     let mut ctx = AVFormatContext::new("tag_header.ape");
     let mut io = PipeIo::new(&data, true);
     demux.read_header(&mut ctx, &mut io).unwrap();
     assert!(demux.tags().is_empty(), "fields unreachable after failed rewind");
-    assert_eq!(io.avio_tell(), data.len() as i64 - 8, "stream consumed");
+    assert_eq!(io.avio_tell(), data.len() as i64, "stream consumed");
     assert_eq!(
         demux.read_packet(&mut ctx, &mut io).err(),
-        Some(-32),
-        "backward seek to the first frame fails"
+        Some(AVERROR_EOF),
+        "EOF latched by the failed rewind"
     );
 }

@@ -29,7 +29,7 @@
 //!   in a binary tag field is converted lossily (upstream keeps raw bytes).
 //!   Extension matching is done on the raw bytes, exactly like C.
 //! * `AVIOContext` errors inside the tag payload are folded into EOF by
-//!   [`crate::bytes::ByteReader`] (the in-memory IO used by this crate never
+//!   `ByteReader` (the in-memory IO used by this crate never
 //!   errors mid-stream).
 //! * ape.c only parses tags when `pb->seekable & AVIO_SEEKABLE_NORMAL`.
 //!   `AvioRead` has no seekability query, so [`crate::ApeDemuxer`] carries
@@ -54,7 +54,7 @@ use rustmpeg_codec_core::codec_id::{
 };
 use rustmpeg_format_core::avio::{AvioRead, AvioWrite};
 use rustmpeg_format_core::context::{disposition, AVFormatContext, AVStream};
-use rustmpeg_util::error::{AVERROR_EOF, AVERROR_INVALIDDATA};
+use rustmpeg_util::error::AVERROR_INVALIDDATA;
 use rustmpeg_util::opt::{av_dict_get, av_dict_set, AVDictionary};
 use rustmpeg_util::{av_parse_time, pkt_flag, AVPacket, AVRational};
 
@@ -194,39 +194,59 @@ fn ff_guess_image2_codec(filename: &[u8]) -> i32 {
 /// `avio_get_str(pb, maxlen, buf, buflen)`: read a NUL-terminated string of at
 /// most `maxlen` bytes into `buf`. Returns the number of bytes consumed
 /// (including the terminator when one was found), or a negative AVERROR.
+///
+/// `avio_get_str` consumes the *whole* field up to `maxlen` even when the
+/// string does not fit into `buf`: after filling `buflen - 1` bytes it keeps
+/// reading (and discarding) until the terminator or `maxlen`. That matters
+/// for the binary tag path, where a long stored filename is truncated into
+/// the 1024-byte buffer but its tail still belongs to the filename, not to
+/// the payload that follows.
 fn avio_get_str(r: &mut ByteReader<'_>, maxlen: i64, buf: &mut [u8]) -> i32 {
     if buf.is_empty() {
         return -22; // AVERROR(EINVAL)
     }
     // Reserve one byte for the terminating 0: buflen = FFMIN(buflen - 1, maxlen).
-    let buflen = ((buf.len() - 1) as i64).min(maxlen).max(0) as usize;
-    let mut i = 0usize;
+    let buflen = ((buf.len() - 1) as i64).min(maxlen);
+    let mut i = 0i64;
     while i < buflen {
         let c = r.r8();
-        buf[i] = c;
+        buf[i as usize] = c;
         if c == 0 {
             return (i + 1) as i32;
         }
         i += 1;
     }
-    buf[i] = 0;
-    i as i32
+    buf[i as usize] = 0;
+    while i < maxlen {
+        if r.r8() == 0 {
+            return (i + 1) as i32;
+        }
+        i += 1;
+    }
+    maxlen as i32
 }
 
-/// `av_get_packet(pb, pkt, size)`: read one packet of up to `size` bytes.
+/// `av_get_packet(pb, pkt, size)` (libavformat/utils.c, on top of
+/// `append_packet_chunked`): read one packet of up to `size` bytes.
+///
+/// A short but non-empty read keeps the bytes and sets `AV_PKT_FLAG_CORRUPT`.
+/// A read that yields nothing at EOF is `AVERROR_EOF` (`avio_read` reports it
+/// even for a zero-size request); with data still buffered a zero-size request
+/// returns an empty packet.
 fn av_get_packet(r: &mut ByteReader<'_>, size: i64) -> Result<AVPacket, i32> {
     let size = usize::try_from(size).map_err(|_| -22i32)?;
     let pos = r.tell();
     let mut data = Vec::new();
     data.try_reserve_exact(size).map_err(|_| -12i32)?; // AVERROR(ENOMEM)
     data.resize(size, 0);
-    let n = r.read(&mut data);
+    let n = r.read_avio(&mut data)?;
     data.truncate(n);
-    if n == 0 {
-        return Err(AVERROR_EOF);
-    }
     let mut pkt = AVPacket::new(&data);
     pkt.pos = pos;
+    if n < size {
+        // append_packet_chunked(): `if (size > 0) pkt->flags |= CORRUPT`.
+        pkt.flags |= pkt_flag::CORRUPT;
+    }
     Ok(pkt)
 }
 
@@ -296,9 +316,9 @@ fn ape_tag_read_field(ctx: &mut AVFormatContext, r: &mut ByteReader<'_>) -> i32 
         // AVStream *st = avformat_new_stream(s, NULL);
         let st = ctx.new_stream();
         // avformat_new_stream defaults for input formats: an MPEG-like
-        // 1/90000 time base (avpriv_set_pts_info(st, 33, 1, 90000); the
-        // local AVStream::new only sets pts_wrap_bits) and a codecpar whose
-        // codec_type is AVMEDIA_TYPE_UNKNOWN (avcodec_parameters_alloc;
+        // 1/90000 time base (avpriv_set_pts_info(st, 33, 1, 90000); the local
+        // AVStream::new defaults to 0/1 with 33 wrap bits) and a codecpar
+        // whose codec_type is AVMEDIA_TYPE_UNKNOWN (avcodec_parameters_alloc;
         // the local AVCodecParameters defaults to 0).
         st.time_base = AVRational::new(1, 90000);
         st.codecpar.codec_type = AVMEDIA_TYPE_UNKNOWN;
@@ -340,7 +360,11 @@ fn ape_tag_read_field(ctx: &mut AVFormatContext, r: &mut ByteReader<'_>) -> i32 
             return -12; // AVERROR(ENOMEM)
         }
         value.resize(size_usize, 0);
-        let n = r.read(&mut value);
+        // C: c = avio_read(pb, value, size); if (c < 0) { av_free(value); return c; }
+        let n = match r.read_avio(&mut value) {
+            Ok(n) => n,
+            Err(e) => return e,
+        };
         // C: value[c] = 0; av_dict_set(..., value, DONT_STRDUP_VAL) -> strlen.
         let end = value[..n].iter().position(|&b| b == 0).unwrap_or(n);
         let value = String::from_utf8_lossy(&value[..end]).into_owned();
@@ -357,9 +381,9 @@ pub fn ape_parse_tag(ctx: &mut AVFormatContext, io: &mut dyn AvioRead) -> i64 {
         return 0;
     }
     let mut r = ByteReader::new(io);
-    if r.seek(file_size - APE_TAG_FOOTER_BYTES, 0).is_err() {
-        return 0;
-    }
+    // The C function ignores the avio_seek result; a failing seek leaves the
+    // stream wherever it was and the following read decides.
+    let _ = r.seek(file_size - APE_TAG_FOOTER_BYTES, 0);
     let mut buf = [0u8; 8];
     if r.read(&mut buf) != 8 {
         return 0;
@@ -387,9 +411,8 @@ pub fn ape_parse_tag(ctx: &mut AVFormatContext, io: &mut dyn AvioRead) -> i64 {
     if val & APE_TAG_FLAG_IS_HEADER != 0 {
         return 0;
     }
-    if r.seek(file_size - i64::from(tag_bytes), 0).is_err() {
-        return 0;
-    }
+    // avio_seek() result ignored, as in C.
+    let _ = r.seek(file_size - i64::from(tag_bytes), 0);
     if val & APE_TAG_FLAG_CONTAINS_HEADER != 0 {
         tag_bytes = tag_bytes.wrapping_add(APE_TAG_HEADER_BYTES as u32);
     }

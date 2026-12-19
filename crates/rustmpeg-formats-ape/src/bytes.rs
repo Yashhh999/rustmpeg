@@ -4,6 +4,7 @@
 //! latch EOF instead of erroring out immediately).
 
 use rustmpeg_format_core::avio::AvioRead;
+use rustmpeg_util::AVERROR_EOF;
 
 pub(crate) struct ByteReader<'a> {
     io: &'a mut dyn AvioRead,
@@ -48,6 +49,19 @@ impl<'a> ByteReader<'a> {
         b[0]
     }
 
+    /// `avio_read()`: fill `buf`, but return `AVERROR_EOF` when nothing was
+    /// consumed and the stream is at its end. `aviobuf.c` checks
+    /// `avio_feof()` even for a zero-size request, so this differs from
+    /// [`Self::read`], which models the `avio_r8`-style calls that never
+    /// report an error.
+    pub(crate) fn read_avio(&mut self, buf: &mut [u8]) -> Result<usize, i32> {
+        let n = self.read(buf);
+        if n == 0 && (self.eof || self.io.avio_eof()) {
+            return Err(AVERROR_EOF);
+        }
+        Ok(n)
+    }
+
     pub(crate) fn rl16(&mut self) -> u16 {
         let mut b = [0u8; 2];
         self.read(&mut b);
@@ -75,7 +89,12 @@ impl<'a> ByteReader<'a> {
     }
 
     pub(crate) fn seek(&mut self, offset: i64, whence: i32) -> Result<i64, i32> {
-        self.io.avio_seek(offset, whence)
+        let ret = self.io.avio_seek(offset, whence);
+        if ret.is_ok() {
+            // avio_seek() clears eof_reached on success.
+            self.eof = false;
+        }
+        ret
     }
 
     /// Port of `avio_skip`: seek forward when possible, otherwise read and

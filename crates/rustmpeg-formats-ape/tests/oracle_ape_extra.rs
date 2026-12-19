@@ -163,7 +163,7 @@ fn demux(name: &str) -> (ApeDemuxer, AVFormatContext, MemoryIo, usize) {
 #[test]
 fn tag_streams_match_ffprobe_oracle() {
     let oracle = load_oracle();
-    assert_eq!(oracle.len(), 7, "all extension fixtures are covered");
+    assert_eq!(oracle.len(), 10, "all extension fixtures are covered");
     for (name, o) in &oracle {
         let data = extra_fixture(name);
         assert_eq!(ApeDemuxer::probe_bytes(&data), o.probe, "{name}: probe");
@@ -242,6 +242,9 @@ fn tag_start_and_packet_count_are_unchanged_by_tags() {
         ("tag_header.ape", 216, 1),
         ("bad_key.ape", 216, 1),
         ("multi_tag.ape", 552, 4),
+        ("long_filename.ape", 216, 1),
+        ("payload_past_eof.ape", 216, 1),
+        ("unterminated_filename.ape", 216, 1),
     ];
     for (name, tag_start, packets) in cases {
         let (mut demux, mut ctx, mut io, len) = demux(name);
@@ -297,6 +300,30 @@ fn binary_field_edge_cases() {
     let pic = ctx.streams[1].attached_pic.as_ref().unwrap();
     assert!(pic.data().starts_with(&hex_bytes("89504e470d0a1a0a")));
     assert_eq!(pic.data().len(), 73);
+
+    // Long stored filename (> 1023 bytes): avio_get_str truncates it into
+    // the 1024-byte C buffer but still consumes the field up to its NUL, so
+    // the payload that follows is the complete 73-byte PNG (ffprobe 9.1:
+    // extradata_size=73, metadata value = 1023 'a's).
+    let (_, ctx, _, _) = demux("long_filename.ape");
+    assert_eq!(ctx.streams[1].codecpar.codec_type, AVMEDIA_TYPE_ATTACHMENT);
+    assert_eq!(ctx.streams[1].codecpar.extradata.len(), 73);
+    assert_eq!(ctx.streams[1].metadata[0].0, "Cover Art (Front)");
+    assert_eq!(ctx.streams[1].metadata[0].1, "a".repeat(1023));
+
+    // Binary payload longer than the bytes left in the file: av_get_packet
+    // keeps the 32-byte tag footer as a short (CORRUPT) read and
+    // ff_add_attached_pic accepts it (ffprobe 9.1: png attached picture).
+    let data = extra_fixture("payload_past_eof.ape");
+    let (_, ctx, _, _) = demux("payload_past_eof.ape");
+    let st = &ctx.streams[1];
+    assert_eq!(st.codecpar.codec_type, AVMEDIA_TYPE_VIDEO);
+    assert_eq!(st.codecpar.codec_id, AV_CODEC_ID_PNG);
+    assert_ne!(st.disposition & disposition::ATTACHED_PIC, 0);
+    let pic = st.attached_pic.as_ref().unwrap();
+    assert_eq!(pic.data(), &data[data.len() - 32..]);
+    assert_ne!(pic.flags & rustmpeg_util::pkt_flag::CORRUPT, 0);
+    assert!(pic.is_key());
 }
 
 fn system_ffmpeg() -> Option<std::ffi::OsString> {

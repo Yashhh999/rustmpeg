@@ -7,7 +7,7 @@ use common::{build_v3990, demux_all, demux_at, fixture};
 use rustmpeg_format_core::avio::MemoryIo;
 use rustmpeg_format_core::context::{InputFormat, AVFormatContext};
 use rustmpeg_formats_ape::ApeDemuxer;
-use rustmpeg_util::{AVERROR_EOF, AVERROR_INVALIDDATA, AVERROR_PATCHWELCOME};
+use rustmpeg_util::{AVERROR_EOF, AVERROR_INVALIDDATA, AVERROR_PATCHWELCOME, AVRational};
 
 fn patch_u16(data: &mut [u8], off: usize, v: u16) {
     data[off..off + 2].copy_from_slice(&v.to_le_bytes());
@@ -42,9 +42,29 @@ fn probe_scores_match_upstream() {
     let mut bad = data.clone();
     patch_u16(&mut bad, 4, 3700);
     assert_eq!(ApeDemuxer::probe_bytes(&bad), 25);
-    assert_eq!(ApeDemuxer::probe_bytes(b"MAC \x96"), 0);
+    // The C probe reads AV_RL16(p->buf+4) from the zero-padded probe buffer:
+    // a buffer ending after "MAC " sees version 0 -> score 25.
+    assert_eq!(ApeDemuxer::probe_bytes(b"MAC \x96"), 25);
+    assert_eq!(ApeDemuxer::probe_bytes(b"MAC "), 25);
+    assert_eq!(ApeDemuxer::probe_bytes(b"MAC"), 0);
     assert_eq!(ApeDemuxer::probe_bytes(b"RIFFxxxx"), 0);
     assert_eq!(ApeDemuxer::probe_bytes(b""), 0);
+}
+
+#[test]
+fn zero_sample_rate_keeps_default_time_base() {
+    // avpriv_set_pts_info(st, 64, 1, 0) is rejected ("Ignoring attempt to
+    // set invalid timebase 1/0 for st:0" in ffprobe 9.1), so the stream keeps
+    // avformat_new_stream's default 1/90000 (33 wrap bits). ffprobe 9.1 then
+    // reports bitrate 7783 kb/s for this 216-byte file, i.e. duration 222us.
+    let mut data = fixture("new20.ape");
+    patch_u32(&mut data, 72, 0); // samplerate
+    let (demux, ctx) = read_header_only(&data).unwrap();
+    assert_eq!(demux.header().samplerate, 0);
+    assert_eq!(ctx.streams[0].time_base, AVRational::new(1, 90000));
+    assert_eq!(ctx.streams[0].pts_wrap_bits, 33);
+    assert_eq!(ctx.streams[0].duration, 20);
+    assert_eq!(ctx.duration, 222); // av_rescale_q(20, 1/90000, 1/1000000)
 }
 
 #[test]
@@ -307,6 +327,26 @@ fn eof_after_all_packets() {
     for _ in 0..4 {
         demux.read_packet(&mut ctx, &mut io).unwrap();
     }
+    assert_eq!(
+        demux.read_packet(&mut ctx, &mut io).err(),
+        Some(AVERROR_EOF)
+    );
+}
+
+#[test]
+fn packet_entirely_past_eof_is_eof() {
+    // Inflating wavheaderlength puts the first frame past the end of the
+    // file, so the final packet size falls back to finalframeblocks * 8 and
+    // avio_read() consumes nothing at EOF: ape_read_packet returns
+    // AVERROR_EOF instead of an empty packet (ffprobe 9.1 reads no packet).
+    let mut data = fixture("new20.ape");
+    patch_u32(&mut data, 20, 1000); // wavheaderlength
+    let mut io = MemoryIo::from_slice(&data);
+    let mut demux = ApeDemuxer::new();
+    let mut ctx = AVFormatContext::new("test.ape");
+    demux.read_header(&mut ctx, &mut io).unwrap();
+    assert_eq!(demux.frames()[0].pos, 1108);
+    assert_eq!(demux.frames()[0].size, 160); // 20 final blocks * 8
     assert_eq!(
         demux.read_packet(&mut ctx, &mut io).err(),
         Some(AVERROR_EOF)
