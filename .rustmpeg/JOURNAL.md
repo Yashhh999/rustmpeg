@@ -4010,3 +4010,8 @@
 - Oracle: smv.wav second stream matches ffprobe exactly (smvjpeg 320x240, 25/1, extradata 4) with the exact wavdec packet sequence, and the 3 sample_count fixtures match ffprobe duration_ts (1024/2048/400). 48 + 1 + 15 tests.
 - Traps: size1 is read after avio_tell so it must be 12; (int32_t)RELATIVE_TS_BASE is -1, not NOPTS, so the first compare runs; fact is sanitized before the data-size fallback; upstream avio_read returns EOF where this AvioRead returns Ok(0) (av_get_packet maps it).
 - Limits: SPDIF and ID3 chunks still unported; cur_dts is held in demuxer state; compressed streams now refuse seek like upstream.
+
+## wave-296 - APE audit complete (2026-12-20)
+- Full audit table recorded in the crate docs. Eight behavioural gaps fixed: probe-buffer zero padding (MAC 96 -> 25 not 0), avpriv_set_pts_info (default 1/90000 + 33 wrap bits when rate 0, else 1/rate + 64), ic->duration only when positive and rescaled, avio_read EOF return (incl. zero-size), av_get_packet CORRUPT/EOF semantics, avio_get_str consuming the whole field, ape_read_packet propagating EOF and hiding post-data IO errors, and ignored seek errors in ff_ape_parse_tag.
+- Oracle: all 41 fixture records still match ffprobe; 10 tag fixtures match incl. 3 new ones (long filename -> extradata 73, payload past EOF -> attached png, unterminated filename -> unknown stream); tag rewrites remain byte-identical. 40 tests, cargo exit 0.
+- Traps: the footer belongs to the last audio packet; avio_get_str consumes the whole field; avpriv_set_pts_info rejects 1/0; a failed ff_add_attached_pic keeps its stream; av_dict_set moves overwritten keys to the end; seek entries wrap in u32.
