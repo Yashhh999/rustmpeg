@@ -7,7 +7,9 @@ use rustmpeg_codec_core::codec_par::ChannelLayout;
 use rustmpeg_format_core::avio::AvioRead;
 use rustmpeg_format_core::context::{InputFormat, AVFormatContext};
 use rustmpeg_util::intreadwrite::{av_rl16, av_rl32, av_rb16, av_rb32};
-use rustmpeg_util::{mktag, AVRational, AVERROR_EOF, AVERROR_INVALIDDATA, AVPacket};
+use rustmpeg_util::{
+    averror, mktag, AVRational, AVERROR_EOF, AVERROR_INVALIDDATA, AVPacket, AV_NOPTS_VALUE,
+};
 
 /// `AVPROBE_SCORE_MAX` (avformat.h).
 pub const AVPROBE_SCORE_MAX: i32 = 100;
@@ -50,6 +52,8 @@ pub struct WavDemuxState {
     pub ignore_length: bool,
     /// `wav->unaligned`: parity of the stream start offset.
     pub unaligned: i64,
+    /// `FormatContextInternal.chapter_ids_monotonic` for `avpriv_new_chapter`.
+    pub chapter_ids: crate::chapters::ChapterIdState,
     started: bool,
     pts_accum: i64,
 }
@@ -265,6 +269,12 @@ fn default_channel_mask(nb: i32) -> u64 {
     }
 }
 
+/// C string view of `bytes`: everything up to the first NUL (lossy UTF-8).
+fn c_string(bytes: &[u8]) -> String {
+    let end = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
+    String::from_utf8_lossy(&bytes[..end]).into_owned()
+}
+
 fn pcm_format_for(codec_id: i32) -> i32 {
     use rustmpeg_util::*;
     match codec_id {
@@ -451,8 +461,82 @@ impl InputFormat for WavDemuxer {
                 if list_type == mktag(b'I', b'N', b'F', b'O') as u32 {
                     // Upstream ignores ff_read_riff_info's return value.
                     let _ = crate::riff_info::read_riff_info(io, &mut ctx.metadata, size - 4);
+                } else if list_type == mktag(b'a', b'd', b't', b'l') as u32 {
+                    // 'adtl' cue labels only attach to chapters an earlier
+                    // 'cue ' chunk created.
+                    if !ctx.chapters.is_empty() {
+                        let mut eof = false;
+                        while io.avio_tell() < next_tag_ofs && !eof {
+                            let mut cue_label = [0u8; 512];
+                            if crate::chapters::rl32_eof(io, &mut eof)
+                                != mktag(b'l', b'a', b'b', b'l') as u32
+                            {
+                                break;
+                            }
+                            let sub_size = crate::chapters::rl32_eof(io, &mut eof);
+                            if sub_size < 5 {
+                                break;
+                            }
+                            let id = crate::chapters::rl32_eof(io, &mut eof);
+                            crate::chapters::avio_get_str(
+                                io,
+                                sub_size.wrapping_sub(4) as i32,
+                                &mut cue_label,
+                                &mut eof,
+                            );
+                            // avio_skip(pb, avio_tell(pb) & 1): absolute parity.
+                            let pos = io.avio_tell();
+                            if pos & 1 != 0 {
+                                let _ = io.avio_seek(1, 1);
+                            }
+                            let label = c_string(&cue_label);
+                            for ch in &mut ctx.chapters {
+                                if ch.id == i64::from(id) {
+                                    crate::chapters::dict_set(
+                                        &mut ch.metadata,
+                                        "title",
+                                        Some(&label),
+                                    );
+                                    break;
+                                }
+                            }
+                        }
+                    }
                 }
-                // 'adtl' cue labels and 'id3 '/'ID3 ' chunks are not modelled.
+                // 'id3 '/'ID3 ' chunks are not modelled.
+            } else if tag4 == b"bext" {
+                crate::bext::read_bext_tag(io, &mut ctx.metadata, size)?;
+            } else if tag4 == b"cue " {
+                let sample_rate = ctx.streams[st_idx].codecpar.sample_rate;
+                if size >= 4 && got_fmt && sample_rate > 0 {
+                    let tb = AVRational::new(1, sample_rate);
+                    let mut eof = false;
+                    let nb_cues = crate::chapters::rl32_eof(io, &mut eof);
+                    if size >= i64::from(nb_cues) * 24 + 4 {
+                        for _ in 0..nb_cues {
+                            let id = crate::chapters::rl32_eof(io, &mut eof);
+                            if eof {
+                                return Err(AVERROR_INVALIDDATA);
+                            }
+                            // dwPosition, dwBlockAlign, dwDataChunkId, dwChunkStart
+                            let _ = io.avio_seek(16, 1);
+                            let offset = crate::chapters::rl32_eof(io, &mut eof);
+                            if crate::chapters::new_chapter(
+                                ctx,
+                                &mut self.state.chapter_ids,
+                                i64::from(id),
+                                tb,
+                                i64::from(offset),
+                                AV_NOPTS_VALUE,
+                                None,
+                            )
+                            .is_none()
+                            {
+                                return Err(averror(12)); // AVERROR(ENOMEM)
+                            }
+                        }
+                    }
+                }
             }
             // seek to next tag unless we know that we'll run into EOF
             if (filesize > 0 && next_tag_ofs >= filesize)
@@ -477,8 +561,9 @@ impl InputFormat for WavDemuxer {
         if self.state.data_end > filesize && filesize > 0 {
             self.state.data_end = filesize;
         }
-        // ff_metadata_conv_ctx(s, NULL, wav_metadata_conv): bext names only,
-        // and bext parsing is not modelled; then the RIFF INFO names.
+        // ff_metadata_conv_ctx(s, NULL, wav_metadata_conv):
+        // bext names first, then the RIFF INFO names.
+        crate::bext::wav_metadata_to_generic(&mut ctx.metadata);
         crate::riff_info::metadata_to_generic(&mut ctx.metadata);
         self.state.started = true;
         ctx.format_name = "wav".to_string();

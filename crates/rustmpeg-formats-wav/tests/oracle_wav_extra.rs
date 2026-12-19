@@ -1,5 +1,7 @@
 //! Differential oracle tests against `FFmpeg` 9.1 (Gyan full build) for the
-//! WAV `LIST`/`INFO` metadata feature (`ff_read_riff_info` + `ff_riff_write_info`).
+//! WAV metadata features: `LIST`/`INFO` (`ff_read_riff_info` +
+//! `ff_riff_write_info`), `bext` broadcast extension (`wav_parse_bext_tag` +
+//! `bwf_write_bext_chunk`) and `cue `/`adtl` chapters (`wav_read_header`).
 //!
 //! Fixture bytes live under `tests/list_info/` and were produced at dev time
 //! from a deterministic 64-sample S16LE mono 8 kHz payload (`payload.raw`,
@@ -14,7 +16,16 @@
 //! ffmpeg ... -metadata title="Café ☃" -metadata comment=odd meta_utf8.wav
 //! ffmpeg ... -rf64 always -metadata title=Hello -metadata artist=World meta_rf64.wav
 //! ffmpeg ... -metadata ISBJ=Subject -metadata inam=lower -metadata IKEY=kw meta_native.wav
+//! ffmpeg ... -fflags +bitexact -write_bext 1 -metadata description="A description" \
+//!   -metadata originator=Orig -metadata originator_reference=OrigRef \
+//!   -metadata origination_date=2024-12-19 -metadata origination_time=01:02:03 \
+//!   -metadata time_reference=123456 -metadata umid=0x0123... (64 hex) \
+//!   -metadata coding_history="A=PCM,F=8000,W=16,M=mono" bext/bext.wav
 //! ```
+//!
+//! `chapters/chapters.wav` was assembled by hand (fmt, `cue ` with ids 1/3/7 at
+//! sample offsets 800/1600/3200, `LIST`/`adtl` `labl` titles Intro/Middle/End,
+//! data); ffprobe 9.1 reports the three chapters with `time_base 1/8000`.
 //!
 //! `meta_trailing.wav` is `meta_generic.wav` with the `LIST` chunk moved after
 //! `data` (same RIFF size); ffprobe 9.1 reports the identical tags for it,
@@ -32,7 +43,7 @@ use rustmpeg_format_core::context::{AVFormatContext, InputFormat, OutputFormat};
 use rustmpeg_formats_wav::mux::patch_sizes;
 use rustmpeg_formats_wav::{WavDemuxer, WavMuxer};
 use rustmpeg_util::opt::{av_dict_set, AVDictionary};
-use rustmpeg_util::{AVERROR_EOF, AVERROR_INVALIDDATA, AVPacket, AVRational, AV_SAMPLE_FMT_S16};
+use rustmpeg_util::{AVERROR_EOF, AVERROR_INVALIDDATA, AVPacket, AVRational, AV_NOPTS_VALUE, AV_SAMPLE_FMT_S16};
 
 /// (size, pts, dts, duration, pos)
 type Pkt = (usize, i64, i64, i64, i64);
@@ -92,6 +103,24 @@ const FIXTURES: &[Fixture] = &[
         tags: &[("artist", "World"), ("title", "Hello")],
         // ds64 data size = 128, on-disk data size is 0xFFFFFFFF.
         packets: &[(128, 0, 0, 64, 120)],
+    },
+    Fixture {
+        name: "bext.wav",
+        bytes: include_bytes!("bext/bext.wav"),
+        // bext names after wav_metadata_conv (description -> comment,
+        // originator -> encoded_by, origination_date -> date,
+        // origination_time -> creation_time); the rest has no generic name.
+        tags: &[
+            ("comment", "A description"),
+            ("encoded_by", "Orig"),
+            ("originator_reference", "OrigRef"),
+            ("date", "2024-12-19"),
+            ("creation_time", "01:02:03"),
+            ("time_reference", "123456"),
+            ("umid", "0x0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF"),
+            ("coding_history", "A=PCM,F=8000,W=16,M=mono"),
+        ],
+        packets: &[(128, 0, 0, 64, 680)],
     },
 ];
 
@@ -310,4 +339,155 @@ fn demux_truncated_info_subchunk_is_ignored_like_upstream() {
     let (mut ctx, mut demux, mut io) = demux(&wav);
     assert!(tag_pairs(&ctx.metadata).is_empty());
     assert_eq!(read_packets(&mut demux, &mut ctx, &mut io).len(), 1);
+}
+
+/// `bext` muxer oracle: the same metadata ffmpeg 9.1 was given for
+/// `bext/bext.wav`, through our `write_bext_chunk` + header/trailer.
+#[test]
+fn mux_bext_byte_identical_to_ffmpeg() {
+    let oracle = include_bytes!("bext/bext.wav");
+    let (data_off, data_len) = find_chunk(oracle, b"data").expect("data chunk");
+
+    let mut meta: Option<AVDictionary> = None;
+    for (k, v) in [
+        ("description", "A description"),
+        ("originator", "Orig"),
+        ("originator_reference", "OrigRef"),
+        ("origination_date", "2024-12-19"),
+        ("origination_time", "01:02:03"),
+        ("time_reference", "123456"),
+        ("umid", "0x0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF"),
+        ("coding_history", "A=PCM,F=8000,W=16,M=mono"),
+    ] {
+        av_dict_set(&mut meta, Some(k), Some(v), 0);
+    }
+
+    let mut ctx = AVFormatContext::new("out.wav");
+    {
+        let st = ctx.new_stream();
+        st.codecpar = AVCodecParameters::new(AVMEDIA_TYPE_AUDIO, AV_CODEC_ID_PCM_S16LE);
+        st.codecpar.codec_tag = 0x0001;
+        st.codecpar.sample_rate = 8000;
+        st.codecpar.ch_layout = ChannelLayout { mask: 0, nb_channels: 1 };
+        st.codecpar.block_align = 2;
+        st.codecpar.format = AV_SAMPLE_FMT_S16;
+        st.time_base = AVRational::new(1, 8000);
+    }
+    ctx.metadata = meta;
+
+    let mut io = MemoryIo::new_writable();
+    let mut mux = WavMuxer::new();
+    mux.set_write_bext(true);
+    mux.write_header(&mut ctx, &mut io).expect("write_header");
+    let data_pos = mux.data_pos();
+
+    let mut pkt = AVPacket::new(&oracle[data_off..data_off + data_len]);
+    pkt.pts = 0;
+    pkt.dts = 0;
+    pkt.duration = 64;
+    pkt.time_base = AVRational::new(1, 8000);
+    mux.write_packet(&mut ctx, &mut io, &pkt).expect("write_packet");
+    mux.write_trailer(&mut ctx, &mut io).expect("write_trailer");
+
+    let mut out = io.into_bytes();
+    patch_sizes(&mut out, data_pos);
+    assert_eq!(out, oracle, "muxed bext WAV is not byte-identical to ffmpeg 9.1");
+}
+
+/// Chapter oracle: `chapters/chapters.wav` (hand-built `cue ` + `adtl` `labl`,
+/// see the module docs) must demux exactly as ffprobe 9.1 reports it.
+#[test]
+fn demux_cue_adtl_chapters_matches_ffprobe() {
+    let bytes = include_bytes!("chapters/chapters.wav");
+    let (mut ctx, mut demux, mut io) = demux(bytes);
+
+    let expected: [(i64, i64, &str); 3] = [(1, 800, "Intro"), (3, 1600, "Middle"), (7, 3200, "End")];
+    assert_eq!(ctx.chapters.len(), expected.len(), "chapter count");
+    for (ch, (id, start, title)) in ctx.chapters.iter().zip(expected) {
+        assert_eq!(ch.id, id, "chapter id");
+        assert_eq!(ch.time_base, AVRational::new(1, 8000), "chapter time_base");
+        assert_eq!(ch.start, start, "chapter start");
+        // avpriv_new_chapter() stores AV_NOPTS_VALUE for the end.
+        assert_eq!(ch.end, AV_NOPTS_VALUE, "chapter end");
+        assert_eq!(
+            ch.metadata,
+            vec![("title".to_string(), title.to_string())],
+            "chapter title"
+        );
+    }
+
+    let packets = read_packets(&mut demux, &mut ctx, &mut io);
+    assert_eq!(packets, vec![(4, 0, 0, 2, 194)]);
+}
+
+/// `cue ` chunk payload: per entry (dwName, dwPosition, 'data', dwChunkStart,
+/// dwBlockAlign, dwSampleOffset).
+fn cue_chunk(entries: &[(u32, u32)]) -> Vec<u8> {
+    let mut p = Vec::new();
+    p.extend_from_slice(&(entries.len() as u32).to_le_bytes());
+    for (id, off) in entries {
+        p.extend_from_slice(&id.to_le_bytes());
+        p.extend_from_slice(&off.to_le_bytes());
+        p.extend_from_slice(b"data");
+        p.extend_from_slice(&0u32.to_le_bytes());
+        p.extend_from_slice(&0u32.to_le_bytes());
+        p.extend_from_slice(&off.to_le_bytes());
+    }
+    p
+}
+
+/// `LIST`/`adtl` payload with one `labl` subchunk per entry (padded).
+fn adtl_chunk(entries: &[(u32, &str)]) -> Vec<u8> {
+    let mut p = Vec::new();
+    p.extend_from_slice(b"adtl");
+    for (id, text) in entries {
+        let mut lab = Vec::new();
+        lab.extend_from_slice(&id.to_le_bytes());
+        lab.extend_from_slice(text.as_bytes());
+        lab.push(0);
+        p.extend_from_slice(b"labl");
+        p.extend_from_slice(&(lab.len() as u32).to_le_bytes());
+        p.extend_from_slice(&lab);
+        if lab.len() & 1 != 0 {
+            p.push(0);
+        }
+    }
+    p
+}
+
+/// wavdec.c only consumes `adtl` when at least one chapter already exists:
+/// an `adtl` before `cue ` attaches nothing.
+#[test]
+fn demux_adtl_before_cue_is_ignored() {
+    let adtl = adtl_chunk(&[(1, "Early")]);
+    let cue = cue_chunk(&[(1, 800)]);
+    let wav = build_wav(&[(b"LIST", &adtl), (b"cue ", &cue)]);
+    let (ctx, _, _) = demux(&wav);
+    assert_eq!(ctx.chapters.len(), 1);
+    assert_eq!(ctx.chapters[0].start, 800);
+    assert!(ctx.chapters[0].metadata.is_empty(), "no title before cue");
+}
+
+/// Two cue entries with the same id update the same chapter in place.
+#[test]
+fn demux_duplicate_cue_id_replaces_chapter() {
+    let cue = cue_chunk(&[(5, 100), (5, 200)]);
+    let wav = build_wav(&[(b"cue ", &cue)]);
+    let (ctx, _, _) = demux(&wav);
+    assert_eq!(ctx.chapters.len(), 1);
+    assert_eq!(ctx.chapters[0].id, 5);
+    assert_eq!(ctx.chapters[0].start, 200);
+}
+
+/// An odd-length `labl` payload is followed by a pad byte; the next `labl`
+/// must still be read correctly (wavdec skips to the next even offset).
+#[test]
+fn demux_adtl_odd_label_padding() {
+    let cue = cue_chunk(&[(1, 10), (2, 20)]);
+    let adtl = adtl_chunk(&[(1, "Odd!"), (2, "Even")]);
+    let wav = build_wav(&[(b"cue ", &cue), (b"LIST", &adtl)]);
+    let (ctx, _, _) = demux(&wav);
+    assert_eq!(ctx.chapters.len(), 2);
+    assert_eq!(ctx.chapters[0].metadata, vec![("title".to_string(), "Odd!".to_string())]);
+    assert_eq!(ctx.chapters[1].metadata, vec![("title".to_string(), "Even".to_string())]);
 }

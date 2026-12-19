@@ -18,6 +18,8 @@ pub struct WavMuxState {
     pub maxpts: i64,
     pub last_duration: i64,
     pub rf64_always: bool,
+    /// `write_bext` muxer option (default 0).
+    pub write_bext: bool,
     done_header: bool,
 }
 
@@ -37,6 +39,7 @@ impl Default for WavMuxState {
             maxpts: 0,
             last_duration: 0,
             rf64_always: false,
+            write_bext: false,
             done_header: false,
         }
     }
@@ -73,6 +76,12 @@ impl WavMuxer {
     #[must_use]
     pub fn data_pos(&self) -> i64 {
         self.state.data_pos
+    }
+
+    /// Set the `write_bext` muxer option (`-write_bext 1`): write a `bext`
+    /// broadcast-extension chunk from the format metadata.
+    pub fn set_write_bext(&mut self, write_bext: bool) {
+        self.state.write_bext = write_bext;
     }
 
     /// `ff_put_wav_header` core (returns header bytes written; -1 on unsupported tag).
@@ -262,6 +271,9 @@ impl OutputFormat for WavMuxer {
             // ff_start_tag(): the returned position is after the size field,
             // i.e. the sample-count field the trailer patches.
             self.state.fact_pos = io.avio_tell();
+        }
+        if self.state.write_bext {
+            crate::bext::write_bext_chunk(io, ctx.metadata.as_ref())?;
         }
         // ff_riff_write_info(s): LIST/INFO from the format metadata
         // (generic names are converted to native RIFF tags in place).
