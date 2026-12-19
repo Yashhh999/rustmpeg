@@ -3920,10 +3920,10 @@
    "c_file": "libavcodec/cook_parser.c",
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-codecs-audio/src/cook_parser.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-206: cook_parser.rs - pass-through parser that sets duration = AV_RB16(extradata+4)/channels (1024) once (sticky); guard needs extradata_size >= 8 and non-zero channels. Oracle: every parsed packet byte-identical and decodes sample-exact (max error 0) against the ffmpeg 9.1 f32 reference."
   },
   {
    "c_file": "libavcodec/cpia.c",
@@ -5459,10 +5459,10 @@
    "c_file": "libavcodec/ftr_parser.c",
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-codecs-audio/src/ftr_parser.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-206: ftr_parser.rs - ADTS subframe splitting. Oracle: re-splits the concatenated stream back into the exact demuxer packet list for 9 chunk sizes (mono/stereo/subframe) and the parsed packets decode sample-exactly. Traps: when skip reaches 0 without split the current byte is still processed (fall-through) and the split happens after the subframe completing the channel count; frame_index resets at >= channels; ADTS parsing consumes the last 7 bytes of the 8-byte state and chan_config indexes ff_mpeg4audio_channels."
   },
   {
    "c_file": "libavcodec/g2meet.c",
@@ -6989,10 +6989,10 @@
    "c_file": "libavcodec/latm_parser.c",
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-codecs-audio/src/latm_parser.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-206: latm_parser.rs - LOAS/LATM framing. Oracle: every ffprobe packet size reproduced and the concatenation equals the original bytes for all chunkings on two ffmpeg-generated streams (44.1k mono, 48k stereo). Traps: after a frame pc->state is u32::MAX; count starts at -i so size-count is the frame length; EOF (buf_size 0) is treated as end-of-frame and flushes. Limit: no LATM decoder exists in the crate, so this is framing-level only (byte-exact)."
   },
   {
    "c_file": "libavcodec/lcevc_parser.c",

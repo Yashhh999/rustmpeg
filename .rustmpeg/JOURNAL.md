@@ -3601,3 +3601,8 @@
 ## wave-204 - filter batch 59: acopy/ashowinfo/replaygain/astats/anlmdn (2026-12-19)
 - [DONE] af_acopy.c, af_ashowinfo.c, af_replaygain.c, af_astats.c, af_anlmdn.c -> filters59.rs. 13 oracle tests byte-exact.
 - Traps: replaygain repackages frames to rate/20 before filtering; anlmdn's cache offset applies twice; astats prints nan/huge RMS when sigma_x2 stayed at DBL_MAX; ashowinfo hashes planes with block_align = bps.
+
+## wave-206 - audio batch 20: COOK/FTR/LATM parsers (2026-12-19)
+- [DONE] cook_parser.c, ftr_parser.c, latm_parser.c -> codecs-audio. 10 tests: FTR re-splits exactly for 9 chunkings, COOK/FTR parsed packets decode sample-exactly, LATM packet sizes byte-exact.
+- Traps: FTR processes the current byte when skip hits 0 without split; LATM sets state to u32::MAX after a frame and flushes at EOF; COOK's duration is sticky.
+- Note: `cargo test --lib` for the audio crate currently fails to compile from a pre-existing glob ambiguity (AVMEDIA_TYPE_AUDIO exported twice) in unrelated modules - the integration suite is green.

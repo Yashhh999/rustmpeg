@@ -172,6 +172,9 @@ pub mod metasound;
 pub mod metasound_tables;
 pub mod wmavoice;
 pub mod wmavoice_tables;
+pub mod cook_parser;
+pub mod ftr_parser;
+pub mod latm_parser;
 
 pub use pcm::{pcm_desc, PcmDecoder, PcmEncoder, PCM_TABLE};
 pub use pcm_bluray::{PcmBlurayDecoder, PcmPamfDecoder};
@@ -240,6 +243,9 @@ pub use wavarc::WavArcDecoder;
 pub use ftr::FtrDecoder;
 pub use g729_parser::G729Parser;
 pub use misc4_parser::Misc4Parser;
+pub use cook_parser::CookParser;
+pub use ftr_parser::FtrParser;
+pub use latm_parser::LatmParser;
 
 pub use aac::AacDecoder;
 
