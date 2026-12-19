@@ -22,6 +22,11 @@
 //!   duration cannot be derived (`av_get_audio_frame_duration2` returns 0,
 //!   e.g. ADPCM SBPRO), upstream sets `pts` to `AV_NOPTS_VALUE` after the
 //!   first packet - kept as-is.
+//! - `AVFormatContext.audio_code_id` has no home in the shared context;
+//!   [`VocDemuxer::audio_codec_id`] (default `AV_CODEC_ID_NONE`) is the
+//!   stand-in. With an unknown codec tag it decides between upstream's
+//!   `AVERROR(EINVAL)` (none) and the warning that lets the packet through
+//!   (the caller's `force_codec_ids()` then fills the codec).
 //! - `st.duration` / `ctx.duration` are left at `AV_NOPTS_VALUE`: upstream's
 //!   VOC demuxer never sets them. ffprobe's numeric stream duration comes
 //!   from `avformat_find_stream_info`'s bitrate estimate, which is outside
@@ -151,15 +156,29 @@ pub fn ff_toupper4(x: u32) -> u32 {
         | (av_toupper((x >> 24) & 0xFF) << 24)
 }
 
+/// `FF_COMPLIANCE_NORMAL` (`libavcodec/defs.h`), typed like the C `int`.
+pub const FF_COMPLIANCE_NORMAL: i32 = 0;
+
+/// `FF_COMPLIANCE_UNOFFICIAL` (`libavcodec/defs.h`).
+pub const FF_COMPLIANCE_UNOFFICIAL: i32 = -1;
+
+/// `FF_COMPLIANCE_EXPERIMENTAL` (`libavcodec/defs.h`).
+pub const FF_COMPLIANCE_EXPERIMENTAL: i32 = -2;
+
 /// `validate_codec_tag()` (`libavformat/mux.c`) restricted to the single VOC
-/// tag list and the default `strict_std_compliance`
-/// (`FF_COMPLIANCE_NORMAL`). Returns `true` when the tag may be used.
+/// tag list. Returns `true` when the tag may be used.
 ///
 /// Rules: tag + id in the table -> OK; tag in the table with another id ->
-/// fail; id in the table with another tag -> fail at normal strictness;
-/// neither in the table -> OK.
+/// fail; id in the table with another tag -> fail when
+/// `strict_std_compliance >= FF_COMPLIANCE_NORMAL`, OK below it
+/// (`-strict unofficial` / `-strict experimental`); neither in the table ->
+/// OK.
 #[must_use]
-pub fn validate_codec_tag(codec_id: i32, codec_tag: u32) -> bool {
+pub fn validate_codec_tag_strict(
+    codec_id: i32,
+    codec_tag: u32,
+    strict_std_compliance: i32,
+) -> bool {
     let uppercase_tag = ff_toupper4(codec_tag);
     let mut id = AV_CODEC_ID_NONE;
     let mut tag: i64 = -1;
@@ -180,7 +199,18 @@ pub fn validate_codec_tag(codec_id: i32, codec_tag: u32) -> bool {
     if id != AV_CODEC_ID_NONE {
         return false;
     }
-    tag < 0
+    // "id is in the table with another tag -> FAIL unless strict is set"
+    if tag >= 0 && strict_std_compliance >= FF_COMPLIANCE_NORMAL {
+        return false;
+    }
+    true
+}
+
+/// [`validate_codec_tag_strict`] with the default `strict_std_compliance`
+/// (`FF_COMPLIANCE_NORMAL`).
+#[must_use]
+pub fn validate_codec_tag(codec_id: i32, codec_tag: u32) -> bool {
+    validate_codec_tag_strict(codec_id, codec_tag, FF_COMPLIANCE_NORMAL)
 }
 
 /// `av_get_exact_bits_per_sample` subset for the codecs VOC can carry
@@ -314,6 +344,11 @@ pub struct VocDemuxer {
     remaining_size: i64,
     pts: i64,
     index: Vec<VocIndexEntry>,
+    /// `AVFormatContext.audio_codec_id` stand-in (the shared context has no
+    /// such field): set by the caller before reading, `AV_CODEC_ID_NONE` by
+    /// default. Only consulted by `ff_voc_get_packet` when a codec tag is
+    /// unknown to the VOC tag list.
+    pub audio_codec_id: i32,
 }
 
 impl VocDemuxer {
@@ -459,8 +494,13 @@ impl VocDemuxer {
                 // Upstream logs "Ignoring mid-stream change in audio codec".
             }
             if par.codec_id == AV_CODEC_ID_NONE {
-                // No audio codec configured in this port -> upstream EINVAL.
-                return Err(-22);
+                if self.audio_codec_id == AV_CODEC_ID_NONE {
+                    // av_log(error, "unknown codec tag") + AVERROR(EINVAL).
+                    return Err(-22);
+                }
+                // av_log(warning, "unknown codec tag"): the packet is still
+                // returned; force_codec_ids() in the core then fills the
+                // stream codec from AVFormatContext.audio_codec_id.
             }
         }
 
@@ -665,6 +705,9 @@ impl VocDemuxer {
 #[derive(Debug, Default)]
 pub struct VocMuxer {
     param_written: bool,
+    /// `AVFormatContext.strict_std_compliance` stand-in: 0 =
+    /// `FF_COMPLIANCE_NORMAL`, negative values relax `validate_codec_tag`.
+    pub strict_std_compliance: i32,
 }
 
 impl VocMuxer {
@@ -717,7 +760,11 @@ impl OutputFormat for VocMuxer {
         // from the VOC tag list.
         let par = &mut ctx.streams[0].codecpar;
         if par.codec_tag != 0 {
-            if !validate_codec_tag(par.codec_id, par.codec_tag) {
+            if !validate_codec_tag_strict(
+                par.codec_id,
+                par.codec_tag,
+                self.strict_std_compliance,
+            ) {
                 return Err(AVERROR_INVALIDDATA);
             }
         } else {
@@ -1060,5 +1107,120 @@ mod tests {
         assert_eq!(u16::from_le_bytes([b[30], b[31]]), 0xC180);
         assert_eq!(&b[32..36], &[0, 1, voc_type::VOICE_DATA, 10]);
         assert_eq!(&b[38..40], &[131, 0]);
+    }
+
+    #[test]
+    fn strict_compliance_tag_rules() {
+        // id in the table with another tag: rejected at normal or stricter,
+        // accepted below normal (`-strict unofficial` / `-strict experimental`).
+        assert!(!validate_codec_tag_strict(
+            AV_CODEC_ID_PCM_U8,
+            0x1234,
+            FF_COMPLIANCE_NORMAL
+        ));
+        assert!(!validate_codec_tag_strict(AV_CODEC_ID_PCM_U8, 0x1234, 1));
+        assert!(validate_codec_tag_strict(
+            AV_CODEC_ID_PCM_U8,
+            0x1234,
+            FF_COMPLIANCE_UNOFFICIAL
+        ));
+        assert!(validate_codec_tag_strict(
+            AV_CODEC_ID_PCM_U8,
+            0x1234,
+            FF_COMPLIANCE_EXPERIMENTAL
+        ));
+        // tag in the table with another id: always rejected.
+        for strict in [
+            FF_COMPLIANCE_EXPERIMENTAL,
+            FF_COMPLIANCE_UNOFFICIAL,
+            FF_COMPLIANCE_NORMAL,
+            1,
+        ] {
+            assert!(!validate_codec_tag_strict(
+                AV_CODEC_ID_PCM_S16LE,
+                0x06,
+                strict
+            ));
+        }
+        // unknown tag for a known id: rejected at normal, accepted below it.
+        assert!(!validate_codec_tag_strict(
+            AV_CODEC_ID_PCM_S16LE,
+            0x05,
+            FF_COMPLIANCE_NORMAL
+        ));
+        assert!(validate_codec_tag_strict(
+            AV_CODEC_ID_PCM_S16LE,
+            0x05,
+            FF_COMPLIANCE_UNOFFICIAL
+        ));
+        // Neither in the table: always accepted.
+        for strict in [
+            FF_COMPLIANCE_EXPERIMENTAL,
+            FF_COMPLIANCE_UNOFFICIAL,
+            FF_COMPLIANCE_NORMAL,
+            1,
+        ] {
+            assert!(validate_codec_tag_strict(
+                AV_CODEC_ID_PCM_S8,
+                0x1234,
+                strict
+            ));
+        }
+    }
+
+    fn tagged_u8_ctx() -> AVFormatContext {
+        let mut ctx = AVFormatContext::new("o.voc");
+        let st = ctx.new_stream();
+        st.codecpar = AVCodecParameters::new(AVMEDIA_TYPE_AUDIO, AV_CODEC_ID_PCM_U8);
+        st.codecpar.codec_tag = 0x1234;
+        st.codecpar.sample_rate = 8000;
+        st.codecpar.ch_layout.nb_channels = 1;
+        ctx
+    }
+
+    #[test]
+    fn mux_strict_compliance_accepts_mismatched_tag() {
+        let mut ctx = tagged_u8_ctx();
+        let mut io = MemoryIo::new_writable();
+        assert_eq!(
+            VocMuxer::new().write_header(&mut ctx, &mut io).unwrap_err(),
+            AVERROR_INVALIDDATA
+        );
+        let mut ctx = tagged_u8_ctx();
+        let mut io = MemoryIo::new_writable();
+        let mut mux = VocMuxer::new();
+        mux.strict_std_compliance = FF_COMPLIANCE_UNOFFICIAL;
+        mux.write_header(&mut ctx, &mut io).unwrap();
+    }
+
+    #[test]
+    fn unknown_tag_falls_back_to_audio_codec_id() {
+        let mut f = header_bytes();
+        f.extend_from_slice(&[voc_type::VOICE_DATA, 6, 0, 0, 131, 5]);
+        f.extend_from_slice(&[1, 2, 3, 4]);
+        f.push(voc_type::EOF);
+
+        // Default audio_codec_id (AV_CODEC_ID_NONE): EINVAL on the read that
+        // sees the tag; the payload is returned by the following read.
+        let mut d = VocDemuxer::new();
+        let mut ctx = AVFormatContext::new("t.voc");
+        let mut io = MemoryIo::from_slice(&f);
+        d.read_header(&mut ctx, &mut io).unwrap();
+        assert_eq!(d.read_packet(&mut ctx, &mut io).unwrap_err(), -22);
+        let p = d.read_packet(&mut ctx, &mut io).unwrap();
+        assert_eq!(p.data(), &[1, 2, 3, 4]);
+        assert_eq!(ctx.streams[0].codecpar.codec_id, AV_CODEC_ID_NONE);
+
+        // Caller-provided codec: the unknown tag is only a warning.
+        let mut d = VocDemuxer::new();
+        d.audio_codec_id = AV_CODEC_ID_PCM_U8;
+        let mut ctx = AVFormatContext::new("t.voc");
+        let mut io = MemoryIo::from_slice(&f);
+        d.read_header(&mut ctx, &mut io).unwrap();
+        let p = d.read_packet(&mut ctx, &mut io).unwrap();
+        assert_eq!(p.data(), &[1, 2, 3, 4]);
+        // ff_voc_get_packet leaves the codec unset; the core's
+        // force_codec_ids() applies audio_codec_id after the read.
+        assert_eq!(ctx.streams[0].codecpar.codec_id, AV_CODEC_ID_NONE);
     }
 }
