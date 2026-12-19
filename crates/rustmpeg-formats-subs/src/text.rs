@@ -159,10 +159,35 @@ impl<'a> Scan<'a> {
         v as i32
     }
 
+    /// Convert a parsed magnitude like `strtoll` into an `i64`.
+    fn to_long_long(neg: bool, mag: u64) -> i64 {
+        if neg {
+            if mag >= 1u64 << 63 {
+                i64::MIN
+            } else {
+                #[allow(clippy::cast_possible_wrap)]
+                let v = mag as i64;
+                -v
+            }
+        } else if mag > i64::MAX as u64 {
+            i64::MAX
+        } else {
+            #[allow(clippy::cast_possible_wrap)]
+            let v = mag as i64;
+            v
+        }
+    }
+
     /// `%d`: optional sign and decimal digits.
     pub(crate) fn int(&mut self) -> Option<i32> {
         let (neg, mag) = self.number(usize::MAX)?;
         Some(Self::to_int(neg, mag))
+    }
+
+    /// `%lld` (`SCNd64`): like `%d` but through 64-bit `strtoll` semantics.
+    pub(crate) fn long_long(&mut self) -> Option<i64> {
+        let (neg, mag) = self.number(usize::MAX)?;
+        Some(Self::to_long_long(neg, mag))
     }
 
     /// `%<width>d` (e.g. `%3d` in a probe pattern).
@@ -212,6 +237,16 @@ mod tests {
         // %u wraps a negative value through unsigned long.
         let mut sc = Scan::new(b"-1");
         assert_eq!(sc.uint(), Some(u32::MAX));
+
+        // %lld saturates like strtoll at the int64 limits.
+        let mut sc = Scan::new(b"-12");
+        assert_eq!(sc.long_long(), Some(-12));
+        let mut sc = Scan::new(b"9223372036854775808");
+        assert_eq!(sc.long_long(), Some(i64::MAX));
+        let mut sc = Scan::new(b"-9223372036854775809");
+        assert_eq!(sc.long_long(), Some(i64::MIN));
+        let mut sc = Scan::new(b"junk");
+        assert_eq!(sc.long_long(), None);
     }
 
     #[test]

@@ -7,6 +7,9 @@
 pub mod ass;
 pub mod jacosub;
 pub mod microdvd;
+pub mod mpl2;
+pub mod pjs;
+pub mod realtext;
 pub mod sami;
 pub mod scc;
 pub mod srt;
