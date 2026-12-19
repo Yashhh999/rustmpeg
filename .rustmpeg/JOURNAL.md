@@ -3742,3 +3742,8 @@
 - Oracle: tagged/creation fixtures match ffprobe (tags, duration, bit_rate incl. tag bytes); packets are undisturbed by the tag; mux output is byte-identical (sha256 asserted) including demux->mux roundtrips.
 - Traps: tag bytes arithmetic wraps in u32 while the file-size check is signed 64-bit; the cursor seeks to file_size-tag_bytes before CONTAINS_HEADER adds 32; avio_get_str consumes up to 1023 bytes regardless of maxlen; writer size includes the footer but excludes the header.
 - Limits: binary APE items do not become attachment streams; ID3v1 at EOF still unported.
+
+## wave-245 - AC-3: VBR bit rate estimation + E-AC-3 muxer naming (2026-12-19)
+- [DONE] ac3dec.c VBR path: running-average bit_rate (AC-3 only; E-AC-3 keeps the first frame's probe), estimate_timings_from_bit_rate duration and update_stream_timings format duration/bit rate (double truncation). Eac3Muxer added; both muxers enforce their codec with EINVAL, correct names/MIME/extensions.
+- Oracle: VBR AC-3 (256000 / 21600 / 0.24) and E-AC-3 (192000 / 28800 / 0.32) match ffprobe exactly; mismatched muxers exit -22 like ffmpeg; 6 fixtures remux byte-identically. 7 unit + 12 oracle tests.
+- Traps: the parser averages only N-1 frames (counts a frame when the next sync is found); format bit rate is recomputed from the rounded duration; write_packet before write_header is EINVAL.
