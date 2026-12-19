@@ -120,20 +120,53 @@ fn version_constants_match_release() {
     assert!(avutil_license().ends_with(FFMPEG_LICENSE));
 }
 
+/// `ffmpeg -version` text of a candidate binary.
+fn version_text(bin: &std::path::Path) -> Option<String> {
+    let out = std::process::Command::new(bin)
+        .arg("-version")
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    text.contains("version").then_some(text)
+}
+
+/// Locate a system FFmpeg. Cargo prepends the workspace `target/debug`
+/// directory to `PATH` when running tests, so candidates whose `-version`
+/// mentions "rustmpeg" (this port's own CLI) are skipped. `ORACLE_FFMPEG`
+/// overrides the choice.
+fn system_ffmpeg() -> Option<(std::path::PathBuf, String)> {
+    if let Some(p) = std::env::var_os("ORACLE_FFMPEG") {
+        let p = std::path::PathBuf::from(p);
+        let text = version_text(&p)?;
+        return Some((p, text));
+    }
+    let path = std::env::var_os("PATH")?;
+    for dir in std::env::split_paths(&path) {
+        for filename in ["ffmpeg.exe", "ffmpeg"] {
+            let candidate = dir.join(filename);
+            if !candidate.is_file() {
+                continue;
+            }
+            if let Some(text) = version_text(&candidate)
+                && !text.contains("rustmpeg")
+            {
+                return Some((candidate, text));
+            }
+        }
+    }
+    None
+}
+
 /// `ffmpeg -version` observable: the `libavutil 61. 19.100` line.
 #[test]
 fn avutil_version_matches_system_ffmpeg() {
-    let out = match std::process::Command::new("ffmpeg")
-        .arg("-version")
-        .output()
-    {
-        Ok(out) if out.status.success() => out,
-        _ => {
-            eprintln!("skipping: no system ffmpeg on PATH");
-            return;
-        }
+    let Some((bin, text)) = system_ffmpeg() else {
+        eprintln!("skipping: no system ffmpeg on PATH");
+        return;
     };
-    let text = String::from_utf8_lossy(&out.stdout).into_owned();
 
     let line = text
         .lines()
@@ -145,7 +178,12 @@ fn avutil_version_matches_system_ffmpeg() {
     let minor_micro = it.next().unwrap();
     let (minor, micro) = minor_micro.split_once('.').unwrap();
     let oracle = (major << 16) | (minor.parse::<u32>().unwrap() << 8) | micro.parse::<u32>().unwrap();
-    assert_eq!(avutil_version(), oracle, "oracle line: {line}");
+    assert_eq!(
+        avutil_version(),
+        oracle,
+        "oracle {} line: {line}",
+        bin.display()
+    );
 
     // The port names the release; the oracle package appends its own suffix.
     let first = text.lines().next().unwrap_or("");
