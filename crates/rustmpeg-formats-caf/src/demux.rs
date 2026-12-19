@@ -14,12 +14,17 @@
 //!   timestamp) per packet; `read_packet` follows the index. The
 //!   `mp4_descr_len`-encoded variable packet sizes are ported.
 //! - `chan` layouts expressed as channel descriptions
-//!   (`kCAFChannelLayoutTag_UseChannelDescriptions`, custom order) cannot
-//!   be represented by this port's `ChannelLayout` (mask + count); only
-//!   layout tags and the channel bitmap are decoded.
-//! - `AvioRead` has no seekability flag, so inputs are always treated as
-//!   seekable (upstream breaks out of the chunk loop for non-seekable
-//!   input after `data` and does not skip the data chunk there).
+//!   (`kCAFChannelLayoutTag_UseChannelDescriptions`) are parsed and retyped
+//!   canonically like upstream. `AVCodecParameters.ch_layout` only carries a
+//!   native mask + count, so a layout that stays custom is kept in
+//!   [`CafDemuxState::chan_layout`] (full order + per-channel ids) while
+//!   `ch_layout` keeps just the channel count.
+//! - `AvioRead` has no seekability flag, so [`CafDemuxer`] carries it
+//!   ([`CafDemuxer::set_seekable`], default seekable). For non-seekable
+//!   input upstream breaks out of the chunk loop after `data` and does not
+//!   skip the data chunk there; both behaviours are modelled.
+//! - `strict_std_compliance` is not modelled: excess channel descriptions
+//!   are always capped (the default `FF_COMPLIANCE_NORMAL` behaviour).
 //! - `need_parsing = AVSTREAM_PARSE_HEADERS` for non-intra codecs is a
 //!   parser-layer behaviour; this port has no parser pipeline.
 
@@ -31,7 +36,10 @@ use rustmpeg_codec_core::codec_par::ChannelLayout;
 use rustmpeg_format_core::avio::AvioRead;
 use rustmpeg_format_core::context::{InputFormat, AVFormatContext};
 use rustmpeg_util::intreadwrite::{av_rb16, av_rb32, av_rb64, av_rl32};
-use rustmpeg_util::{av_dict_set, AVRational, AVERROR_EOF, AVERROR_INVALIDDATA, AVPacket};
+use rustmpeg_util::{
+    av_dict_set, AVRational, AVERROR_EOF, AVERROR_INVALIDDATA, AVChannelCustom, AVChannelLayout,
+    AVPacket, AV_CHANNEL_LAYOUT_RETYPE_FLAG_CANONICAL, AV_CHANNEL_ORDER_CUSTOM,
+};
 use rustmpeg_util::pkt_flag;
 
 /// `AVPROBE_SCORE_MAX`.
@@ -57,12 +65,27 @@ pub struct CafDemuxState {
     pub remainder: u32,
     /// Packet table entries: (pos, timestamp) for variable packets.
     pub index: Vec<(i64, i64)>,
+    /// Full layout decoded from a `chan` chunk's channel descriptions
+    /// (post `av_channel_layout_retype(CANONICAL)`), including orders that
+    /// `AVCodecParameters.ch_layout` cannot hold.
+    pub chan_layout: Option<AVChannelLayout>,
 }
 
 /// CAF demuxer.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct CafDemuxer {
     state: CafDemuxState,
+    /// `pb->seekable & AVIO_SEEKABLE_NORMAL` (see [`CafDemuxer::seekable`]).
+    seekable: bool,
+}
+
+impl Default for CafDemuxer {
+    fn default() -> Self {
+        Self {
+            state: CafDemuxState::default(),
+            seekable: true,
+        }
+    }
 }
 
 fn read_exact(io: &mut dyn AvioRead, buf: &mut [u8]) -> Result<(), i32> {
@@ -170,6 +193,26 @@ impl CafDemuxer {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// `pb->seekable & AVIO_SEEKABLE_NORMAL` for the IO this demuxer will
+    /// read (default `true`, like file/memory IO). A non-seekable HTTP or
+    /// pipe stream must clear it with [`Self::set_seekable`].
+    #[must_use]
+    pub fn seekable(&self) -> bool {
+        self.seekable
+    }
+
+    /// Set the `AVIO_SEEKABLE_NORMAL` equivalent (see [`Self::seekable`]).
+    pub fn set_seekable(&mut self, seekable: bool) {
+        self.seekable = seekable;
+    }
+
+    /// Demuxer state after `read_header` (packet table, decoded `chan`
+    /// layout, ...).
+    #[must_use]
+    pub fn state(&self) -> &CafDemuxState {
+        &self.state
     }
 
     /// `probe`: `caff` + version 1 + `desc` size 32 -> 100.
@@ -470,7 +513,11 @@ impl CafDemuxer {
         Ok(())
     }
 
+    /// `ff_mov_read_chan()` (mov_chan.c). `strict_std_compliance` is not
+    /// modelled: the default normal-compliance behaviour (cap excess
+    /// descriptions) is used.
     fn read_chan(
+        &mut self,
         par: &mut rustmpeg_codec_core::codec_par::AVCodecParameters,
         io: &mut dyn AvioRead,
         size: i64,
@@ -478,37 +525,87 @@ impl CafDemuxer {
         if size < 12 {
             return Err(AVERROR_INVALIDDATA);
         }
+        let mut size = size;
         let layout_tag = read_rb32(io)?;
         let bitmap = read_rb32(io)?;
-        let num_descr = read_rb32(io)?;
-        let body = size - 12;
-        if u64::from(num_descr) * 20 > body as u64 {
-            skip(io, body)?;
+        let mut num_descr = read_rb32(io)?;
+        if u64::from(num_descr) * 20 > (size - 12) as u64 {
+            // Upstream returns 0; the caller seeks over the chunk.
             return Ok(());
         }
-        if layout_tag != 0 {
-            if layout_tag == 0x10000 {
-                let pop = bitmap.count_ones() as i32;
-                if (par.ch_layout.nb_channels == 0 || pop == par.ch_layout.nb_channels)
-                    && bitmap < 0x40000
-                {
-                    par.ch_layout = ChannelLayout::from_mask(u64::from(bitmap));
-                }
-            } else if layout_tag & 0xFFFF != 0 {
-                let nb = (layout_tag & 0xFFFF) as i32;
-                if par.ch_layout.nb_channels == 0 {
-                    par.ch_layout.nb_channels = nb;
-                }
-                if nb == par.ch_layout.nb_channels {
-                    if let Some(mask) = chan_tag_to_mask(layout_tag) {
-                        par.ch_layout.mask = mask;
-                        par.ch_layout.nb_channels = mask.count_ones() as i32;
+        let mut ret = 0;
+        if layout_tag == 0 {
+            // MOV_CH_LAYOUT_USE_DESCRIPTIONS: kCAFChannelLayoutTag_UseChannelDescriptions.
+            let mut tmp = AVChannelLayout {
+                order: AV_CHANNEL_ORDER_CUSTOM,
+                ..AVChannelLayout::default()
+            };
+            let nb_channels = par.ch_layout.nb_channels;
+            if num_descr == 0 || i64::from(num_descr) < i64::from(nb_channels) {
+                return Err(AVERROR_INVALIDDATA);
+            }
+            if i64::from(num_descr) > i64::from(nb_channels) {
+                // strict_std_compliance defaults to FF_COMPLIANCE_NORMAL:
+                // warn and cap instead of failing.
+                num_descr = nb_channels as u32;
+            }
+            if nb_channels <= 0 {
+                ret = -22; // AVERROR(EINVAL)
+            } else {
+                for _ in 0..num_descr {
+                    if io.avio_eof() {
+                        return Err(AVERROR_INVALIDDATA);
                     }
+                    let label = read_rb32(io)?; // mChannelLabel
+                    let _flags = read_rb32(io)?; // mChannelFlags
+                    let _c0 = read_rl32(io)?; // mCoordinates[0]
+                    let _c1 = read_rl32(io)?; // mCoordinates[1]
+                    let _c2 = read_rl32(io)?; // mCoordinates[2]
+                    size -= 20;
+                    tmp.map.push(AVChannelCustom {
+                        id: crate::caf::mov_get_channel_id(label),
+                        name: String::new(),
+                    });
+                    tmp.nb_channels += 1;
+                }
+                ret = tmp.retype(0, AV_CHANNEL_LAYOUT_RETYPE_FLAG_CANONICAL);
+                if ret >= 0 {
+                    // The codecpar view can only carry a mask + count; the
+                    // full layout (order, per-channel ids) is kept in state.
+                    par.ch_layout = ChannelLayout {
+                        mask: tmp.mask,
+                        nb_channels: tmp.nb_channels,
+                    };
+                    self.state.chan_layout = Some(tmp);
+                    ret = 0;
+                }
+            }
+        } else if layout_tag == 0x10000 {
+            // MOV_CH_LAYOUT_USE_BITMAP: kCAFChannelLayoutTag_UseChannelBitmap.
+            let pop = bitmap.count_ones() as i32;
+            if (par.ch_layout.nb_channels == 0 || pop == par.ch_layout.nb_channels)
+                && bitmap < 0x40000
+            {
+                par.ch_layout = ChannelLayout::from_mask(u64::from(bitmap));
+            }
+        } else if layout_tag & 0xFFFF != 0 {
+            let nb = (layout_tag & 0xFFFF) as i32;
+            if par.ch_layout.nb_channels == 0 {
+                par.ch_layout.nb_channels = nb;
+            }
+            if nb == par.ch_layout.nb_channels {
+                if let Some(mask) = chan_tag_to_mask(layout_tag) {
+                    par.ch_layout.mask = mask;
+                    par.ch_layout.nb_channels = mask.count_ones() as i32;
                 }
             }
         }
-        skip(io, body)?;
-        Ok(())
+        skip(io, size - 12)?;
+        if ret < 0 {
+            Err(ret)
+        } else {
+            Ok(())
+        }
     }
 }
 
@@ -542,7 +639,9 @@ impl InputFormat for CafDemuxer {
         self.state.data_size = -1;
         self.state.data_start = 0;
         while !io.avio_eof() {
-            if found_data && self.state.data_size < 0 {
+            // Stop at the data chunk if seeking is not supported or the
+            // data chunk size is unknown.
+            if found_data && (self.state.data_size < 0 || !self.seekable) {
                 break;
             }
             if io.avio_tell() + 12 > io.avio_size() && io.avio_size() > 0 {
@@ -572,12 +671,12 @@ impl InputFormat for CafDemuxer {
                 {
                     return Err(AVERROR_INVALIDDATA);
                 }
-                if self.state.data_size > 0 {
+                if self.state.data_size > 0 && self.seekable {
                     skip(io, self.state.data_size)?;
                 }
                 found_data = true;
             } else if tag == btag(b'c', b'h', b'a', b'n') {
-                Self::read_chan(&mut ctx.streams[0].codecpar, io, sz)?;
+                self.read_chan(&mut ctx.streams[0].codecpar, io, sz)?;
             } else if tag == btag(b'k', b'u', b'k', b'i') {
                 self.read_kuki_chunk(ctx, io, sz)?;
             } else if tag == btag(b'p', b'a', b'k', b't') {
@@ -594,12 +693,8 @@ impl InputFormat for CafDemuxer {
             } else {
                 // unknown chunk: falls through to the skip logic below
             }
-            if sz > 0 && tag != tag_data {
-                if pos > i64::MAX - sz {
-                    return Err(AVERROR_INVALIDDATA);
-                }
-                io.avio_seek(pos + sz, 0)?;
-            } else if tag == tag_data && sz > 0 {
+            // Skip the rest of the chunk, without skipping data on pipes.
+            if sz > 0 && (tag != tag_data || self.seekable) {
                 if pos > i64::MAX - sz {
                     return Err(AVERROR_INVALIDDATA);
                 }

@@ -130,6 +130,37 @@ pub fn bits_per_sample(codec_id: i32) -> i32 {
     rustmpeg_codec_core::avcodec::av_get_bits_per_sample(codec_id)
 }
 
+/// `AVChannel` ids (libavutil/channel_layout.h) that have no named constant
+/// in `rustmpeg-util`, used by `mov_get_channel_id()`.
+pub mod av_chan {
+    pub const STEREO_LEFT: i32 = 29;
+    pub const STEREO_RIGHT: i32 = 30;
+    pub const WIDE_LEFT: i32 = 31;
+    pub const WIDE_RIGHT: i32 = 32;
+    pub const LOW_FREQUENCY_2: i32 = 35;
+}
+
+/// `mov_get_channel_id()` (mov_chan.c): CAF/QuickTime channel label to
+/// `AVChannel` id.
+#[must_use]
+pub fn mov_get_channel_id(label: u32) -> i32 {
+    use rustmpeg_util::{AV_CHAN_UNKNOWN, AV_CHAN_UNUSED};
+    if label == 0 {
+        return AV_CHAN_UNUSED;
+    }
+    if label <= 18 {
+        return (label - 1) as i32;
+    }
+    match label {
+        35 => av_chan::WIDE_LEFT,
+        36 => av_chan::WIDE_RIGHT,
+        37 => av_chan::LOW_FREQUENCY_2,
+        38 => av_chan::STEREO_LEFT,
+        39 => av_chan::STEREO_RIGHT,
+        _ => AV_CHAN_UNKNOWN,
+    }
+}
+
 /// Channel layout constants (libavutil/channel_layout.h) used by the
 /// CAF `chan` chunk helper (`ff_mov_write_chan` / `ff_mov_read_chan`).
 pub mod layout_masks {
@@ -265,6 +296,22 @@ mod tests {
         assert_eq!(bits_per_sample(AV_CODEC_ID_ADPCM_MS), 4);
         assert_eq!(bits_per_sample(AV_CODEC_ID_ADPCM_IMA_QT), 4);
         assert_eq!(bits_per_sample(AV_CODEC_ID_MP3), 0);
+    }
+
+    #[test]
+    fn channel_labels() {
+        use rustmpeg_util::{AV_CHAN_UNKNOWN, AV_CHAN_UNUSED};
+        assert_eq!(mov_get_channel_id(0), AV_CHAN_UNUSED);
+        assert_eq!(mov_get_channel_id(1), 0); // FL
+        assert_eq!(mov_get_channel_id(2), 1); // FR
+        assert_eq!(mov_get_channel_id(18), 17); // TBR
+        assert_eq!(mov_get_channel_id(35), av_chan::WIDE_LEFT);
+        assert_eq!(mov_get_channel_id(36), av_chan::WIDE_RIGHT);
+        assert_eq!(mov_get_channel_id(37), av_chan::LOW_FREQUENCY_2);
+        assert_eq!(mov_get_channel_id(38), av_chan::STEREO_LEFT);
+        assert_eq!(mov_get_channel_id(39), av_chan::STEREO_RIGHT);
+        assert_eq!(mov_get_channel_id(19), AV_CHAN_UNKNOWN);
+        assert_eq!(mov_get_channel_id(100), AV_CHAN_UNKNOWN);
     }
 
     #[test]

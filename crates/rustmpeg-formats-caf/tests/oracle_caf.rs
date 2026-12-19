@@ -13,12 +13,15 @@
 //! `av_get_bits_per_sample` = 4) with four fixed-size packets.
 
 use rustmpeg_codec_core::codec_id::*;
-use rustmpeg_codec_core::codec_par::AVCodecParameters;
-use rustmpeg_format_core::avio::MemoryIo;
+use rustmpeg_codec_core::codec_par::{AVCodecParameters, ChannelLayout};
+use rustmpeg_format_core::avio::{AvioRead, MemoryIo};
 use rustmpeg_format_core::context::{InputFormat, OutputFormat, AVFormatContext};
 use rustmpeg_formats_caf::caf::layout_masks;
 use rustmpeg_formats_caf::{CafDemuxer, CafMuxer};
-use rustmpeg_util::{AVERROR_EOF, AVPacket, AVRational};
+use rustmpeg_util::{
+    AVERROR_EOF, AVERROR_INVALIDDATA, AV_CHANNEL_ORDER_CUSTOM, AV_CHANNEL_ORDER_NATIVE,
+    AV_CHANNEL_ORDER_UNSPEC, AV_NOPTS_VALUE, AVPacket, AVRational,
+};
 
 struct Fixture {
     name: &'static str,
@@ -422,4 +425,254 @@ fn oracle_aac_esds_kuki() {
         assert_eq!(p.stream_index, 0);
     }
     assert_eq!(d.read_packet(&mut ctx, &mut io).unwrap_err(), AVERROR_EOF);
+}
+
+/// `AVIOContext` without a seek callback (pipe protocol), mirroring
+/// `libavformat/aviobuf.c`: `avio_size()` is unknown, seeks are forward-only
+/// (reading and discarding), and a backward seek fails with
+/// `AVERROR(EPIPE)`.
+struct PipeIo {
+    inner: MemoryIo,
+}
+
+impl PipeIo {
+    fn new(data: &[u8]) -> Self {
+        Self {
+            inner: MemoryIo::from_slice(data),
+        }
+    }
+}
+
+impl AvioRead for PipeIo {
+    fn avio_read(&mut self, buf: &mut [u8]) -> Result<usize, i32> {
+        self.inner.avio_read(buf)
+    }
+
+    fn avio_read_line(&mut self, buf: &mut [u8]) -> Result<usize, i32> {
+        self.inner.avio_read_line(buf)
+    }
+
+    fn avio_seek(&mut self, offset: i64, whence: i32) -> Result<i64, i32> {
+        let pos = self.inner.avio_tell();
+        let target = match whence & !0x20000 {
+            0 => offset,
+            1 => pos.checked_add(offset).ok_or(-22)?,
+            0x10000 => return Err(-38), // AVSEEK_SIZE: no seek callback
+            _ => return Err(-22),
+        };
+        if target < pos {
+            return Err(-32); // AVERROR(EPIPE)
+        }
+        // Forward seek on a non-seekable AVIO: read and discard.
+        let mut left = (target - pos) as usize;
+        let mut tmp = [0u8; 1024];
+        while left > 0 {
+            let chunk = left.min(tmp.len());
+            let n = self.inner.avio_read(&mut tmp[..chunk])?;
+            if n == 0 {
+                return Err(AVERROR_EOF);
+            }
+            left -= n;
+        }
+        Ok(target)
+    }
+
+    fn avio_tell(&mut self) -> i64 {
+        self.inner.avio_tell()
+    }
+
+    fn avio_size(&self) -> i64 {
+        -38 // AVERROR(ENOSYS), like the pipe protocol
+    }
+
+    fn avio_eof(&self) -> bool {
+        self.inner.avio_eof()
+    }
+}
+
+/// `adpcm_ms.caf` over a pipe (non-seekable). ffprobe 9.1 on
+/// `type adpcm_ms.caf | ffprobe -`:
+///   duration=N/A, bit_rate=32188, nb_frames=8144,
+///   every packet size 1024 / duration 2036.
+/// The `pakt` chunk follows `data`, so on a pipe it is never read: the
+/// last packet keeps its full 2036 frames and no skip-samples side data is
+/// emitted (the seekable file has 1892 frames + remainder 144).
+#[test]
+fn oracle_nonseekable_adpcm_ms_pipe() {
+    let data = std::fs::read("tests/fixtures/adpcm_ms.caf").unwrap();
+    let mut d = CafDemuxer::new();
+    assert!(d.seekable());
+    d.set_seekable(false);
+    assert!(!d.seekable());
+    let mut ctx = AVFormatContext::new("adpcm_ms.caf");
+    let mut io = PipeIo::new(&data);
+    d.read_header(&mut ctx, &mut io).unwrap();
+    assert_eq!(ctx.streams[0].duration, AV_NOPTS_VALUE);
+    assert_eq!(ctx.streams[0].nb_frames, 8144);
+    assert_eq!(ctx.streams[0].codecpar.bit_rate, 32188);
+
+    let mut pkts = Vec::new();
+    loop {
+        match d.read_packet(&mut ctx, &mut io) {
+            Ok(p) => pkts.push(p),
+            Err(e) => {
+                assert_eq!(e, AVERROR_EOF);
+                break;
+            }
+        }
+    }
+    assert_eq!(pkts.len(), 4);
+    for p in &pkts {
+        assert_eq!(p.data().len(), 1024);
+        assert_eq!(p.duration, 2036);
+        assert!(p.side_data.is_empty());
+    }
+
+    // Non-seekable output: no pakt and the data size stays -1. The embedded
+    // oracle is `ffmpeg -i adpcm_ms.caf -c:a copy -f caf pipe:1`.
+    let audio = &ctx.streams[0];
+    let mut mux = CafMuxer::new();
+    assert!(mux.seekable());
+    mux.set_seekable(false);
+    assert!(!mux.seekable());
+    let mut mctx = AVFormatContext::new("out.caf");
+    {
+        let st = mctx.new_stream();
+        st.codecpar = AVCodecParameters::new(AVMEDIA_TYPE_AUDIO, audio.codecpar.codec_id);
+        st.codecpar.sample_rate = audio.codecpar.sample_rate;
+        st.codecpar.ch_layout = audio.codecpar.ch_layout;
+        st.codecpar.block_align = audio.codecpar.block_align;
+        st.codecpar.bits_per_coded_sample = audio.codecpar.bits_per_coded_sample;
+        st.codecpar.frame_size = audio.codecpar.frame_size;
+        st.codecpar.initial_padding = audio.codecpar.initial_padding;
+        st.codecpar.extradata = audio.codecpar.extradata.clone();
+    }
+    mctx.metadata = ctx.metadata.clone();
+    let mut out = MemoryIo::new_writable();
+    mux.write_header(&mut mctx, &mut out).unwrap();
+    for p in &pkts {
+        let mut pkt = AVPacket::new(p.data());
+        pkt.duration = p.duration;
+        mux.write_packet(&mut mctx, &mut out, &pkt).unwrap();
+    }
+    mux.write_trailer(&mut mctx, &mut out).unwrap();
+    let mut bytes = out.into_bytes();
+    // caf_write_trailer only patches on seekable output.
+    mux.patch_data_size(&mut bytes);
+    let oracle = std::fs::read("tests/fixtures/adpcm_ms_pipe.caf").unwrap();
+    assert_eq!(bytes, oracle, "non-seekable mux mismatch");
+}
+
+/// `alac.caf` over a pipe: the packet table follows `data`, so a
+/// non-seekable demuxer never reads it and fails in the "Missing packet
+/// table" branch, exactly like `ffprobe -` on the same pipe.
+#[test]
+fn oracle_nonseekable_alac_missing_pakt() {
+    let data = std::fs::read("tests/fixtures/alac.caf").unwrap();
+    let mut d = CafDemuxer::new();
+    d.set_seekable(false);
+    let mut ctx = AVFormatContext::new("alac.caf");
+    let mut io = PipeIo::new(&data);
+    assert_eq!(
+        d.read_header(&mut ctx, &mut io).unwrap_err(),
+        AVERROR_INVALIDDATA
+    );
+}
+
+/// `chan` channel descriptions (`kCAFChannelLayoutTag_UseChannelDescriptions`).
+///
+/// ffmpeg's CAF muxer never writes descriptions (`ff_mov_write_chan` only
+/// emits layout tags or bitmaps), so the fixtures are handcrafted and
+/// ffprobe 9.1 is the oracle.
+#[test]
+fn oracle_chan_descriptions() {
+    // 2 descriptions [FL, FR] -> ffprobe channel_layout=stereo.
+    let data = std::fs::read("tests/fixtures/chan_desc.caf").unwrap();
+    let mut d = CafDemuxer::new();
+    let mut ctx = AVFormatContext::new("chan_desc.caf");
+    let mut io = MemoryIo::from_slice(&data);
+    d.read_header(&mut ctx, &mut io).unwrap();
+    assert_eq!(
+        ctx.streams[0].codecpar.ch_layout,
+        ChannelLayout {
+            mask: layout_masks::STEREO,
+            nb_channels: 2
+        }
+    );
+    let l = d.state().chan_layout.as_ref().unwrap();
+    assert_eq!(l.order, AV_CHANNEL_ORDER_NATIVE);
+    assert_eq!(l.mask, layout_masks::STEREO);
+
+    // desc says 1 channel but 2 descriptions: ffprobe warns and caps ->
+    // channel_layout="1 channels (FL)"; the second description is skipped
+    // through the chunk size accounting.
+    let data = std::fs::read("tests/fixtures/chan_desc_over.caf").unwrap();
+    let mut d = CafDemuxer::new();
+    let mut ctx = AVFormatContext::new("chan_desc_over.caf");
+    let mut io = MemoryIo::from_slice(&data);
+    d.read_header(&mut ctx, &mut io).unwrap();
+    assert_eq!(
+        ctx.streams[0].codecpar.ch_layout,
+        ChannelLayout {
+            mask: 0x1,
+            nb_channels: 1
+        }
+    );
+    let l = d.state().chan_layout.as_ref().unwrap();
+    assert_eq!(l.order, AV_CHANNEL_ORDER_NATIVE);
+    assert_eq!(l.mask, 0x1);
+
+    // Unknown channel label -> ffprobe channel_layout=unknown (UNSPEC).
+    let data = std::fs::read("tests/fixtures/chan_desc_unknown.caf").unwrap();
+    let mut d = CafDemuxer::new();
+    let mut ctx = AVFormatContext::new("chan_desc_unknown.caf");
+    let mut io = MemoryIo::from_slice(&data);
+    d.read_header(&mut ctx, &mut io).unwrap();
+    assert_eq!(
+        ctx.streams[0].codecpar.ch_layout,
+        ChannelLayout {
+            mask: 0,
+            nb_channels: 1
+        }
+    );
+    let l = d.state().chan_layout.as_ref().unwrap();
+    assert_eq!(l.order, AV_CHANNEL_ORDER_UNSPEC);
+    assert_eq!(l.nb_channels, 1);
+
+    // 0 descriptions for 1 channel -> AVERROR_INVALIDDATA (ffprobe:
+    // "got 0 channel descriptions when at least 1 were needed").
+    let data = std::fs::read("tests/fixtures/chan_desc_zero.caf").unwrap();
+    let mut d = CafDemuxer::new();
+    let mut ctx = AVFormatContext::new("chan_desc_zero.caf");
+    let mut io = MemoryIo::from_slice(&data);
+    assert_eq!(
+        d.read_header(&mut ctx, &mut io).unwrap_err(),
+        AVERROR_INVALIDDATA
+    );
+}
+
+/// A non-canonical description order stays `AV_CHANNEL_ORDER_CUSTOM`, which
+/// `AVCodecParameters.ch_layout` cannot hold (mask + count only). The full
+/// layout is kept in the demuxer state; ffprobe prints
+/// "2 channels (FR+FL)" for this fixture.
+#[test]
+fn oracle_chan_descriptions_custom_order() {
+    let data = std::fs::read("tests/fixtures/chan_desc_custom.caf").unwrap();
+    let mut d = CafDemuxer::new();
+    let mut ctx = AVFormatContext::new("chan_desc_custom.caf");
+    let mut io = MemoryIo::from_slice(&data);
+    d.read_header(&mut ctx, &mut io).unwrap();
+    // The codecpar view keeps only the channel count.
+    assert_eq!(
+        ctx.streams[0].codecpar.ch_layout,
+        ChannelLayout {
+            mask: 0,
+            nb_channels: 2
+        }
+    );
+    let l = d.state().chan_layout.as_ref().unwrap();
+    assert_eq!(l.order, AV_CHANNEL_ORDER_CUSTOM);
+    assert_eq!(l.nb_channels, 2);
+    let ids: Vec<i32> = l.map.iter().map(|c| c.id).collect();
+    assert_eq!(ids, vec![1, 0]); // FR, FL
 }

@@ -18,9 +18,11 @@
 //! Metadata (`info` chunk) is read from the format-level
 //! `AVFormatContext.metadata` dictionary, and `ff_standardize_creation_time`
 //! is applied first, like `caf_write_header`.
-//! `AvioWrite` also carries no seekability flag, so the upstream
-//! "non-seekable output" checks/paths are not modelled; `pakt` is always
-//! written when needed and `patch_data_size` is the caller's job.
+//! `AvioWrite` carries no seekability flag, so [`CafMuxer`] carries it
+//! ([`CafMuxer::set_seekable`], default seekable): variable packet size or
+//! frame size on a non-seekable output is rejected in `write_header`, and
+//! `write_trailer` neither appends `pakt` nor patches the data size there
+//! (upstream's `if (pb->seekable & AVIO_SEEKABLE_NORMAL)` trailer body).
 
 use crate::caf::{bits_per_sample, caf_codec_get_tag, chan_payload};
 use rustmpeg_codec_core::codec_id::*;
@@ -45,15 +47,38 @@ pub struct CafMuxState {
 }
 
 /// CAF muxer.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct CafMuxer {
     state: CafMuxState,
+    /// `pb->seekable & AVIO_SEEKABLE_NORMAL` (see [`CafMuxer::seekable`]).
+    seekable: bool,
+}
+
+impl Default for CafMuxer {
+    fn default() -> Self {
+        Self {
+            state: CafMuxState::default(),
+            seekable: true,
+        }
+    }
 }
 
 impl CafMuxer {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// `pb->seekable & AVIO_SEEKABLE_NORMAL` for the output IO (default
+    /// `true`). A pipe output must clear it with [`Self::set_seekable`].
+    #[must_use]
+    pub fn seekable(&self) -> bool {
+        self.seekable
+    }
+
+    /// Set the `AVIO_SEEKABLE_NORMAL` equivalent (see [`Self::seekable`]).
+    pub fn set_seekable(&mut self, seekable: bool) {
+        self.seekable = seekable;
     }
 
     fn wb16(io: &mut dyn AvioWrite, v: u16) -> Result<(), i32> {
@@ -181,7 +206,8 @@ impl CafMuxer {
     /// [`CafMuxer::write_trailer`] the end of the data payload captured
     /// there is used instead of the final file length.
     pub fn patch_data_size(&self, buf: &mut [u8]) {
-        if !self.state.started {
+        // caf_write_trailer patches the size only on seekable output.
+        if !self.state.started || !self.seekable {
             return;
         }
         let file_size = self.state.data_end.unwrap_or(buf.len() as i64);
@@ -267,10 +293,19 @@ impl OutputFormat for CafMuxer {
         // info chunk.
         Self::standardize_creation_time(&mut ctx.metadata);
 
+        // Muxing variable packet size is not supported on non-seekable
+        // output.
+        if block_align == 0 && !self.seekable {
+            return Err(AVERROR_INVALIDDATA);
+        }
         let mut frame_size = par_frame_size;
         if codec_id != AV_CODEC_ID_MP3 || frame_size != 576 {
             frame_size = Self::samples_per_packet(codec_id, block_align, par_frame_size, sample_rate, channels)
                 as i32;
+        }
+        // Muxing variable frame size is not supported on non-seekable output.
+        if frame_size == 0 && !self.seekable {
+            return Err(AVERROR_INVALIDDATA);
         }
         self.state.frame_size = frame_size as u32;
         if codec_id == AV_CODEC_ID_OPUS {
@@ -391,41 +426,45 @@ impl OutputFormat for CafMuxer {
         ctx: &mut AVFormatContext,
         io: &mut dyn AvioWrite,
     ) -> Result<(), i32> {
-        // caf_write_trailer(): file_size is the end of the data payload,
-        // before the pakt chunk (which this port appends at the current
-        // position instead of seeking back to it).
-        self.state.data_end = Some(io.avio_tell());
-        let (block_align, initial_padding) = ctx
-            .streams
-            .first()
-            .map(|s| (s.codecpar.block_align, s.codecpar.initial_padding))
-            .unwrap_or((0, 0));
-        let nb_frames = ctx.streams.first().map(|s| s.nb_frames).unwrap_or(0);
-        let packets = if block_align == 0 || self.state.frame_size == 0 {
-            nb_frames
-        } else {
-            0
-        };
-        let mut valid_frames = if self.state.frame_size != 0 {
-            nb_frames.wrapping_mul(i64::from(self.state.frame_size))
-        } else {
-            self.state.total_duration
-        };
-        let remainder_frames = if valid_frames > self.state.total_duration {
-            (valid_frames - self.state.total_duration) as u32
-        } else {
-            0
-        };
-        if block_align == 0 || self.state.frame_size == 0 || initial_padding != 0 || remainder_frames != 0 {
-            valid_frames = valid_frames.wrapping_sub(i64::from(initial_padding));
-            valid_frames = valid_frames.wrapping_sub(i64::from(remainder_frames));
-            Self::fourcc(io, b"pakt")?;
-            Self::wb64(io, 24 + self.state.pakt_buf.len() as u64)?;
-            Self::wb64(io, packets as u64)?;
-            Self::wb64(io, valid_frames as u64)?;
-            Self::wb32(io, initial_padding as u32)?;
-            Self::wb32(io, remainder_frames)?;
-            io.avio_write(&self.state.pakt_buf)?;
+        // caf_write_trailer: everything below is inside
+        // `if (pb->seekable & AVIO_SEEKABLE_NORMAL)` upstream.
+        if self.seekable {
+            // file_size is the end of the data payload, before the pakt
+            // chunk (which this port appends at the current position
+            // instead of seeking back to it).
+            self.state.data_end = Some(io.avio_tell());
+            let (block_align, initial_padding) = ctx
+                .streams
+                .first()
+                .map(|s| (s.codecpar.block_align, s.codecpar.initial_padding))
+                .unwrap_or((0, 0));
+            let nb_frames = ctx.streams.first().map(|s| s.nb_frames).unwrap_or(0);
+            let packets = if block_align == 0 || self.state.frame_size == 0 {
+                nb_frames
+            } else {
+                0
+            };
+            let mut valid_frames = if self.state.frame_size != 0 {
+                nb_frames.wrapping_mul(i64::from(self.state.frame_size))
+            } else {
+                self.state.total_duration
+            };
+            let remainder_frames = if valid_frames > self.state.total_duration {
+                (valid_frames - self.state.total_duration) as u32
+            } else {
+                0
+            };
+            if block_align == 0 || self.state.frame_size == 0 || initial_padding != 0 || remainder_frames != 0 {
+                valid_frames = valid_frames.wrapping_sub(i64::from(initial_padding));
+                valid_frames = valid_frames.wrapping_sub(i64::from(remainder_frames));
+                Self::fourcc(io, b"pakt")?;
+                Self::wb64(io, 24 + self.state.pakt_buf.len() as u64)?;
+                Self::wb64(io, packets as u64)?;
+                Self::wb64(io, valid_frames as u64)?;
+                Self::wb32(io, initial_padding as u32)?;
+                Self::wb32(io, remainder_frames)?;
+                io.avio_write(&self.state.pakt_buf)?;
+            }
         }
         io.avio_flush()?;
         Ok(())
@@ -487,6 +526,44 @@ mod tests {
         assert_eq!(p.data(), &payload[..]);
         assert_eq!(p.duration, 4);
         assert_eq!(d.read_packet(&mut dctx, &mut dio).unwrap_err(), rustmpeg_util::AVERROR_EOF);
+    }
+
+    #[test]
+    fn nonseekable_output_rejects_variable_sizes() {
+        // block_align == 0: variable packet size.
+        let mut io = MemoryIo::new_writable();
+        let mut mux = CafMuxer::new();
+        assert!(mux.seekable());
+        mux.set_seekable(false);
+        assert!(!mux.seekable());
+        let mut ctx = AVFormatContext::new("out.caf");
+        {
+            let st = ctx.new_stream();
+            st.codecpar = AVCodecParameters::new(AVMEDIA_TYPE_AUDIO, AV_CODEC_ID_ALAC);
+            st.codecpar.sample_rate = 8000;
+            st.codecpar.ch_layout = ChannelLayout {
+                mask: layout_masks::MONO,
+                nb_channels: 1,
+            };
+        }
+        assert_eq!(mux.write_header(&mut ctx, &mut io).unwrap_err(), AVERROR_INVALIDDATA);
+
+        // block_align > 0 but samples_per_packet() == 0: variable frame size.
+        let mut io = MemoryIo::new_writable();
+        let mut mux = CafMuxer::new();
+        mux.set_seekable(false);
+        let mut ctx = AVFormatContext::new("out.caf");
+        {
+            let st = ctx.new_stream();
+            st.codecpar = AVCodecParameters::new(AVMEDIA_TYPE_AUDIO, AV_CODEC_ID_FLAC);
+            st.codecpar.sample_rate = 8000;
+            st.codecpar.ch_layout = ChannelLayout {
+                mask: layout_masks::MONO,
+                nb_channels: 1,
+            };
+            st.codecpar.block_align = 1;
+        }
+        assert_eq!(mux.write_header(&mut ctx, &mut io).unwrap_err(), AVERROR_INVALIDDATA);
     }
 
     #[test]
