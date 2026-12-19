@@ -41,8 +41,8 @@
 //!   `read_seek`.
 //! - `gxf_read_timestamp` is an `AVInputFormat.read_timestamp` callback used
 //!   by `avformat_find_stream_info`; the [`InputFormat`] trait has no such
-//!   hook, so it is not exposed (its `gxf_resync_media` work is still ported
-//!   and used by `read_seek`).
+//!   hook, so it is exposed as [`GxfDemuxer::read_timestamp`] instead (the
+//!   same `gxf_resync_media` work `read_seek` uses).
 //! - `read_seek` has no stream index in this repo's trait: upstream's
 //!   `stream_index` is assumed to be 0 (the only stream that ever gets
 //!   index entries). `ts` is in stream 0's time base, exactly like the
@@ -64,7 +64,9 @@
 //!   expose: `write_packet` expects packets in the interleaved order and
 //!   reproduces the per-stream timestamp overrides (`pkt_cnt * 2` for video,
 //!   `pkt_cnt * GXF_SAMPLES_PER_FRAME` for audio) that `gxf_interleave_packet`
-//!   applies before writing.
+//!   applies before writing. [`GxfInterleaver`] ports that callback together
+//!   with the `mux.c` packet queue it drains, for callers that start from
+//!   un-ordered packets.
 //! - The `pcm_rechunk` bitstream filter the muxer installs on PCM audio
 //!   (`n=32768`) is likewise outside this crate: callers hand over packets of
 //!   at most `GXF_SAMPLES_PER_FRAME` samples (the demuxer's packets already
@@ -91,8 +93,9 @@
 use rustmpeg_codec_core::codec_id::{
     AV_CODEC_ID_AC3, AV_CODEC_ID_DNXHD, AV_CODEC_ID_DVVIDEO, AV_CODEC_ID_H264, AV_CODEC_ID_MJPEG,
     AV_CODEC_ID_MPEG1VIDEO, AV_CODEC_ID_MPEG2VIDEO, AV_CODEC_ID_NONE, AV_CODEC_ID_PCM_S16LE,
-    AV_CODEC_ID_PCM_S24LE, AVMEDIA_TYPE_AUDIO, AVMEDIA_TYPE_DATA, AVMEDIA_TYPE_UNKNOWN,
-    AVMEDIA_TYPE_VIDEO,
+    AV_CODEC_ID_PCM_S24LE, AV_CODEC_ID_SMPTE_2038, AV_CODEC_ID_VP8, AV_CODEC_ID_VP9,
+    AVMEDIA_TYPE_ATTACHMENT, AVMEDIA_TYPE_AUDIO, AVMEDIA_TYPE_DATA, AVMEDIA_TYPE_SUBTITLE,
+    AVMEDIA_TYPE_UNKNOWN, AVMEDIA_TYPE_VIDEO,
 };
 use rustmpeg_codec_core::codec_par::ChannelLayout;
 use rustmpeg_format_core::avio::{AvioRead, AvioWrite};
@@ -101,8 +104,8 @@ use rustmpeg_util::intreadwrite::{
     av_rb16, av_rb32, av_rl32, av_rl64, av_wb16, av_wb24, av_wb32, av_wl16, av_wl32, av_wl64,
 };
 use rustmpeg_util::{
-    av_log2, av_reduce, av_rescale_rnd, AvRounding, AVPacket, AVRational, AV_NOPTS_VALUE,
-    AVERROR_EOF, AVERROR_INVALIDDATA,
+    av_log2, av_reduce, av_rescale_q, av_rescale_rnd, AvRounding, AVPacket, AVRational,
+    AV_NOPTS_VALUE, AVERROR_EOF, AVERROR_INVALIDDATA,
 };
 
 /// `AVPROBE_SCORE_MAX`.
@@ -804,6 +807,24 @@ impl GxfDemuxer {
             let _ = io.avio_seek(last_found_pos, 0);
         }
         cur_timestamp
+    }
+
+    /// `gxf_read_timestamp` (`AVInputFormat.read_timestamp`, used by
+    /// `avformat_find_stream_info`): seek to `pos`, then resync on the next
+    /// media packet. Returns the packet's field number (`AV_NOPTS_VALUE`
+    /// when none was found) and the new IO position (`avio_tell`, i.e. the
+    /// start of the media packet when one was found), the `pos` pointer
+    /// upstream updates.
+    ///
+    /// Upstream's `stream_index` argument is unused, so it is not part of
+    /// this signature. `pos_limit - pos` bounds the search; a negative
+    /// difference wraps to a huge `uint64_t` exactly like the C argument.
+    pub fn read_timestamp(&self, io: &mut dyn AvioRead, pos: i64, pos_limit: i64) -> (i64, i64) {
+        if io.avio_seek(pos, 0).is_err() {
+            return (AV_NOPTS_VALUE, pos);
+        }
+        let max_interval = pos_limit.wrapping_sub(pos) as u64;
+        (self.resync_media(io, max_interval, -1, -1), io.avio_tell())
     }
 }
 
@@ -2175,6 +2196,250 @@ impl OutputFormat for GxfMuxer {
     }
 }
 
+// ---------------------------------------------------------------- interleaver
+
+/// `AV_TIME_BASE` (avutil/avutil.h).
+const AV_TIME_BASE: i64 = 1_000_000;
+
+/// `AV_TIME_BASE_Q` (`(AVRational){1, AV_TIME_BASE}`).
+const AV_TIME_BASE_Q: AVRational = AVRational::new(1, 1_000_000);
+
+/// The packet queue `av_interleaved_write_frame` feeds the GXF muxer
+/// through: `gxf_interleave_packet` (per-stream `pkt_cnt` timestamp
+/// overrides + [`Self::compare_field_nb`]-ordered insert) followed by
+/// `ff_interleave_packet_per_dts` from `mux.c`, which decides when a queued
+/// packet may leave.
+///
+/// [`GxfMuxer::write_packet`] expects packets already in this interleaved
+/// order; feed packets here first and write the packets it releases. The
+/// muxer's own `pkt_cnt` counters advance in lockstep because packets of a
+/// stream are written in the same order they are released here.
+#[derive(Debug, Clone)]
+pub struct GxfInterleaver {
+    /// `GXFContext.time_base` (`gxf->time_base`, the muxer's video time base).
+    pub time_base: AVRational,
+    /// `s->max_interleave_delta` (10 s by default, in `AV_TIME_BASE` units).
+    pub max_interleave_delta: i64,
+    nb_interleaved_streams: usize,
+    codec_type: Vec<i32>,
+    codec_id: Vec<i32>,
+    /// `GXFStreamContext.order`.
+    order: Vec<u32>,
+    /// Per-stream time base used by the `max_interleave_delta` estimate.
+    /// Initialised like `gxf_write_header`'s `avpriv_set_pts_info` calls:
+    /// video uses [`Self::time_base`], audio `1/sample_rate`, anything else
+    /// [`Self::time_base`]. Callers can replace it with the mux context's
+    /// actual `AVStream.time_base` values for exactness.
+    pub stream_time_base: Vec<AVRational>,
+    /// `GXFStreamContext.pkt_cnt`.
+    pkt_cnt: Vec<i64>,
+    /// `FFStream.last_in_packet_buffer`, as an index into `queue`.
+    last_in_packet_buffer: Vec<Option<usize>>,
+    /// `FFFormatContext.packet_buffer`, in list order.
+    queue: Vec<AVPacket>,
+}
+
+impl GxfInterleaver {
+    /// Build the interleaver for a muxer whose `write_header` has run
+    /// (`streams` = [`GxfMuxer::streams`], `time_base` = [`GxfMuxer::time_base`]).
+    #[must_use]
+    pub fn new(streams: &[GxfStreamContext], time_base: AVRational) -> Self {
+        let stream_time_base = streams
+            .iter()
+            .map(|sc| {
+                if sc.codec_type == AVMEDIA_TYPE_AUDIO && sc.sample_rate != 0 {
+                    AVRational::new(1, sc.sample_rate as i32)
+                } else {
+                    time_base
+                }
+            })
+            .collect();
+        Self {
+            time_base,
+            // mux.c: max_interleave_delta defaults to 10 * AV_TIME_BASE.
+            max_interleave_delta: 10 * AV_TIME_BASE,
+            nb_interleaved_streams: streams
+                .iter()
+                .filter(|sc| {
+                    sc.codec_type != AVMEDIA_TYPE_ATTACHMENT
+                        && sc.codec_id != AV_CODEC_ID_SMPTE_2038
+                })
+                .count(),
+            codec_type: streams.iter().map(|sc| sc.codec_type).collect(),
+            codec_id: streams.iter().map(|sc| sc.codec_id).collect(),
+            order: streams.iter().map(|sc| sc.order).collect(),
+            stream_time_base,
+            pkt_cnt: vec![0; streams.len()],
+            last_in_packet_buffer: vec![None; streams.len()],
+            queue: Vec::new(),
+        }
+    }
+
+    /// `gxf_compare_field_nb(s, next, cur)`: true when `next` interleaves
+    /// after `cur` (by field number, then by stream order). Packet stream
+    /// indices must be valid for the stream list given to [`Self::new`]
+    /// (upstream indexes them unchecked).
+    #[must_use]
+    pub fn compare_field_nb(&self, next: &AVPacket, cur: &AVPacket) -> bool {
+        let pkt = [cur, next];
+        let mut field_nb = [0i32; 2];
+        let mut order = [0u32; 2];
+        for i in 0..2 {
+            let si = pkt[i].stream_index as usize;
+            if self.codec_type[si] == AVMEDIA_TYPE_AUDIO {
+                field_nb[i] = av_rescale_rnd(
+                    pkt[i].dts,
+                    i64::from(self.time_base.den),
+                    48000 * i64::from(self.time_base.num),
+                    AvRounding::Up,
+                ) as i32;
+                field_nb[i] &= !1; // compare against even field number because audio must be before video
+            } else {
+                field_nb[i] = pkt[i].dts as i32; // dts are field based
+            }
+            order[i] = self.order[si];
+        }
+        field_nb[1] > field_nb[0] || (field_nb[1] == field_nb[0] && order[1] > order[0])
+    }
+
+    /// `gxf_interleave_packet` plus the `av_interleaved_write_frame` write
+    /// loop: queue `pkt` (if any) after overriding its pts/dts from the
+    /// per-stream packet counter, then push every packet the queue releases
+    /// onto `out`. Call with `flush = true` and no packet at trailer time.
+    pub fn interleave(&mut self, pkt: Option<AVPacket>, flush: bool, out: &mut Vec<AVPacket>) {
+        if let Some(mut pkt) = pkt {
+            let si = pkt.stream_index as usize;
+            let ts = if self.codec_type[si] == AVMEDIA_TYPE_VIDEO {
+                self.pkt_cnt[si] * 2 // enforce 2 fields
+            } else {
+                self.pkt_cnt[si] * i64::from(GXF_SAMPLES_PER_FRAME)
+            };
+            pkt.pts = ts;
+            pkt.dts = ts;
+            self.pkt_cnt[si] += 1;
+            self.add_packet(pkt);
+        }
+        while let Some(p) = self.per_dts(flush) {
+            out.push(p);
+        }
+    }
+
+    /// Number of packets still queued (for tests/introspection).
+    #[must_use]
+    pub fn queued(&self) -> usize {
+        self.queue.len()
+    }
+
+    /// `ff_interleave_add_packet` with `gxf_compare_field_nb` (`chunked` is
+    /// false: GXF sets no `max_chunk_size`/`max_chunk_duration`). The C
+    /// packet list is represented by `queue`; `last_in_packet_buffer`
+    /// entries are list indices, shifted on insertion/removal.
+    fn add_packet(&mut self, pkt: AVPacket) {
+        let si = pkt.stream_index as usize;
+        // `next_point` starts at `last_in_packet_buffer->next` or the head.
+        let mut next = match self.last_in_packet_buffer[si] {
+            Some(i) => i + 1,
+            None => 0,
+        };
+        let mut insert_at = self.queue.len();
+        if next < self.queue.len() {
+            // if (compare(tail, pkt)) scan for the first packet after pkt,
+            // else next_point = &tail->next (append).
+            if self.compare_field_nb(&self.queue[self.queue.len() - 1], &pkt) {
+                while next < self.queue.len() && !self.compare_field_nb(&self.queue[next], &pkt) {
+                    next += 1;
+                }
+                if next < self.queue.len() {
+                    insert_at = next;
+                }
+            }
+        }
+        if insert_at == self.queue.len() {
+            self.queue.push(pkt);
+        } else {
+            self.queue.insert(insert_at, pkt);
+            for last in self.last_in_packet_buffer.iter_mut().flatten() {
+                if *last >= insert_at {
+                    *last += 1;
+                }
+            }
+        }
+        self.last_in_packet_buffer[si] = Some(insert_at);
+    }
+
+    /// `ff_interleave_packet_per_dts(s, pkt, flush, has_packet = 0)`:
+    /// optionally pop the head packet.
+    fn per_dts(&mut self, flush_in: bool) -> Option<AVPacket> {
+        let stream_count = self
+            .last_in_packet_buffer
+            .iter()
+            .filter(|last| last.is_some())
+            .count();
+        let noninterleaved_count = (0..self.last_in_packet_buffer.len())
+            .filter(|&i| {
+                self.last_in_packet_buffer[i].is_none()
+                    && self.codec_type[i] != AVMEDIA_TYPE_ATTACHMENT
+                    && self.codec_id[i] != AV_CODEC_ID_VP8
+                    && self.codec_id[i] != AV_CODEC_ID_VP9
+                    && self.codec_id[i] != AV_CODEC_ID_SMPTE_2038
+            })
+            .count();
+        let mut flush = flush_in;
+        if self.nb_interleaved_streams == stream_count {
+            flush = true;
+        }
+        if self.max_interleave_delta > 0
+            && !self.queue.is_empty()
+            && self.queue[0].dts != AV_NOPTS_VALUE
+            && !flush
+            && self.nb_interleaved_streams == stream_count + noninterleaved_count
+        {
+            let top = &self.queue[0];
+            let top_dts = av_rescale_q(
+                top.dts,
+                self.stream_time_base[top.stream_index as usize],
+                AV_TIME_BASE_Q,
+            );
+            let mut delta_dts = i64::MIN;
+            for i in 0..self.last_in_packet_buffer.len() {
+                let Some(last) = self.last_in_packet_buffer[i] else {
+                    continue;
+                };
+                if self.codec_type[i] == AVMEDIA_TYPE_SUBTITLE {
+                    continue;
+                }
+                let last_dts =
+                    av_rescale_q(self.queue[last].dts, self.stream_time_base[i], AV_TIME_BASE_Q);
+                delta_dts = delta_dts.max(last_dts - top_dts);
+            }
+            if delta_dts > self.max_interleave_delta {
+                flush = true;
+            }
+        }
+        if stream_count != 0 && flush {
+            self.pop_head()
+        } else {
+            None
+        }
+    }
+
+    /// `ff_packet_list_get`: pop the head and shift the `last` indices.
+    fn pop_head(&mut self) -> Option<AVPacket> {
+        if self.queue.is_empty() {
+            return None;
+        }
+        let pkt = self.queue.remove(0);
+        for last in &mut self.last_in_packet_buffer {
+            match *last {
+                Some(0) => *last = None,
+                Some(i) => *last = Some(i - 1),
+                None => {}
+            }
+        }
+        Some(pkt)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2523,6 +2788,34 @@ mod tests {
         assert!(d.index_entries().is_empty());
     }
 
+    #[test]
+    fn read_timestamp_resyncs() {
+        let map = map_packet(&[(0x8b, 0xc0, 0, vec![])], &[]);
+        let umf = empty_umf_packet();
+        let prefix = map.len() + umf.len();
+        let m0 = media_packet(11, 0, 0, 0, &[0u8; 16]);
+        let m1 = media_packet(11, 0, 2, 0, &[1u8; 16]);
+        let f = file(&[map, umf, m0.clone(), m1, eos_packet()]);
+        let d = GxfDemuxer::new();
+        let mut io = MemoryIo::from_slice(&f);
+
+        // From the start: the first media packet.
+        let (ts, pos) = d.read_timestamp(&mut io, 0, f.len() as i64);
+        assert_eq!(ts, 0);
+        assert_eq!(pos, prefix as i64);
+
+        // From inside the first packet's payload: the second one.
+        let (ts, pos) = d.read_timestamp(&mut io, (prefix + 16 + 16 + 4) as i64, f.len() as i64);
+        assert_eq!(ts, 2);
+        assert_eq!(pos, (prefix + m0.len()) as i64);
+
+        // A too-small interval finds nothing and leaves the position at the
+        // point the scan stopped.
+        let (ts, pos) = d.read_timestamp(&mut io, 0, 8);
+        assert_eq!(ts, AV_NOPTS_VALUE);
+        assert!((0..=f.len() as i64).contains(&pos));
+    }
+
     // --------------------------------------------------------------- muxer
 
     use rustmpeg_codec_core::codec_par::AVCodecParameters;
@@ -2696,6 +2989,108 @@ mod tests {
         assert_eq!(mux.streams[0].pkt_cnt, 3);
         assert_eq!(mux.nb_fields, 6);
         assert_eq!(mux.flt_entries.len(), 3);
+    }
+
+    fn stream_ctx(
+        codec_type: i32,
+        codec_id: i32,
+        order: u32,
+        sample_rate: u32,
+    ) -> GxfStreamContext {
+        GxfStreamContext { sample_rate, order, codec_id, codec_type, ..GxfStreamContext::default() }
+    }
+
+    fn small_pkt(stream_index: i32) -> AVPacket {
+        let mut p = AVPacket::new(&[0u8; 8]);
+        p.stream_index = stream_index;
+        p.dts = 0;
+        p.pts = 0;
+        p
+    }
+
+    #[test]
+    fn compare_field_nb_orders_by_field_then_stream() {
+        let streams = [
+            stream_ctx(AVMEDIA_TYPE_VIDEO, AV_CODEC_ID_MPEG2VIDEO, 2, 0),
+            stream_ctx(AVMEDIA_TYPE_AUDIO, AV_CODEC_ID_PCM_S16LE, 1, 48000),
+        ];
+        let il = GxfInterleaver::new(&streams, AVRational::new(1001, 60000));
+        let mut a = small_pkt(1);
+        let mut v = small_pkt(0);
+        // Equal field number: lower order (audio) comes first.
+        assert!(!il.compare_field_nb(&a, &v));
+        assert!(il.compare_field_nb(&v, &a));
+        // Field number dominates stream order.
+        v.dts = 2;
+        assert!(il.compare_field_nb(&v, &a));
+        assert!(!il.compare_field_nb(&a, &v));
+        // Audio dts is rescaled to field numbers (1001/60000) and rounded
+        // to even: 16000 audio ticks ~ 19.98 fields -> 20.
+        a.dts = 16000;
+        v.dts = 266;
+        assert!(il.compare_field_nb(&v, &a));
+        assert!(!il.compare_field_nb(&a, &v));
+        // ... and masked to even: 800 ticks -> 0.999 -> UP 1 -> 0, so the
+        // audio packet is not after field 0.
+        a.dts = 800;
+        v.dts = 0;
+        assert!(!il.compare_field_nb(&a, &v));
+    }
+
+    #[test]
+    fn interleaver_orders_by_field_and_stream() {
+        let streams = [
+            stream_ctx(AVMEDIA_TYPE_VIDEO, AV_CODEC_ID_MPEG2VIDEO, 2, 0),
+            stream_ctx(AVMEDIA_TYPE_AUDIO, AV_CODEC_ID_PCM_S16LE, 1, 48000),
+        ];
+        let mut il = GxfInterleaver::new(&streams, AVRational::new(1001, 60000));
+        let mut out = Vec::new();
+        // Video packets first; the later audio packet is inserted before
+        // them because its field number is 0 and its stream order is lower.
+        for _ in 0..3 {
+            il.interleave(Some(small_pkt(0)), false, &mut out);
+        }
+        assert!(out.is_empty());
+        il.interleave(Some(small_pkt(1)), false, &mut out);
+        // Both interleaved streams now have a queued packet -> head written.
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].stream_index, 1);
+        il.interleave(None, true, &mut out);
+        let order: Vec<(i32, i64)> = out.iter().map(|p| (p.stream_index, p.dts)).collect();
+        assert_eq!(order, [(1, 0), (0, 0), (0, 2), (0, 4)]);
+        assert_eq!(il.queued(), 0);
+    }
+
+    #[test]
+    fn interleaver_max_interleave_delta_forces_output() {
+        let streams = [
+            stream_ctx(AVMEDIA_TYPE_VIDEO, AV_CODEC_ID_MPEG2VIDEO, 3, 0),
+            stream_ctx(AVMEDIA_TYPE_AUDIO, AV_CODEC_ID_PCM_S16LE, 2, 48000),
+            stream_ctx(AVMEDIA_TYPE_DATA, AV_CODEC_ID_NONE, 1, 0),
+        ];
+        let mut il = GxfInterleaver::new(&streams, AVRational::new(1001, 60000));
+        let mut out = Vec::new();
+        il.interleave(Some(small_pkt(1)), false, &mut out);
+        assert!(out.is_empty());
+        // Video field dts = 2 * packet count. 10 s = field 600 (10_010_000
+        // AV ticks), so the 301st video packet flushes the queued audio one
+        // even though the (packet-less) data stream is still "missing".
+        for _ in 0..300 {
+            il.interleave(Some(small_pkt(0)), false, &mut out);
+        }
+        assert!(out.is_empty());
+        il.interleave(Some(small_pkt(0)), false, &mut out);
+        // The audio packet flushes, and the drain loop's next per_dts call
+        // still sees a >10 s gap between the new head and the last queued
+        // video packet, so exactly one video packet follows it.
+        assert_eq!(out.len(), 2);
+        assert_eq!(out[0].stream_index, 1);
+        assert_eq!(out[0].dts, 0);
+        assert_eq!(out[1].stream_index, 0);
+        assert_eq!(out[1].dts, 0);
+        il.interleave(None, true, &mut out);
+        assert_eq!(out.len(), 302);
+        assert_eq!(il.queued(), 0);
     }
 
     #[test]

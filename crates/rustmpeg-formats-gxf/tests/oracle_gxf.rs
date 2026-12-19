@@ -35,7 +35,7 @@
 use rustmpeg_codec_core::codec_id::*;
 use rustmpeg_format_core::avio::MemoryIo;
 use rustmpeg_format_core::context::{AVFormatContext, InputFormat, OutputFormat};
-use rustmpeg_formats_gxf::{GxfDemuxer, GxfMuxer};
+use rustmpeg_formats_gxf::{GxfDemuxer, GxfInterleaver, GxfMuxer};
 use rustmpeg_util::{AVPacket, AVRational, AV_NOPTS_VALUE, AVERROR_EOF};
 
 /// One expected `AVStream` as far as the GXF demuxer fills it.
@@ -264,14 +264,13 @@ fn demux(f: &Fixture, data: &[u8]) -> (AVFormatContext, GxfDemuxer, Vec<AVPacket
     (ctx, demux, packets)
 }
 
-/// Re-mux the demuxed packets and return the finished (patched) bytes.
-fn remux(f: &Fixture, ctx: &AVFormatContext, demux: &GxfDemuxer, packets: &[AVPacket]) -> Vec<u8> {
+/// The mux context ffmpeg's default stream selection would produce:
+/// codec-less tracks (the timecode/data "none" streams) are dropped and the
+/// GXF muxer re-creates its own timecode track. Kept stream indices are
+/// unchanged because those tracks always come last in the fixtures.
+fn mux_context(f: &Fixture, ctx: &AVFormatContext) -> AVFormatContext {
     let mut mctx = AVFormatContext::new(f.name);
     for st in &ctx.streams {
-        // ffmpeg's default stream selection drops codec-less tracks (the
-        // timecode/data "none" streams); the GXF muxer re-creates its own
-        // timecode track. Kept stream indices are unchanged because those
-        // tracks always come last in the fixtures.
         if st.codecpar.codec_id == AV_CODEC_ID_NONE {
             continue;
         }
@@ -285,6 +284,12 @@ fn remux(f: &Fixture, ctx: &AVFormatContext, demux: &GxfDemuxer, packets: &[AVPa
             nst.codecpar.bit_rate = f.video_bit_rate;
         }
     }
+    mctx
+}
+
+/// Re-mux the demuxed packets and return the finished (patched) bytes.
+fn remux(f: &Fixture, ctx: &AVFormatContext, demux: &GxfDemuxer, packets: &[AVPacket]) -> Vec<u8> {
+    let mut mctx = mux_context(f, ctx);
     let mut mux = GxfMuxer::new();
     // AVFormatContext has no container metadata: hand over the demuxer's
     // timecode field (upstream reads s->metadata["timecode"]).
@@ -398,6 +403,87 @@ fn oracle_gxf_audio_video() {
 #[test]
 fn oracle_gxf_timecode() {
     check(&FIXTURES[6]);
+}
+
+#[test]
+fn oracle_gxf_read_timestamp() {
+    for f in FIXTURES {
+        let data = load_hex(f.hex);
+        let mut ctx = AVFormatContext::new(f.name);
+        let mut io = MemoryIo::from_slice(&data);
+        let mut demux = GxfDemuxer::new();
+        demux.read_header(&mut ctx, &mut io).unwrap();
+
+        // From the start, the callback finds the first media packet and
+        // leaves the IO at its packet header.
+        let (ts, pos) = demux.read_timestamp(&mut io, 0, data.len() as i64);
+        assert_eq!(ts, f.packets[0].2, "{} first field", f.name);
+        assert!(pos > 0 && pos < f.packets[0].3, "{} pos {pos}", f.name);
+        let p = demux.read_packet(&mut ctx, &mut io).unwrap();
+        assert_eq!(p.stream_index, f.packets[0].0, "{} first stream", f.name);
+        assert_eq!(p.dts, f.packets[0].2, "{} first dts", f.name);
+        assert_eq!(p.data().len(), f.packets[0].1, "{} first size", f.name);
+
+        // Starting inside the first packet, it resyncs on the next one.
+        if f.packets.len() > 1 {
+            let (ts, _) = demux.read_timestamp(&mut io, pos + 40, data.len() as i64);
+            assert_eq!(ts, f.packets[1].2, "{} second field", f.name);
+        }
+
+        // An interval shorter than a packet header finds nothing.
+        let (ts, _) = demux.read_timestamp(&mut io, 0, 8);
+        assert_eq!(ts, AV_NOPTS_VALUE, "{} short limit", f.name);
+    }
+}
+
+#[test]
+fn oracle_gxf_interleave() {
+    for f in FIXTURES {
+        let data = load_hex(f.hex);
+        let (ctx, dmx, packets) = demux(f, &data);
+
+        let mut mctx = mux_context(f, &ctx);
+        let mut mux = GxfMuxer::new();
+        mux.timecode = dmx.timecode.clone();
+        let mut out = MemoryIo::new_writable();
+        mux.write_header(&mut mctx, &mut out).unwrap();
+        let mut il = GxfInterleaver::new(&mux.streams, mux.time_base);
+
+        // Feed packets grouped by stream, highest stream index first: a
+        // different arrival order than the file, but per-stream order kept.
+        let kept: Vec<&AVPacket> = packets
+            .iter()
+            .filter(|p| (p.stream_index as usize) < mctx.streams.len())
+            .collect();
+        assert_eq!(kept.len(), packets.len(), "{} packet on dropped stream", f.name);
+        let mut scrambled: Vec<AVPacket> = Vec::new();
+        for si in (0..mctx.streams.len() as i32).rev() {
+            scrambled.extend(kept.iter().filter(|p| p.stream_index == si).map(|p| (*p).clone()));
+        }
+
+        let mut ordered = Vec::new();
+        for p in scrambled {
+            il.interleave(Some(p), false, &mut ordered);
+        }
+        il.interleave(None, true, &mut ordered);
+
+        // The queue reproduces the file's packet order and field numbers.
+        assert_eq!(ordered.len(), f.packets.len(), "{} interleaved count", f.name);
+        for (i, (p, &(stream, size, dts, _pos))) in ordered.iter().zip(f.packets).enumerate() {
+            assert_eq!(p.stream_index, stream, "{} il pkt {i} stream", f.name);
+            assert_eq!(p.data().len(), size, "{} il pkt {i} size", f.name);
+            assert_eq!(p.dts, dts, "{} il pkt {i} dts", f.name);
+        }
+
+        // Writing the interleaved packets reproduces the fixture exactly.
+        for p in &ordered {
+            mux.write_packet(&mut mctx, &mut out, p).unwrap();
+        }
+        mux.write_trailer(&mut mctx, &mut out).unwrap();
+        let mut bytes = out.into_bytes();
+        mux.patch(&mut bytes);
+        assert!(bytes == data, "{}", diff_report(f.name, &bytes, &data));
+    }
 }
 
 #[test]
