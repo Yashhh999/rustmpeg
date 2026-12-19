@@ -8,15 +8,15 @@
 //! the container-specific approximations that remain).
 //!
 //! Remaining ffprobe.c gaps (the writers are separate PENDING files):
-//! `ini`/`compact`/`mermaid` output, `-read_intervals`, `-show_data`
+//! `mermaid` output, `-read_intervals`, `-show_data`
 //! / `-data_dump_format`, `-show_log`, `-show_private_data`,
 //! `-show_program_version`/`-show_library_versions`/`-show_versions`,
 //! `-show_pixel_formats`, `-show_optional_fields`, `-pretty`, `-sections`
 //! and the unit/prefix/sexagesimal display options.
 //!
-//! `flat` is rendered by the literal `textformat` port
-//! (`avtextformat.c` + `tf_flat.c`), including `flat=...` formatter
-//! options (`sep_char`/`s`, `hierarchical`/`h`).
+//! `flat`, `json`, `compact`, `csv` and `ini` are rendered by the literal
+//! `textformat` port (`avtextformat.c` + `tf_flat.c`/`tf_json.c`/
+//! `tf_compact.c`/`tf_ini.c`), including `-of name=...` formatter options.
 //!
 //! There is no FLAC demuxer crate in this workspace, so the minimal
 //! native-FLAC header/frame scan needed for probing lives here.
@@ -831,19 +831,23 @@ fn emit_output(path: Option<&str>, text: &str) {
 fn render_error_section(of: &str, err: i32) -> String {
     let s = av_err2str(err);
     match OutFormat::parse(of) {
-        OutFormat::Json => format!(
-            "{{\n    \"error\": {{\n        \"code\": {},\n        \"string\": \"{}\"\n    }}\n}}\n",
-            err,
-            ffprobe_fmt::json_escape(&s)
-        ),
+        OutFormat::Json { args } => {
+            ffprobe_fmt::render_error_textformat(&format!("json={args}"), err)
+        }
         OutFormat::Xml => format!(
             "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<ffprobe>\n    <error code=\"{}\" string=\"{}\"/>\n</ffprobe>\n",
             err,
             ffprobe_fmt::xml_escape(&s)
         ),
-        OutFormat::Csv { .. } => format!("error,{},{}\n", err, s),
+        OutFormat::Csv { args } => {
+            ffprobe_fmt::render_error_textformat(&format!("csv={args}"), err)
+        }
         OutFormat::Default { .. } => format!("[ERROR]\ncode={}\nstring={}\n[/ERROR]\n", err, s),
         OutFormat::Flat { .. } => ffprobe_fmt::render_error_flat(err),
+        OutFormat::Compact { args } => {
+            ffprobe_fmt::render_error_textformat(&format!("compact={args}"), err)
+        }
+        OutFormat::Ini { args } => ffprobe_fmt::render_error_textformat(&format!("ini={args}"), err),
     }
 }
 
@@ -2559,7 +2563,7 @@ mod tests {
             &ctx,
             &[],
             &extras,
-            &OutFormat::Json,
+            &OutFormat::Json { args: String::new() },
             &sections,
             None,
         )
@@ -2573,7 +2577,7 @@ mod tests {
             &ctx,
             &[],
             &extras,
-            &OutFormat::Csv { prefix: true },
+            &OutFormat::Csv { args: String::new() },
             &sections,
             None,
         )

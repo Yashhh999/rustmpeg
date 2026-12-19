@@ -26,11 +26,17 @@
 //!   libavutil algorithm) so the invalid-sequence paths are literal even
 //!   though Rust `&str` input is always valid UTF-8.
 //!
+//! The same framework also carries literal ports of `fftools/textformat/
+//! tf_json.c` ([`JsonContext`]), `tf_compact.c` ([`CompactContext`], used by
+//! both the `compact` and the `csv` formatter exactly like upstream) and
+//! `tf_ini.c` ([`IniContext`]).
+//!
 //! Not ported (documented limits): AVClass/AVOption logging, the hash
 //! context for `-show_data_hash` (avtext_print_data_hash is a no-op without
-//! one, as upstream), and the other formatters in `registered_formatters[]`
-//! (only `flat` exists here; `avtext_get_formatter_by_name` is therefore a
-//! one-entry registry).
+//! one, as upstream), `tf_default.c`/`tf_xml.c`/the mermaid formatters
+//! (their `-of` names keep the hand-written ffprobe writers), and the
+//! `av_get_token()` quoting of formatter args (a backslash-escaped
+//! separator is not honoured; plain `key=value:key=value` is).
 
 use rustmpeg_util::{av_base64_encode, av_utf8_decode, AVRational, AV_NOPTS_VALUE};
 
@@ -183,6 +189,14 @@ impl<'a> TextFormatContext<'a> {
             return None;
         }
         self.section[level as usize]
+    }
+
+    /// `tf_get_parent_section()`: NULL at level <= 0.
+    pub fn parent_section_at(&self, level: i32) -> Option<&'a Section> {
+        if level <= 0 {
+            return None;
+        }
+        self.section_at(level - 1)
     }
 
 }
@@ -351,11 +365,574 @@ fn parse_opt_bool(value: &str) -> Result<bool, String> {
     }
 }
 
-/// The formatters registered in this port (`registered_formatters[]` has
-/// only flat here).
+/// `av_dict_parse_string(opts, args, "=", ":", 0)` followed by the
+/// `av_dict_set()` calls: split on ':', key/value on the first '=', a bare
+/// key removes a previous entry (av_dict_set with a NULL value), and a
+/// repeated key keeps the position of its first occurrence.
+fn parse_opt_entries(args: &str) -> Vec<(String, String)> {
+    let mut entries: Vec<(String, String)> = Vec::new();
+    for part in args.split(':') {
+        if part.is_empty() {
+            continue;
+        }
+        let (key, val) = match part.split_once('=') {
+            Some((k, v)) => (k, Some(v)),
+            None => (part, None),
+        };
+        if let Some(e) = entries.iter_mut().find(|(k, _)| k == key) {
+            match val {
+                Some(v) => e.1 = v.to_string(),
+                None => entries.retain(|(k, _)| k != key),
+            }
+        } else if let Some(v) = val {
+            entries.push((key.to_string(), v.to_string()));
+        }
+    }
+    entries
+}
+
+fn opt_set_error(key: &str, value: &str) -> String {
+    format!("Failed to set option '{key}' with value '{value}' provided to textformat context")
+}
+
+// ------------------------------------------------------------------ json
+
+/// `JSONContext` from tf_json.c.
+#[derive(Debug, Clone)]
+pub struct JsonContext {
+    pub indent_level: i32,
+    pub compact: bool,
+    pub item_sep: &'static str,
+    pub item_start_end: &'static str,
+}
+
+impl Default for JsonContext {
+    fn default() -> Self {
+        // av_opt_set_defaults: compact = 0; item_sep/item_start_end are set
+        // by json_init().
+        Self { indent_level: 0, compact: false, item_sep: ",\n", item_start_end: "\n" }
+    }
+}
+
+impl JsonContext {
+    pub fn from_args(args: &str) -> Result<Self, String> {
+        let mut ctx = Self::default();
+        for (key, value) in parse_opt_entries(args) {
+            match key.as_str() {
+                "compact" | "c" => ctx.compact = parse_opt_bool(&value)?,
+                _ => return Err(opt_set_error(&key, &value)),
+            }
+        }
+        Ok(ctx)
+    }
+
+    /// `json_init()`.
+    pub fn init(&mut self) {
+        self.item_sep = if self.compact { ", " } else { ",\n" };
+        self.item_start_end = if self.compact { " " } else { "\n" };
+    }
+
+    /// `JSON_INDENT()`: `%*c` with width indent_level*4.
+    fn indent(&self, out: &mut String) {
+        for _ in 0..self.indent_level * 4 {
+            out.push(' ');
+        }
+    }
+
+    fn print_section_header(&mut self, ctx: &mut TextFormatContext) {
+        let level = ctx.level;
+        let Some(section) = ctx.section_at(level) else {
+            return;
+        };
+        let parent = ctx.parent_section_at(level);
+        if level != 0 && ctx.nb_item[(level - 1) as usize] != 0 {
+            ctx.output.push_str(",\n");
+        }
+        if section.flags & SECTION_FLAG_IS_WRAPPER != 0 {
+            ctx.output.push_str("{\n");
+            self.indent_level += 1;
+        } else {
+            let name = json_escape_str(section.name);
+            self.indent(&mut ctx.output);
+            self.indent_level += 1;
+            if section.flags & SECTION_FLAG_IS_ARRAY != 0 {
+                ctx.output.push_str(&format!("\"{name}\": [\n"));
+            } else if parent.is_some_and(|p| p.flags & SECTION_FLAG_IS_ARRAY == 0) {
+                ctx.output.push_str(&format!("\"{name}\": {{{}", self.item_start_end));
+            } else {
+                ctx.output.push('{');
+                ctx.output.push_str(self.item_start_end);
+                // required so the parser can distinguish packets and frames
+                if parent.is_some_and(|p| p.flags & SECTION_FLAG_NUMBERING_BY_TYPE != 0) {
+                    if !self.compact {
+                        self.indent(&mut ctx.output);
+                    }
+                    ctx.output.push_str(&format!("\"type\": \"{name}\""));
+                    ctx.nb_item[level as usize] += 1;
+                }
+            }
+        }
+    }
+
+    fn print_section_footer(&mut self, ctx: &mut TextFormatContext) {
+        let level = ctx.level;
+        let Some(section) = ctx.section_at(level) else {
+            return;
+        };
+        if level == 0 {
+            self.indent_level -= 1;
+            ctx.output.push_str("\n}\n");
+        } else if section.flags & SECTION_FLAG_IS_ARRAY != 0 {
+            ctx.output.push('\n');
+            self.indent_level -= 1;
+            self.indent(&mut ctx.output);
+            ctx.output.push(']');
+        } else {
+            ctx.output.push_str(self.item_start_end);
+            self.indent_level -= 1;
+            if !self.compact {
+                self.indent(&mut ctx.output);
+            }
+            ctx.output.push('}');
+        }
+    }
+
+    /// `json_print_item_str()`.
+    fn print_item_str(&self, ctx: &mut TextFormatContext, key: &str, value: &str) {
+        ctx.output.push_str(&format!("\"{}\":", json_escape_str(key)));
+        ctx.output.push_str(&format!(" \"{}\"", json_escape_str(value)));
+    }
+
+    fn print_str(&mut self, ctx: &mut TextFormatContext, key: &str, value: &str) {
+        let level = ctx.level;
+        if ctx.section_at(level).is_none() {
+            return;
+        }
+        let parent = ctx.parent_section_at(level);
+        if ctx.nb_item[level as usize] != 0
+            || parent.is_some_and(|p| p.flags & SECTION_FLAG_NUMBERING_BY_TYPE != 0)
+        {
+            ctx.output.push_str(self.item_sep);
+        }
+        if !self.compact {
+            self.indent(&mut ctx.output);
+        }
+        self.print_item_str(ctx, key, value);
+    }
+
+    fn print_int(&mut self, ctx: &mut TextFormatContext, key: &str, value: i64) {
+        let level = ctx.level;
+        if ctx.section_at(level).is_none() {
+            return;
+        }
+        let parent = ctx.parent_section_at(level);
+        if ctx.nb_item[level as usize] != 0
+            || parent.is_some_and(|p| p.flags & SECTION_FLAG_NUMBERING_BY_TYPE != 0)
+        {
+            ctx.output.push_str(self.item_sep);
+        }
+        if !self.compact {
+            self.indent(&mut ctx.output);
+        }
+        ctx.output.push_str(&format!("\"{}\": {value}", json_escape_str(key)));
+    }
+}
+
+/// `json_escape_str()`: only quote, backslash, the C escapes and other
+/// control characters below 32 are escaped (`\u00xx`, lower-case hex);
+/// everything else passes through byte for byte.
+pub fn json_escape_str(src: &str) -> String {
+    let mut dst = String::new();
+    for c in src.chars().take_while(|&c| c != '\0') {
+        match c {
+            '"' => dst.push_str("\\\""),
+            '\\' => dst.push_str("\\\\"),
+            '\u{08}' => dst.push_str("\\b"),
+            '\u{0c}' => dst.push_str("\\f"),
+            '\n' => dst.push_str("\\n"),
+            '\r' => dst.push_str("\\r"),
+            '\t' => dst.push_str("\\t"),
+            c if (c as u32) < 32 => dst.push_str(&format!("\\u00{:02x}", c as u32)),
+            c => dst.push(c),
+        }
+    }
+    dst
+}
+
+// --------------------------------------------------------------- compact
+
+/// The escape mode selected by tf_compact.c's `escape` option.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EscapeMode {
+    None,
+    C,
+    Csv,
+}
+
+/// `CompactContext` from tf_compact.c (shared by the `compact` and `csv`
+/// formatters; only the AVOption defaults differ).
+#[derive(Debug, Clone)]
+pub struct CompactContext {
+    pub item_sep_str: String,
+    pub item_sep: char,
+    pub nokey: bool,
+    pub print_section: bool,
+    pub escape_mode_str: String,
+    pub escape: EscapeMode,
+    /// level of the row whose line the fields at this level belong to, -1 for none
+    pub row_level: [i32; SECTION_MAX_NB_LEVELS],
+    /// number of fields written to the row at this level
+    pub nb_fields: [i32; SECTION_MAX_NB_LEVELS],
+    /// the line of the row at this level
+    pub line: [String; SECTION_MAX_NB_LEVELS],
+    /// the lines of the rows nested in the row at this level
+    pub rows: [String; SECTION_MAX_NB_LEVELS],
+}
+
+impl CompactContext {
+    fn base() -> Self {
+        // av_mallocz: row_level/nb_fields zeroed (each section header
+        // assigns row_level before any field is printed), bprints empty.
+        Self {
+            item_sep_str: String::new(),
+            item_sep: '\0',
+            nokey: false,
+            print_section: true,
+            escape_mode_str: String::new(),
+            escape: EscapeMode::C,
+            row_level: [0; SECTION_MAX_NB_LEVELS],
+            nb_fields: [0; SECTION_MAX_NB_LEVELS],
+            line: std::array::from_fn(|_| String::new()),
+            rows: std::array::from_fn(|_| String::new()),
+        }
+    }
+
+    /// compact_options[] defaults: sep "|", key printed, escape "c".
+    pub fn compact_default() -> Self {
+        Self { item_sep_str: "|".to_string(), escape_mode_str: "c".to_string(), ..Self::base() }
+    }
+
+    /// csv_options[] defaults: sep ",", no key, escape "csv".
+    pub fn csv_default() -> Self {
+        Self {
+            item_sep_str: ",".to_string(),
+            nokey: true,
+            escape_mode_str: "csv".to_string(),
+            escape: EscapeMode::Csv,
+            ..Self::base()
+        }
+    }
+
+    fn from_args_with(mut self, args: &str) -> Result<Self, String> {
+        for (key, value) in parse_opt_entries(args) {
+            match key.as_str() {
+                "item_sep" | "s" => self.item_sep_str = value,
+                "nokey" | "nk" => self.nokey = parse_opt_bool(&value)?,
+                "escape" | "e" => self.escape_mode_str = value,
+                "print_section" | "p" => self.print_section = parse_opt_bool(&value)?,
+                _ => return Err(opt_set_error(&key, &value)),
+            }
+        }
+        Ok(self)
+    }
+
+    pub fn compact_from_args(args: &str) -> Result<Self, String> {
+        Self::compact_default().from_args_with(args)
+    }
+
+    pub fn csv_from_args(args: &str) -> Result<Self, String> {
+        Self::csv_default().from_args_with(args)
+    }
+
+    /// `compact_init()`.
+    pub fn init(&mut self) -> Result<(), String> {
+        if self.item_sep_str.len() != 1 {
+            return Err(format!(
+                "Item separator '{}' specified, but must contain a single character",
+                self.item_sep_str
+            ));
+        }
+        self.item_sep = self.item_sep_str.chars().next().unwrap_or('\0');
+        self.escape = match self.escape_mode_str.as_str() {
+            "none" => EscapeMode::None,
+            "c" => EscapeMode::C,
+            "csv" => EscapeMode::Csv,
+            other => return Err(format!("Unknown escape mode '{other}'")),
+        };
+        Ok(())
+    }
+
+    fn escape_str(&self, src: &str) -> String {
+        match self.escape {
+            EscapeMode::None => none_escape_str(src),
+            EscapeMode::C => c_escape_str(src, self.item_sep),
+            EscapeMode::Csv => csv_escape_str(src, self.item_sep),
+        }
+    }
+
+    fn print_section_header(&mut self, ctx: &mut TextFormatContext, type_str: Option<&str>) {
+        let level = ctx.level;
+        let Some(section) = ctx.section_at(level) else {
+            return;
+        };
+        let parent = ctx.parent_section_at(level);
+        ctx.section_pbuf[level as usize].clear();
+        self.row_level[level as usize] =
+            if level != 0 { self.row_level[(level - 1) as usize] } else { -1 };
+
+        if let Some(parent) = parent {
+            if section.flags & SECTION_FLAG_HAS_TYPE != 0
+                || (section.flags & SECTION_FLAG_IS_ARRAY == 0
+                    && parent.flags & (SECTION_FLAG_IS_WRAPPER | SECTION_FLAG_IS_ARRAY) == 0)
+            {
+                // define a prefix for elements not contained in an array or
+                // in a wrapper, or for array elements with a type, their
+                // fields continue the line of the enclosing row
+                let element_name = section.element_name.unwrap_or(section.name);
+                let mut pbuf = ctx.section_pbuf[(level - 1) as usize].clone();
+                pbuf.push_str(element_name);
+                if section.flags & SECTION_FLAG_HAS_TYPE != 0 {
+                    // add /TYPE to prefix, normalize: non-alnum -> '_', lowercase
+                    pbuf.push('/');
+                    for b in type_str.unwrap_or("").bytes() {
+                        let c = if b.is_ascii_alphanumeric() {
+                            (b as char).to_ascii_lowercase()
+                        } else {
+                            '_'
+                        };
+                        pbuf.push(c);
+                    }
+                }
+                pbuf.push(':');
+                ctx.section_pbuf[level as usize] = pbuf;
+                return;
+            }
+        }
+
+        if section.flags & (SECTION_FLAG_IS_WRAPPER | SECTION_FLAG_IS_ARRAY) != 0 {
+            return;
+        }
+
+        // a row, printed as one line once the section ends
+        self.row_level[level as usize] = level;
+        self.nb_fields[level as usize] = 0;
+        self.line[level as usize].clear();
+        self.rows[level as usize].clear();
+        if self.print_section {
+            self.line[level as usize].push_str(section.name);
+        }
+    }
+
+    fn print_section_footer(&mut self, ctx: &mut TextFormatContext) {
+        let level = ctx.level;
+        if ctx.section_at(level).is_none() || self.row_level[level as usize] != level {
+            return;
+        }
+        // the row's line, followed by the lines of the rows nested in it
+        self.line[level as usize].push('\n');
+        let rows = self.rows[level as usize].clone();
+        self.line[level as usize].push_str(&rows);
+
+        let parent_row = if level != 0 { self.row_level[(level - 1) as usize] } else { -1 };
+        if parent_row >= 0 {
+            let line = self.line[level as usize].clone();
+            self.rows[parent_row as usize].push_str(&line);
+        } else {
+            let line = self.line[level as usize].clone();
+            ctx.output.push_str(&line);
+        }
+    }
+
+    fn print_field(&mut self, ctx: &mut TextFormatContext, key: &str, value: &str) {
+        let level = ctx.level as usize;
+        let row = self.row_level[level];
+        if row >= 0 {
+            let row = row as usize;
+            let n = self.nb_fields[row];
+            self.nb_fields[row] = n + 1;
+            if n != 0 || self.print_section {
+                self.line[row].push(self.item_sep);
+            }
+            if !self.nokey {
+                self.line[row].push_str(&ctx.section_pbuf[level]);
+                self.line[row].push_str(key);
+                self.line[row].push('=');
+            }
+            self.line[row].push_str(value);
+        } else {
+            // a field outside of any row
+            let mut tmp = String::new();
+            if !self.nokey {
+                tmp.push_str(&ctx.section_pbuf[level]);
+                tmp.push_str(key);
+                tmp.push('=');
+            }
+            tmp.push_str(value);
+            ctx.output.push_str(&tmp);
+        }
+    }
+
+    fn print_str(&mut self, ctx: &mut TextFormatContext, key: &str, value: &str) {
+        let escaped = self.escape_str(value);
+        self.print_field(ctx, key, &escaped);
+    }
+
+    fn print_int(&mut self, ctx: &mut TextFormatContext, key: &str, value: i64) {
+        self.print_field(ctx, key, &value.to_string());
+    }
+}
+
+/// `c_escape_str()`: C-style escapes, and the separator is backslash-escaped.
+fn c_escape_str(src: &str, sep: char) -> String {
+    let mut dst = String::new();
+    for c in src.chars().take_while(|&c| c != '\0') {
+        match c {
+            '\u{08}' => dst.push_str("\\b"),
+            '\u{0c}' => dst.push_str("\\f"),
+            '\n' => dst.push_str("\\n"),
+            '\r' => dst.push_str("\\r"),
+            '\\' => dst.push_str("\\\\"),
+            c => {
+                if c == sep {
+                    dst.push('\\');
+                }
+                dst.push(c);
+            }
+        }
+    }
+    dst
+}
+
+/// `csv_escape_str()`: RFC4180 quoting when the value contains the separator,
+/// a double quote, CR or LF (embedded quotes are doubled).
+fn csv_escape_str(src: &str, sep: char) -> String {
+    let needs_quoting = src.chars().any(|c| c == sep || c == '"' || c == '\n' || c == '\r');
+    let mut dst = String::new();
+    if needs_quoting {
+        dst.push('"');
+    }
+    for c in src.chars().take_while(|&c| c != '\0') {
+        if c == '"' {
+            dst.push('"');
+        }
+        dst.push(c);
+    }
+    if needs_quoting {
+        dst.push('"');
+    }
+    dst
+}
+
+fn none_escape_str(src: &str) -> String {
+    src.to_string()
+}
+
+// -------------------------------------------------------------------- ini
+
+/// `INIContext` from tf_ini.c.
+#[derive(Debug, Clone)]
+pub struct IniContext {
+    pub hierarchical: bool,
+}
+
+impl Default for IniContext {
+    fn default() -> Self {
+        Self { hierarchical: true }
+    }
+}
+
+impl IniContext {
+    pub fn from_args(args: &str) -> Result<Self, String> {
+        let mut ctx = Self::default();
+        for (key, value) in parse_opt_entries(args) {
+            match key.as_str() {
+                "hierarchical" | "h" => ctx.hierarchical = parse_opt_bool(&value)?,
+                _ => return Err(opt_set_error(&key, &value)),
+            }
+        }
+        Ok(ctx)
+    }
+
+    fn print_section_header(&mut self, ctx: &mut TextFormatContext) {
+        let level = ctx.level;
+        let Some(section) = ctx.section_at(level) else {
+            return;
+        };
+        let parent = ctx.parent_section_at(level);
+        ctx.section_pbuf[level as usize].clear();
+        let Some(parent) = parent else {
+            ctx.output.push_str("# ffprobe output\n\n");
+            return;
+        };
+
+        if ctx.nb_item[(level - 1) as usize] != 0 {
+            ctx.output.push('\n');
+        }
+
+        let mut buf = ctx.section_pbuf[(level - 1) as usize].clone();
+        if self.hierarchical
+            || section.flags & (SECTION_FLAG_IS_ARRAY | SECTION_FLAG_IS_WRAPPER) == 0
+        {
+            if !buf.is_empty() {
+                buf.push('.');
+            }
+            buf.push_str(section.name);
+            if parent.flags & SECTION_FLAG_IS_ARRAY != 0 {
+                let n = if parent.flags & SECTION_FLAG_NUMBERING_BY_TYPE != 0 {
+                    ctx.nb_item_type[(level - 1) as usize][section.id as usize]
+                } else {
+                    ctx.nb_item[(level - 1) as usize]
+                };
+                buf.push_str(&format!(".{n}"));
+            }
+        }
+        ctx.section_pbuf[level as usize] = buf.clone();
+
+        if section.flags & (SECTION_FLAG_IS_ARRAY | SECTION_FLAG_IS_WRAPPER) == 0 {
+            ctx.output.push_str(&format!("[{buf}]\n"));
+        }
+    }
+
+    fn print_str(&mut self, ctx: &mut TextFormatContext, key: &str, value: &str) {
+        ctx.output.push_str(&format!("{}={}\n", ini_escape_str(key), ini_escape_str(value)));
+    }
+
+    fn print_int(&mut self, ctx: &mut TextFormatContext, key: &str, value: i64) {
+        ctx.output.push_str(&format!("{key}={value}\n"));
+    }
+}
+
+/// `ini_escape_str()`: C escapes plus `\\`, `#`, `=` and `:` backslash-escaped;
+/// other control characters become `\x00xx`.
+pub fn ini_escape_str(src: &str) -> String {
+    let mut dst = String::new();
+    for c in src.chars().take_while(|&c| c != '\0') {
+        match c {
+            '\u{08}' => dst.push_str("\\b"),
+            '\u{0c}' => dst.push_str("\\f"),
+            '\n' => dst.push_str("\\n"),
+            '\r' => dst.push_str("\\r"),
+            '\t' => dst.push_str("\\t"),
+            '\\' | '#' | '=' | ':' => {
+                dst.push('\\');
+                dst.push(c);
+            }
+            c if (c as u32) < 32 => dst.push_str(&format!("\\x00{:02x}", c as u32)),
+            c => dst.push(c),
+        }
+    }
+    dst
+}
+
+/// The formatters registered in this port (`registered_formatters[]` subset:
+/// default/xml/mermaid keep the hand-written ffprobe writers).
 #[derive(Debug, Clone)]
 pub enum Formatter {
     Flat(FlatContext),
+    Json(JsonContext),
+    Compact(CompactContext),
+    Csv(CompactContext),
+    Ini(IniContext),
 }
 
 impl Formatter {
@@ -365,39 +942,99 @@ impl Formatter {
             Self::Flat(_) => {
                 FORMATTER_FLAG_SUPPORTS_OPTIONAL_FIELDS | FORMATTER_FLAG_SUPPORTS_MIXED_ARRAY_CONTENT
             }
+            // tf_json.c: SUPPORTS_MIXED_ARRAY_CONTENT
+            Self::Json(_) => FORMATTER_FLAG_SUPPORTS_MIXED_ARRAY_CONTENT,
+            // tf_compact.c: SUPPORTS_OPTIONAL_FIELDS (compact and csv)
+            Self::Compact(_) | Self::Csv(_) => FORMATTER_FLAG_SUPPORTS_OPTIONAL_FIELDS,
+            // tf_ini.c: SUPPORTS_OPTIONAL_FIELDS | SUPPORTS_MIXED_ARRAY_CONTENT
+            Self::Ini(_) => {
+                FORMATTER_FLAG_SUPPORTS_OPTIONAL_FIELDS | FORMATTER_FLAG_SUPPORTS_MIXED_ARRAY_CONTENT
+            }
         }
     }
 
-    fn print_section_header(&mut self, ctx: &mut TextFormatContext, _type_str: Option<&str>) {
+    /// `avtext_context_open()`: parse the `name[=args]` spec, apply the
+    /// formatter's AVOption defaults and the args dictionary, then run
+    /// its init().
+    pub fn from_spec(spec: &str) -> Result<Self, String> {
+        let (name, args) = match spec.split_once('=') {
+            Some((n, a)) => (n, a),
+            None => (spec, ""),
+        };
+        match name {
+            "flat" => {
+                let mut c = FlatContext::from_args(args)?;
+                c.init()?;
+                Ok(Self::Flat(c))
+            }
+            "json" => {
+                let mut c = JsonContext::from_args(args)?;
+                c.init();
+                Ok(Self::Json(c))
+            }
+            "compact" => {
+                let mut c = CompactContext::compact_from_args(args)?;
+                c.init()?;
+                Ok(Self::Compact(c))
+            }
+            "csv" => {
+                let mut c = CompactContext::csv_from_args(args)?;
+                c.init()?;
+                Ok(Self::Csv(c))
+            }
+            "ini" => Ok(Self::Ini(IniContext::from_args(args)?)),
+            _ => Err(format!("Unknown output format with name '{name}'")),
+        }
+    }
+
+    fn print_section_header(&mut self, ctx: &mut TextFormatContext, type_str: Option<&str>) {
         match self {
             Self::Flat(f) => f.print_section_header(ctx),
+            Self::Json(j) => j.print_section_header(ctx),
+            Self::Compact(c) | Self::Csv(c) => c.print_section_header(ctx, type_str),
+            Self::Ini(i) => i.print_section_header(ctx),
         }
     }
 
-    /// tf_flat.c defines no print_section_footer; the hook exists so the
-    /// framework mirrors avtext_print_section_footer()'s dispatch.
-    fn print_section_footer(&mut self, _ctx: &mut TextFormatContext) {}
+    /// avtext_print_section_footer() dispatches through the vtable; the flat
+    /// and ini formatters define no footer.
+    fn print_section_footer(&mut self, ctx: &mut TextFormatContext) {
+        match self {
+            Self::Flat(_) | Self::Ini(_) => {}
+            Self::Json(j) => j.print_section_footer(ctx),
+            Self::Compact(c) | Self::Csv(c) => c.print_section_footer(ctx),
+        }
+    }
 
     fn print_integer(&mut self, ctx: &mut TextFormatContext, key: &str, value: i64) {
         match self {
             Self::Flat(f) => f.print_int(ctx, key, value),
+            Self::Json(j) => j.print_int(ctx, key, value),
+            Self::Compact(c) | Self::Csv(c) => c.print_int(ctx, key, value),
+            Self::Ini(i) => i.print_int(ctx, key, value),
         }
     }
 
     fn print_string(&mut self, ctx: &mut TextFormatContext, key: &str, value: &str) {
         match self {
             Self::Flat(f) => f.print_str(ctx, key, value),
+            Self::Json(j) => j.print_str(ctx, key, value),
+            Self::Compact(c) | Self::Csv(c) => c.print_str(ctx, key, value),
+            Self::Ini(i) => i.print_str(ctx, key, value),
         }
     }
 }
 
-/// `avtext_get_formatter_by_name()` for the one-entry registry.
+/// `avtext_get_formatter_by_name()` for the registry subset in this port.
 pub fn get_formatter_by_name(name: &str) -> Option<Formatter> {
     let n = name.split('=').next().unwrap_or(name);
-    if n == "flat" {
-        Some(Formatter::Flat(FlatContext::default()))
-    } else {
-        None
+    match n {
+        "compact" => Some(Formatter::Compact(CompactContext::compact_default())),
+        "csv" => Some(Formatter::Csv(CompactContext::csv_default())),
+        "flat" => Some(Formatter::Flat(FlatContext::default())),
+        "ini" => Some(Formatter::Ini(IniContext::default())),
+        "json" => Some(Formatter::Json(JsonContext::default())),
+        _ => None,
     }
 }
 
@@ -408,11 +1045,10 @@ pub struct TextFormat<'a> {
 }
 
 impl<'a> TextFormat<'a> {
-    /// `avtext_context_open()` for the flat formatter.
-    pub fn flat(sections: &'a [Section], args: &str, opts: Options) -> Result<Self, String> {
-        let mut flat = FlatContext::from_args(args)?;
-        flat.init()?;
-        Ok(Self { ctx: TextFormatContext::new(sections, opts), formatter: Formatter::Flat(flat) })
+    /// `avtext_context_open()`: open `spec` (`name[=args]`) on `sections`.
+    pub fn open(sections: &'a [Section], spec: &str, opts: Options) -> Result<Self, String> {
+        let formatter = Formatter::from_spec(spec)?;
+        Ok(Self { ctx: TextFormatContext::new(sections, opts), formatter })
     }
 
     pub fn formatter_flags(&self) -> i32 {
@@ -755,7 +1391,7 @@ mod tests {
     }
 
     fn flat(sections: &[Section]) -> TextFormat<'_> {
-        let mut tf = TextFormat::flat(sections, "", Options::default()).unwrap();
+        let mut tf = TextFormat::open(sections, "flat", Options::default()).unwrap();
         tf.print_section_header(ROOT, None);
         tf
     }
@@ -786,7 +1422,7 @@ mod tests {
     #[test]
     fn flat_hierarchical_off_skips_wrappers() {
         let secs = sections();
-        let mut tf = TextFormat::flat(&secs, "hierarchical=0", Options::default()).unwrap();
+        let mut tf = TextFormat::open(&secs, "flat=hierarchical=0", Options::default()).unwrap();
         tf.print_section_header(ROOT, None);
         tf.print_section_header(ITEMS, None);
         tf.print_section_header(ITEM, None);
@@ -834,7 +1470,7 @@ mod tests {
         opts.show_value_unit = true;
         opts.use_value_prefix = true;
         opts.use_byte_value_binary_prefix = true;
-        let mut tf = TextFormat::flat(&secs, "", opts).unwrap();
+        let mut tf = TextFormat::open(&secs, "flat", opts).unwrap();
         tf.print_section_header(ROOT, None);
         assert_eq!(
             tf.value_string(UnitValue { d: 0.0, i: 2048, fmt: ValueFormat::Byte, unit: Some("byte") }),
@@ -849,7 +1485,7 @@ mod tests {
         // sexagesimal seconds
         let mut opts = Options::default();
         opts.use_value_sexagesimal_format = true;
-        let tf = TextFormat::flat(&secs, "", opts).unwrap();
+        let tf = TextFormat::open(&secs, "flat", opts).unwrap();
         assert_eq!(
             tf.value_string(UnitValue { d: 3661.5, i: 0, fmt: ValueFormat::Second, unit: Some("s") }),
             "1:01:01.500000"
@@ -902,7 +1538,7 @@ mod tests {
         let secs = sections();
         let mut opts = Options::default();
         opts.is_key_selected = Some(only_x);
-        let mut tf = TextFormat::flat(&secs, "", opts).unwrap();
+        let mut tf = TextFormat::open(&secs, "flat", opts).unwrap();
         tf.print_section_header(ROOT, None);
         tf.print_section_header(ITEMS, None);
         tf.print_section_header(ITEM, None);
@@ -935,7 +1571,7 @@ mod tests {
             Section::new(X, "x", 0, &[], None, None),
             Section::new(Y, "y", 0, &[], None, None),
         ];
-        let mut tf = TextFormat::flat(&secs, "", Options::default()).unwrap();
+        let mut tf = TextFormat::open(&secs, "flat", Options::default()).unwrap();
         tf.print_section_header(ROOT2, None);
         tf.print_section_header(MIX, None);
         tf.print_section_header(X, None);
@@ -950,5 +1586,178 @@ mod tests {
         tf.print_section_footer();
         tf.print_section_footer();
         assert_eq!(tf.finish(), "mix.x.0.v=0\nmix.y.0.v=0\nmix.x.1.v=1\n");
+    }
+
+    // -------------------------------------------------- json/compact/ini
+
+    fn fill_simple(tf: &mut TextFormat<'_>) {
+        tf.print_section_header(ROOT, None);
+        tf.print_section_header(ITEMS, None);
+        tf.print_section_header(ITEM, None);
+        tf.print_integer("index", 7, 0);
+        tf.print_string("name", "a b", 0).unwrap();
+        tf.print_section_header(TAGS, None);
+        tf.print_string("k", "v", 0).unwrap();
+        tf.print_section_footer();
+        tf.print_section_footer();
+        tf.print_section_footer();
+        tf.print_section_footer();
+    }
+
+    #[test]
+    fn json_formatter_matches_upstream_layout() {
+        let secs = sections();
+        let mut tf = TextFormat::open(&secs, "json", Options::default()).unwrap();
+        fill_simple(&mut tf);
+        assert_eq!(
+            tf.finish(),
+            concat!(
+                "{\n",
+                "    \"items\": [\n",
+                "        {\n",
+                "            \"index\": 7,\n",
+                "            \"name\": \"a b\",\n",
+                "            \"tags\": {\n",
+                "                \"k\": \"v\"\n",
+                "            }\n",
+                "        }\n",
+                "    ]\n",
+                "}\n",
+            )
+        );
+    }
+
+    #[test]
+    fn json_escaping_matches_upstream() {
+        assert_eq!(json_escape_str("plain"), "plain");
+        assert_eq!(json_escape_str("a\"b\\c"), "a\\\"b\\\\c");
+        assert_eq!(json_escape_str("b\u{8}f\u{c}n\nr\rt\t"), "b\\bf\\fn\\nr\\rt\\t");
+        assert_eq!(json_escape_str("\u{1}"), "\\u0001");
+        // non-ASCII bytes pass through untouched
+        assert_eq!(json_escape_str("é☃"), "é☃");
+    }
+
+    #[test]
+    fn json_compact_option() {
+        let secs = sections();
+        let mut tf = TextFormat::open(&secs, "json=c=1", Options::default()).unwrap();
+        fill_simple(&mut tf);
+        assert_eq!(
+            tf.finish(),
+            concat!(
+                "{\n",
+                "    \"items\": [\n",
+                "        { \"index\": 7, \"name\": \"a b\",\n",
+                "            \"tags\": { \"k\": \"v\" } }\n",
+                "    ]\n",
+                "}\n",
+            )
+        );
+    }
+
+    #[test]
+    fn json_drops_optional_fields_compact_keeps_them() {
+        let secs = sections();
+        let mut tf = TextFormat::open(&secs, "json", Options::default()).unwrap();
+        tf.print_section_header(ROOT, None);
+        tf.print_section_header(ITEMS, None);
+        tf.print_section_header(ITEM, None);
+        tf.print_string("opt", "N/A", PRINT_STRING_OPTIONAL).unwrap();
+        tf.print_string("kept", "x", 0).unwrap();
+        tf.print_section_footer();
+        tf.print_section_footer();
+        tf.print_section_footer();
+        assert_eq!(tf.finish(), "{\n    \"items\": [\n        {\n            \"kept\": \"x\"\n        }\n    ]\n}\n");
+
+        let mut tf = TextFormat::open(&secs, "compact", Options::default()).unwrap();
+        fill_simple(&mut tf);
+        assert_eq!(tf.finish(), "item|index=7|name=a b|tag:k=v\n");
+    }
+
+    #[test]
+    fn compact_options_and_escapes() {
+        let secs = sections();
+        // print_section off + keys off: a bare value list
+        let mut tf = TextFormat::open(&secs, "compact=p=0:nk=1", Options::default()).unwrap();
+        fill_simple(&mut tf);
+        assert_eq!(tf.finish(), "7|a b|v\n");
+
+        // escape modes: c escapes the separator, csv quotes, none passes through
+        let mut tf = TextFormat::open(&secs, "compact", Options::default()).unwrap();
+        fill_simple_with(&mut tf, "a|b");
+        assert_eq!(tf.finish(), "item|index=7|name=a\\|b|tag:k=v\n");
+        let mut tf = TextFormat::open(&secs, "compact=e=csv", Options::default()).unwrap();
+        fill_simple_with(&mut tf, "a|b\"c");
+        assert_eq!(tf.finish(), "item|index=7|name=\"a|b\"\"c\"|tag:k=v\n");
+        let mut tf = TextFormat::open(&secs, "compact=e=none:s=;", Options::default()).unwrap();
+        fill_simple_with(&mut tf, "a|b");
+        assert_eq!(tf.finish(), "item;index=7;name=a|b;tag:k=v\n");
+
+        // invalid separator / escape mode are init errors
+        assert!(TextFormat::open(&secs, "compact=s=ab", Options::default()).is_err());
+        assert!(TextFormat::open(&secs, "compact=e=bogus", Options::default()).is_err());
+        assert!(TextFormat::open(&secs, "compact=bogus=1", Options::default()).is_err());
+    }
+
+    fn fill_simple_with(tf: &mut TextFormat<'_>, name: &str) {
+        tf.print_section_header(ROOT, None);
+        tf.print_section_header(ITEMS, None);
+        tf.print_section_header(ITEM, None);
+        tf.print_integer("index", 7, 0);
+        tf.print_string("name", name, 0).unwrap();
+        tf.print_section_header(TAGS, None);
+        tf.print_string("k", "v", 0).unwrap();
+        tf.print_section_footer();
+        tf.print_section_footer();
+        tf.print_section_footer();
+        tf.print_section_footer();
+    }
+
+    #[test]
+    fn ini_formatter_matches_upstream_layout() {
+        let secs = sections();
+        let mut tf = TextFormat::open(&secs, "ini", Options::default()).unwrap();
+        fill_simple(&mut tf);
+        assert_eq!(
+            tf.finish(),
+            "# ffprobe output\n\n[items.item.0]\nindex=7\nname=a b\n\n[items.item.0.tags]\nk=v\n"
+        );
+
+        // hierarchical=0 keeps the parent prefix but drops wrapper/array names
+        let mut tf = TextFormat::open(&secs, "ini=h=0", Options::default()).unwrap();
+        fill_simple(&mut tf);
+        assert_eq!(
+            tf.finish(),
+            "# ffprobe output\n\n[item.0]\nindex=7\nname=a b\n\n[item.0.tags]\nk=v\n"
+        );
+    }
+
+    #[test]
+    fn ini_escaping_matches_upstream() {
+        assert_eq!(ini_escape_str("plain"), "plain");
+        assert_eq!(ini_escape_str("a=b:c#d\\e"), "a\\=b\\:c\\#d\\\\e");
+        assert_eq!(ini_escape_str("t\tn\nr\r"), "t\\tn\\nr\\r");
+        assert_eq!(ini_escape_str("\u{1}"), "\\x0001");
+    }
+
+    #[test]
+    fn csv_formatter_reuses_the_compact_context() {
+        let secs = sections();
+        let mut tf = TextFormat::open(&secs, "csv", Options::default()).unwrap();
+        fill_simple_with(&mut tf, "a,b");
+        // csv defaults: ',' separator, no keys, section name printed
+        assert_eq!(tf.finish(), "item,7,\"a,b\",v\n");
+    }
+
+    #[test]
+    fn formatter_registry_names() {
+        assert!(matches!(get_formatter_by_name("json"), Some(Formatter::Json(_))));
+        assert!(matches!(get_formatter_by_name("json=c=1"), Some(Formatter::Json(_))));
+        assert!(matches!(get_formatter_by_name("compact"), Some(Formatter::Compact(_))));
+        assert!(matches!(get_formatter_by_name("csv"), Some(Formatter::Csv(_))));
+        assert!(matches!(get_formatter_by_name("ini"), Some(Formatter::Ini(_))));
+        assert!(matches!(get_formatter_by_name("flat"), Some(Formatter::Flat(_))));
+        assert!(get_formatter_by_name("xml").is_none());
+        assert!(get_formatter_by_name("jsonx").is_none());
     }
 }

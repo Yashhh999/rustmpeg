@@ -97,36 +97,35 @@ pub enum Section {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OutFormat {
     Default { noprint_wrappers: bool },
-    Csv { prefix: bool },
-    Json,
+    /// `csv[=<formatter args>]`: `textformat` port options of tf_compact.c
+    /// (`item_sep`/`s`, `nokey`/`nk`, `escape`/`e`, `print_section`/`p`).
+    Csv { args: String },
+    /// `json[=<formatter args>]`: `textformat` port option (`compact`/`c`).
+    Json { args: String },
     Xml,
     /// `flat[=<formatter args>]`: the args tail is parsed by the
     /// `textformat` port (`sep_char`/`s`, `hierarchical`/`h`).
     Flat { args: String },
+    /// `compact[=<formatter args>]`: `textformat` port options
+    /// (`item_sep`/`s`, `nokey`/`nk`, `escape`/`e`, `print_section`/`p`).
+    Compact { args: String },
+    /// `ini[=<formatter args>]`: `textformat` port option
+    /// (`hierarchical`/`h`).
+    Ini { args: String },
 }
 
 impl OutFormat {
     #[must_use]
     pub fn parse(spec: &str) -> Self {
         let name = spec.split('=').next().unwrap_or(spec).trim();
+        let args = || spec.split_once('=').map_or(String::new(), |(_, a)| a.to_string());
         match name {
-            "csv" => {
-                // `csv=p=0` (or `csv=p=0:...`): suppress the section prefix.
-                let no_prefix = spec
-                    .split(['=', ':'])
-                    .any(|t| t == "p")
-                    && spec
-                        .split(['=', ':'])
-                        .collect::<Vec<_>>()
-                        .windows(2)
-                        .any(|w| w[0] == "p" && w[1] == "0");
-                Self::Csv { prefix: !no_prefix }
-            }
-            "json" => Self::Json,
+            "csv" => Self::Csv { args: args() },
+            "json" => Self::Json { args: args() },
             "xml" => Self::Xml,
-            "flat" => Self::Flat {
-                args: spec.split_once('=').map_or(String::new(), |(_, a)| a.to_string()),
-            },
+            "flat" => Self::Flat { args: args() },
+            "compact" => Self::Compact { args: args() },
+            "ini" => Self::Ini { args: args() },
             "default" => {
                 let noprint = spec
                     .split(['=', ':'])
@@ -1599,11 +1598,15 @@ pub fn render(
 ) -> Result<String, String> {
     let model = build_model(ctx, packets, extras);
     Ok(match out {
-        OutFormat::Json => render_json(&model, sections, entries),
         OutFormat::Xml => render_xml(&model, sections, entries),
-        OutFormat::Csv { prefix } => render_csv(&model, sections, entries, *prefix),
         OutFormat::Default { noprint_wrappers } => render_default(&model, sections, entries, *noprint_wrappers),
-        OutFormat::Flat { args } => render_flat(&model, sections, entries, args)?,
+        // The textformat-backed writers share one section driver; only the
+        // formatter spec differs (avtext_get_formatter_by_name + args).
+        OutFormat::Json { args } => render_textformat(&model, sections, entries, &format!("json={args}"))?,
+        OutFormat::Csv { args } => render_textformat(&model, sections, entries, &format!("csv={args}"))?,
+        OutFormat::Flat { args } => render_textformat(&model, sections, entries, &format!("flat={args}"))?,
+        OutFormat::Compact { args } => render_textformat(&model, sections, entries, &format!("compact={args}"))?,
+        OutFormat::Ini { args } => render_textformat(&model, sections, entries, &format!("ini={args}"))?,
     })
 }
 
@@ -1701,294 +1704,6 @@ fn render_default(model: &Model, sections: &[Section], entries: Option<&Entries>
         wrap(&mut out, "[/FORMAT]\n");
     }
     out
-}
-
-fn render_csv(
-    model: &Model,
-    sections: &[Section],
-    entries: Option<&Entries>,
-    prefix: bool,
-) -> String {
-    let mut out = String::new();
-    let mut line = |section: &str, values: &[String]| {
-        let mut cols: Vec<String> = Vec::new();
-        if prefix {
-            cols.push(section.to_string());
-        }
-        cols.extend(values.iter().map(|v| csv_quote(v)));
-        out.push_str(&cols.join(","));
-        out.push('\n');
-
-    };
-    let want_streams = sections.contains(&Section::Streams);
-    let want_packets = sections.contains(&Section::Packets);
-    let want_frames = sections.contains(&Section::Frames);
-    let mut print_streams = |line: &mut dyn FnMut(&str, &[String])| {
-        for sm in &model.streams {
-            let fields = filtered(&sm.fields, entries, "stream");
-            let mut values: Vec<String> = fields.iter().map(|f| f.val.text()).collect();
-            if !is_filtered(entries, "stream") {
-                values.extend(sm.disposition.iter().map(|(_, v)| v.to_string()));
-                values.extend(sm.tags.iter().map(|(_, v)| v.clone()));
-            }
-            line("stream", &values);
-        }
-    };
-    if want_streams && !model.defer_streams {
-        print_streams(&mut line);
-    }
-    if want_packets || want_frames {
-        let mut frames_by_seq: std::collections::BTreeMap<usize, Vec<&PacketModel>> =
-            std::collections::BTreeMap::new();
-        if want_frames {
-            for fm in &model.frames {
-                frames_by_seq.entry(fm.seq).or_default().push(fm);
-            }
-        }
-        if want_packets {
-            for pm in &model.packets {
-                let fields = filtered(&pm.fields, entries, "packet");
-                let mut values: Vec<String> = fields.iter().map(|f| f.val.text()).collect();
-                if !is_filtered(entries, "packet") {
-                    for (skip, discard) in &pm.side_data {
-                        values.push("Skip Samples".to_string());
-                        values.push(skip.to_string());
-                        values.push(discard.to_string());
-                        values.push("0".to_string());
-                        values.push("0".to_string());
-                    }
-                }
-                line("packet", &values);
-                if let Some(fms) = frames_by_seq.remove(&pm.seq) {
-                    for fm in fms {
-                        let ff = filtered(&fm.fields, entries, "frame");
-                        let vv: Vec<String> = ff.iter().map(|f| f.val.text()).collect();
-                        line("frame", &vv);
-                    }
-                }
-            }
-        }
-        for (_, fms) in frames_by_seq {
-            for fm in fms {
-                let ff = filtered(&fm.fields, entries, "frame");
-                let vv: Vec<String> = ff.iter().map(|f| f.val.text()).collect();
-                line("frame", &vv);
-            }
-        }
-    }
-    if want_streams && model.defer_streams {
-        print_streams(&mut line);
-    }
-    if sections.contains(&Section::Format) {
-        let fields = filtered(&model.format_fields, entries, "format");
-        let mut values: Vec<String> = fields.iter().map(|f| f.val.text()).collect();
-        if !is_filtered(entries, "format") {
-            values.extend(model.format_tags.iter().map(|(_, v)| v.clone()));
-        }
-        line("format", &values);
-    }
-    out
-}
-
-fn json_val(v: &Val) -> String {
-    match v {
-        Val::I(i) => i.to_string(),
-        Val::S(s) => format!("\"{}\"", json_escape(s)),
-    }
-}
-
-fn render_json(model: &Model, sections: &[Section], entries: Option<&Entries>) -> String {
-    let mut chunks: Vec<String> = Vec::new();
-    // counting defers the streams section after packets/frames (upstream
-    // prints it at close when nb_read_* fields are being collected)
-    let streams_first = !model.defer_streams;
-    if streams_first && sections.contains(&Section::Streams) && !model.streams.is_empty() {
-        let mut objs: Vec<String> = Vec::new();
-        for sm in &model.streams {
-            let owned = filtered(&sm.fields, entries, "stream");
-            let vis: Vec<&Field> = owned.iter().filter(|f| !f.omit_json_xml()).collect();
-            let show_disp = wants(entries, "stream", "disposition")
-                || entries.is_some_and(|e| e.has_section("stream_disposition"));
-            let show_tags = wants(entries, "stream", "tags") && !sm.tags.is_empty();
-            let mut lines: Vec<String> = Vec::new();
-            for fl in &vis {
-                lines.push(format!("            \"{}\": {}", json_escape(&fl.name), json_val(&fl.val)));
-            }
-            if show_disp {
-                let mut d = String::from("            \"disposition\": {\n");
-                let parts: Vec<String> = sm
-                    .disposition
-                    .iter()
-                    .map(|(n, v)| format!("                \"{}\": {v}", json_escape(n)))
-                    .collect();
-                d.push_str(&parts.join(",\n"));
-                d.push_str("\n            }");
-                lines.push(d);
-            }
-            if show_tags {
-                let mut t = String::from("            \"tags\": {\n");
-                let parts: Vec<String> = sm
-                    .tags
-                    .iter()
-                    .map(|(k, v)| format!("                \"{}\": \"{}\"", json_escape(k), json_escape(v)))
-                    .collect();
-                t.push_str(&parts.join(",\n"));
-                t.push_str("\n            }");
-                lines.push(t);
-            }
-            objs.push(format!("        {{\n{}\n        }}", lines.join(",\n")));
-        }
-        chunks.push(format!("    \"streams\": [\n{}\n    ]", objs.join(",\n")));
-    }
-    {
-        let want_packets = sections.contains(&Section::Packets);
-        let want_frames = sections.contains(&Section::Frames);
-        let both_pf = want_packets && want_frames;
-        let packet_obj = |pm: &PacketModel| -> String {
-            let owned = filtered(&pm.fields, entries, "packet");
-            let vis: Vec<&Field> = owned.iter().filter(|f| !f.omit_json_xml()).collect();
-            let mut lines: Vec<String> = Vec::new();
-            if both_pf {
-                lines.push("            \"type\": \"packet\"".to_string());
-            }
-            for fl in &vis {
-                lines.push(format!("            \"{}\": {}", json_escape(&fl.name), json_val(&fl.val)));
-            }
-            if !pm.side_data.is_empty() && !is_filtered(entries, "packet") {
-                let mut sd = String::from("            \"side_data_list\": [\n");
-                let mut items: Vec<String> = Vec::new();
-                for (skip, discard) in &pm.side_data {
-                    items.push(format!(
-                        "                {{\n                    \"side_data_type\": \"Skip Samples\",\n                    \"skip_samples\": {skip},\n                    \"discard_padding\": {discard},\n                    \"skip_reason\": 0,\n                    \"discard_reason\": 0\n                }}"
-                    ));
-                }
-                sd.push_str(&items.join(",\n"));
-                sd.push_str("\n            ]");
-                lines.push(sd);
-            }
-            format!("        {{\n{}\n        }}", lines.join(",\n"))
-        };
-        let frame_obj = |fm: &PacketModel| -> String {
-            let owned = filtered(&fm.fields, entries, "frame");
-            let vis: Vec<&Field> = owned.iter().filter(|f| !f.omit_json_xml()).collect();
-            let mut lines: Vec<String> = Vec::new();
-            if both_pf {
-                lines.push("            \"type\": \"frame\"".to_string());
-            }
-            for fl in &vis {
-                lines.push(format!("            \"{}\": {}", json_escape(&fl.name), json_val(&fl.val)));
-            }
-            format!("        {{\n{}\n        }}", lines.join(",\n"))
-        };
-        if both_pf {
-            let mut objs: Vec<String> = Vec::new();
-            let mut frames_by_seq: std::collections::BTreeMap<usize, Vec<&PacketModel>> =
-                std::collections::BTreeMap::new();
-            for fm in &model.frames {
-                frames_by_seq.entry(fm.seq).or_default().push(fm);
-            }
-            for pm in &model.packets {
-                objs.push(packet_obj(pm));
-                if let Some(fms) = frames_by_seq.remove(&pm.seq) {
-                    for fm in fms {
-                        objs.push(frame_obj(fm));
-                    }
-                }
-            }
-            for (_, fms) in frames_by_seq {
-                for fm in fms {
-                    objs.push(frame_obj(fm));
-                }
-            }
-            if !objs.is_empty() {
-                let key = "packets_and_frames";
-                chunks.push(format!("    \"{key}\": [\n{}\n    ]", objs.join(",\n")));
-            }
-        } else {
-            if want_packets && !model.packets.is_empty() {
-                let objs: Vec<String> = model.packets.iter().map(&packet_obj).collect();
-                chunks.push(format!("    \"packets\": [\n{}\n    ]", objs.join(",\n")));
-            }
-            if want_frames && !model.frames.is_empty() {
-                let objs: Vec<String> = model.frames.iter().map(&frame_obj).collect();
-                chunks.push(format!("    \"frames\": [\n{}\n    ]", objs.join(",\n")));
-            }
-        }
-    }
-    if !streams_first && sections.contains(&Section::Streams) && !model.streams.is_empty() {
-        let mut objs: Vec<String> = Vec::new();
-        for sm in &model.streams {
-            let owned = filtered(&sm.fields, entries, "stream");
-            let vis: Vec<&Field> = owned.iter().filter(|f| !f.omit_json_xml()).collect();
-            let show_disp = wants(entries, "stream", "disposition")
-                || entries.is_some_and(|e| e.has_section("stream_disposition"));
-            let show_tags = wants(entries, "stream", "tags") && !sm.tags.is_empty();
-            let mut lines: Vec<String> = Vec::new();
-            for fl in &vis {
-                lines.push(format!("            \"{}\": {}", json_escape(&fl.name), json_val(&fl.val)));
-            }
-            if show_disp {
-                let mut d = String::from("            \"disposition\": {
-");
-                let parts: Vec<String> = sm
-                    .disposition
-                    .iter()
-                    .map(|(n, v)| format!("                \"{}\": {v}", json_escape(n)))
-                    .collect();
-                d.push_str(&parts.join(",
-"));
-                d.push_str("
-            }");
-                lines.push(d);
-            }
-            if show_tags {
-                let mut t = String::from("            \"tags\": {
-");
-                let parts: Vec<String> = sm
-                    .tags
-                    .iter()
-                    .map(|(k, v)| format!("                \"{}\": \"{}\"", json_escape(k), json_escape(v)))
-                    .collect();
-                t.push_str(&parts.join(",
-"));
-                t.push_str("
-            }");
-                lines.push(t);
-            }
-            objs.push(format!("        {{
-{}
-        }}", lines.join(",
-")));
-        }
-        chunks.push(format!("    \"streams\": [
-{}
-    ]", objs.join(",
-")));
-    }
-    if sections.contains(&Section::Format) {
-        let owned = filtered(&model.format_fields, entries, "format");
-        let vis: Vec<&Field> = owned.iter().filter(|f| !f.omit_json_xml()).collect();
-        let mut lines: Vec<String> = vis
-            .iter()
-            .map(|fl| format!("        \"{}\": {}", json_escape(&fl.name), json_val(&fl.val)))
-            .collect();
-        if wants(entries, "format", "tags") && !model.format_tags.is_empty() {
-            let mut t = String::from("        \"tags\": {\n");
-            let parts: Vec<String> = model
-                .format_tags
-                .iter()
-                .map(|(k, v)| format!("            \"{}\": \"{}\"", json_escape(k), json_escape(v)))
-                .collect();
-            t.push_str(&parts.join(",\n"));
-            t.push_str("\n        }");
-            lines.push(t);
-        }
-        chunks.push(format!("    \"format\": {{\n{}\n    }}", lines.join(",\n")));
-    }
-    if chunks.is_empty() {
-        return "{\n\n}\n".to_string();
-    }
-    format!("{{\n{}\n}}\n", chunks.join(",\n"))
 }
 
 fn xml_attrs(fields: &[Field]) -> String {
@@ -2372,10 +2087,21 @@ fn flat_key_selected(sel: &[FlatSelection], id: i32, key: &str) -> bool {
 }
 
 fn flat_print_field(tf: &mut textformat::TextFormat<'_>, f: &Field) {
+    // Fields whose value is a placeholder are printed with
+    // AV_TEXTFORMAT_PRINT_STRING_OPTIONAL upstream (print_str_opt /
+    // print_int_opt): formatters without AV_TEXTFORMAT_FLAG_SUPPORTS_
+    // OPTIONAL_FIELDS (json) drop them in AUTO mode, the others keep them.
+    let flags = match &f.val {
+        Val::S(s) if matches!(s.as_str(), "N/A" | "unknown" | "unspecified") => {
+            textformat::PRINT_STRING_OPTIONAL
+        }
+        Val::I(v) if f.name == "level" && *v == -99 => textformat::PRINT_STRING_OPTIONAL,
+        _ => 0,
+    };
     match &f.val {
-        Val::I(v) => tf.print_integer(&f.name, *v, 0),
+        Val::I(v) => tf.print_integer(&f.name, *v, flags),
         Val::S(s) => {
-            let _ = tf.print_string(&f.name, s, 0);
+            let _ = tf.print_string(&f.name, s, flags);
         }
     }
 }
@@ -2391,17 +2117,18 @@ fn flat_print_fields(
     }
 }
 
-/// `flat` writer: drives the ported `avtextformat.c` framework with the
-/// ffprobe.c section tree and the fields already collected in [`Model`].
-fn render_flat(
+/// Shared textformat writer driver: feeds the ffprobe.c section tree and the
+/// fields already collected in [`Model`] to the ported `avtextformat.c`
+/// framework with the formatter selected by `spec` (`name[=args]`).
+fn render_textformat(
     model: &Model,
     requested: &[Section],
     entries: Option<&Entries>,
-    args: &str,
+    spec: &str,
 ) -> Result<String, String> {
     let sections = &FLAT_SECTIONS;
     let sel = flat_selections(entries, sections, requested);
-    let mut tf = textformat::TextFormat::flat(sections, args, textformat::Options::default())?;
+    let mut tf = textformat::TextFormat::open(sections, spec, textformat::Options::default())?;
     tf.print_section_header(SEC_ROOT, None);
 
     let want_packets = flat_subtree_has_output(&sel, sections, SEC_PACKETS);
@@ -2504,7 +2231,7 @@ fn render_flat(
                 }
                 tf.print_section_footer();
             }
-            if flat_subtree_has_output(&sel, sections, SEC_STREAM_TAGS) {
+            if flat_subtree_has_output(&sel, sections, SEC_STREAM_TAGS) && !sm.tags.is_empty() {
                 tf.print_section_header(SEC_STREAM_TAGS, None);
                 for (k, v) in &sm.tags {
                     if flat_key_selected(&sel, SEC_STREAM_TAGS, k) {
@@ -2521,7 +2248,7 @@ fn render_flat(
     if flat_subtree_has_output(&sel, sections, SEC_FORMAT) {
         tf.print_section_header(SEC_FORMAT, None);
         flat_print_fields(&mut tf, &model.format_fields, &sel, SEC_FORMAT);
-        if flat_subtree_has_output(&sel, sections, SEC_FORMAT_TAGS) {
+        if flat_subtree_has_output(&sel, sections, SEC_FORMAT_TAGS) && !model.format_tags.is_empty() {
             tf.print_section_header(SEC_FORMAT_TAGS, None);
             for (k, v) in &model.format_tags {
                 if flat_key_selected(&sel, SEC_FORMAT_TAGS, k) {
@@ -2537,14 +2264,14 @@ fn render_flat(
     Ok(tf.finish())
 }
 
-/// `show_error()` for the flat writer.
-pub fn render_error_flat(err: i32) -> String {
-    let mut tf = textformat::TextFormat::flat(
+/// `show_error()` driven through the textformat port for any formatter spec.
+pub fn render_error_textformat(spec: &str, err: i32) -> String {
+    let mut tf = textformat::TextFormat::open(
         &FLAT_SECTIONS,
-        "",
+        spec,
         textformat::Options::default(),
     )
-    .expect("flat formatter defaults are valid");
+    .expect("formatter defaults are valid");
     tf.print_section_header(SEC_ROOT, None);
     tf.print_section_header(SEC_ERROR, None);
     tf.print_integer("code", i64::from(err), 0);
@@ -2553,6 +2280,11 @@ pub fn render_error_flat(err: i32) -> String {
     tf.print_section_footer();
     tf.print_section_footer();
     tf.finish()
+}
+
+/// `show_error()` for the flat writer.
+pub fn render_error_flat(err: i32) -> String {
+    render_error_textformat("flat", err)
 }
 
 // ---------------------------------------------------------------- tags
