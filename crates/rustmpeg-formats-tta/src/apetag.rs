@@ -6,11 +6,15 @@
 //! `AVFormatContext::metadata` with `av_dict_set` semantics; the writer
 //! serialises that dictionary as an `APEv2` tag (header + items + footer).
 //!
+//! Binary APE items (cover art, ...) behave like upstream
+//! `ape_tag_read_field`: every binary field creates a stream whose metadata
+//! holds the stored filename; image filenames (the `ff_guess_image2_codec`
+//! extension table) become attached-picture streams
+//! (`AV_DISPOSITION_ATTACHED_PIC`, payload in `AVStream::attached_pic`),
+//! everything else becomes an attachment stream with the payload in
+//! `codecpar.extradata`.
+//!
 //! Documented limits (no `todo!()`):
-//! * Binary APE items (cover art, ...) are consumed but not materialised as
-//!   attachment streams: upstream `ape_tag_read_field` creates a stream per
-//!   binary field and either attaches a picture or stores extradata.  Text
-//!   metadata is unaffected.
 //! * `AVDictionary` values are Rust `String`s; the C code keeps raw bytes in
 //!   the dictionary (`av_dict_set` stops at the first NUL either way).
 //! * The local `AvioRead` trait has no seekability query, so the demuxer
@@ -19,10 +23,24 @@
 
 use std::fmt::Write as _;
 
+use rustmpeg_codec_core::codec_id::{
+    AVMEDIA_TYPE_ATTACHMENT, AVMEDIA_TYPE_UNKNOWN, AVMEDIA_TYPE_VIDEO, AV_CODEC_ID_ALIAS_PIX,
+    AV_CODEC_ID_BMP, AV_CODEC_ID_CRI, AV_CODEC_ID_DDS, AV_CODEC_ID_DPX, AV_CODEC_ID_EXR,
+    AV_CODEC_ID_GEM, AV_CODEC_ID_JPEG2000, AV_CODEC_ID_JPEGLS, AV_CODEC_ID_JPEGXL,
+    AV_CODEC_ID_JPEGXS, AV_CODEC_ID_LJPEG, AV_CODEC_ID_MJPEG, AV_CODEC_ID_MPEG1VIDEO,
+    AV_CODEC_ID_MPEG2VIDEO, AV_CODEC_ID_MPEG4, AV_CODEC_ID_NONE, AV_CODEC_ID_PAM,
+    AV_CODEC_ID_PBM, AV_CODEC_ID_PCX, AV_CODEC_ID_PFM, AV_CODEC_ID_PGM, AV_CODEC_ID_PGMYUV,
+    AV_CODEC_ID_PHOTOCD, AV_CODEC_ID_PHM, AV_CODEC_ID_PICTOR, AV_CODEC_ID_PNG, AV_CODEC_ID_PPM,
+    AV_CODEC_ID_PTX, AV_CODEC_ID_QDRAW, AV_CODEC_ID_QOI, AV_CODEC_ID_RADIANCE_HDR,
+    AV_CODEC_ID_RAWVIDEO, AV_CODEC_ID_RW2, AV_CODEC_ID_SGI, AV_CODEC_ID_SUNRAST,
+    AV_CODEC_ID_SVG, AV_CODEC_ID_TARGA, AV_CODEC_ID_TIFF, AV_CODEC_ID_V210X, AV_CODEC_ID_VBN,
+    AV_CODEC_ID_WBMP, AV_CODEC_ID_WEBP, AV_CODEC_ID_XBM, AV_CODEC_ID_XFACE, AV_CODEC_ID_XPM,
+    AV_CODEC_ID_XWD,
+};
 use rustmpeg_format_core::avio::AvioWrite;
-use rustmpeg_format_core::context::AVFormatContext;
+use rustmpeg_format_core::context::{disposition, AVFormatContext, AVStream};
 use rustmpeg_util::opt::{AVDictionary, av_dict_get, av_dict_set};
-use rustmpeg_util::{AVERROR_INVALIDDATA, av_parse_time};
+use rustmpeg_util::{av_parse_time, pkt_flag, AVPacket, AVERROR_EOF, AVERROR_INVALIDDATA, AVRational};
 
 /// `APE_TAG_PREAMBLE`.
 pub const APE_TAG_PREAMBLE: &[u8; 8] = b"APETAGEX";
@@ -84,40 +102,220 @@ impl<'a> SliceIo<'a> {
         n
     }
 
-    /// `avio_skip()`.
-    fn skip(&mut self, n: u64) {
-        let target = (self.pos as u64).saturating_add(n);
-        self.pos = usize::try_from(target).unwrap_or(usize::MAX);
-    }
-
     /// `avio_seek(..., SEEK_SET)`; seeking past EOF is allowed.
     fn seek(&mut self, pos: u64) {
         self.pos = usize::try_from(pos).unwrap_or(usize::MAX);
     }
 
-    /// Bytes consumed by `avio_get_str(pb, maxlen, buf, buflen)`: it keeps
-    /// reading until the NUL even past `buflen`, so consumption is
-    /// `min(maxlen, buflen - 1)` unless a NUL is found earlier.
-    fn get_str(&mut self, maxlen: usize) -> usize {
-        let limit = maxlen.min(APE_TAG_FILENAME_MAX - 1);
-        let mut i = 0usize;
-        while i < limit {
-            let c = self.r8();
-            i += 1;
-            if c == 0 {
-                break;
-            }
-        }
-        i
+    /// `avio_tell()`.
+    fn tell(&self) -> i64 {
+        self.pos as i64
     }
+}
+
+/// `av_dict_set(dict, key, value, 0)` over the `Vec<(String, String)>` model
+/// used by `AVStream::metadata`: an existing key is swapped with the last
+/// entry (exactly `*tag = m->elems[--m->count]`) and the new value is
+/// appended, so a replaced key moves to the end.
+fn dict_set(dict: &mut Vec<(String, String)>, key: &str, value: &str) {
+    if let Some(i) = dict.iter().position(|(k, _)| k.eq_ignore_ascii_case(key)) {
+        dict.swap_remove(i);
+    }
+    dict.push((key.to_string(), value.to_string()));
+}
+
+/// `ff_img_tags[]` from `libavformat/img2.c` (release/9.1), in upstream order.
+/// `ff_guess_image2_codec` matches a filename extension case-insensitively
+/// against this table.
+const IMG_TAGS: &[(&str, i32)] = &[
+    ("jpeg", AV_CODEC_ID_MJPEG),
+    ("jpg", AV_CODEC_ID_MJPEG),
+    ("jps", AV_CODEC_ID_MJPEG),
+    ("mpo", AV_CODEC_ID_MJPEG),
+    ("ljpg", AV_CODEC_ID_LJPEG),
+    ("jls", AV_CODEC_ID_JPEGLS),
+    ("png", AV_CODEC_ID_PNG),
+    ("pns", AV_CODEC_ID_PNG),
+    ("mng", AV_CODEC_ID_PNG),
+    ("ppm", AV_CODEC_ID_PPM),
+    ("pnm", AV_CODEC_ID_PPM),
+    ("pgm", AV_CODEC_ID_PGM),
+    ("pgmyuv", AV_CODEC_ID_PGMYUV),
+    ("pbm", AV_CODEC_ID_PBM),
+    ("pam", AV_CODEC_ID_PAM),
+    ("pfm", AV_CODEC_ID_PFM),
+    ("phm", AV_CODEC_ID_PHM),
+    ("cri", AV_CODEC_ID_CRI),
+    ("pix", AV_CODEC_ID_ALIAS_PIX),
+    ("dds", AV_CODEC_ID_DDS),
+    ("mpg1-img", AV_CODEC_ID_MPEG1VIDEO),
+    ("mpg2-img", AV_CODEC_ID_MPEG2VIDEO),
+    ("mpg4-img", AV_CODEC_ID_MPEG4),
+    ("y", AV_CODEC_ID_RAWVIDEO),
+    ("raw", AV_CODEC_ID_RAWVIDEO),
+    ("bmp", AV_CODEC_ID_BMP),
+    ("tga", AV_CODEC_ID_TARGA),
+    ("tiff", AV_CODEC_ID_TIFF),
+    ("tif", AV_CODEC_ID_TIFF),
+    ("dng", AV_CODEC_ID_TIFF),
+    ("rw2", AV_CODEC_ID_RW2),
+    ("sgi", AV_CODEC_ID_SGI),
+    ("ptx", AV_CODEC_ID_PTX),
+    ("pcd", AV_CODEC_ID_PHOTOCD),
+    ("pcx", AV_CODEC_ID_PCX),
+    ("pic", AV_CODEC_ID_QDRAW),
+    ("pct", AV_CODEC_ID_QDRAW),
+    ("pict", AV_CODEC_ID_QDRAW),
+    ("sun", AV_CODEC_ID_SUNRAST),
+    ("ras", AV_CODEC_ID_SUNRAST),
+    ("rs", AV_CODEC_ID_SUNRAST),
+    ("im1", AV_CODEC_ID_SUNRAST),
+    ("im8", AV_CODEC_ID_SUNRAST),
+    ("im24", AV_CODEC_ID_SUNRAST),
+    ("im32", AV_CODEC_ID_SUNRAST),
+    ("sunras", AV_CODEC_ID_SUNRAST),
+    ("svg", AV_CODEC_ID_SVG),
+    ("svgz", AV_CODEC_ID_SVG),
+    ("j2c", AV_CODEC_ID_JPEG2000),
+    ("jp2", AV_CODEC_ID_JPEG2000),
+    ("jpc", AV_CODEC_ID_JPEG2000),
+    ("j2k", AV_CODEC_ID_JPEG2000),
+    ("dpx", AV_CODEC_ID_DPX),
+    ("exr", AV_CODEC_ID_EXR),
+    ("pic", AV_CODEC_ID_PICTOR),
+    ("yuv10", AV_CODEC_ID_V210X),
+    ("webp", AV_CODEC_ID_WEBP),
+    ("xbm", AV_CODEC_ID_XBM),
+    ("xpm", AV_CODEC_ID_XPM),
+    ("xface", AV_CODEC_ID_XFACE),
+    ("xwd", AV_CODEC_ID_XWD),
+    ("img", AV_CODEC_ID_GEM),
+    ("ximg", AV_CODEC_ID_GEM),
+    ("timg", AV_CODEC_ID_GEM),
+    ("vbn", AV_CODEC_ID_VBN),
+    ("jxl", AV_CODEC_ID_JPEGXL),
+    ("jxs", AV_CODEC_ID_JPEGXS),
+    ("qoi", AV_CODEC_ID_QOI),
+    ("hdr", AV_CODEC_ID_RADIANCE_HDR),
+    ("wbmp", AV_CODEC_ID_WBMP),
+];
+
+/// `str2id(ff_img_tags, filename)` + `ff_guess_image2_codec`: take the
+/// extension after the last `.` and match it case-insensitively. Works on raw
+/// bytes because the stored filename is a C string, not necessarily UTF-8.
+fn ff_guess_image2_codec(filename: &[u8]) -> i32 {
+    let Some(dot) = filename.iter().rposition(|&b| b == b'.') else {
+        return AV_CODEC_ID_NONE;
+    };
+    let ext = &filename[dot + 1..];
+    // av_strcasecmp on a C string: stop at the first NUL.
+    let ext = match ext.iter().position(|&b| b == 0) {
+        Some(n) => &ext[..n],
+        None => ext,
+    };
+    for (str_, id) in IMG_TAGS {
+        if ext.len() == str_.len()
+            && ext
+                .iter()
+                .zip(str_.bytes())
+                .all(|(a, b)| a.eq_ignore_ascii_case(&b))
+        {
+            return *id;
+        }
+    }
+    AV_CODEC_ID_NONE
+}
+
+/// `avio_get_str(pb, maxlen, buf, buflen)`: read a NUL-terminated string of at
+/// most `maxlen` bytes into `buf`. Returns the number of bytes consumed
+/// (including the terminator when one was found).
+fn avio_get_str(r: &mut SliceIo<'_>, maxlen: i64, buf: &mut [u8]) -> i32 {
+    if buf.is_empty() {
+        return -22; // AVERROR(EINVAL)
+    }
+    // Reserve one byte for the terminating 0: buflen = FFMIN(buflen - 1, maxlen).
+    let buflen = ((buf.len() - 1) as i64).min(maxlen).max(0) as usize;
+    let mut i = 0usize;
+    while i < buflen {
+        let c = r.r8();
+        buf[i] = c;
+        if c == 0 {
+            return (i + 1) as i32;
+        }
+        i += 1;
+    }
+    buf[i] = 0;
+    i as i32
+}
+
+/// `av_get_packet(pb, pkt, size)`: fill a packet with up to `size` bytes.
+/// A zero-byte read is `AVERROR_EOF`; a short read keeps the bytes read
+/// (`av_append_packet` shrinks the packet and `av_get_packet` only fails on
+/// the error path).
+fn av_get_packet(r: &mut SliceIo<'_>, size: i64) -> Result<AVPacket, i32> {
+    let size = usize::try_from(size).map_err(|_| -22i32)?;
+    let pos = r.tell();
+    let mut data = Vec::new();
+    data.try_reserve_exact(size).map_err(|_| -12i32)?; // AVERROR(ENOMEM)
+    data.resize(size, 0);
+    let n = r.read(&mut data);
+    data.truncate(n);
+    if n == 0 {
+        return Err(AVERROR_EOF);
+    }
+    let mut pkt = AVPacket::new(&data);
+    pkt.pos = pos;
+    if n < size {
+        // append_packet_chunked: `if (size > 0) pkt->flags |= AV_PKT_FLAG_CORRUPT;`
+        pkt.flags |= pkt_flag::CORRUPT;
+    }
+    Ok(pkt)
+}
+
+/// `ff_add_attached_pic(s, st, pb, NULL, size)` for the always-non-NULL `st`
+/// case: read the picture into `st.attached_pic`, mark the stream as an
+/// attached picture and give the packet its stream index/key flag.
+fn ff_add_attached_pic(st: &mut AVStream, r: &mut SliceIo<'_>, size: i64) -> i32 {
+    let mut pkt = match av_get_packet(r, size) {
+        Ok(pkt) => pkt,
+        Err(e) => return e,
+    };
+    st.disposition |= disposition::ATTACHED_PIC;
+    st.codecpar.codec_type = AVMEDIA_TYPE_VIDEO;
+    pkt.stream_index = st.index;
+    pkt.flags |= pkt_flag::KEY;
+    st.attached_pic = Some(pkt);
+    0
+}
+
+/// `ff_get_extradata(s, par, pb, size)`: read exactly `size` bytes into
+/// `par.extradata`; a short read is an error (upstream frees the buffer).
+fn ff_get_extradata(r: &mut SliceIo<'_>, st: &mut AVStream, size: i64) -> i32 {
+    // ff_alloc_extradata: size < 0 || size > INT_MAX - AV_INPUT_BUFFER_PADDING_SIZE.
+    if size < 0 || size > i64::from(i32::MAX) - AV_INPUT_BUFFER_PADDING_SIZE {
+        return -22; // AVERROR(EINVAL)
+    }
+    let size_usize = size as usize;
+    let mut data = Vec::new();
+    if data.try_reserve_exact(size_usize).is_err() {
+        return -12; // AVERROR(ENOMEM)
+    }
+    data.resize(size_usize, 0);
+    let n = r.read(&mut data);
+    if n != size_usize {
+        return AVERROR_INVALIDDATA;
+    }
+    st.codecpar.extradata = data;
+    size as i32
 }
 
 /// Port of `ape_tag_read_field`.
 ///
 /// Text fields are stored in `metadata` (`av_dict_set` semantics).  Binary
-/// fields are consumed exactly like upstream but create no attachment
-/// stream (documented limit).
-fn ape_tag_read_field(r: &mut SliceIo<'_>, metadata: &mut Option<AVDictionary>) -> i32 {
+/// fields create a stream (filename in its metadata) that becomes an
+/// attached picture or an attachment.  Returns a negative `AVERROR` on the
+/// same conditions as upstream.
+fn ape_tag_read_field(r: &mut SliceIo<'_>, ctx: &mut AVFormatContext) -> i32 {
     let size = i64::from(r.rl32()); // field size
     let flags = i64::from(r.rl32()); // field flags
     let mut key = String::new();
@@ -135,19 +333,49 @@ fn ape_tag_read_field(r: &mut SliceIo<'_>, metadata: &mut Option<AVDictionary>) 
     if size > i64::from(i32::MAX) - AV_INPUT_BUFFER_PADDING_SIZE {
         return AVERROR_INVALIDDATA;
     }
-    let Ok(size_usize) = usize::try_from(size) else {
-        return AVERROR_INVALIDDATA;
-    };
     if flags & i64::from(APE_TAG_FLAG_IS_BINARY) != 0 {
-        // Upstream reads the NUL-terminated filename, then either attaches
-        // the picture or stores the remainder as stream extradata.  No
-        // attachment streams in this port: consume exactly the same bytes.
-        let ret = r.get_str(size_usize);
-        if size_usize <= ret {
+        // AVStream *st = avformat_new_stream(s, NULL);
+        let st = ctx.new_stream();
+        // avformat_new_stream defaults for input formats: an MPEG-like
+        // 1/90000 time base (avpriv_set_pts_info(st, 33, 1, 90000); the
+        // local AVStream::new only sets pts_wrap_bits) and a codecpar whose
+        // codec_type is AVMEDIA_TYPE_UNKNOWN (avcodec_parameters_alloc;
+        // the local AVCodecParameters defaults to 0).
+        st.time_base = AVRational::new(1, 90000);
+        st.codecpar.codec_type = AVMEDIA_TYPE_UNKNOWN;
+        let mut filename = [0u8; APE_TAG_FILENAME_MAX];
+        let ret = avio_get_str(r, size, &mut filename);
+        if ret < 0 {
+            return ret;
+        }
+        if size <= i64::from(ret) {
+            // Quirk: the stream created above stays in the stream list even
+            // though the field only held a filename.
             return 0;
         }
-        r.skip(u64::try_from(size_usize - ret).unwrap_or(u64::MAX));
+        let payload_size = size - i64::from(ret);
+        let name_end = filename.iter().position(|&b| b == 0).unwrap_or(filename.len());
+        let filename_str = String::from_utf8_lossy(&filename[..name_end]).into_owned();
+        dict_set(&mut st.metadata, &key, &filename_str);
+
+        let id = ff_guess_image2_codec(&filename[..name_end]);
+        if id != AV_CODEC_ID_NONE {
+            let ret = ff_add_attached_pic(st, r, payload_size);
+            if ret < 0 {
+                return ret;
+            }
+            st.codecpar.codec_id = id;
+        } else {
+            let ret = ff_get_extradata(r, st, payload_size);
+            if ret < 0 {
+                return ret;
+            }
+            st.codecpar.codec_type = AVMEDIA_TYPE_ATTACHMENT;
+        }
     } else {
+        let Ok(size_usize) = usize::try_from(size) else {
+            return AVERROR_INVALIDDATA;
+        };
         let mut value = Vec::new();
         if value.try_reserve_exact(size_usize).is_err() {
             return -12; // AVERROR(ENOMEM)
@@ -157,7 +385,7 @@ fn ape_tag_read_field(r: &mut SliceIo<'_>, metadata: &mut Option<AVDictionary>) 
         // C: value[c] = 0; av_dict_set(..., DONT_STRDUP_VAL) -> strlen.
         let end = value[..n].iter().position(|&b| b == 0).unwrap_or(n);
         let value = String::from_utf8_lossy(&value[..end]).into_owned();
-        av_dict_set(metadata, Some(&key), Some(&value), 0);
+        av_dict_set(&mut ctx.metadata, Some(&key), Some(&value), 0);
     }
     0
 }
@@ -213,7 +441,7 @@ pub fn ape_parse_tag(data: &[u8], ctx: &mut AVFormatContext) -> i64 {
     let tag_start = file_size - i64::from(tag_bytes);
 
     for _ in 0..fields {
-        if ape_tag_read_field(&mut r, &mut ctx.metadata) < 0 {
+        if ape_tag_read_field(&mut r, ctx) < 0 {
             break;
         }
     }
@@ -457,7 +685,7 @@ mod tests {
     }
 
     #[test]
-    fn parse_handles_binary_fields_without_creating_streams() {
+    fn parse_materialises_binary_fields_as_streams() {
         // header + one binary item + one text item + footer
         let mut items = Vec::new();
         let filename = b"cover.png\0";
@@ -488,7 +716,84 @@ mod tests {
         let mut ctx = AVFormatContext::new("t.tta");
         assert_eq!(ape_parse_tag(&tag, &mut ctx), 0);
         assert_eq!(entry_value(&ctx.metadata, "title").as_deref(), Some("hi"));
-        // Binary fields are consumed, not materialised as streams.
-        assert!(ctx.streams.is_empty());
+        // Binary items become streams: the image is an attached picture.
+        assert_eq!(ctx.streams.len(), 1);
+        let st = &ctx.streams[0];
+        assert_eq!(st.index, 0);
+        assert_eq!(st.disposition & rustmpeg_format_core::context::disposition::ATTACHED_PIC, rustmpeg_format_core::context::disposition::ATTACHED_PIC);
+        assert_eq!(st.codecpar.codec_id, AV_CODEC_ID_PNG);
+        assert_eq!(st.codecpar.codec_type, AVMEDIA_TYPE_VIDEO);
+        assert_eq!(st.metadata, vec![("Cover".to_string(), "cover.png".to_string())]);
+        let pic = st.attached_pic.as_ref().expect("attached picture");
+        assert_eq!(pic.data(), picture);
+        assert_eq!(pic.stream_index, 0);
+        assert_ne!(pic.flags & pkt_flag::KEY, 0);
+    }
+
+    #[test]
+    fn parse_non_image_binary_is_attachment() {
+        let mut items = Vec::new();
+        let filename = b"notes.txt\0";
+        let payload = b"hello";
+        wl32(&mut items, (filename.len() + payload.len()) as u32);
+        wl32(&mut items, APE_TAG_FLAG_IS_BINARY);
+        items.extend_from_slice(b"Data\0");
+        items.extend_from_slice(filename);
+        items.extend_from_slice(payload);
+        let size = items.len() as u32 + 32;
+        let mut tag = Vec::new();
+        tag.extend_from_slice(APE_TAG_PREAMBLE);
+        wl32(&mut tag, APE_TAG_VERSION);
+        wl32(&mut tag, size);
+        wl32(&mut tag, 1);
+        wl32(&mut tag, APE_TAG_FLAG_CONTAINS_HEADER);
+        tag.extend_from_slice(&[0u8; 8]);
+        tag.extend_from_slice(&items);
+        tag.extend_from_slice(APE_TAG_PREAMBLE);
+        wl32(&mut tag, APE_TAG_VERSION);
+        wl32(&mut tag, size);
+        wl32(&mut tag, 1);
+        wl32(&mut tag, APE_TAG_FLAG_CONTAINS_HEADER);
+        tag.extend_from_slice(&[0u8; 8]);
+        let mut ctx = AVFormatContext::new("t.tta");
+        assert_eq!(ape_parse_tag(&tag, &mut ctx), 0);
+        assert_eq!(ctx.streams.len(), 1);
+        let st = &ctx.streams[0];
+        assert_eq!(st.codecpar.codec_type, AVMEDIA_TYPE_ATTACHMENT);
+        assert_eq!(st.codecpar.extradata, payload);
+        assert_eq!(st.metadata, vec![("Data".to_string(), "notes.txt".to_string())]);
+        assert!(st.attached_pic.is_none());
+    }
+
+    #[test]
+    fn parse_filename_only_binary_keeps_empty_stream() {
+        // Upstream creates the stream before reading the filename and keeps
+        // it when the field has no payload (`size <= ret`).
+        let mut items = Vec::new();
+        let filename = b"empty.png\0";
+        wl32(&mut items, filename.len() as u32);
+        wl32(&mut items, APE_TAG_FLAG_IS_BINARY);
+        items.extend_from_slice(b"Cover\0");
+        items.extend_from_slice(filename);
+        let size = items.len() as u32 + 32;
+        let mut tag = Vec::new();
+        tag.extend_from_slice(APE_TAG_PREAMBLE);
+        wl32(&mut tag, APE_TAG_VERSION);
+        wl32(&mut tag, size);
+        wl32(&mut tag, 1);
+        wl32(&mut tag, APE_TAG_FLAG_CONTAINS_HEADER);
+        tag.extend_from_slice(&[0u8; 8]);
+        tag.extend_from_slice(&items);
+        tag.extend_from_slice(APE_TAG_PREAMBLE);
+        wl32(&mut tag, APE_TAG_VERSION);
+        wl32(&mut tag, size);
+        wl32(&mut tag, 1);
+        wl32(&mut tag, APE_TAG_FLAG_CONTAINS_HEADER);
+        tag.extend_from_slice(&[0u8; 8]);
+        let mut ctx = AVFormatContext::new("t.tta");
+        assert_eq!(ape_parse_tag(&tag, &mut ctx), 0);
+        assert_eq!(ctx.streams.len(), 1);
+        assert!(ctx.streams[0].attached_pic.is_none());
+        assert!(ctx.streams[0].metadata.is_empty());
     }
 }

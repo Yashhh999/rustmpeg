@@ -7,9 +7,10 @@
 //! into `AVFormatContext::metadata` ([`apetag::ape_parse_tag`], upstream
 //! only when the input is seekable) and the muxer writes the format
 //! metadata back as an APEv2 tag in `write_trailer`
-//! ([`apetag::ape_write_tag`]). ID3v1 tags at EOF (`ff_id3v1_read` at the
-//! start of `tta_read_header`) are still not read (remaining deviation), and
-//! binary APE items do not become attachment streams (see [`apetag`]).
+//! ([`apetag::ape_write_tag`]). ID3v1 tags at EOF are read first
+//! ([`id3v1::id3v1_read`] at the start of `tta_read_header`, as upstream), and
+//! binary APE items become attachment/attached-picture streams (see
+//! [`apetag`]).
 //!
 //! Seeking (`tta_read_seek`) is implemented from the seek table: the
 //! frame index is searched with `ff_index_search_timestamp` semantics
@@ -26,6 +27,7 @@
 #![forbid(unsafe_code)]
 
 pub mod apetag;
+pub mod id3v1;
 
 use rustmpeg_codec_core::codec_id::*;
 use rustmpeg_format_core::avio::{AvioRead, AvioWrite};
@@ -165,6 +167,9 @@ impl InputFormat for TtaDemuxer {
     fn read_header(&mut self, ctx: &mut AVFormatContext, io: &mut dyn AvioRead) -> Result<(), i32> {
         self.load_all(io)?;
         let d = &self.data;
+        // tta_read_header starts with ff_id3v1_read(s): parse the trailing
+        // 128-byte ID3v1 tag (when the file is seekable, i.e. always here).
+        id3v1::id3v1_read(d, &mut ctx.metadata);
         if d.len() < 22 || &d[0..4] != b"TTA1" {
             return Err(AVERROR_INVALIDDATA);
         }
