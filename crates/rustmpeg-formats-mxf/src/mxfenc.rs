@@ -17,8 +17,9 @@
 //!
 //! Documented limits (infrastructure not present in this workspace):
 //! - `AVPacketSideData` mastering-display metadata has no `AVCodecParameters`
-//!   slot: the 0x8301-0x8304 primer entries are always declared unused, as
-//!   upstream does when the side data is absent.
+//!   slot: it is supplied per stream with [`MxfMuxer::set_mastering_display`]
+//!   (the local stand-in for `coded_side_data`) and then written exactly like
+//!   upstream (primer 0x8301-0x8304 plus the descriptor tags).
 //! - Bitstream filters (`pcm_rechunk`, `eia608_to_smpte436m`,
 //!   `h264_mp4toannexb`) are not part of the muxer API: callers hand over
 //!   packets already in the shape the filters would produce (the MXF
@@ -46,10 +47,19 @@ use rustmpeg_util::{
     AVPacket, AVRational, AvRounding, av_mul_q, av_pix_fmt_desc_get, av_reduce, av_rescale_rnd,
 };
 
+use crate::hdr::{
+    AVMasteringDisplayMetadata, FF_MXF_MASTERING_DISPLAY_ULS, rescale_mastering_chroma,
+    rescale_mastering_luma,
+};
 use crate::mxf::{
     COLOR_PRIMARIES_ULS, COLOR_SPACE_ULS, COLOR_TRC_ULS, DATA_DEFINITION_ULS,
     FF_MXF_RANDOM_INDEX_PACK_KEY, MXF_INDIRECT_VALUE_UTF16LE, MetaSetType, Uid,
 };
+
+/// `FF_MXF_MASTERING_CHROMA_DEN` (re-exported from [`crate::hdr`]).
+pub use crate::hdr::FF_MXF_MASTERING_CHROMA_DEN;
+/// `FF_MXF_MASTERING_LUMA_DEN` (re-exported from [`crate::hdr`]).
+pub use crate::hdr::FF_MXF_MASTERING_LUMA_DEN;
 use crate::timecode::{AV_TIMECODE_FLAG_DROPFRAME, AVTimecode, av_timecode_adjust_ntsc_framenum2};
 use crate::utils::av_get_bits_per_sample;
 
@@ -236,15 +246,6 @@ pub const HEADER_METADATA_KEY: [u8; 13] = [
 pub const MULTIPLE_DESC_UL: Uid = [
     0x06, 0x0E, 0x2B, 0x34, 0x04, 0x01, 0x01, 0x03, 0x0D, 0x01, 0x03, 0x01, 0x02, 0x7F, 0x01, 0x00,
 ];
-
-const MXF_MASTERING_PREFIX: [u8; 13] = [
-    0x06, 0x0e, 0x2b, 0x34, 0x01, 0x01, 0x01, 0x0e, 0x04, 0x20, 0x04, 0x01, 0x01,
-];
-
-/// `FF_MXF_MASTERING_CHROMA_DEN`.
-pub const FF_MXF_MASTERING_CHROMA_DEN: i64 = 50000;
-/// `FF_MXF_MASTERING_LUMA_DEN`.
-pub const FF_MXF_MASTERING_LUMA_DEN: i64 = 10000;
 
 // ---------------------------------------------------------------------------
 // Essence container table (mxf_essence_container_uls)
@@ -1195,13 +1196,6 @@ pub static MXF_H264_CODEC_ULS: [MxfH264CodecUl; 23] = [
 // Local tag batch (mxf_local_tag_batch)
 // ---------------------------------------------------------------------------
 
-fn mastering_uid(last: u8) -> Uid {
-    let mut uid = [0u8; 16];
-    uid[..13].copy_from_slice(&MXF_MASTERING_PREFIX);
-    uid[13] = last;
-    uid
-}
-
 /// `mxf_local_tag_batch` as (local tag, 16-byte UL) in table order. The
 /// order is ABI-relevant: the primer pack writes the surviving entries in
 /// this order.
@@ -1999,10 +1993,10 @@ pub fn mxf_local_tag_batch() -> Vec<(u16, Uid)> {
             ],
         ),
         // ff_mxf_mastering_display_local_tags
-        (0x8301, mastering_uid(0x01)),
-        (0x8302, mastering_uid(0x02)),
-        (0x8303, mastering_uid(0x03)),
-        (0x8304, mastering_uid(0x04)),
+        (0x8301, FF_MXF_MASTERING_DISPLAY_ULS[0]),
+        (0x8302, FF_MXF_MASTERING_DISPLAY_ULS[1]),
+        (0x8303, FF_MXF_MASTERING_DISPLAY_ULS[2]),
+        (0x8304, FF_MXF_MASTERING_DISPLAY_ULS[3]),
         // FFV1
         (
             0xDFD9,
@@ -2239,6 +2233,10 @@ pub struct MxfStreamContext {
     pub picture_descriptor_key: PictureDescriptorKey,
     /// Compression id (DNxHD).
     pub cid: i32,
+    /// `AV_PKT_DATA_MASTERING_DISPLAY_METADATA` from
+    /// `AVCodecParameters.coded_side_data` upstream (local extension, set via
+    /// [`MxfMuxer::set_mastering_display`]).
+    pub mastering_display: Option<AVMasteringDisplayMetadata>,
 }
 
 impl MxfStreamContext {
@@ -2704,6 +2702,10 @@ pub struct MxfMuxer {
     pub strict_std_compliance: i32,
 
     pub streams: Vec<MxfStreamContext>,
+    /// Per-stream mastering display metadata queued by
+    /// [`MxfMuxer::set_mastering_display`] and copied into `streams` by
+    /// `mxf_init`. Stands in for `AVCodecParameters.coded_side_data`.
+    stream_mastering_display: Vec<Option<AVMasteringDisplayMetadata>>,
     local_tags: Vec<(u16, Uid)>,
     unused_tags: Vec<bool>,
 
@@ -2797,6 +2799,7 @@ impl MxfMuxer {
             metadata: None,
             strict_std_compliance: FF_COMPLIANCE_NORMAL,
             streams: Vec::new(),
+            stream_mastering_display: Vec::new(),
             local_tags,
             unused_tags,
             footer_partition_offset: 0,
@@ -2839,6 +2842,31 @@ impl MxfMuxer {
             MxfVariant::Mxf => "mxf",
             MxfVariant::OpAtom => "mxf_opatom",
             MxfVariant::D10 => "mxf_d10",
+        }
+    }
+
+    /// Supply `AV_PKT_DATA_MASTERING_DISPLAY_METADATA` for a stream.
+    ///
+    /// This is the local stand-in for `AVCodecParameters.coded_side_data`
+    /// (which the shared codec-parameter type does not have). Call it before
+    /// [`OutputFormat::write_header`]; `mxf_init` copies the value into the
+    /// stream context and the primer/descriptor writers then behave exactly
+    /// like upstream with the side data present.
+    pub fn set_mastering_display(
+        &mut self,
+        stream_index: usize,
+        metadata: AVMasteringDisplayMetadata,
+    ) {
+        if self.stream_mastering_display.len() <= stream_index {
+            self.stream_mastering_display.resize(stream_index + 1, None);
+        }
+        self.stream_mastering_display[stream_index] = Some(metadata);
+    }
+
+    /// Clear a previously supplied mastering display metadata value.
+    pub fn clear_mastering_display(&mut self, stream_index: usize) {
+        if let Some(slot) = self.stream_mastering_display.get_mut(stream_index) {
+            *slot = None;
         }
     }
 
@@ -2964,8 +2992,9 @@ impl MxfMuxer {
             {
                 will_have_avc_tags = true;
             }
-            // Mastering display metadata has no codecpar slot (documented).
-            let _ = will_have_mastering_tags;
+            if sc.mastering_display.is_some() {
+                will_have_mastering_tags = true;
+            }
             if st.codecpar.codec_id == AV_CODEC_ID_FFV1 {
                 will_have_ffv1_tags = true;
             }
@@ -2979,7 +3008,6 @@ impl MxfMuxer {
                 will_have_rgba_descriptor = true;
             }
         }
-        will_have_mastering_tags = false;
 
         if !self.store_user_comments {
             self.mark_tag_unused(0x4406);
@@ -3418,6 +3446,7 @@ impl MxfMuxer {
         let sub_descriptor = self.streams[si].sub_descriptor;
         let codec_ul = self.streams[si].codec_ul;
         let cid = self.streams[si].cid;
+        let mastering_display = self.streams[si].mastering_display;
 
         let pix_desc = pix_desc_or_default(st.codecpar.format);
         let mut stored_width = st.codecpar.width;
@@ -3674,7 +3703,25 @@ impl MxfMuxer {
         self.write_local_tag(w, 16, 0x3201);
         w.write(&codec_ul);
 
-        // Mastering display metadata has no side-data slot (documented).
+        // Mastering display metadata (from coded_side_data upstream).
+        if let Some(md) = mastering_display {
+            if md.has_primaries != 0 {
+                self.write_local_tag(w, 12, 0x8301);
+                for p in md.display_primaries {
+                    w.wb16(rescale_mastering_chroma(p[0]));
+                    w.wb16(rescale_mastering_chroma(p[1]));
+                }
+                self.write_local_tag(w, 4, 0x8302);
+                w.wb16(rescale_mastering_chroma(md.white_point[0]));
+                w.wb16(rescale_mastering_chroma(md.white_point[1]));
+            }
+            if md.has_luminance != 0 {
+                self.write_local_tag(w, 4, 0x8303);
+                w.wb32(rescale_mastering_luma(md.max_luminance));
+                self.write_local_tag(w, 4, 0x8304);
+                w.wb32(rescale_mastering_luma(md.min_luminance));
+            }
+        }
 
         if interlaced != 0 && field_dominance != 0 {
             self.write_local_tag(w, 1, 0x3212);
@@ -5544,6 +5591,9 @@ impl MxfMuxer {
             }
             present[sc.index as usize] += 1;
             self.streams[i] = sc;
+            if let Some(md) = self.stream_mastering_display.get(i) {
+                self.streams[i].mastering_display = *md;
+            }
         }
 
         if self.is_d10() || self.is_opatom() {

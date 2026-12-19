@@ -8,8 +8,10 @@
 //!
 //! Not representable through this repo's `AVStream`/`AVCodecParameters` and
 //! therefore not exposed (see the crate docs for the full list): `need_parsing`,
-//! display aspect ratio, mastering-display/content-light side data, MCA
-//! custom channel order and audio service type side data.
+//! display aspect ratio, MCA custom channel order and audio service type side
+//! data. Mastering-display and content-light metadata (upstream
+//! `coded_side_data`) are exposed as typed per-stream values instead:
+//! [`MxfDemuxer::stream_mastering_display`] / [`MxfDemuxer::stream_content_light`].
 
 use rustmpeg_codec_core::codec_id::*;
 use rustmpeg_codec_core::codec_par::field_order;
@@ -22,6 +24,11 @@ use rustmpeg_util::{
     AVPacket, AVRational, AV_NOPTS_VALUE,
 };
 
+use crate::hdr::{
+    AVContentLightMetadata, AVMasteringDisplayMetadata, FF_MXF_APPLE_COLL_MAX_CLL,
+    FF_MXF_APPLE_COLL_MAX_FALL, FF_MXF_APPLE_COLL_PREFIX, FF_MXF_MASTERING_CHROMA_DEN,
+    FF_MXF_MASTERING_DISPLAY_PREFIX, FF_MXF_MASTERING_DISPLAY_ULS, FF_MXF_MASTERING_LUMA_DEN,
+};
 use crate::mxf::*;
 use crate::timecode::{
     av_timecode_init, av_timecode_make_string, AV_TIMECODE_FLAG_DROPFRAME,
@@ -274,6 +281,10 @@ struct Descriptor {
     color_primaries_ul: Uid,
     color_trc_ul: Uid,
     color_space_ul: Uid,
+    /// `descriptor->mastering` (`AV_PKT_DATA_MASTERING_DISPLAY_METADATA`).
+    mastering: Option<AVMasteringDisplayMetadata>,
+    /// `descriptor->coll` (`AV_PKT_DATA_CONTENT_LIGHT_LEVEL`).
+    coll: Option<AVContentLightMetadata>,
 }
 
 impl Default for Descriptor {
@@ -307,6 +318,8 @@ impl Default for Descriptor {
             color_primaries_ul: [0; 16],
             color_trc_ul: [0; 16],
             color_space_ul: [0; 16],
+            mastering: None,
+            coll: None,
         }
     }
 }
@@ -673,6 +686,11 @@ pub struct MxfDemuxer {
     pub eia608_extract: bool,
     /// `st->priv_data` for each stream: index into `groups.tracks`.
     stream_tracks: Vec<Option<usize>>,
+    /// Per-stream `AV_PKT_DATA_MASTERING_DISPLAY_METADATA`
+    /// (`st->codecpar->coded_side_data` upstream, which has no local field).
+    pub stream_mastering_display: Vec<Option<AVMasteringDisplayMetadata>>,
+    /// Per-stream `AV_PKT_DATA_CONTENT_LIGHT_LEVEL`.
+    pub stream_content_light: Vec<Option<AVContentLightMetadata>>,
 }
 
 impl Default for MxfDemuxer {
@@ -704,6 +722,8 @@ impl MxfDemuxer {
             metadata: Vec::new(),
             eia608_extract: false,
             stream_tracks: Vec::new(),
+            stream_mastering_display: Vec::new(),
+            stream_content_light: Vec::new(),
         }
     }
 
@@ -1890,6 +1910,73 @@ impl Descriptor {
                         self.pix_fmt = 99; // AV_PIX_FMT_XYZ12 (native LE alias)
                     }
                 }
+                if is_klv_key(uid, &FF_MXF_MASTERING_DISPLAY_PREFIX) {
+                    let m = self
+                        .mastering
+                        .get_or_insert_with(AVMasteringDisplayMetadata::default);
+                    if *uid == FF_MXF_MASTERING_DISPLAY_ULS[0] {
+                        for i in 0..3 {
+                            // Order: large x, large y, other (i.e. RGB).
+                            m.display_primaries[i][0] = AVRational::new(
+                                i32::from(avio_rb16(io)),
+                                FF_MXF_MASTERING_CHROMA_DEN as i32,
+                            );
+                            m.display_primaries[i][1] = AVRational::new(
+                                i32::from(avio_rb16(io)),
+                                FF_MXF_MASTERING_CHROMA_DEN as i32,
+                            );
+                        }
+                        // Check we have seen the white point.
+                        if m.white_point[0].den != 0 {
+                            m.has_primaries = 1;
+                        }
+                    }
+                    if *uid == FF_MXF_MASTERING_DISPLAY_ULS[1] {
+                        m.white_point[0] = AVRational::new(
+                            i32::from(avio_rb16(io)),
+                            FF_MXF_MASTERING_CHROMA_DEN as i32,
+                        );
+                        m.white_point[1] = AVRational::new(
+                            i32::from(avio_rb16(io)),
+                            FF_MXF_MASTERING_CHROMA_DEN as i32,
+                        );
+                        // Check we have seen the primaries.
+                        if m.display_primaries[0][0].den != 0 {
+                            m.has_primaries = 1;
+                        }
+                    }
+                    if *uid == FF_MXF_MASTERING_DISPLAY_ULS[2] {
+                        m.max_luminance = AVRational::new(
+                            avio_rb32(io) as i32,
+                            FF_MXF_MASTERING_LUMA_DEN as i32,
+                        );
+                        // Check we have seen the minimum luminance.
+                        if m.min_luminance.den != 0 {
+                            m.has_luminance = 1;
+                        }
+                    }
+                    if *uid == FF_MXF_MASTERING_DISPLAY_ULS[3] {
+                        m.min_luminance = AVRational::new(
+                            avio_rb32(io) as i32,
+                            FF_MXF_MASTERING_LUMA_DEN as i32,
+                        );
+                        // Check we have seen the maximum luminance.
+                        if m.max_luminance.den != 0 {
+                            m.has_luminance = 1;
+                        }
+                    }
+                }
+                if is_klv_key(uid, &FF_MXF_APPLE_COLL_PREFIX) {
+                    let c = self
+                        .coll
+                        .get_or_insert_with(AVContentLightMetadata::default);
+                    if *uid == FF_MXF_APPLE_COLL_MAX_CLL {
+                        c.max_cll = u32::from(avio_rb16(io));
+                    }
+                    if *uid == FF_MXF_APPLE_COLL_MAX_FALL {
+                        c.max_fall = u32::from(avio_rb16(io));
+                    }
+                }
                 if *uid == MXF_SUB_DESCRIPTOR {
                     self.sub_descriptors_refs =
                         MxfDemuxer::mxf_read_strong_ref_array(io)?;
@@ -2892,6 +2979,8 @@ impl MxfDemuxer {
         ctx.new_stream();
         let st_idx = ctx.streams.len() - 1;
         self.stream_tracks.push(None);
+        self.stream_mastering_display.push(None);
+        self.stream_content_light.push(None);
         let track_id = self.groups.tracks[track_idx].track_id;
         let track_name = self.groups.tracks[track_idx].name.clone();
         let data_def = self.groups.sequences[seq_idx].data_definition_ul;
@@ -3075,6 +3164,8 @@ impl MxfDemuxer {
             ctx.new_stream();
             let st_idx = ctx.streams.len() - 1;
             self.stream_tracks.push(Some(src_idx));
+            self.stream_mastering_display.push(None);
+            self.stream_content_light.push(None);
             ctx.streams[st_idx].id = self.groups.tracks[mat_track_idx].track_id;
 
             let descriptor = self.mxf_resolve_descriptor(
@@ -3283,6 +3374,10 @@ impl MxfDemuxer {
                     mxf_get_codec_ul(COLOR_TRC_ULS, &descriptor.color_trc_ul).id;
                 ctx.streams[st_idx].codecpar.color_space =
                     mxf_get_codec_ul(COLOR_SPACE_ULS, &descriptor.color_space_ul).id;
+                // Upstream: av_packet_side_data_add(coded_side_data). The local
+                // codec parameters have no side-data slot (documented).
+                self.stream_mastering_display[st_idx] = descriptor.mastering;
+                self.stream_content_light[st_idx] = descriptor.coll;
             } else if ctx.streams[st_idx].codecpar.codec_type == AVMEDIA_TYPE_AUDIO {
                 let container_ul =
                     mxf_get_codec_ul(SOUND_ESSENCE_CONTAINER_ULS, &essence_container_ul);

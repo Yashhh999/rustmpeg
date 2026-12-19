@@ -19,15 +19,22 @@
 //! options. Seek-back writes are replayed by [`mxfenc::MxfMuxer::patch_header`]
 //! on write-only IO.
 //!
+//! HDR static metadata (SMPTE ST 2086 mastering display and CTA-861.3 content
+//! light level) is parsed and written by [`hdr`]: upstream stores it in
+//! `AVCodecParameters.coded_side_data`, which the local codec parameters do
+//! not have, so it is exposed as typed per-stream values on the demuxer
+//! ([`mxfdec::MxfDemuxer::stream_mastering_display`],
+//! [`mxfdec::MxfDemuxer::stream_content_light`]) and supplied to the muxer
+//! with [`mxfenc::MxfMuxer::set_mastering_display`]. The primer and descriptor
+//! bytes are identical to what upstream produces from the same side data.
+//!
 //! Deliberate limits (things the surrounding `rustmpeg-format-core` /
 //! `rustmpeg-codec-core` types cannot carry, or infrastructure not ported):
 //! - `need_parsing` / parser stages are not represented: packets are the raw
 //!   demuxer output, exactly as `mxf_read_packet` produces them.
-//! - Stream display aspect ratio, mastering-display and content-light side
-//!   data, audio service-type side data and MCA custom channel maps have no
-//!   field; the MCA parser only fills the native-mask approximation. Without
-//!   mastering-display side data the muxer declares the 0x8301-0x8304 primer
-//!   entries unused, exactly like upstream does when the data is absent.
+//! - Stream display aspect ratio, audio service-type side data and MCA custom
+//!   channel maps have no field; the MCA parser only fills the native-mask
+//!   approximation.
 //! - `AVFormatContext` has no metadata dictionary: context metadata is
 //!   exposed through [`mxfdec::MxfDemuxer::metadata`] and taken by the muxer
 //!   from [`mxfenc::MxfMuxer::metadata`]. Language conversion uses the
@@ -49,6 +56,7 @@
     clippy::cast_sign_loss
 )]
 
+pub mod hdr;
 pub mod mxf;
 pub mod mxfdec;
 pub mod mxfenc;
