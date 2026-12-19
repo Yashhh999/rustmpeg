@@ -1,0 +1,17 @@
+[FORMAT]
+filename=scd_no_tracks.scd
+nb_streams=0
+nb_programs=0
+nb_stream_groups=0
+format_name=scd
+format_long_name=Square Enix SCD
+start_time=N/A
+duration=N/A
+size=48
+bit_rate=N/A
+probe_score=100
+[/FORMAT]
+[stderr]
+Input #0, scd, from 'scd_no_tracks.scd':
+  Duration: N/A, bitrate: N/A
+[rc=0]

@@ -1,0 +1,4 @@
+[stderr]
+[wc3movie @ 00000214e1a92b40] unrecognized WC3 chunk: NDX[0]
+wc3_skip_chunks.mve: Invalid data found when processing input
+[rc=1]

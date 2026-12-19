@@ -1,0 +1,4 @@
+[stderr]
+[wc3movie @ 000002a20b354c80] unrecognized WC3 chunk: AUDI
+wc3_bad_probe.mve: Invalid data found when processing input
+[rc=1]

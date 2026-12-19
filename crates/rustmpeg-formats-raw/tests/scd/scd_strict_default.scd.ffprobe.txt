@@ -1,0 +1,4 @@
+[stderr]
+[scd @ 000001dde0872ac0] SCD demuxing is experimental, add '-strict -2' if you want to use it.
+scd_strict_default.scd: Experimental feature
+[rc=1]

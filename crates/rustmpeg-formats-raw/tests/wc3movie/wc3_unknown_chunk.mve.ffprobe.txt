@@ -1,0 +1,4 @@
+[stderr]
+[wc3movie @ 0000022447d92cc0] unrecognized WC3 chunk: JUNK
+wc3_unknown_chunk.mve: Invalid data found when processing input
+[rc=1]

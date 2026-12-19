@@ -1,0 +1,3 @@
+[stderr]
+scd_bad_loop.scd: Invalid data found when processing input
+[rc=1]

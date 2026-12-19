@@ -61,6 +61,9 @@
 //!
 //! CRI audio containers HCA and AIX (demuxers) and KTX 1.0 ASTC textures
 //! (demux + byte-identical mux) complete the batch.
+//!
+//! Square Enix SCD, Amazing Studio PAF and Wing Commander III movie demuxers
+//! continue the series.
 
 #![forbid(unsafe_code)]
 
@@ -147,6 +150,7 @@ pub mod nsp;
 pub mod oma;
 pub mod omaenc;
 pub mod osq;
+pub mod paf;
 mod pcm;
 pub mod pdv;
 pub mod pmp;
@@ -163,6 +167,7 @@ pub mod rka;
 pub mod rl2;
 pub mod rsd;
 pub mod rso;
+pub mod scd;
 pub mod sds;
 pub mod sdns;
 pub mod sdr2;
@@ -190,6 +195,7 @@ pub mod wady;
 pub mod xa;
 pub mod xvag;
 pub mod wavarc;
+pub mod wc3movie;
 pub mod westwood_aud;
 pub mod wsd;
 pub mod wve;
@@ -279,6 +285,7 @@ pub use nsp::NspDemuxer;
 pub use oma::OmaDemuxer;
 pub use omaenc::OmaMuxer;
 pub use osq::OsqDemuxer;
+pub use paf::PafDemuxer;
 pub use pdv::{PdvDemuxer, PdvIndexEntry, PdvMuxer};
 pub use pmp::PmpDemuxer;
 pub use pp_bnk::PpBnkDemuxer;
@@ -290,6 +297,7 @@ pub use rka::RkaDemuxer;
 pub use rl2::Rl2Demuxer;
 pub use rsd::RsdDemuxer;
 pub use rso::{RsoDemuxer, RsoMuxer};
+pub use scd::ScdDemuxer;
 pub use sds::SdsDemuxer;
 pub use sdns::SdnsDemuxer;
 pub use sdr2::Sdr2Demuxer;
@@ -317,6 +325,7 @@ pub use xa::XaDemuxer;
 pub use xvag::XvagDemuxer;
 pub use wady::WadyDemuxer;
 pub use wavarc::WavArcDemuxer;
+pub use wc3movie::Wc3Demuxer;
 pub use westwood_aud::{WsaudDemuxer, WsaudMuxer};
 pub use wsd::WsdDemuxer;
 pub use wve::WveDemuxer;

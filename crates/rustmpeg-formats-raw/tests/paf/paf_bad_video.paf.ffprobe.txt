@@ -1,0 +1,3 @@
+[stderr]
+paf_bad_video.paf: Invalid data found when processing input
+[rc=1]

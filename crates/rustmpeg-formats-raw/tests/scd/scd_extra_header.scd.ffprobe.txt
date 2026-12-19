@@ -1,0 +1,104 @@
+[PACKET]
+codec_type=audio
+stream_index=0
+pts=0
+pts_time=0.000000
+dts=0
+dts_time=0.000000
+duration=1
+duration_time=0.000045
+size=4
+pos=2140
+flags=K__
+data_hash=MD5:dbdb01369042052f4076612f0a1171c2
+[/PACKET]
+[PACKET]
+codec_type=audio
+stream_index=0
+pts=1
+pts_time=0.000045
+dts=1
+dts_time=0.000045
+duration=1
+duration_time=0.000045
+size=4
+pos=2144
+flags=K__
+data_hash=MD5:454498adc55f37c4c26de5971275f9d3
+[/PACKET]
+[STREAM]
+index=0
+codec_name=pcm_s16be
+codec_long_name=PCM signed 16-bit big-endian
+profile=unknown
+level=-99
+codec_type=audio
+codec_tag_string=[0][0][0][0]
+codec_tag=0x0000
+sample_fmt=s16
+sample_rate=22050
+channels=2
+channel_layout=unknown
+bits_per_sample=16
+initial_padding=0
+seek_preroll=0
+id=N/A
+r_frame_rate=0/0
+avg_frame_rate=0/0
+time_base=1/22050
+start_pts=0
+start_time=0.000000
+duration_ts=2
+duration=0.000091
+bit_rate=705600
+max_bit_rate=N/A
+bits_per_raw_sample=N/A
+nb_frames=N/A
+nb_read_frames=N/A
+nb_read_packets=2
+DISPOSITION:default=0
+DISPOSITION:dub=0
+DISPOSITION:original=0
+DISPOSITION:comment=0
+DISPOSITION:lyrics=0
+DISPOSITION:karaoke=0
+DISPOSITION:forced=0
+DISPOSITION:hearing_impaired=0
+DISPOSITION:visual_impaired=0
+DISPOSITION:clean_effects=0
+DISPOSITION:attached_pic=0
+DISPOSITION:timed_thumbnails=0
+DISPOSITION:non_diegetic=0
+DISPOSITION:captions=0
+DISPOSITION:descriptions=0
+DISPOSITION:metadata=0
+DISPOSITION:dependent=0
+DISPOSITION:still_image=0
+DISPOSITION:multilayer=0
+TAG:start=2140
+TAG:loop_start=0
+TAG:loop_end=0
+[/STREAM]
+[FORMAT]
+filename=scd_extra_header.scd
+nb_streams=1
+nb_programs=0
+nb_stream_groups=0
+format_name=scd
+format_long_name=Square Enix SCD
+start_time=0.000000
+duration=0.000091
+size=2148
+bit_rate=188835164
+probe_score=100
+[/FORMAT]
+[stderr]
+[scd @ 00000264bf114c40] Estimating duration from bitrate, this may be inaccurate
+Input #0, scd, from 'scd_extra_header.scd':
+  Duration: 00:00:00.00, start: 0.000000, bitrate: 188835 kb/s
+  Stream #0:0: Audio: pcm_s16be, 22050 Hz, 2 channels, s16, 705 kb/s
+    Metadata:
+      start           : 2140
+      loop_start      : 0
+      loop_end        : 0
+[rc=0]

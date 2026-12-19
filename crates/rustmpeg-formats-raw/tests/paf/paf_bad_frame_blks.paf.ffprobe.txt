@@ -1,0 +1,3 @@
+[stderr]
+paf_bad_frame_blks.paf: Invalid data found when processing input
+[rc=1]
