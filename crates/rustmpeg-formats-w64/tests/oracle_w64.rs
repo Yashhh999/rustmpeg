@@ -416,3 +416,117 @@ fn oracle_w64_u8_padding() {
 fn oracle_w64_long_multipacket_seek() {
     check(&FIXTURES[9]);
 }
+
+/// Oracle packet tables for the `max_size` demuxer `AVOption`, captured from
+/// ffprobe 9.1 on the embedded fixtures:
+///
+/// ```text
+/// ffprobe -max_size N -show_packets -show_entries packet=size,pts,duration,pos
+/// ```
+///
+/// (fixture index, `max_size`, (size, pts, duration, pos) per packet)
+const MAX_SIZE_CASES: &[(usize, i32, &[Pkt])] = &[
+    (
+        1, // stereo16.w64
+        1000,
+        &[
+            (1000, 0, 250, 104),
+            (1000, 250, 250, 1104),
+            (1000, 500, 250, 2104),
+            (1000, 750, 250, 3104),
+            (1000, 1000, 250, 4104),
+            (1000, 1250, 250, 5104),
+            (1000, 1500, 250, 6104),
+            (1000, 1750, 250, 7104),
+            (1000, 2000, 250, 8104),
+            (1000, 2250, 250, 9104),
+            (1000, 2500, 250, 10104),
+            (1000, 2750, 250, 11104),
+            (1000, 3000, 250, 12104),
+            (1000, 3250, 250, 13104),
+            (1000, 3500, 250, 14104),
+            (1000, 3750, 250, 15104),
+            (1000, 4000, 250, 16104),
+            (640, 4250, 160, 17104),
+        ],
+    ),
+    (
+        0, // mono16.w64
+        100,
+        &[
+            (100, 0, 50, 104),
+            (100, 50, 50, 204),
+            (100, 100, 50, 304),
+            (100, 150, 50, 404),
+            (100, 200, 50, 504),
+            (100, 250, 50, 604),
+            (100, 300, 50, 704),
+            (100, 350, 50, 804),
+        ],
+    ),
+    (
+        8, // u8pad.w64 (block_align 1)
+        100,
+        &[
+            (100, 0, 100, 104),
+            (100, 100, 100, 204),
+            (100, 200, 100, 304),
+            (100, 300, 100, 404),
+            (8, 400, 8, 504),
+        ],
+    ),
+    (
+        9, // long.w64
+        1000,
+        &[
+            (1000, 0, 500, 104),
+            (1000, 500, 500, 1104),
+            (1000, 1000, 500, 2104),
+            (1000, 1500, 500, 3104),
+            (800, 2000, 400, 4104),
+        ],
+    ),
+];
+
+fn check_max_size(fixture: usize, max_size: i32, expected: &[Pkt]) {
+    let f = &FIXTURES[fixture];
+    let data = load_hex(f.hex);
+    let mut ctx = AVFormatContext::new(f.name);
+    let mut io = MemoryIo::from_slice(&data);
+    let mut d = W64Demuxer::new();
+    d.set_max_size(max_size).unwrap();
+    d.read_header(&mut ctx, &mut io)
+        .unwrap_or_else(|e| panic!("{} max_size {max_size} header: {e}", f.name));
+    for (i, &(size, pts, duration, pos)) in expected.iter().enumerate() {
+        let p = d
+            .read_packet(&mut ctx, &mut io)
+            .unwrap_or_else(|e| panic!("{} max_size {max_size} pkt {i}: {e}", f.name));
+        assert_eq!(
+            p.data().len(),
+            size,
+            "{} max_size {max_size} pkt {i} size",
+            f.name
+        );
+        assert_eq!(p.pts, pts, "{} max_size {max_size} pkt {i} pts", f.name);
+        assert_eq!(p.dts, pts, "{} max_size {max_size} pkt {i} dts", f.name);
+        assert_eq!(
+            p.duration, duration,
+            "{} max_size {max_size} pkt {i} duration",
+            f.name
+        );
+        assert_eq!(p.pos, pos, "{} max_size {max_size} pkt {i} pos", f.name);
+    }
+    assert_eq!(
+        d.read_packet(&mut ctx, &mut io).unwrap_err(),
+        AVERROR_EOF,
+        "{} max_size {max_size} eof",
+        f.name
+    );
+}
+
+#[test]
+fn oracle_w64_max_size_option() {
+    for &(fixture, max_size, expected) in MAX_SIZE_CASES {
+        check_max_size(fixture, max_size, expected);
+    }
+}

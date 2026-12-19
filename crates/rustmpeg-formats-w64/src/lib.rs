@@ -24,6 +24,11 @@
 //! - `AVIOContext` here is always seekable (`AvioRead` exposes `avio_seek`),
 //!   so the demuxer always walks past the `data` chunk like upstream does on
 //!   a seekable input.
+//! - The W64 demuxer's `max_size` `AVOption` ("max size of single packet",
+//!   `AV_OPT_TYPE_INT`, default 0 = automatic, range `[0, 1 << 22]`) is
+//!   exposed as [`W64Demuxer::set_max_size`]; `set_max_size` only derives
+//!   the PCM packet size when the option is 0. The `ignore_length` option
+//!   belongs to the WAV demuxer only and is not part of the W64 option set.
 //! - `AvioWrite` is write-only (no seek): the trailer's chunk-size / RIFF-size
 //!   / fact-sample patches are applied by [`W64Muxer::patch_trailer`] on the
 //!   finished byte buffer, mirroring upstream's `end_guid`/seek-back writes.
@@ -64,6 +69,12 @@ pub const AVPROBE_SCORE_MAX: i32 = 100;
 
 /// `AVERROR(EINVAL)`.
 const AVERROR_EINVAL: i32 = -22;
+
+/// `AVERROR(ERANGE)`: what `av_opt_set_int` returns out of range.
+const AVERROR_ERANGE: i32 = -34;
+
+/// Upper bound of the `max_size` demuxer AVOption (`1 << 22`).
+const MAX_SIZE_OPTION: i32 = 1 << 22;
 
 // ---------------------------------------------------------------------------
 // GUIDs (libavformat/w64.c)
@@ -895,7 +906,9 @@ pub struct W64Demuxer {
     data_end: i64,
     /// Upstream `AVFormatContext.data_offset`: first data byte.
     pub data_offset: i64,
-    max_size: i64,
+    /// `max_size` demuxer `AVOption`: max size of a single packet
+    /// (0 = automatic, derived from the codec parameters).
+    max_size: i32,
     pts: i64,
 }
 
@@ -903,6 +916,21 @@ impl W64Demuxer {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Set the W64 demuxer's `max_size` `AVOption` ("max size of single
+    /// packet", `AV_OPT_TYPE_INT`, default 0 = automatic).
+    ///
+    /// # Errors
+    ///
+    /// Returns `AVERROR(ERANGE)` outside the option's `[0, 1 << 22]` range,
+    /// exactly like `av_opt_set_int`.
+    pub fn set_max_size(&mut self, size: i32) -> Result<(), i32> {
+        if !(0..=MAX_SIZE_OPTION).contains(&size) {
+            return Err(AVERROR_ERANGE);
+        }
+        self.max_size = size;
+        Ok(())
     }
 
     /// `w64_probe`: > 40 bytes, riff GUID at 0 and wave GUID at 24.
@@ -1193,9 +1221,12 @@ impl InputFormat for W64Demuxer {
         io.avio_seek(data_ofs, 0)?;
         self.data_offset = data_ofs;
         self.pts = 0;
-        let par = &ctx.streams[0].codecpar;
-        let size = pcm_default_packet_size(par);
-        self.max_size = if size < 0 { 4096 } else { size };
+        // set_max_size(): an explicit max_size option wins; otherwise derive
+        // the PCM packet size from the codec parameters.
+        if self.max_size <= 0 {
+            let size = pcm_default_packet_size(&ctx.streams[0].codecpar);
+            self.max_size = if size < 0 { 4096 } else { size as i32 };
+        }
         ctx.format_name = "w64".to_string();
         ctx.format_long_name = "Sony Wave64".to_string();
         Ok(())
@@ -1226,7 +1257,7 @@ impl InputFormat for W64Demuxer {
 
         let par = &ctx.streams[0].codecpar;
         let ba = par.block_align;
-        let mut size = self.max_size;
+        let mut size = i64::from(self.max_size);
         if ba > 1 {
             if size < i64::from(ba) {
                 size = i64::from(ba);
@@ -1792,6 +1823,49 @@ mod tests {
         par.codec_id = AV_CODEC_ID_PCM_ALAW;
         par.bit_rate = 64_000;
         assert_eq!(pcm_default_packet_size(&par), 512); // 512 samples of a-law
+    }
+
+    #[test]
+    fn max_size_option_range() {
+        let mut d = W64Demuxer::new();
+        // AVOption range is [0, 1 << 22]; out of range is AVERROR(ERANGE).
+        assert_eq!(d.set_max_size(-1), Err(-34));
+        assert_eq!(d.set_max_size((1 << 22) + 1), Err(-34));
+        assert_eq!(d.set_max_size(0), Ok(()));
+        assert_eq!(d.set_max_size(1 << 22), Ok(()));
+        assert_eq!(d.set_max_size(1024), Ok(()));
+    }
+
+    #[test]
+    fn max_size_splits_packets() {
+        let data: Vec<u8> = (0..800u32).map(|i| i as u8).collect();
+        let file = w64_with_fmt(&pcm16_fmt(), &data);
+        let mut d = W64Demuxer::new();
+        d.set_max_size(100).unwrap();
+        let mut ctx = AVFormatContext::new("t.w64");
+        let mut io = MemoryIo::from_slice(&file);
+        d.read_header(&mut ctx, &mut io).unwrap();
+        let p = d.read_packet(&mut ctx, &mut io).unwrap();
+        assert_eq!(p.data().len(), 100);
+        assert_eq!(p.duration, 50);
+
+        // A max_size below block_align is rounded up to a block multiple.
+        let mut d = W64Demuxer::new();
+        d.set_max_size(1).unwrap();
+        let mut ctx = AVFormatContext::new("t.w64");
+        let mut io = MemoryIo::from_slice(&file);
+        d.read_header(&mut ctx, &mut io).unwrap();
+        let p = d.read_packet(&mut ctx, &mut io).unwrap();
+        assert_eq!(p.data().len(), 2); // block_align == 2
+
+        // max_size 0 keeps the automatic ff_pcm_default_packet_size() value.
+        let mut d = W64Demuxer::new();
+        d.set_max_size(0).unwrap();
+        let mut ctx = AVFormatContext::new("t.w64");
+        let mut io = MemoryIo::from_slice(&file);
+        d.read_header(&mut ctx, &mut io).unwrap();
+        let p = d.read_packet(&mut ctx, &mut io).unwrap();
+        assert_eq!(p.data().len(), 800); // whole data chunk: default 1024
     }
 
     #[test]
