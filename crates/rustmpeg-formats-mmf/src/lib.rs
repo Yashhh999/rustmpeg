@@ -18,8 +18,13 @@
 //!   metadata, matching upstream (`mmf_read_header` only reads their sizes).
 //! - `ATR`-declared sample rate code must be one of the five SMAF rates
 //!   (4000/8000/11025/22050/44100), else `AVERROR_INVALIDDATA`.
-//! - Upstream has no `read_seek` (only the generic index seek in
-//!   `av_seek_frame`), so this port leaves the trait's no-seek default.
+//! - Upstream has no `read_seek`; seeking is `AVFMT_GENERIC_INDEX`: the core
+//!   demux loop indexes every keyframe packet and `av_seek_frame` searches
+//!   that index through `seek_frame_generic`. The trait's no-seek default is
+//!   kept here, and the generic path is exposed through [`MmfSeekable`], a
+//!   [`SeekFormat`] adapter that runs the literal `seek.c` port against this
+//!   demuxer (`tests/oracle_mmf_extra.rs` compares its landing positions with
+//!   `ffprobe -read_intervals`).
 //! - The muxer is the `mmf` muxer: `MMMD` + `CNTI` + `OPDA` (version string) +
 //!   `ATR` + `Atsq` + `Awa` chunks, then raw ADPCM-Yamaha packets. It accepts
 //!   only an audio ADPCM-Yamaha stream (the `ONLY_DEFAULT_CODECS` rule the
@@ -46,10 +51,18 @@
 use rustmpeg_codec_core::codec_id::{AVMEDIA_TYPE_AUDIO, AV_CODEC_ID_ADPCM_YAMAHA};
 use rustmpeg_codec_core::codec_par::{AVCodecParameters, ChannelLayout};
 use rustmpeg_format_core::avio::{AvioRead, AvioWrite};
+use rustmpeg_format_core::aviobuf::SEEK_CUR;
 use rustmpeg_format_core::context::{flags, AVFormatContext, InputFormat, OutputFormat};
+use rustmpeg_format_core::demux::{is_relative, RELATIVE_TS_BASE};
+use rustmpeg_format_core::format::AVFMT_GENERIC_INDEX;
+use rustmpeg_format_core::seek::{
+    av_add_index_entry, ff_reduce_index, SeekCaps, SeekContext, SeekFormat, SeekIo,
+    AVINDEX_KEYFRAME,
+};
 use rustmpeg_util::intreadwrite::{av_rb32, av_rl32, av_wb32};
 use rustmpeg_util::{
-    pkt_flag, AVPacket, AVRational, AVERROR_EOF, AVERROR_INVALIDDATA, AVERROR_PATCHWELCOME,
+    pkt_flag, AVPacket, AVRational, AV_NOPTS_VALUE, AVERROR_EOF, AVERROR_INVALIDDATA,
+    AVERROR_PATCHWELCOME,
 };
 
 /// `AVPROBE_SCORE_MAX`.
@@ -212,6 +225,33 @@ impl MmfDemuxer {
             0
         }
     }
+
+    /// The read half of `mmf_read_packet` (`av_get_packet`): up to `MAX_SIZE`
+    /// bytes of the `Awa` payload, short at EOF, or `AVERROR_EOF`. Returns the
+    /// packet position (taken before the read, like `av_get_packet`) and the
+    /// payload. Shared by [`MmfDemuxer::read_packet`] and
+    /// [`MmfSeekable`]'s `SeekFormat::read_packet`.
+    fn read_raw_packet(&mut self, io: &mut dyn AvioRead) -> Result<(i64, Vec<u8>), i32> {
+        let left = self.data_end - io.avio_tell();
+        let size = left.min(MAX_SIZE);
+        if io.avio_eof() || size <= 0 {
+            return Err(AVERROR_EOF);
+        }
+        let pos = io.avio_tell();
+        let mut buf = vec![0u8; size as usize];
+        let mut n = 0usize;
+        while n < buf.len() {
+            match io.avio_read(&mut buf[n..]) {
+                Ok(0) | Err(_) => break,
+                Ok(k) => n += k,
+            }
+        }
+        if n == 0 {
+            return Err(AVERROR_EOF);
+        }
+        buf.truncate(n);
+        Ok((pos, buf))
+    }
 }
 
 impl InputFormat for MmfDemuxer {
@@ -301,24 +341,7 @@ impl InputFormat for MmfDemuxer {
         ctx: &mut AVFormatContext,
         io: &mut dyn AvioRead,
     ) -> Result<AVPacket, i32> {
-        let left = self.data_end - io.avio_tell();
-        let size = left.min(MAX_SIZE);
-        if io.avio_eof() || size <= 0 {
-            return Err(AVERROR_EOF);
-        }
-        let pos = io.avio_tell();
-        let mut buf = vec![0u8; size as usize];
-        let mut n = 0usize;
-        while n < buf.len() {
-            match io.avio_read(&mut buf[n..]) {
-                Ok(0) | Err(_) => break,
-                Ok(k) => n += k,
-            }
-        }
-        if n == 0 {
-            return Err(AVERROR_EOF);
-        }
-        buf.truncate(n);
+        let (pos, buf) = self.read_raw_packet(io)?;
 
         let par = &ctx.streams[0].codecpar;
         let mut pkt = AVPacket::new(&buf);
@@ -326,12 +349,183 @@ impl InputFormat for MmfDemuxer {
         pkt.pos = pos;
         pkt.pts = self.pts;
         pkt.dts = self.pts;
-        pkt.duration = audio_frame_duration(par, n);
+        pkt.duration = audio_frame_duration(par, buf.len());
         pkt.time_base = ctx.streams[0].time_base;
         // ffprobe reports every MMF audio packet with AV_PKT_FLAG_KEY.
         pkt.flags = pkt_flag::KEY;
         self.pts += pkt.duration;
         Ok(pkt)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Generic index seek (AVFMT_GENERIC_INDEX)
+// ---------------------------------------------------------------------------
+
+/// [`SeekIo`] adapted to [`AvioRead`] so the demuxer's packet reader can run
+/// on the IO context that `seek.c` drives.
+struct SeekIoAvioRead<'a> {
+    io: &'a mut dyn SeekIo,
+    /// `AVIOContext.eof_reached`: sticky until the next successful seek.
+    eof: bool,
+    /// `avio_size()` captured when the bridge is created.
+    size: i64,
+}
+
+impl AvioRead for SeekIoAvioRead<'_> {
+    fn avio_read(&mut self, buf: &mut [u8]) -> Result<usize, i32> {
+        let n = self.io.read(buf);
+        match n.cmp(&0) {
+            std::cmp::Ordering::Less => Err(n),
+            std::cmp::Ordering::Equal => {
+                self.eof = true;
+                Ok(0)
+            }
+            std::cmp::Ordering::Greater => Ok(n as usize),
+        }
+    }
+
+    fn avio_read_line(&mut self, buf: &mut [u8]) -> Result<usize, i32> {
+        let mut n = 0usize;
+        while n < buf.len() {
+            let mut b = [0u8; 1];
+            if self.avio_read(&mut b)? == 0 {
+                break;
+            }
+            buf[n] = b[0];
+            n += 1;
+            if b[0] == b'\n' {
+                break;
+            }
+        }
+        Ok(n)
+    }
+
+    fn avio_seek(&mut self, offset: i64, whence: i32) -> Result<i64, i32> {
+        let pos = self.io.seek(offset, whence);
+        if pos < 0 {
+            Err(pos as i32)
+        } else {
+            self.eof = false;
+            Ok(pos)
+        }
+    }
+
+    fn avio_tell(&mut self) -> i64 {
+        self.io.seek(0, SEEK_CUR)
+    }
+
+    fn avio_size(&self) -> i64 {
+        self.size
+    }
+
+    fn avio_eof(&self) -> bool {
+        self.eof
+    }
+}
+
+/// Adapter that runs the generic index seek path (`AVFMT_GENERIC_INDEX`,
+/// `libavformat/seek.c`) against an MMF input.
+///
+/// `mmf.c` has no `read_seek`: seeking works because the core demux loop
+/// indexes keyframe packets and `av_seek_frame` falls back to
+/// `seek_frame_generic`. [`SeekFormat`] is this workspace's model of that
+/// vtable; this adapter supplies the pieces the MMF demuxer contributes -
+/// `read_packet` with the index insertion `av_read_frame` performs - and
+/// reports the `AVFMT_GENERIC_INDEX` format flag. Drive it with
+/// [`av_seek_frame`](rustmpeg_format_core::seek::av_seek_frame) or
+/// [`avformat_seek_file`](rustmpeg_format_core::seek::avformat_seek_file).
+///
+/// Build it from the demuxer and context after `read_header`; the
+/// [`SeekContext`] `data_offset` should be the first packet position (what
+/// `avformat_open_input` records as `s->data_offset` after `read_header`).
+pub struct MmfSeekable {
+    demux: MmfDemuxer,
+    ctx: AVFormatContext,
+}
+
+impl MmfSeekable {
+    #[must_use]
+    pub fn new(demux: MmfDemuxer, ctx: AVFormatContext) -> Self {
+        Self { demux, ctx }
+    }
+
+    #[must_use]
+    pub fn demuxer(&self) -> &MmfDemuxer {
+        &self.demux
+    }
+
+    #[must_use]
+    pub fn context(&self) -> &AVFormatContext {
+        &self.ctx
+    }
+}
+
+impl SeekFormat for MmfSeekable {
+    fn caps(&self) -> SeekCaps {
+        // No read_seek / read_seek2 / read_timestamp in ff_mmf_demuxer.
+        SeekCaps {
+            read_packet: true,
+            ..SeekCaps::default()
+        }
+    }
+
+    fn iformat_flags(&self) -> i32 {
+        // ff_mmf_demuxer.p.flags = AVFMT_GENERIC_INDEX.
+        AVFMT_GENERIC_INDEX
+    }
+
+    /// `av_read_frame()`: read one packet, then index it when it is a
+    /// keyframe with a timestamp (`ff_reduce_index` + `av_add_index_entry`).
+    fn read_packet(
+        &mut self,
+        s: &mut SeekContext,
+        io: &mut dyn SeekIo,
+        pkt: &mut AVPacket,
+    ) -> i32 {
+        let mut bridge = SeekIoAvioRead {
+            size: io.size(),
+            io,
+            eof: false,
+        };
+        let (pos, buf) = match self.demux.read_raw_packet(&mut bridge) {
+            Ok(v) => v,
+            Err(e) => return e,
+        };
+
+        let duration = audio_frame_duration(&self.ctx.streams[0].codecpar, buf.len());
+        // compute_pkt_fields() for this one-in-one-out audio stream: the
+        // packet timestamp continues from cur_dts; av_read_frame() then
+        // strips the RELATIVE_TS_BASE offset.
+        let pts = {
+            let st = &mut s.streams[0];
+            let raw = st.cur_dts;
+            let pts = if is_relative(raw) {
+                raw.wrapping_sub(RELATIVE_TS_BASE)
+            } else {
+                raw
+            };
+            // cur_dts = av_add_stable(tb, pts, duration, 1): exact addition
+            // because the duration is already in the stream time base.
+            st.cur_dts = raw.saturating_add(duration);
+            pts
+        };
+
+        *pkt = AVPacket::new(&buf);
+        pkt.stream_index = 0;
+        pkt.pos = pos;
+        pkt.pts = pts;
+        pkt.dts = pts;
+        pkt.duration = duration;
+        pkt.time_base = self.ctx.streams[0].time_base;
+        pkt.flags = pkt_flag::KEY;
+
+        if pkt.flags & pkt_flag::KEY != 0 && pkt.dts != AV_NOPTS_VALUE {
+            ff_reduce_index(s, 0);
+            av_add_index_entry(&mut s.streams[0], pkt.pos, pkt.dts, 0, 0, AVINDEX_KEYFRAME);
+        }
+
+        buf.len() as i32
     }
 }
 
