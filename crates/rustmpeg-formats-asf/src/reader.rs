@@ -117,6 +117,11 @@ impl<'a> AsfReader<'a> {
     }
 
     pub fn skip(&mut self, n: i64) {
+        // avio_skip() is avio_seek(SEEK_CUR): a zero offset returns early
+        // without touching the sticky EOF flag (unlike a successful seek).
+        if n == 0 {
+            return;
+        }
         let _ = self.seek(n, 1);
     }
 

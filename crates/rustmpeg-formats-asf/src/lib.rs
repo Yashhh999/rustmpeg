@@ -13,6 +13,7 @@
 //!   and the seek-back header patch.
 //! - [`asfcrypt`]: `asfcrypt.c` - ASF DRM payload decryption (MultiSwap
 //!   around RC4 and DES from `rustmpeg-util`).
+//! - [`xwma`]: `xwma.c` - the RIFF/XWMA (XAudio 2) WMA demuxer.
 
 #![forbid(unsafe_code)]
 // The port mirrors C integer conversions with explicit `as` casts; the
@@ -31,6 +32,8 @@ pub mod guid;
 pub mod lang;
 pub mod reader;
 pub mod riff;
+pub mod xwma;
 
 pub use asfdec::AsfDemuxer;
 pub use asfenc::{AsfMuxer, AsfMuxerOptions};
+pub use xwma::XwmaDemuxer;
