@@ -30,13 +30,22 @@
 //!   (one entry per packet read, keyed by the pts at read time). This port
 //!   has no generic `seek_frame_generic` fallback, so `read_seek` mirrors
 //!   `voc_read_seek` exactly and returns -1 where upstream defers to it.
+//!   The trait only carries `by_bytes`, so [`VocDemuxer::read_seek_flags`]
+//!   exposes the raw `flags` word of upstream's `read_seek` callback:
+//!   `AVSEEK_FLAG_BACKWARD` selects the last index entry at or before the
+//!   requested timestamp instead of the first one at or after it.
+//! - `avpriv_set_pts_info(st, 64, 1, sample_rate)` also sets
+//!   `st.pts_wrap_bits = 64`; the demuxer mirrors that next to every
+//!   `time_base` assignment (an invalid rate is ignored, as upstream does).
 //! - `st.start_time` is set to 0 when the lazily-created stream appears
 //!   (`avformat_find_stream_info` would derive the same from packet 0).
 //! - The muxer writes no patch/sample-count fields: upstream `vocenc.c`
 //!   writes every block length inline and only terminates with a 0 byte in
-//!   `voc_write_trailer`. Codec tags are resolved from the codec id exactly
-//!   like `init_muxer()` in `libavformat/mux.c` (the tag is always
-//!   overwritten from the VOC tag list).
+//!   `voc_write_trailer`. Codec tags follow `init_muxer()`
+//!   (`libavformat/mux.c`): a caller-provided tag is kept when
+//!   `validate_codec_tag()` accepts it (and `AVERROR_INVALIDDATA` is
+//!   returned otherwise), while a zero tag is resolved from the codec id
+//!   through the VOC tag list.
 //! - Defensive deviation: the upstream muxer would divide by zero for a
 //!   zero sample rate; this port returns `AVERROR(EINVAL)` instead.
 
@@ -49,7 +58,7 @@ use rustmpeg_codec_core::codec_id::{
     AVMEDIA_TYPE_AUDIO,
 };
 use rustmpeg_codec_core::codec_par::AVCodecParameters;
-use rustmpeg_format_core::avio::{AvioRead, AvioWrite};
+use rustmpeg_format_core::avio::{AVSEEK_FLAG_BACKWARD, AVSEEK_FLAG_BYTE, AvioRead, AvioWrite};
 use rustmpeg_format_core::context::{AVFormatContext, AVStream, InputFormat, OutputFormat};
 use rustmpeg_util::intreadwrite::{av_rl16, av_rl24, av_rl32, av_wl16, av_wl24, av_wl32};
 use rustmpeg_util::{
@@ -122,6 +131,56 @@ pub fn voc_codec_get_tag(codec_id: i32) -> u32 {
         }
     }
     0
+}
+
+/// `av_toupper` for one byte of a fourcc (ASCII letters only).
+fn av_toupper(c: u32) -> u32 {
+    if (u32::from(b'a')..=u32::from(b'z')).contains(&c) {
+        c - u32::from(b'a') + u32::from(b'A')
+    } else {
+        c
+    }
+}
+
+/// `ff_toupper4` (`libavformat/internal.h`): uppercase each fourcc byte.
+#[must_use]
+pub fn ff_toupper4(x: u32) -> u32 {
+    av_toupper(x & 0xFF)
+        | (av_toupper((x >> 8) & 0xFF) << 8)
+        | (av_toupper((x >> 16) & 0xFF) << 16)
+        | (av_toupper((x >> 24) & 0xFF) << 24)
+}
+
+/// `validate_codec_tag()` (`libavformat/mux.c`) restricted to the single VOC
+/// tag list and the default `strict_std_compliance`
+/// (`FF_COMPLIANCE_NORMAL`). Returns `true` when the tag may be used.
+///
+/// Rules: tag + id in the table -> OK; tag in the table with another id ->
+/// fail; id in the table with another tag -> fail at normal strictness;
+/// neither in the table -> OK.
+#[must_use]
+pub fn validate_codec_tag(codec_id: i32, codec_tag: u32) -> bool {
+    let uppercase_tag = ff_toupper4(codec_tag);
+    let mut id = AV_CODEC_ID_NONE;
+    let mut tag: i64 = -1;
+    for &(cid, t) in VOC_CODEC_TAGS {
+        if cid == AV_CODEC_ID_NONE {
+            break;
+        }
+        if ff_toupper4(t) == uppercase_tag {
+            id = cid;
+            if cid == codec_id {
+                return true;
+            }
+        }
+        if cid == codec_id {
+            tag = i64::from(t);
+        }
+    }
+    if id != AV_CODEC_ID_NONE {
+        return false;
+    }
+    tag < 0
 }
 
 /// `av_get_exact_bits_per_sample` subset for the codecs VOC can carry
@@ -324,7 +383,11 @@ impl VocDemuxer {
                             par.sample_rate = sample_rate;
                         }
                         if par.sample_rate > 0 {
+                            // avpriv_set_pts_info(st, 64, 1, sample_rate):
+                            // time base plus the 64-bit pts wrap; invalid
+                            // rates are ignored (upstream returns early).
                             st.time_base = AVRational::new(1, par.sample_rate);
+                            st.pts_wrap_bits = 64;
                         }
                         par.ch_layout.nb_channels = channels;
                         par.bits_per_coded_sample = av_get_bits_per_sample(par.codec_id);
@@ -358,7 +421,11 @@ impl VocDemuxer {
                     if par.sample_rate == 0 {
                         par.sample_rate = avio_rl32(io) as i32;
                         if par.sample_rate > 0 {
+                            // avpriv_set_pts_info(st, 64, 1, sample_rate):
+                            // time base plus the 64-bit pts wrap; invalid
+                            // rates are ignored (upstream returns early).
                             st.time_base = AVRational::new(1, par.sample_rate);
+                            st.pts_wrap_bits = 64;
                         }
                         par.bits_per_coded_sample = i32::from(avio_r8(io));
                         channels = i32::from(avio_r8(io));
@@ -540,15 +607,39 @@ impl InputFormat for VocDemuxer {
         ctx: &mut AVFormatContext,
         io: &mut dyn AvioRead,
         ts: i64,
-        _by_bytes: bool,
+        by_bytes: bool,
     ) -> Result<(), i32> {
-        // `voc_read_seek`: AVSEEK_FLAG_BYTE is handled before read_seek
-        // upstream, so it never reaches here (same precedent as the AU
-        // port's ff_pcm_read_seek).
+        // `voc_read_seek` only sees the flags word; AVSEEK_FLAG_BYTE is
+        // handled before read_seek upstream, and the index search ignores it
+        // (same precedent as the TTA port's tta_read_seek).
+        let flags = if by_bytes { AVSEEK_FLAG_BYTE } else { 0 };
+        self.read_seek_flags(ctx, io, ts, flags)
+    }
+}
+
+impl VocDemuxer {
+    /// `voc_read_seek` with upstream's raw `flags` word:
+    /// `av_index_search_timestamp(st, timestamp, flags)` only reacts to
+    /// `AVSEEK_FLAG_BACKWARD` (all VOC index entries are keyframes, so
+    /// `AVSEEK_FLAG_ANY` changes nothing): without it the first entry at or
+    /// after `ts` is selected, with it the last entry at or before `ts`.
+    ///
+    /// # Errors
+    /// `AVERROR(EINVAL)` when no stream exists yet; `-1` when upstream would
+    /// fall back to `seek_frame_generic()` (no entry at or after `ts`, or
+    /// the last entry selected).
+    pub fn read_seek_flags(
+        &mut self,
+        ctx: &mut AVFormatContext,
+        io: &mut dyn AvioRead,
+        ts: i64,
+        flags: i32,
+    ) -> Result<(), i32> {
         if ctx.streams.is_empty() {
             return Err(-22); // AVERROR(EINVAL)
         }
-        let index = self.index_search_timestamp(ts, false);
+        let backward = flags & AVSEEK_FLAG_BACKWARD != 0;
+        let index = self.index_search_timestamp(ts, backward);
         let n = self.index.len();
         if index >= 0 && (index as usize) < n.saturating_sub(1) {
             let e = self.index[index as usize];
@@ -622,9 +713,16 @@ impl OutputFormat for VocMuxer {
         if ctx.streams.len() != 1 || ctx.streams[0].codecpar.codec_type != AVMEDIA_TYPE_AUDIO {
             return Err(AVERROR_PATCHWELCOME);
         }
-        // init_muxer(): the tag is always taken from the muxer's tag list.
+        // init_muxer(): keep an acceptable caller tag, otherwise derive it
+        // from the VOC tag list.
         let par = &mut ctx.streams[0].codecpar;
-        par.codec_tag = voc_codec_get_tag(par.codec_id);
+        if par.codec_tag != 0 {
+            if !validate_codec_tag(par.codec_id, par.codec_tag) {
+                return Err(AVERROR_INVALIDDATA);
+            }
+        } else {
+            par.codec_tag = voc_codec_get_tag(par.codec_id);
+        }
         if par.codec_tag == 0 && par.codec_id != AV_CODEC_ID_PCM_U8 {
             return Err(-22); // AVERROR(EINVAL)
         }
