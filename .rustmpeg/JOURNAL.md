@@ -3983,3 +3983,8 @@
 - Oracle: 7 new fixtures (superframes, plain, surround, junk variants, truncated) match ffprobe 9.1 on every stream field and packet, and passthrough remux is byte-identical (packets tile the input). 8 + 14 tests green.
 - Traps: dependent substreams are skipped by the sync scan, not by frame size; the flushed packet never runs got_frame (stale rate/duration); duration is computed BEFORE the packet's own probe decode; back-filled durations must be written back into output packets; ac3_decode_frame treats <=16 trailing bytes as padding; byte-swapped 0x770B is handled by the probe only.
 - Limits: leading junk is discarded by read_header; the is_eac3 latch covers the whole file; the probe decoder is header-level.
+
+## wave-291 - FLAC audit complete (2026-12-20)
+- Full audit table for flacdec/flacenc/flac_picture/flacenc_header recorded in the crate docs. Fixes: attached_pic packet populated exactly like ff_add_attached_pic, native layout check now 5.0(side)/5.1(side)/6.1 (0x607/0x60F/0x70F, confirmed against ffmpeg), demuxer default masks corrected to flac_channel_layouts[], truncated non-last metadata block -> AVERROR_EOF (ffprobe prints End of file), sscanf width counts the sign.
+- Oracle: all embedded ffprobe records match (tags, masks, ReplayGain, CUESHEET, SEEKTABLE+seek, cover art, ID3-prefixed, raw frames, probe scores), plus new multichannel/back-mask/truncated fixtures and byte-identical mux round-trips. 47 + 1 + 9 + 13 + 4 tests.
+- Limits: flac_read_timestamp not ported (needs the FLAC parser + AVCodecContext); ID3v2 payload parsing is outside the crate; packet boundaries come from the crate's own walker.
