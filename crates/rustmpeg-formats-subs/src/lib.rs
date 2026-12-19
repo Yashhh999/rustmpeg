@@ -4,10 +4,12 @@
 //! Scaffold only; implementations by Agent-Subs-A / Agent-Subs-B (wave-58).
 #![forbid(unsafe_code)]
 
+pub mod aqtitle;
 pub mod ass;
 pub mod jacosub;
 pub mod microdvd;
 pub mod mpl2;
+pub mod mpsub;
 pub mod pjs;
 pub mod realtext;
 pub mod sami;
