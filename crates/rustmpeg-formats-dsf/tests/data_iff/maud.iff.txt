@@ -1,0 +1,2 @@
+stream idx=0 codec_id=283 codec_type=audio sample_rate=16000 channels=2 mask=3 time_base=1/16000 width=0 height=0 sar=0/1 tag=0x00000000 bit_rate=256000 duration_ts=350 extradata_size=0
+pkt stream=0 size=700 duration=350 pos=60 pts=0

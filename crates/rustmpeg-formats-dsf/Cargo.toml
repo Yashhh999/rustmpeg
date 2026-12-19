@@ -12,5 +12,8 @@ rustmpeg-util = { path = "../rustmpeg-util" }
 rustmpeg-codec-core = { path = "../rustmpeg-codec-core" }
 rustmpeg-format-core = { path = "../rustmpeg-format-core" }
 
+[dev-dependencies]
+rustmpeg-codecs-audio = { path = "../rustmpeg-codecs-audio" }
+
 [lints]
 workspace = true

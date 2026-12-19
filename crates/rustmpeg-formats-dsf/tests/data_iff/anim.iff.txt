@@ -1,0 +1,6 @@
+stream idx=0 codec_id=305 codec_type=audio sample_rate=8000 channels=1 mask=4 time_base=1/8000 width=0 height=0 sar=0/1 tag=0x00000000 bit_rate=64000 duration_ts=N/A extradata_size=0
+stream idx=1 codec_id=136 codec_type=video sample_rate=0 channels=0 mask=0 time_base=1/60 width=16 height=8 sar=10/11 tag=0x4d494e41 bit_rate=0 duration_ts=N/A extradata_size=47
+pkt stream=1 size=180 duration=10 pos=12 pts=0
+pkt stream=0 size=8 duration=8 pos=2147483647 pts=0
+pkt stream=1 size=76 duration=7 pos=200 pts=10
+pkt stream=1 size=68 duration=9 pos=284 pts=17

@@ -1,0 +1,2 @@
+stream idx=0 codec_id=285 codec_type=audio sample_rate=8000 channels=1 mask=4 time_base=1/8000 width=0 height=0 sar=0/1 tag=0x00000000 bit_rate=64000 duration_ts=400 extradata_size=0
+pkt stream=0 size=400 duration=400 pos=60 pts=0

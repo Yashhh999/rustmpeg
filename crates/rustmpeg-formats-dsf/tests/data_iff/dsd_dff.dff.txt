@@ -1,0 +1,10 @@
+stream idx=0 codec_id=468 codec_type=audio sample_rate=352800 channels=2 mask=3 time_base=1/352800 width=0 height=0 sar=0/1 tag=0x20445344 bit_rate=5644800 duration_ts=1500 extradata_size=0
+stag 0 comment_time=2028-01-01 01:01
+tag title=Test Tune
+tag artist=Artist
+tag channel_comment=hello
+tag channel2_comment=chan
+tag pcm_source_comment=pcm
+tag file_revision=revise
+tag comment=misc
+pkt stream=0 size=3000 duration=1500 pos=336 pts=0

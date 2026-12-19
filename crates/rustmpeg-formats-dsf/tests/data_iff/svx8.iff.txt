@@ -1,0 +1,6 @@
+stream idx=0 codec_id=305 codec_type=audio sample_rate=8000 channels=2 mask=3 time_base=1/8000 width=0 height=0 sar=0/1 tag=0x00000000 bit_rate=128000 duration_ts=300 extradata_size=0
+tag title=Svx Name
+tag artist=Svx Author
+tag comment=An annotation
+tag copyright=2026
+pkt stream=0 size=600 duration=300 pos=128 pts=0

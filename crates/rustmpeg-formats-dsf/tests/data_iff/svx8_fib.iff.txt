@@ -1,0 +1,2 @@
+stream idx=0 codec_id=449 codec_type=audio sample_rate=11025 channels=1 mask=4 time_base=1/11025 width=0 height=0 sar=0/1 tag=0x00000000 bit_rate=44100 duration_ts=1200 extradata_size=0
+pkt stream=0 size=600 duration=1200 pos=48 pts=0

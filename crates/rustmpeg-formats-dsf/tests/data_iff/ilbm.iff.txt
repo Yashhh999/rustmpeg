@@ -1,0 +1,2 @@
+stream idx=0 codec_id=136 codec_type=video sample_rate=0 channels=0 mask=0 time_base=1/90000 width=16 height=8 sar=10/11 tag=0x4d424c49 bit_rate=0 duration_ts=N/A extradata_size=47
+pkt stream=0 size=256 duration=N/A pos=114 pts=N/A

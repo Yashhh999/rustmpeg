@@ -1,6 +1,9 @@
 //! DSF (DSD Stream File) demuxer — port of `libavformat/dsfdec.c`
 //! (`dsf_probe`, `dsf_read_header`, `dsf_read_packet`, `read_id3`).
 //!
+//! Also hosts the DSS (Digital Speech Standard) demuxer from
+//! `libavformat/dss.c` (see [`dss`]).
+//!
 //! Container layout: a 28-byte `DSD ` chunk (chunk size 28, file size,
 //! ID3 pointer), a 52-byte `fmt ` chunk (version, format id, channel type,
 //! channel count, DSD sample rate, bit order, sample count, block size,
@@ -19,6 +22,9 @@
 //!   follows the C per-channel read/skip loop literally.
 
 #![forbid(unsafe_code)]
+
+pub mod dss;
+pub mod iff;
 
 use rustmpeg_codec_core::codec_id::*;
 use rustmpeg_format_core::avio::AvioRead;
