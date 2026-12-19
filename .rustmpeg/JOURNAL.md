@@ -3832,3 +3832,7 @@
 - read_header now models find_stream_info: sample rate and (AC-3) layout follow the LAST COMMITTED frame while E-AC-3 layout comes from the first decoded probe frame; codec_id is the raw demuxer id (latched by the probe). E-AC-3 keeps the first decoded frame's bit rate and stops the AC-3 average after the latch. Packet durations use each frame's own rate with AV_ROUND_DOWN (1536@44.1k = 3134); the flushed packet sees stale values.
 - Oracle: six mixed AC-3/E-AC-3 chains match ffprobe field-for-field (codec, rate, channels, bit rate, duration) and every passthrough remux is byte-identical; single-frame-at-EOF and frame+junk cases assert ffprobe's 48000-vs-0 sample rate. 7 + 13 tests green.
 - Traps: the final frame is never committed (EOF flush skips the got_frame block) - a lone frame gets parameters from the probe decoder but frame+junk only gets ch_layout; E-AC-3 parser updates rate but not layout.
+
+## wave-262 - SIMD batch 3: no_rnd y2 half-pel + y2/xy2 SAD (2026-12-19)
+- hpeldsp put/avg_no_rnd_pixels_y2 (NO_RND_PIXELS_Y2, a complement/pavgb/complement floor average - NOT the rounded pavgb) and me_cmp sad_y2/sad_xy2 ported as AVX2 intrinsics with scalar references and runtime dispatch. 9 + 11 + 11 + 11 tests green in-tree.
+- Traps: pixelutils.asm in 9.1 has only sad_8x8/16x16/32x32 (no sad_8x4/16x8); packuswb is per-128-bit-lane but the unpack order keeps pixels ordered; accumulation is exact u64 where the asm's paddw could wrap.
