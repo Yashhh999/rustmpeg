@@ -16,7 +16,7 @@ use rustmpeg_util::{
     AVERROR_PATCHWELCOME, AV_NOPTS_VALUE,
 };
 
-use crate::ape_tag::ape_parse_tag;
+use crate::ape_tag::{ape_parse_tag, ape_tag_fields};
 use crate::bytes::ByteReader;
 
 /// Earliest container version understood by ape.c.
@@ -387,10 +387,11 @@ impl ApeDemuxer {
             AV_NOPTS_VALUE
         };
 
-        // Trailing APE tag (metadata; the final packet size already included
-        // the tag bytes, exactly like upstream, because it is computed from
-        // the file size before this).
-        self.apetag_start = ape_parse_tag(r.io(), &mut self.tags);
+        // Trailing APE tag (metadata and tag-payload streams; the final
+        // packet size already included the tag bytes, exactly like upstream,
+        // because it is computed from the file size before this).
+        self.apetag_start = ape_parse_tag(ctx, r.io());
+        self.tags = ape_tag_fields(ctx.metadata.as_ref());
         let _ = r.seek(0, 0);
 
         self.header = h;

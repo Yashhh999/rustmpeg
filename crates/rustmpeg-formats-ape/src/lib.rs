@@ -6,7 +6,9 @@
 //!   frame table construction, packet emission `[nblocks LE][skip LE]` +
 //!   word-aligned frame data, seektable-based seek)
 //! - `libavformat/apetag.c` (APE tag footer/header parsing for tags at the
-//!   end of the file; text fields are exposed on [`ApeDemuxer::tags`])
+//!   end of the file: text fields go to `AVFormatContext::metadata` and
+//!   [`ApeDemuxer::tags`], binary fields create attached-picture/attachment
+//!   streams exactly like upstream)
 //!
 //! The APE decoder (`rustmpeg-codecs-audio::apedec`) consumes exactly the
 //! packets produced here: an 8-byte prefix with the block count and initial
@@ -19,7 +21,8 @@ pub mod ape_tag;
 pub mod demux;
 
 pub use ape_tag::{
-    ape_parse_tag, APE_TAG_FOOTER_BYTES, APE_TAG_HEADER_BYTES, APE_TAG_PREAMBLE, APE_TAG_VERSION,
+    ape_parse_tag, ape_tag_fields, ApeTagFields, APE_TAG_FOOTER_BYTES, APE_TAG_HEADER_BYTES,
+    APE_TAG_PREAMBLE, APE_TAG_VERSION,
 };
 pub use demux::{
     ApeDemuxer, ApeFrame, ApeHeader, APE_EXTRADATA_SIZE, APE_MAX_VERSION, APE_MIN_VERSION,

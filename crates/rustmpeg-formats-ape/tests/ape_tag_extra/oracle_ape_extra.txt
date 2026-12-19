@@ -1,0 +1,57 @@
+# FFmpeg 9.1 (Gyan build) oracle for the APE tag extension fixtures.
+# Generated with ffprobe -show_format -show_streams and ffmpeg -map 0:v -c copy -f data.
+# FILE|<name> PROBE|<score> FORMAT|<name> FMTTAG|<k=v> (in order)
+# STREAM|<index>|<codec_type>|<codec_name>|<attached_pic>|<extradata_size>|<time_base>
+# STREAMTAG|<k=v> (in order), PIC|<size>|<fnv1a32> of the attached picture payload, END
+FILE|text_fields.ape
+PROBE|100
+FORMAT|ape
+FMTTAG|Artist=World
+FMTTAG|Title=Bye
+FMTTAG|Comment=tag test
+STREAM|0|audio|ape|0|6|1/44100
+END
+FILE|cover_png.ape
+PROBE|100
+FORMAT|ape
+FMTTAG|Artist=Someone
+STREAM|0|audio|ape|0|6|1/44100
+STREAM|1|video|png|1|0|1/90000
+STREAMTAG|Cover Art (Front)=cover.png
+PIC|73|d061443e
+END
+FILE|attach_bin.ape
+PROBE|100
+FORMAT|ape
+STREAM|0|audio|ape|0|6|1/44100
+STREAM|1|attachment||0|24|1/90000
+STREAMTAG|notes=notes.txt
+END
+FILE|no_payload.ape
+PROBE|100
+FORMAT|ape
+FMTTAG|Title=After
+STREAM|0|audio|ape|0|6|1/44100
+STREAM|1|unknown||0|0|1/90000
+END
+FILE|tag_header.ape
+PROBE|100
+FORMAT|ape
+FMTTAG|Title=Header Tag
+STREAM|0|audio|ape|0|6|1/44100
+END
+FILE|bad_key.ape
+PROBE|100
+FORMAT|ape
+FMTTAG|Good=yes
+STREAM|0|audio|ape|0|6|1/44100
+END
+FILE|multi_tag.ape
+PROBE|100
+FORMAT|ape
+FMTTAG|Album=Four Frames
+STREAM|0|audio|ape|0|6|1/44100
+STREAM|1|video|mjpeg|1|0|1/90000
+STREAMTAG|Cover Art (Front)=front.jpg
+PIC|225|427689d2
+END
