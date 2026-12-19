@@ -3932,3 +3932,8 @@
 ## wave-280 - util batch 20: version, xga_font_data (+ oracle for log2_tab/timecode_internal) (2026-12-20)
 - version.rs (avutil_version/av_version_info/configuration/license + LIBAVUTIL_VERSION_*) and xga_font_data.rs (cga 2048 B, vga16 4096 B) added; log2_tab and timecode_internal were already ported and are now oracle-covered. 5 new tests; the full 24-binary util suite is green (202 lib + all batches + doctests).
 - Traps: the registry snapshot generates 61.21.102 while the 9.1 oracle reports 61.19.100 (kept the oracle value, documented); cargo PATH shadowing resolved by skipping rustmpeg-named ffmpeg candidates.
+
+## wave-281 - TTA audit complete (2026-12-20)
+- tta.c/ttaenc.c audited function by function (table recorded in the crate docs). Fidelity fixes: seek-table frame sizes above 0x3FFFFFFF now EINVAL (uint32->int), missing seek-table CRC uses avio_rl32 EOF semantics, av_get_packet EOF/short-read semantics, avpriv_set_pts_info (64 wrap bits), stream creation order, double-truncated bit_rate, APE helper fidelity.
+- Oracle: short payload matches ffprobe (K_C, size 7552), removed payload -> EOF, missing/truncated seek CRC -> INVALIDDATA, patched sizes 0x40000000/0x7FFFFFFF/0x80000000 -> -22 while 0x3FFFFFFF is accepted, header CRC/rate/samples errors -> INVALIDDATA, and a zero-length TTA mux is byte-identical (26 bytes). 89 tests, CARGO_EXIT=0.
+- Traps: ffio_read_size maps EOF to INVALIDDATA; av_add_index_entry rejects sizes > 0x3FFFFFFF via int conversion (0x80000000 is negative); avio_rl32 at EOF returns 0 without advancing; the muxer seek-table CRC covers only size entries while the header CRC covers 14 header bytes plus the sample count.
