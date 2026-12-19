@@ -15,8 +15,10 @@ pub mod realtext;
 pub mod sami;
 pub mod scc;
 pub mod srt;
+pub mod stl;
 pub mod subviewer;
 pub mod subviewer1;
+pub mod ttml;
 pub mod vplayer;
 pub mod webvtt;
 

@@ -99,6 +99,12 @@ impl<'a> Scan<'a> {
         }
     }
 
+    /// A whitespace directive in the format string (`' '`): matches any
+    /// amount of whitespace, including none (C `scanf`).
+    pub(crate) fn ws(&mut self) {
+        self.skip_ws();
+    }
+
     /// One literal character of the format string.
     pub(crate) fn ch(&mut self, c: u8) -> bool {
         if self.i < self.s.len() && self.s[self.i] == c {
