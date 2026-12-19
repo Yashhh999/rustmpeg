@@ -22055,10 +22055,10 @@
    "c_file": "libavformat/asfcrypt.c",
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-formats-asf/src/asfcrypt.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-231: asfcrypt.rs - full ff_asfcrypt_dec (inverse fixpoint, multiswap init/invert/step/inv_step/enc/dec, RC4+DES key schedule) plus the demuxer call site guarded by key length 20. Oracle: 130 vectors from rebuilt release/9.1 C (len 0-40/48..1024, sequential/zero/ones/random keys) all match; keyed demux output equals whole-packet decryption on a_mp3.asf with unchanged timestamps/flags/pos. Traps: rc4buff is uint64_t[8] written as bytes and read back natively; DES is in-place over the native packetkey while des.c is BE; keys 5/11 are not inverted; multiswap_inv_step multiplies then swaps; len < 16 restarts the key index; trailing bytes are RC4-only. Limits: the CLI does not honor -decryption_key for ASF so the system oracle is unobtainable; ds_span has no fixture; only decryption exists upstream."
   },
   {
    "c_file": "libavformat/asfdec_f.c",

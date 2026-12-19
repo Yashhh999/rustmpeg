@@ -11,10 +11,8 @@
 //!   seeking.
 //! - [`asfenc`]: `asfenc.c` - header objects, data packets, index writing
 //!   and the seek-back header patch.
-//!
-//! `asfcrypt.c` (DRM payload decryption) is documented as unsupported: DES
-//! and RC4 are not part of this crate, so encrypted payloads are returned
-//! unmodified.
+//! - [`asfcrypt`]: `asfcrypt.c` - ASF DRM payload decryption (MultiSwap
+//!   around RC4 and DES from `rustmpeg-util`).
 
 #![forbid(unsafe_code)]
 // The port mirrors C integer conversions with explicit `as` casts; the
@@ -26,6 +24,7 @@
 )]
 
 pub mod asf;
+pub mod asfcrypt;
 pub mod asfdec;
 pub mod asfenc;
 pub mod guid;

@@ -6,10 +6,12 @@
 //! is folded into [`AsfDemuxer`] (see the field docs).
 //!
 //! Documented limits:
-//! - `asfcrypt` (DRM payload decryption) is not implemented: DES/RC4 are not
-//!   part of this crate. Encrypted payloads are returned unmodified (the C
-//!   demuxer itself only decrypts when the caller supplied a 20-byte key; the
-//!   DRM header objects are still parsed into metadata).
+//! - `asfcrypt` (DRM payload decryption) runs only when a 20-byte key is
+//!   supplied through [`AsfDemuxer::set_decryption_key`] (the workspace
+//!   `AVFormatContext` has no `key` field, so the C `s->key`/`s->keylen`
+//!   check is a demuxer field here). Without a key, encrypted payloads are
+//!   returned unmodified exactly like upstream; the DRM header objects are
+//!   parsed into metadata either way.
 //! - `WM/Picture` and embedded ID3 byte arrays are not surfaced (the ID3v2
 //!   subsystem is not part of this crate); `ff_asf_handle_byte_array`
 //!   returns 1 as upstream does for unsupported names.
@@ -45,6 +47,7 @@ use crate::asf::{
     ASF_METADATA_CONV, AsfMainHeader, data_type, filetime_to_avtime, handle_byte_array,
     metadata_conv,
 };
+use crate::asfcrypt::{ASF_CRYPT_KEY_LEN, ff_asfcrypt_dec};
 use crate::guid::{
     self, HEAD1_GUID, LANGUAGE_GUID, MARKER_HEADER, METADATA_HEADER, METADATA_LIBRARY_HEADER,
 };
@@ -266,6 +269,9 @@ pub struct AsfDemuxer {
     pub index_entries: Vec<Vec<IndexEntry>>,
     /// `AVFormatContext.chapters` created by Marker objects.
     pub chapters: Vec<AsfChapter>,
+    /// `AVFormatContext.key` when `keylen == 20` (asfcrypt). `None` keeps the
+    /// upstream behavior of not decrypting.
+    pub decryption_key: Option<[u8; ASF_CRYPT_KEY_LEN]>,
     started: bool,
 }
 
@@ -316,8 +322,15 @@ impl AsfDemuxer {
             metadata: None,
             index_entries: Vec::new(),
             chapters: Vec::new(),
+            decryption_key: None,
             started: false,
         }
+    }
+
+    /// Set the 20-byte ASF DRM decryption key (`AVFormatContext.key` +
+    /// `keylen == 20` upstream, normally the `-decryption_key` option).
+    pub fn set_decryption_key(&mut self, key: Option<[u8; ASF_CRYPT_KEY_LEN]>) {
+        self.decryption_key = key;
     }
 
     /// `asf_probe`: the ASF header GUID wins with the maximum score.
@@ -1496,7 +1509,7 @@ impl AsfDemuxer {
                 self.streams[asf_st_idx].pkt_clean = true;
             }
 
-            let read = {
+            let mut read = {
                 let off = frag_off as usize;
                 let len = self.packet_frag_size as usize;
                 let end = off
@@ -1516,12 +1529,24 @@ impl AsfDemuxer {
                         let end = end.min(self.streams[asf_st_idx].pkt.data.len());
                         self.streams[asf_st_idx].pkt.data[start..end].fill(0);
                     }
+                    // C: read = asf->packet_frag_size
+                    read = self.packet_frag_size as i32;
                 } else {
                     // no scrambling, so we can return partial packets
                     self.streams[asf_st_idx].pkt.shrink(frag_off as i32 + read);
                 }
             }
-            // asfcrypt (DRM) is unsupported (see module docs).
+            // C: if (s->key && s->keylen == 20)
+            //        ff_asfcrypt_dec(s->key, pkt->data + frag_offset, read);
+            if let Some(key) = self.decryption_key {
+                if read > 0 {
+                    let start = frag_off as usize;
+                    let end = start + read as usize;
+                    if end <= self.streams[asf_st_idx].pkt.data.len() {
+                        ff_asfcrypt_dec(&key, &mut self.streams[asf_st_idx].pkt.data[start..end]);
+                    }
+                }
+            }
             self.streams[asf_st_idx].frag_offset += read;
             /* test if whole packet is read */
             if self.streams[asf_st_idx].frag_offset == self.streams[asf_st_idx].pkt.size() {

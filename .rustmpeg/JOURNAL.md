@@ -3690,3 +3690,8 @@
 - GXF: gxf_read_timestamp + gxf_interleave_packet/gxf_compare_field_nb with the mux.c queue (GxfInterleaver). 30+10 tests; out-of-order packets re-interleave to the file order and remux byte-identically.
 - MMF: AVFMT_GENERIC_INDEX seek via the literal seek.c port (MmfSeekable). 12+8+2 tests; 24 seek landings match ffprobe.
 - SIMD: hpeldsp x2/xy2 put/avg + me_cmp sad_x2 as AVX2 intrinsics with scalar fallback. 8+11 tests (exhaustive byte-pair and boundary windows).
+
+## wave-231 - ASF: asfcrypt.c decryption ported (2026-12-19)
+- [DONE] libavformat/asfcrypt.c -> formats-asf/src/asfcrypt.rs (+ demuxer key wiring). 23 + 14 + 2 tests green.
+- Oracle: 130 vectors from a rebuilt release/9.1 C harness (des.c + rc4.c) match exactly; the keyed demuxer equals per-packet ff_asfcrypt_dec on a real ASF while timestamps/flags/pos are unchanged. The system ffmpeg CLI does not honor -decryption_key for ASF, so vectors came from the C logic.
+- Traps: rc4buff is uint64_t[8] read back natively; DES is in-place over the native packetkey while des.c is big-endian; keys 5/11 are not inverted; len < 16 restarts the key index per fragment.
