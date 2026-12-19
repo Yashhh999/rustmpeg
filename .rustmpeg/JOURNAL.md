@@ -3732,3 +3732,7 @@
 ## wave-242 - FLAC demuxer metadata blocks (2026-12-19)
 - flacdec.c metadata switch completed: VORBIS_COMMENT (tags, base64 picture, chapters, channel mask, replaygain), CUESHEET chapters, SEEKTABLE index + read_seek, STREAMINFO validation. 41+1+6+12 tests green; existing byte-identical mux oracle untouched.
 - Traps: the audio stream must exist before metadata (picture order); PICTURE before STREAMINFO is legal but VORBIS_COMMENT is not; the seek placeholder sits at index 0 shifted by the metadata head; CUESHEET yields tracks-1 chapters.
+
+## wave-243 - util batch 18: timestamp/utils/video_enc_params/video_hint (2026-12-19)
+- [DONE] 4 entries -> rustmpeg-util. 10 oracle tests against C harnesses linked with release/9.1 libavutil.a (544 timestamp cases, FourCCs, byte-image layouts). Crate total 433 passing.
+- Traps: timestamp's trim loop reads buf[0] (not the last) using the untruncated snprintf length (NaN becomes "n", -nan survives); fourcc is LSB-first with [N] for NUL; video_enc_params blocks_offset is 64 with block_size 20 and out_size only on success; video_hint alloc dereferences out_size (docs lie) and zeroes it before the overflow check.
