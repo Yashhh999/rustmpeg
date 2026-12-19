@@ -3808,3 +3808,10 @@
 - AvioWriteSeek + MmfMuxer::write_trailer_seekable: the literal mmf_write_trailer (end_tag_be(awapos/atrpos/8), seek to atsqpos, write the Atsq sequence, seek back), gated on seekability like upstream; patch remains for forward-only sinks and both share atsq_sequence.
 - Oracle: all 12 ffmpeg 9.1 fixtures remux BYTE-IDENTICALLY through both trailer paths; a real 3 s stereo 8000 Hz MMF confirms Atsq varlength encoding (8b 00 for 1536) and byte-identical remux. 20 + 12 + 2 tests (verified in a clean-room workspace since rustmpeg-util was mid-edit).
 - Traps: end_tag_be(8) writes at offset 4 and ATR size is file_end - atrpos; Atsq reserves 16 bytes but writes <= 12; the stereo bit is <<7 in ATR but <<6 in Atsq; seeking back after Atsq is mandatory.
+
+## wave-258 - Ogg: attached pictures from METADATA_BLOCK_PICTURE + avformat_seek_file semantics (2026-12-19)
+- picture.rs: base64 FLAC picture parsing from Vorbis comments creates an attached-pic video stream (disposition, dimensions, KEY inline packet, comment/title) in EVERY mapping (parse_picture=1 consumes the tag; =0 keeps it as a tag). AVSTREAM_EVENT_FLAG_METADATA_UPDATED added.
+- OggDemuxer::read_seek_file drives the literal seek.c port with the Ogg vtable (read_seek + read_timestamp) and the generic fallback; -1 for out-of-interval, -22 for a bad stream index.
+- Oracle: pic_vorbis.ogg matches ffprobe exactly (2 streams, png 16x16 attached_pic, picture md5 equal to ffmpeg extraction, 19 audio packets) and seek intervals match -read_intervals. 103 tests green (verified in a clean worktree; the picture remux is rejected by the muxer exactly like ffmpeg).
+- Traps: ffprobe prints the picture as a packet through the generic queue, not the demuxer; the picture stream is NOT in the Ogg stream table (never assume equal lengths); parse_picture must add no tag but =0 must keep it.
+- Limits: OGM chapters stay metadata; ReplayGain in the Vorbis header path unported; picture queueing on seek not modelled.
