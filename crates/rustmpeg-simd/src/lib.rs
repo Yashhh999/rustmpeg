@@ -27,7 +27,10 @@ pub use hpeldsp::{
     put_pixels_x2_scalar, put_pixels_xy2, put_pixels_xy2_scalar, put_pixels_y2,
     put_pixels_y2_scalar,
 };
-pub use me_cmp::{sad_x2, sad_x2_scalar, sad_xy2, sad_xy2_scalar, sad_y2, sad_y2_scalar};
+pub use me_cmp::{
+    block_sad, block_sad_scalar, block_sse, block_sse_scalar, sad_x2, sad_x2_scalar, sad_xy2,
+    sad_xy2_scalar, sad_y2, sad_y2_scalar, vsad_intra, vsad_intra_scalar,
+};
 pub use pixelops::{sad_u16, sad_u16_scalar, ssd_u8, ssd_u8_scalar, sum_u8, sum_u8_scalar};
 pub use pixelutils::{
     sad_8x8, sad_8x8_scalar, sad_16x16, sad_16x16_scalar, sad_32x32, sad_32x32_scalar,

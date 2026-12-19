@@ -67,6 +67,71 @@ pub fn sad_xy2_scalar(a: &[u8], row0: &[u8], row1: &[u8]) -> u64 {
     acc
 }
 
+/// `ff_vsad_intra{8,16}`: vertical intra SAD,
+/// `sum_{y=0}^{h-2} sum_x |src[y][x] - src[y+1][x]|`, reading `w` samples per
+/// row with `stride` bytes between rows.
+///
+/// Upstream only calls this with even `h` (8/16); any `h >= 1` is accepted
+/// here and for even `h` the result is identical to the asm's. The asm
+/// accumulates in 16-bit lanes, which cannot overflow for an 8x8 or 16x16
+/// block (max 61200); this port keeps the exact `u64` sum for all sizes.
+///
+/// `src.len()` must cover `(h - 1) * stride + w` bytes.
+pub fn vsad_intra_scalar(src: &[u8], stride: usize, w: usize, h: usize) -> u64 {
+    let mut acc = 0u64;
+    for y in 0..h.saturating_sub(1) {
+        let row0 = &src[y * stride..y * stride + w];
+        let row1 = &src[(y + 1) * stride..(y + 1) * stride + w];
+        for (&a, &b) in row0.iter().zip(row1.iter()) {
+            acc = acc.wrapping_add(a.abs_diff(b) as u64);
+        }
+    }
+    acc
+}
+
+/// `pix_abs{8,16}_c` (the `SAD` macro's C target): block SAD,
+/// `sum_{y<h} sum_x |src1[y][x] - src2[y][x]|`, both planes read with the
+/// same `stride`.
+///
+/// The asm accumulates `psadbw` results in 16-bit lanes and returns an
+/// `int`; an 8x8 or 16x16 block is at most 65280, so the exact `u64` sum
+/// kept here agrees with the C return value for every upstream size.
+/// Upstream assumes an even `h` (its loop walks two rows per iteration);
+/// any `h` is accepted here and for even `h` the result is identical.
+///
+/// Both slices must cover `(h - 1) * stride + w` bytes (`0` when `h == 0`).
+pub fn block_sad_scalar(src1: &[u8], src2: &[u8], stride: usize, w: usize, h: usize) -> u64 {
+    let mut acc = 0u64;
+    for y in 0..h {
+        for x in 0..w {
+            acc = acc.wrapping_add(src1[y * stride + x].abs_diff(src2[y * stride + x]) as u64);
+        }
+    }
+    acc
+}
+
+/// `sse{4,8,16}_c` (the `SUM_SQUARED_ERRORS` macro's C target): block sum of
+/// squared errors, `sum_{y<h} sum_x (src1[y][x] - src2[y][x])^2`, both planes
+/// read with the same `stride`.
+///
+/// The asm accumulates in 32-bit lanes and returns an `int`; an 8x8 or
+/// 16x16 block is at most 16646400, so the exact `u64` sum kept here agrees
+/// with the C return value for every upstream size. Upstream assumes an
+/// even `h`; any `h` is accepted here and for even `h` the result is
+/// identical.
+///
+/// Both slices must cover `(h - 1) * stride + w` bytes (`0` when `h == 0`).
+pub fn block_sse_scalar(src1: &[u8], src2: &[u8], stride: usize, w: usize, h: usize) -> u64 {
+    let mut acc = 0u64;
+    for y in 0..h {
+        for x in 0..w {
+            let d = src1[y * stride + x] as i32 - src2[y * stride + x] as i32;
+            acc = acc.wrapping_add((d * d) as u64);
+        }
+    }
+    acc
+}
+
 // ---------------------------------------------------------------- public dispatch
 
 /// SAD against a horizontally half-pel interpolated row: AVX2 when
@@ -116,6 +181,85 @@ pub fn sad_xy2(a: &[u8], row0: &[u8], row1: &[u8]) -> u64 {
         }
     }
     sad_xy2_scalar(a, row0, row1)
+}
+
+/// True when a plane of `len` bytes covers a `w`x`h` block with `stride`
+/// bytes between rows (checked arithmetic: an overflowing request can
+/// never be covered).
+#[inline]
+fn covers_block(len: usize, stride: usize, w: usize, h: usize) -> bool {
+    match h {
+        0 => true,
+        _ => (h - 1)
+            .checked_mul(stride)
+            .and_then(|n| n.checked_add(w))
+            .is_some_and(|need| len >= need),
+    }
+}
+
+/// Vertical intra SAD (`ff_vsad_intra{8,16}`): AVX2 when available, else
+/// scalar.
+pub fn vsad_intra(src: &[u8], stride: usize, w: usize, h: usize) -> u64 {
+    debug_assert!(covers_block(src.len(), stride, w, h));
+    #[cfg(target_arch = "x86_64")]
+    {
+        if has_avx2()
+            && std::is_x86_feature_detected!("avx2")
+            && w >= 16
+            && covers_block(src.len(), stride, w, h)
+        {
+            // SAFETY: has_avx2() honors the util force/mask overrides and
+            // is_x86_feature_detected!("avx2") confirms the CPUID bit, so a
+            // forced-on flag cannot dispatch AVX2 on a CPU lacking it;
+            // covers_block() guarantees every row load is in bounds.
+            return unsafe { vsad_intra_avx2(src, stride, w, h) };
+        }
+    }
+    vsad_intra_scalar(src, stride, w, h)
+}
+
+/// Block SAD (`ff_sad{8,16}{,u}_sse2`): AVX2 when available, else scalar.
+pub fn block_sad(src1: &[u8], src2: &[u8], stride: usize, w: usize, h: usize) -> u64 {
+    debug_assert!(covers_block(src1.len(), stride, w, h));
+    debug_assert!(covers_block(src2.len(), stride, w, h));
+    #[cfg(target_arch = "x86_64")]
+    {
+        if has_avx2()
+            && std::is_x86_feature_detected!("avx2")
+            && w >= 8
+            && covers_block(src1.len(), stride, w, h)
+            && covers_block(src2.len(), stride, w, h)
+        {
+            // SAFETY: has_avx2() honors the util force/mask overrides and
+            // is_x86_feature_detected!("avx2") confirms the CPUID bit, so a
+            // forced-on flag cannot dispatch AVX2 on a CPU lacking it;
+            // covers_block() guarantees every row load of both planes is
+            // in bounds.
+            return unsafe { block_sad_avx2(src1, src2, stride, w, h) };
+        }
+    }
+    block_sad_scalar(src1, src2, stride, w, h)
+}
+
+/// Block sum of squared errors (`ff_sse{8,16}_sse2`): AVX2 when available,
+/// else scalar.
+pub fn block_sse(src1: &[u8], src2: &[u8], stride: usize, w: usize, h: usize) -> u64 {
+    debug_assert!(covers_block(src1.len(), stride, w, h));
+    debug_assert!(covers_block(src2.len(), stride, w, h));
+    #[cfg(target_arch = "x86_64")]
+    {
+        if has_avx2()
+            && std::is_x86_feature_detected!("avx2")
+            && w >= 8
+            && covers_block(src1.len(), stride, w, h)
+            && covers_block(src2.len(), stride, w, h)
+        {
+            // SAFETY: feature checks as in `block_sad`; both length
+            // checks guarantee every row load of both planes is in bounds.
+            return unsafe { block_sse_avx2(src1, src2, stride, w, h) };
+        }
+    }
+    block_sse_scalar(src1, src2, stride, w, h)
 }
 
 // ---------------------------------------------------------------- AVX2
@@ -264,5 +408,182 @@ unsafe fn sad_xy2_avx2(a: &[u8], row0: &[u8], row1: &[u8]) -> u64 {
             i += 1;
         }
         total
+    }
+}
+
+/// Horizontal sum of the four `u64` lanes of `psadbw` accumulators.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn hsum_u64_256(v: core::arch::x86_64::__m256i) -> u64 {
+    use core::arch::x86_64::*;
+    // The target feature makes the intrinsic calls safe; the shuffles only
+    // mix lanes of `v`.
+    let lo = _mm256_castsi256_si128(v);
+    let hi = _mm256_extracti128_si256::<1>(v);
+    let s = _mm_add_epi64(lo, hi); // [t0+t2, t1+t3]
+    let s = _mm_add_epi64(s, _mm_shuffle_epi32::<0b01_00_11_10>(s)); // low lane = total
+    _mm_cvtsi128_si64(s) as u64
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn vsad_intra_avx2(src: &[u8], stride: usize, w: usize, h: usize) -> u64 {
+    use core::arch::x86_64::*;
+    // SAFETY: caller guarantees AVX2 and that `src` covers
+    // (h - 1) * stride + w bytes. For row pair y (y + 1 <= h - 1) the
+    // 32-byte loads at x with x + 32 <= w stay inside row y and row y + 1;
+    // likewise the 16-byte loads. The scalar tail indexes x < w only.
+    unsafe {
+        let mut acc = _mm256_setzero_si256();
+        let mut acc128 = _mm_setzero_si128();
+        let mut total = 0u64;
+        let mut y = 0usize;
+        while y + 1 < h {
+            let row0 = src.as_ptr().add(y * stride);
+            let row1 = src.as_ptr().add((y + 1) * stride);
+            let mut x = 0usize;
+            while x + 32 <= w {
+                let a = _mm256_loadu_si256(row0.add(x) as *const __m256i);
+                let b = _mm256_loadu_si256(row1.add(x) as *const __m256i);
+                acc = _mm256_add_epi64(acc, _mm256_sad_epu8(a, b));
+                x += 32;
+            }
+            if x + 16 <= w {
+                let a = _mm_loadu_si128(row0.add(x) as *const __m128i);
+                let b = _mm_loadu_si128(row1.add(x) as *const __m128i);
+                acc128 = _mm_add_epi64(acc128, _mm_sad_epu8(a, b));
+                x += 16;
+            }
+            while x < w {
+                total = total.wrapping_add((*row0.add(x)).abs_diff(*row1.add(x)) as u64);
+                x += 1;
+            }
+            y += 1;
+        }
+        total.wrapping_add(hsum_u64_256(_mm256_add_epi64(
+            acc,
+            _mm256_zextsi128_si256(acc128),
+        )))
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn block_sad_avx2(src1: &[u8], src2: &[u8], stride: usize, w: usize, h: usize) -> u64 {
+    use core::arch::x86_64::*;
+    // SAFETY: caller guarantees AVX2 and that both slices cover
+    // (h - 1) * stride + w bytes. For row y the 32/16/8-byte loads at x stay
+    // inside row y of both planes; the scalar tail indexes x < w only.
+    unsafe {
+        let mut acc = _mm256_setzero_si256();
+        let mut acc128 = _mm_setzero_si128();
+        let mut total = 0u64;
+        let mut y = 0usize;
+        while y < h {
+            let p1 = src1.as_ptr().add(y * stride);
+            let p2 = src2.as_ptr().add(y * stride);
+            let mut x = 0usize;
+            while x + 32 <= w {
+                let a = _mm256_loadu_si256(p1.add(x) as *const __m256i);
+                let b = _mm256_loadu_si256(p2.add(x) as *const __m256i);
+                acc = _mm256_add_epi64(acc, _mm256_sad_epu8(a, b));
+                x += 32;
+            }
+            while x + 16 <= w {
+                let a = _mm_loadu_si128(p1.add(x) as *const __m128i);
+                let b = _mm_loadu_si128(p2.add(x) as *const __m128i);
+                acc128 = _mm_add_epi64(acc128, _mm_sad_epu8(a, b));
+                x += 16;
+            }
+            while x + 8 <= w {
+                // 8-byte rows (the upstream sad8 case): the upper half is
+                // zeroed by movq, contributing 0 to the second psadbw lane.
+                let a = _mm_loadl_epi64(p1.add(x) as *const __m128i);
+                let b = _mm_loadl_epi64(p2.add(x) as *const __m128i);
+                acc128 = _mm_add_epi64(acc128, _mm_sad_epu8(a, b));
+                x += 8;
+            }
+            while x < w {
+                total = total.wrapping_add((*p1.add(x)).abs_diff(*p2.add(x)) as u64);
+                x += 1;
+            }
+            y += 1;
+        }
+        total.wrapping_add(hsum_u64_256(_mm256_add_epi64(
+            acc,
+            _mm256_zextsi128_si256(acc128),
+        )))
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn block_sse_avx2(src1: &[u8], src2: &[u8], stride: usize, w: usize, h: usize) -> u64 {
+    use core::arch::x86_64::*;
+    // SAFETY: caller guarantees AVX2 and that both slices cover
+    // (h - 1) * stride + w bytes. For row y the 32/16/8-byte loads at x stay
+    // inside row y of both planes; the scalar tail indexes x < w only.
+    unsafe {
+        let mut acc = _mm256_setzero_si256(); // u64 lanes, cannot overflow
+        let mut total = 0u64;
+        let mut y = 0usize;
+        while y < h {
+            let p1 = src1.as_ptr().add(y * stride);
+            let p2 = src2.as_ptr().add(y * stride);
+            let mut x = 0usize;
+            while x + 32 <= w {
+                let a = _mm256_loadu_si256(p1.add(x) as *const __m256i);
+                let b = _mm256_loadu_si256(p2.add(x) as *const __m256i);
+                // psubusb both ways + por = unsigned |a - b|, as in the asm.
+                let d = _mm256_or_si256(
+                    _mm256_subs_epu8(a, b),
+                    _mm256_subs_epu8(b, a),
+                );
+                let lo = _mm256_cvtepu8_epi16(_mm256_castsi256_si128(d));
+                let hi = _mm256_cvtepu8_epi16(_mm256_extracti128_si256::<1>(d));
+                let plo = _mm256_madd_epi16(lo, lo);
+                let phi = _mm256_madd_epi16(hi, hi);
+                acc = _mm256_add_epi64(acc, _mm256_cvtepu32_epi64(_mm256_castsi256_si128(plo)));
+                acc = _mm256_add_epi64(
+                    acc,
+                    _mm256_cvtepu32_epi64(_mm256_extracti128_si256::<1>(plo)),
+                );
+                acc = _mm256_add_epi64(acc, _mm256_cvtepu32_epi64(_mm256_castsi256_si128(phi)));
+                acc = _mm256_add_epi64(
+                    acc,
+                    _mm256_cvtepu32_epi64(_mm256_extracti128_si256::<1>(phi)),
+                );
+                x += 32;
+            }
+            while x + 16 <= w {
+                let a = _mm_loadu_si128(p1.add(x) as *const __m128i);
+                let b = _mm_loadu_si128(p2.add(x) as *const __m128i);
+                let d = _mm_or_si128(_mm_subs_epu8(a, b), _mm_subs_epu8(b, a));
+                // cvtepu8_epi16 only widens the low 8 bytes: do both halves.
+                let lo = _mm_cvtepu8_epi16(d);
+                let hi = _mm_cvtepu8_epi16(_mm_srli_si128::<8>(d));
+                let plo = _mm_madd_epi16(lo, lo);
+                let phi = _mm_madd_epi16(hi, hi);
+                acc = _mm256_add_epi64(acc, _mm256_cvtepu32_epi64(plo));
+                acc = _mm256_add_epi64(acc, _mm256_cvtepu32_epi64(phi));
+                x += 16;
+            }
+            while x + 8 <= w {
+                let a = _mm_loadl_epi64(p1.add(x) as *const __m128i);
+                let b = _mm_loadl_epi64(p2.add(x) as *const __m128i);
+                let d = _mm_or_si128(_mm_subs_epu8(a, b), _mm_subs_epu8(b, a));
+                let dw = _mm_cvtepu8_epi16(d);
+                let p = _mm_madd_epi16(dw, dw);
+                acc = _mm256_add_epi64(acc, _mm256_cvtepu32_epi64(p));
+                x += 8;
+            }
+            while x < w {
+                let d = *p1.add(x) as i32 - *p2.add(x) as i32;
+                total = total.wrapping_add((d * d) as u64);
+                x += 1;
+            }
+            y += 1;
+        }
+        total.wrapping_add(hsum_u64_256(acc))
     }
 }
