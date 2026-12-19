@@ -573,46 +573,96 @@ impl Packed8 {
     }
 }
 
-/// Packed YUV422 targets of the `yuv2422_*_c_template` writers.
+/// Packed YUV targets of the `yuv2422_*_c_template` writers and of the
+/// 16-bit packed YUV writers (`yuv2y2xx`, `yuv2y216le`, `yuv2v30`,
+/// `yuv2xv36`, `yuv2ayuv64`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PackedYuv {
     Yuyv422,
     Yvyu422,
     Uyvy422,
     Vyu444,
+    /// `yuv2y2xx_wrapper`: Y210 (10 bit) / Y212 (12 bit), 4 bytes/pixel.
+    Y2xx { bits: i32 },
+    /// `yuv2y216le_X_c`: Y216, 4 bytes/pixel.
+    Y216,
+    /// `yuv2v30_X_c_template` with `shift` 0 (XV30LE) or 2 (V30XLE),
+    /// 4 bytes/pixel.
+    Xv30 { shift: i32 },
+    /// `yuv2xv36_X_c`: XV36LE/BE, 8 bytes/pixel.
+    Xv36 { be: bool },
+    /// `yuv2ayuv64_X_c` for XV48LE/BE, 8 bytes/pixel.
+    Xv48 { be: bool },
+    /// `yuv2ayuv64_X_c` for AYUV64LE/BE, 8 bytes/pixel.
+    Ayuv64 { be: bool },
 }
 
 impl PackedYuv {
     pub fn from_fmt(fmt: i32) -> Option<Self> {
         match fmt {
             AV_PIX_FMT_YUYV422 => Some(Self::Yuyv422),
-            fmt::AV_PIX_FMT_YVYU422 => Some(Self::Yvyu422),
+            crate::fmt::AV_PIX_FMT_YVYU422 => Some(Self::Yvyu422),
             AV_PIX_FMT_UYVY422 => Some(Self::Uyvy422),
-            fmt::AV_PIX_FMT_VYU444 => Some(Self::Vyu444),
+            crate::fmt::AV_PIX_FMT_VYU444 => Some(Self::Vyu444),
+            crate::fmt::AV_PIX_FMT_Y210LE => Some(Self::Y2xx { bits: 10 }),
+            crate::fmt::AV_PIX_FMT_Y212LE => Some(Self::Y2xx { bits: 12 }),
+            crate::fmt::AV_PIX_FMT_Y216LE => Some(Self::Y216),
+            crate::fmt::AV_PIX_FMT_XV30LE => Some(Self::Xv30 { shift: 0 }),
+            crate::fmt::AV_PIX_FMT_V30XLE => Some(Self::Xv30 { shift: 2 }),
+            crate::fmt::AV_PIX_FMT_XV36LE => Some(Self::Xv36 { be: false }),
+            crate::fmt::AV_PIX_FMT_XV36BE => Some(Self::Xv36 { be: true }),
+            crate::fmt::AV_PIX_FMT_XV48LE => Some(Self::Xv48 { be: false }),
+            crate::fmt::AV_PIX_FMT_XV48BE => Some(Self::Xv48 { be: true }),
+            crate::fmt::AV_PIX_FMT_AYUV64LE => Some(Self::Ayuv64 { be: false }),
+            crate::fmt::AV_PIX_FMT_AYUV64BE => Some(Self::Ayuv64 { be: true }),
             _ => None,
         }
     }
+
+    /// Bytes per output pixel.
     fn step(self) -> usize {
         match self {
             Self::Vyu444 => 3,
-            _ => 2,
+            Self::Yuyv422 | Self::Yvyu422 | Self::Uyvy422 => 2,
+            Self::Y2xx { .. } | Self::Y216 | Self::Xv30 { .. } => 4,
+            Self::Xv36 { .. } | Self::Xv48 { .. } | Self::Ayuv64 { .. } => 8,
         }
     }
+
+    /// Targets whose only upstream writer is `yuv2packedX` (no 1/2-tap
+    /// specialisations), so the general graph always takes the X path.
+    fn x_only(self) -> bool {
+        !matches!(
+            self,
+            Self::Yuyv422 | Self::Yvyu422 | Self::Uyvy422 | Self::Vyu444
+        )
+    }
+}
+
+/// Packed gray+alpha destinations of the `yuv2ya*` writers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum YaTarget {
+    /// `yuv2ya8_{1,2,X}_c`
+    Ya8,
+    /// `yuv2ya16{le,be}_{1,2,X}_c`
+    Ya16 { be: bool },
 }
 
 #[derive(Debug, Clone, Copy)]
 pub enum Out {
-    /// Planar YUV / gray destination at the given bit depth.
+    /// Planar YUV / gray destination at the given bit depth (32 selects the
+    /// float gray writers `yuv2plane{1,X}_float_c`).
     Planar { depth: i32 },
     /// Planar RGB(A) destination (`yuv2gbrp_full_X_c`, `yuv2gbrpmsb_full_X_c`
     /// and `yuv2gbrp16_full_X_c`) at the given bit depth.
     PlanarRgb { depth: i32, msb: bool },
     /// Packed 8-bit RGB destination.
     Packed8 { target: Packed8, full: bool },
-    /// Packed YUV422 destination (`yuv2422` writers; never "full").
+    /// Packed YUV destination (`yuv2422` writers and the 16-bit packed
+    /// writers; never "full").
     PackedYuv { target: PackedYuv },
-    /// Packed gray+alpha destination (`yuv2ya8` writers).
-    Ya8,
+    /// Packed gray+alpha destination (`yuv2ya8` / `yuv2ya16` writers).
+    Ya { target: YaTarget },
 }
 
 /// Output writer family for planar YUV destinations, as selected by
@@ -627,6 +677,8 @@ enum PlanarWriter {
     /// `yuv2plane1_16_c` luma + `yuv2nv12cX_16_c` chroma (16-bit
     /// semi-planar).
     Semi16,
+    /// `yuv2plane1/X_float_c`: 32-bit float samples (grayf32).
+    Float { be: bool },
 }
 
 #[derive(Debug, Clone)]
@@ -853,7 +905,17 @@ impl GeneralCtx {
         let out = if let Some(target) = PackedYuv::from_fmt(dst_fmt) {
             Out::PackedYuv { target }
         } else if dst_fmt == fmt::AV_PIX_FMT_YA8 {
-            Out::Ya8
+            Out::Ya {
+                target: YaTarget::Ya8,
+            }
+        } else if dst_fmt == AV_PIX_FMT_YA16LE {
+            Out::Ya {
+                target: YaTarget::Ya16 { be: false },
+            }
+        } else if dst_fmt == AV_PIX_FMT_YA16BE {
+            Out::Ya {
+                target: YaTarget::Ya16 { be: true },
+            }
         } else if fmt::is_planar_rgb(dst_fmt) && !fmt::is_float(dst_fmt) {
             Out::PlanarRgb {
                 depth: fmt::depth(dst_fmt),
@@ -886,14 +948,16 @@ impl GeneralCtx {
             }
             Out::Planar { .. } => None,
             Out::PackedYuv { .. } => None,
-            Out::Ya8 => None,
+            Out::Ya { .. } => None,
         };
         let rgb2yuv =
             crate::unscaled::fill_rgb2yuv_table(fmt::get_coefficients(fmt::SWS_CS_DEFAULT));
 
         // ---- range conversion ------------------------------------------
+        // `ff_sws_init_range_convert`: skipped for 32-bit destinations
+        // (grayf32), where the float writers do their own clipping.
         let (lum_range, chr_range) =
-            if sws.src_range != sws.dst_range && !fmt::is_any_rgb(dst_fmt) {
+            if sws.src_range != sws.dst_range && !fmt::is_any_rgb(dst_fmt) && sws.dst_bpc < 32 {
                 let (l, c) = init_range_convert(sws.src_range, sws.dst_range, sws.dst_bpc);
                 (Some(l), Some(c))
             } else {
@@ -2180,9 +2244,9 @@ impl GeneralCtx {
                 self.run_packed(&lum_lines, &chr_u, &chr_v, &alpha_lines, dst, target, full)
             }
             Out::PackedYuv { target } => {
-                self.run_packed_yuv(&lum_lines, &chr_u, &chr_v, dst, target)
+                self.run_packed_yuv(&lum_lines, &chr_u, &chr_v, &alpha_lines, dst, target)
             }
-            Out::Ya8 => self.run_ya8(&lum_lines, &alpha_lines, dst),
+            Out::Ya { target } => self.run_ya(&lum_lines, &alpha_lines, dst, target),
         }
     }
 
@@ -2195,8 +2259,7 @@ impl GeneralCtx {
         dst: &mut PlaneBufs,
         depth: i32,
     ) -> Result<(), SwsError> {
-        if !((8..=14).contains(&depth) || depth == 16) {
-            // grayf32 output (`yuv2plane1_float_c`) is not ported.
+        if !((8..=14).contains(&depth) || depth == 16 || depth == 32) {
             return Err(SwsError(-22));
         }
         let semi = fmt::is_semi_planar_yuv(self.dst_fmt);
@@ -2208,6 +2271,7 @@ impl GeneralCtx {
         //   `yuv2nv12cX_16`, 10-bit in the low bits -> the same P01x writers
         //   with a zero output shift (NV20);
         // - planar MSB YUV (yuv444p10msb/12msb) -> `yuv2msbplane1/X`;
+        // - grayf32 -> `yuv2plane1/X_float`;
         // - everything else planar/gray -> `yuv2plane1/X`.
         let writer = if semi {
             if depth <= 8 {
@@ -2231,10 +2295,19 @@ impl GeneralCtx {
             } else {
                 return Err(SwsError(-22));
             }
+        } else if depth == 32 {
+            // `yuv2plane1_float_c` / `yuv2planeX_float_c` (grayf32 only).
+            if fmt::is_float(self.dst_fmt) && fmt::is_gray(self.dst_fmt) {
+                PlanarWriter::Float {
+                    be: fmt::is_be(self.dst_fmt),
+                }
+            } else {
+                return Err(SwsError(-22));
+            }
         } else if planar_yuv || (fmt::is_gray(self.dst_fmt) && !fmt::is_alpha(self.dst_fmt)) {
             PlanarWriter::Normal
         } else {
-            // Packed YUV / float gray / palette destinations have no ported
+            // Packed YUV / palette destinations have no ported
             // general-graph writer.
             return Err(SwsError(-22));
         };
@@ -2262,7 +2335,7 @@ impl GeneralCtx {
             let filter = &self.v_lum.coeff[y as usize * fsize..(y as usize + 1) * fsize];
             let dither = self.dither_row(y);
             let row_stride = dst.stride[0] as usize;
-            let bytes_per_sample = if depth > 8 { 2 } else { 1 };
+            let bytes_per_sample = if depth > 16 { 4 } else if depth > 8 { 2 } else { 1 };
             let row_len = self.dst_w as usize * bytes_per_sample;
             {
                 let dest = &mut dst.data[0][y as usize * row_stride..][..row_len];
@@ -2276,6 +2349,15 @@ impl GeneralCtx {
                             let lines: Vec<&[i32]> =
                                 (0..fsize).map(|j| lum_lines[first + j].as_slice()).collect();
                             write_plane_x_shifted(filter, &lines, dest, depth, out_shift, be);
+                        }
+                    }
+                    PlanarWriter::Float { be: float_be } => {
+                        if fsize == 1 {
+                            write_plane1_float(&lum_lines[first], dest, float_be);
+                        } else {
+                            let lines: Vec<&[i32]> =
+                                (0..fsize).map(|j| lum_lines[first + j].as_slice()).collect();
+                            write_plane_x_float(filter, &lines, dest, float_be);
                         }
                     }
                     PlanarWriter::Normal | PlanarWriter::Semi16 => {
@@ -2366,6 +2448,7 @@ impl GeneralCtx {
                             (0..fsize).map(|j| chr_v[first + j].as_slice()).collect();
                         write_chroma_x_shifted(filter, &us, &vs, dest, depth, out_shift, be);
                     }
+                    PlanarWriter::Float { .. } => {}
                 }
                 continue;
             }
@@ -2393,6 +2476,7 @@ impl GeneralCtx {
                             write_plane_x(filter, &ls, dest, depth, dither, off, be);
                         }
                     }
+                    PlanarWriter::Float { .. } => {}
                 }
             }
         }
@@ -2870,16 +2954,17 @@ impl GeneralCtx {
         }
     }
 
-    // ---- packed YUV422 output (yuv2422 templates) ---------------------
+    // ---- packed gray+alpha output (yuv2ya8 / yuv2ya16) ----------------
 
-    /// `yuv2ya8_{1,2,X}_c`: packed gray+alpha output. Chroma is ignored; the
-    /// 1/2/X dispatch follows `packed_vscale` (which still looks at the
-    /// chroma filter size).
-    fn run_ya8(
+    /// `yuv2ya8_{1,2,X}_c` / `yuv2ya16{le,be}_{1,2,X}_c`: packed gray+alpha
+    /// output. Chroma is ignored; the 1/2/X dispatch follows `packed_vscale`
+    /// (which still looks at the chroma filter size).
+    fn run_ya(
         &self,
         lum_lines: &[Vec<i32>],
         alpha_lines: &[Vec<i32>],
         dst: &mut PlaneBufs,
+        target: YaTarget,
     ) -> Result<(), SwsError> {
         for y in 0..self.dst_h {
             let ly = y as usize;
@@ -2891,7 +2976,11 @@ impl GeneralCtx {
             let cfilter = &self.v_chr.coeff[cy * cfsize..(cy + 1) * cfsize];
 
             let row_stride = dst.stride[0] as usize;
-            let row_len = self.dst_w as usize * 2;
+            let row_len = self.dst_w as usize
+                * match target {
+                    YaTarget::Ya8 => 2,
+                    YaTarget::Ya16 { .. } => 4,
+                };
             let dest = &mut dst.data[0][y as usize * row_stride..][..row_len];
             let lum_src: Vec<&[i32]> =
                 (0..lfsize).map(|j| lum_lines[lfirst + j].as_slice()).collect();
@@ -2901,31 +2990,51 @@ impl GeneralCtx {
                 Vec::new()
             };
 
-            if lfsize == 1 && cfsize == 1 {
-                self.ya8_1(dest, lum_src[0], a_src.first().copied());
-            } else if lfsize == 1
+            let one_tap = lfsize == 1 && cfsize == 1;
+            let bilin_chr = lfsize == 1
                 && cfsize == 2
                 && cfilter[1] + cfilter[0] == 4096
-                && cfilter[1] <= 4096
-            {
-                self.ya8_1(dest, lum_src[0], a_src.first().copied());
-            } else if lfsize == 2
+                && cfilter[1] <= 4096;
+            let bilin_both = lfsize == 2
                 && cfsize == 2
                 && lfilter[1] + lfilter[0] == 4096
                 && lfilter[1] <= 4096
                 && cfilter[1] + cfilter[0] == 4096
-                && cfilter[1] <= 4096
-            {
-                self.ya8_2(
-                    dest,
-                    lum_src[0],
-                    lum_src[1],
-                    a_src.first().copied(),
-                    a_src.get(1).copied(),
-                    lfilter[1] as i32,
-                );
-            } else {
-                self.ya8_x(dest, &lum_src, lfilter, &a_src);
+                && cfilter[1] <= 4096;
+            match target {
+                YaTarget::Ya8 => {
+                    if one_tap || bilin_chr {
+                        self.ya8_1(dest, lum_src[0], a_src.first().copied());
+                    } else if bilin_both {
+                        self.ya8_2(
+                            dest,
+                            lum_src[0],
+                            lum_src[1],
+                            a_src.first().copied(),
+                            a_src.get(1).copied(),
+                            lfilter[1] as i32,
+                        );
+                    } else {
+                        self.ya8_x(dest, &lum_src, lfilter, &a_src);
+                    }
+                }
+                YaTarget::Ya16 { be } => {
+                    if one_tap || bilin_chr {
+                        self.ya16_1(dest, lum_src[0], a_src.first().copied(), be);
+                    } else if bilin_both {
+                        self.ya16_2(
+                            dest,
+                            lum_src[0],
+                            lum_src[1],
+                            a_src.first().copied(),
+                            a_src.get(1).copied(),
+                            lfilter[1] as i32,
+                            be,
+                        );
+                    } else {
+                        self.ya16_x(dest, &lum_src, lfilter, &a_src, be);
+                    }
+                }
             }
         }
         Ok(())
@@ -2999,6 +3108,90 @@ impl GeneralCtx {
         }
     }
 
+    /// `yuv2ya16_1_c_template`: 16-bit gray+alpha, one luma line.
+    fn ya16_1(&self, dest: &mut [u8], buf0: &[i32], abuf0: Option<&[i32]>, be: bool) {
+        for i in 0..self.dst_w as usize {
+            let y = clip_uintp2(buf0[i] >> 3, 16) as u16;
+            let a = match abuf0 {
+                Some(ab) => {
+                    let a = ab[i] >> 3;
+                    if a & 0x100 != 0 {
+                        clip_uintp2(a, 16) as u16
+                    } else {
+                        a as u16
+                    }
+                }
+                None => 65535,
+            };
+            write_u16_pair(dest, i, y, a, be);
+        }
+    }
+
+    /// `yuv2ya16_2_c_template`: 16-bit gray+alpha, two luma lines.
+    #[allow(clippy::too_many_arguments)]
+    fn ya16_2(
+        &self,
+        dest: &mut [u8],
+        buf0: &[i32],
+        buf1: &[i32],
+        abuf0: Option<&[i32]>,
+        abuf1: Option<&[i32]>,
+        yalpha: i32,
+        be: bool,
+    ) {
+        let yalpha1 = 4096 - yalpha;
+        for i in 0..self.dst_w as usize {
+            let yv = (buf0[i]
+                .wrapping_mul(yalpha1)
+                .wrapping_add(buf1[i].wrapping_mul(yalpha)))
+                >> 15;
+            let y = clip_uintp2(yv, 16) as u16;
+            let a = match (abuf0, abuf1) {
+                (Some(a0), Some(a1)) => {
+                    let av = (a0[i]
+                        .wrapping_mul(yalpha1)
+                        .wrapping_add(a1[i].wrapping_mul(yalpha)))
+                        >> 15;
+                    clip_uintp2(av, 16) as u16
+                }
+                _ => 65535,
+            };
+            write_u16_pair(dest, i, y, a, be);
+        }
+    }
+
+    /// `yuv2ya16_X_c_template`: 16-bit gray+alpha, arbitrary filters.
+    fn ya16_x(
+        &self,
+        dest: &mut [u8],
+        lum: &[&[i32]],
+        lum_filter: &[i16],
+        alpha: &[&[i32]],
+        be: bool,
+    ) {
+        for i in 0..self.dst_w as usize {
+            let mut yy: i32 = -0x4000_0000;
+            for j in 0..lum.len() {
+                yy = yy.wrapping_add(lum[j][i].wrapping_mul(lum_filter[j] as i32));
+            }
+            let mut yv = yy >> 15;
+            yv += (1 << 3) + 0x8000;
+            let y = clip_uintp2(yv, 16) as u16;
+            let a = if alpha.is_empty() {
+                65535
+            } else {
+                let mut aa: i32 = -0x4000_0000 + (1 << 14);
+                for j in 0..alpha.len() {
+                    aa = aa.wrapping_add(alpha[j][i].wrapping_mul(lum_filter[j] as i32));
+                }
+                let mut av = aa >> 15;
+                av += 0x8000;
+                clip_uintp2(av, 16) as u16
+            };
+            write_u16_pair(dest, i, y, a, be);
+        }
+    }
+
     /// `packed_vscale` for the `yuv2422` writers: the same 1/2/X dispatch as
     /// RGB packed output, but with no "full" variant (upstream has none for
     /// packed YUV).
@@ -3007,6 +3200,7 @@ impl GeneralCtx {
         lum_lines: &[Vec<i32>],
         chr_u: &[Vec<i32>],
         chr_v: &[Vec<i32>],
+        alpha_lines: &[Vec<i32>],
         dst: &mut PlaneBufs,
         target: PackedYuv,
     ) -> Result<(), SwsError> {
@@ -3027,6 +3221,21 @@ impl GeneralCtx {
                 (0..lfsize).map(|j| lum_lines[lfirst + j].as_slice()).collect();
             let u_src: Vec<&[i32]> = (0..cfsize).map(|j| chr_u[cfirst + j].as_slice()).collect();
             let v_src: Vec<&[i32]> = (0..cfsize).map(|j| chr_v[cfirst + j].as_slice()).collect();
+            let a_src: Vec<&[i32]> = if self.has_alpha {
+                (0..lfsize).map(|j| alpha_lines[lfirst + j].as_slice()).collect()
+            } else {
+                Vec::new()
+            };
+
+            if target.x_only() {
+                // Only `yuv2packedX` exists for these targets upstream
+                // (`yuv2packed1/2` stay NULL), so `packed_vscale` always takes
+                // the X path.
+                self.packed_yuv_x_only(
+                    dest, target, &lum_src, lfilter, &u_src, &v_src, cfilter, &a_src,
+                );
+                continue;
+            }
 
             if target == PackedYuv::Vyu444 {
                 // `yuv2vyu444_{1,2,X}_c`: one triple per output pixel.
@@ -3112,6 +3321,232 @@ impl GeneralCtx {
             }
         }
         Ok(())
+    }
+
+    /// The `yuv2packedX`-only packed YUV writers (16-bit luma/chroma targets).
+    #[allow(clippy::too_many_arguments)]
+    fn packed_yuv_x_only(
+        &self,
+        dest: &mut [u8],
+        target: PackedYuv,
+        lum: &[&[i32]],
+        lum_filter: &[i16],
+        u: &[&[i32]],
+        v: &[&[i32]],
+        chr_filter: &[i16],
+        alpha: &[&[i32]],
+    ) {
+        match target {
+            PackedYuv::Y2xx { bits } => {
+                self.y2xx_x(dest, bits, lum, lum_filter, u, v, chr_filter)
+            }
+            PackedYuv::Y216 => self.y216_x(dest, lum, lum_filter, u, v, chr_filter),
+            PackedYuv::Xv30 { shift } => {
+                self.v30_x(dest, lum, lum_filter, u, v, chr_filter, shift)
+            }
+            PackedYuv::Xv36 { be } => self.xv36_x(dest, lum, lum_filter, u, v, chr_filter, be),
+            PackedYuv::Ayuv64 { be } => self.ayuv64_x(
+                dest, lum, lum_filter, u, v, chr_filter, alpha, 0, 2, 4, 6, be,
+            ),
+            PackedYuv::Xv48 { be } => self.ayuv64_x(
+                dest, lum, lum_filter, u, v, chr_filter, alpha, 6, 2, 0, 4, be,
+            ),
+            // The 8-bit 422 targets have their own 1/2/X dispatch.
+            PackedYuv::Yuyv422
+            | PackedYuv::Yvyu422
+            | PackedYuv::Uyvy422
+            | PackedYuv::Vyu444 => {}
+        }
+    }
+
+    /// `yuv2y2xx_wrapper` (Y210/Y212): one 8-byte group per pixel pair.
+    #[allow(clippy::too_many_arguments)]
+    fn y2xx_x(
+        &self,
+        dest: &mut [u8],
+        bits: i32,
+        lum: &[&[i32]],
+        lum_filter: &[i16],
+        u: &[&[i32]],
+        v: &[&[i32]],
+        chr_filter: &[i16],
+    ) {
+        let shift = 11 + 16 - bits;
+        let output_shift = 16 - bits;
+        for i in 0..((self.dst_w + 1) >> 1) as usize {
+            let mut y1: i32 = 1 << (shift - 1);
+            let mut y2: i32 = 1 << (shift - 1);
+            let mut uu: i32 = 1 << (shift - 1);
+            let mut vv: i32 = 1 << (shift - 1);
+            for j in 0..lum.len() {
+                let (l1, l2) = pair_at(lum[j], i);
+                y1 = y1.wrapping_add(l1.wrapping_mul(lum_filter[j] as i32));
+                y2 = y2.wrapping_add(l2.wrapping_mul(lum_filter[j] as i32));
+            }
+            for j in 0..u.len() {
+                uu = uu.wrapping_add(u[j][i].wrapping_mul(chr_filter[j] as i32));
+                vv = vv.wrapping_add(v[j][i].wrapping_mul(chr_filter[j] as i32));
+            }
+            let pos = 8 * i;
+            write16_clipped(dest, pos, y1, shift, bits, output_shift, false);
+            write16_clipped(dest, pos + 2, uu, shift, bits, output_shift, false);
+            write16_clipped(dest, pos + 4, y2, shift, bits, output_shift, false);
+            write16_clipped(dest, pos + 6, vv, shift, bits, output_shift, false);
+        }
+    }
+
+    /// `yuv2y216le_X_c`.
+    #[allow(clippy::too_many_arguments)]
+    fn y216_x(
+        &self,
+        dest: &mut [u8],
+        lum: &[&[i32]],
+        lum_filter: &[i16],
+        u: &[&[i32]],
+        v: &[&[i32]],
+        chr_filter: &[i16],
+    ) {
+        let shift = 15;
+        for i in 0..((self.dst_w + 1) >> 1) as usize {
+            let mut y1: i32 = (1 << (shift - 1)) - 0x4000_0000;
+            let mut y2: i32 = (1 << (shift - 1)) - 0x4000_0000;
+            let mut uu: i32 = (1 << (shift - 1)) - 0x4000_0000;
+            let mut vv: i32 = (1 << (shift - 1)) - 0x4000_0000;
+            for j in 0..lum.len() {
+                let (l1, l2) = pair_at(lum[j], i);
+                y1 = y1.wrapping_add(l1.wrapping_mul(lum_filter[j] as i32));
+                y2 = y2.wrapping_add(l2.wrapping_mul(lum_filter[j] as i32));
+            }
+            for j in 0..u.len() {
+                uu = uu.wrapping_add(u[j][i].wrapping_mul(chr_filter[j] as i32));
+                vv = vv.wrapping_add(v[j][i].wrapping_mul(chr_filter[j] as i32));
+            }
+            let pos = 8 * i;
+            let w = |val: i32| (0x8000i32.wrapping_add(av_clip_int16(val >> shift) as i32)) as u16;
+            write_u16_at(dest, pos, w(y1), false);
+            write_u16_at(dest, pos + 2, w(uu), false);
+            write_u16_at(dest, pos + 4, w(y2), false);
+            write_u16_at(dest, pos + 6, w(vv), false);
+        }
+    }
+
+    /// `yuv2v30_X_c_template` (XV30LE: `shift = 0`; V30XLE: `shift = 2`).
+    #[allow(clippy::too_many_arguments)]
+    fn v30_x(
+        &self,
+        dest: &mut [u8],
+        lum: &[&[i32]],
+        lum_filter: &[i16],
+        u: &[&[i32]],
+        v: &[&[i32]],
+        chr_filter: &[i16],
+        shift: i32,
+    ) {
+        for i in 0..self.dst_w as usize {
+            let mut y: i32 = 1 << 16;
+            let mut uu: i32 = 1 << 16;
+            let mut vv: i32 = 1 << 16;
+            let a: i32 = 0x3;
+            for j in 0..lum.len() {
+                y = y.wrapping_add(lum[j][i].wrapping_mul(lum_filter[j] as i32));
+            }
+            for j in 0..u.len() {
+                uu = uu.wrapping_add(u[j][i].wrapping_mul(chr_filter[j] as i32));
+                vv = vv.wrapping_add(v[j][i].wrapping_mul(chr_filter[j] as i32));
+            }
+            let y = clip_uintp2(y >> 17, 10) as u32;
+            let uu = clip_uintp2(uu >> 17, 10) as u32;
+            let vv = clip_uintp2(vv >> 17, 10) as u32;
+            let val = (uu << shift)
+                | (y << (shift + 10))
+                | (vv << (shift + 20))
+                | ((a as u32) << if shift != 0 { 0 } else { 30 });
+            dest[4 * i..4 * i + 4].copy_from_slice(&val.to_le_bytes());
+        }
+    }
+
+    /// `yuv2xv36_X_c`.
+    #[allow(clippy::too_many_arguments)]
+    fn xv36_x(
+        &self,
+        dest: &mut [u8],
+        lum: &[&[i32]],
+        lum_filter: &[i16],
+        u: &[&[i32]],
+        v: &[&[i32]],
+        chr_filter: &[i16],
+        be: bool,
+    ) {
+        for i in 0..self.dst_w as usize {
+            let mut y: i32 = 1 << 14;
+            let mut uu: i32 = 1 << 14;
+            let mut vv: i32 = 1 << 14;
+            let a: i32 = 65535;
+            for j in 0..lum.len() {
+                y = y.wrapping_add(lum[j][i].wrapping_mul(lum_filter[j] as i32));
+            }
+            for j in 0..u.len() {
+                uu = uu.wrapping_add(u[j][i].wrapping_mul(chr_filter[j] as i32));
+                vv = vv.wrapping_add(v[j][i].wrapping_mul(chr_filter[j] as i32));
+            }
+            let pos = 8 * i;
+            write16_clipped(dest, pos + 2, y, 15, 12, 4, be);
+            write16_clipped(dest, pos, uu, 15, 12, 4, be);
+            write16_clipped(dest, pos + 4, vv, 15, 12, 4, be);
+            write16_clipped(dest, pos + 6, a, 0, 12, 4, be);
+        }
+    }
+
+    /// `yuv2ayuv64_X_c` (AYUV64 and XV48 share the writer; the byte offsets
+    /// differ).
+    #[allow(clippy::too_many_arguments)]
+    fn ayuv64_x(
+        &self,
+        dest: &mut [u8],
+        lum: &[&[i32]],
+        lum_filter: &[i16],
+        u: &[&[i32]],
+        v: &[&[i32]],
+        chr_filter: &[i16],
+        alpha: &[&[i32]],
+        a_off: usize,
+        y_off: usize,
+        u_off: usize,
+        v_off: usize,
+        be: bool,
+    ) {
+        let has_alpha = self.has_alpha;
+        for i in 0..self.dst_w as usize {
+            let mut y: i32 = (1 << 14) - 0x4000_0000;
+            let mut uu: i32 = (1 << 14) - 0x4000_0000;
+            let mut vv: i32 = (1 << 14) - 0x4000_0000;
+            let mut a: i32 = (1 << 14) - 0x4000_0000;
+            for j in 0..lum.len() {
+                y = y.wrapping_add(lum[j][i].wrapping_mul(lum_filter[j] as i32));
+            }
+            for j in 0..u.len() {
+                uu = uu.wrapping_add(u[j][i].wrapping_mul(chr_filter[j] as i32));
+                vv = vv.wrapping_add(v[j][i].wrapping_mul(chr_filter[j] as i32));
+            }
+            if has_alpha {
+                for j in 0..alpha.len() {
+                    a = a.wrapping_add(alpha[j][i].wrapping_mul(lum_filter[j] as i32));
+                }
+            }
+            let y = 0x8000i32.wrapping_add(av_clip_int16(y >> 15) as i32) as u16;
+            let uu = 0x8000i32.wrapping_add(av_clip_int16(uu >> 15) as i32) as u16;
+            let vv = 0x8000i32.wrapping_add(av_clip_int16(vv >> 15) as i32) as u16;
+            let a = if has_alpha {
+                0x8000i32.wrapping_add(av_clip_int16(a >> 15) as i32) as u16
+            } else {
+                65535
+            };
+            let pos = 8 * i;
+            write_u16_at(dest, pos + a_off, a, be);
+            write_u16_at(dest, pos + y_off, y, be);
+            write_u16_at(dest, pos + u_off, uu, be);
+            write_u16_at(dest, pos + v_off, vv, be);
+        }
     }
 
     /// `yuv2422_1_c_template`: one luma line, up to two chroma lines.
@@ -3630,7 +4065,8 @@ fn write_yuv422(dest: &mut [u8], pos: usize, target: PackedYuv, y1: i32, u: i32,
         PackedYuv::Yuyv422 => [y1, u, y2, v],
         PackedYuv::Yvyu422 => [y1, v, y2, u],
         PackedYuv::Uyvy422 => [u, y1, v, y2],
-        PackedYuv::Vyu444 => unreachable!("VYU444 has its own writers"),
+        // VYU444 and the X-only packed targets have their own writers.
+        _ => return,
     };
     for (k, val) in vals.into_iter().enumerate() {
         if pos + k < dest.len() {
@@ -3647,6 +4083,78 @@ fn write16_shifted(dest: &mut [u8], idx: usize, val: i32, depth: i32, out_shift:
     let bytes = if be { out.to_be_bytes() } else { out.to_le_bytes() };
     dest[2 * idx..2 * idx + 2].copy_from_slice(&bytes);
 }
+
+/// Native-order write of one 16-bit sample at a byte offset. Writes past the
+/// visible row are dropped (odd widths: upstream writes into the row padding).
+fn write_u16_at(dest: &mut [u8], pos: usize, val: u16, be: bool) {
+    if pos + 2 > dest.len() {
+        return;
+    }
+    let bytes = if be { val.to_be_bytes() } else { val.to_le_bytes() };
+    dest[pos..pos + 2].copy_from_slice(&bytes);
+}
+
+/// `yuv2ya16_*`: the Y/A pair of one pixel (4 bytes per pixel).
+fn write_u16_pair(dest: &mut [u8], i: usize, y: u16, a: u16, be: bool) {
+    write_u16_at(dest, 4 * i, y, be);
+    write_u16_at(dest, 4 * i + 2, a, be);
+}
+
+/// `output_pixel` of the Y2xx / XV36 writers: clip the shifted value to
+/// `bits`, then move it into place (`output_shift`).
+fn write16_clipped(
+    dest: &mut [u8],
+    pos: usize,
+    val: i32,
+    shift: i32,
+    bits: i32,
+    output_shift: i32,
+    be: bool,
+) {
+    if pos + 2 > dest.len() {
+        // Odd widths: upstream writes into the row padding.
+        return;
+    }
+    let out = (clip_uintp2(val >> shift, bits) << output_shift) as u16;
+    let bytes = if be { out.to_be_bytes() } else { out.to_le_bytes() };
+    dest[pos..pos + 2].copy_from_slice(&bytes);
+}
+
+/// `yuv2plane1_float_c`: the 16-bit intermediate scaled to [0, 1] as f32.
+pub fn write_plane1_float(src: &[i32], dest: &mut [u8], be: bool) {
+    let mult = 1.0f32 / 65535.0f32;
+    for i in 0..dest.len() / 4 {
+        let val = (src[i] + (1 << 2)) >> 3;
+        let v = clip_uintp2(val, 16) as u16;
+        let f = mult * (v as f32);
+        let bytes = if be {
+            f.to_bits().to_be_bytes()
+        } else {
+            f.to_bits().to_le_bytes()
+        };
+        dest[4 * i..4 * i + 4].copy_from_slice(&bytes);
+    }
+}
+
+/// `yuv2planeX_float_c`.
+pub fn write_plane_x_float(filter: &[i16], src: &[&[i32]], dest: &mut [u8], be: bool) {
+    let mult = 1.0f32 / 65535.0f32;
+    for i in 0..dest.len() / 4 {
+        let mut val: i32 = (1 << 14) - 0x4000_0000;
+        for (j, line) in src.iter().enumerate() {
+            val = val.wrapping_add(line[i].wrapping_mul(filter[j] as i32));
+        }
+        let v = (0x8000i32.wrapping_add(av_clip_int16(val >> 15) as i32)) as u16;
+        let f = mult * (v as f32);
+        let bytes = if be {
+            f.to_bits().to_be_bytes()
+        } else {
+            f.to_bits().to_le_bytes()
+        };
+        dest[4 * i..4 * i + 4].copy_from_slice(&bytes);
+    }
+}
+
 
 /// `yuv2msbplane1_10_c_template` / `yuv2p01xl1_c`: one sample per pixel,
 /// clipped to `depth` bits and left-shifted by `out_shift`.
@@ -3926,5 +4434,39 @@ mod tests {
             .map(|i| u16::from_le_bytes([dst[2 * i], dst[2 * i + 1]]))
             .collect();
         assert_eq!(vals, [0, 1, 1, 2, 16384, 16384]);
+    }
+
+    #[test]
+    fn float_plane1_layout_and_clip() {
+        // yuv2plane1_float: val = (src + 4) >> 3 clipped to uint16, then
+        // scaled by 1/65535 as f32.
+        let mult = 1.0f32 / 65535.0f32;
+        let src = [-100i32, 0, 4, 8, 524_288];
+        let mut le = [0u8; 20];
+        write_plane1_float(&src, &mut le, false);
+        let vals: Vec<f32> = (0..5)
+            .map(|i| f32::from_le_bytes([le[4 * i], le[4 * i + 1], le[4 * i + 2], le[4 * i + 3]]))
+            .collect();
+        assert_eq!(vals[0], 0.0);
+        assert_eq!(vals[1], 0.0);
+        assert_eq!(vals[2], mult * 1.0);
+        assert_eq!(vals[3], mult * 1.0);
+        // 524288 + 4 >> 3 = 65536 -> clipped to 65535.
+        assert_eq!(vals[4], mult * 65535.0);
+
+        let mut be = [0u8; 4];
+        write_plane1_float(&[8], &mut be, true);
+        let mut le1 = [0u8; 4];
+        write_plane1_float(&[8], &mut le1, false);
+        assert_eq!(be, [le1[3], le1[2], le1[1], le1[0]]);
+    }
+
+    #[test]
+    fn ya16_pair_layout() {
+        let mut dst = [0u8; 8];
+        write_u16_pair(&mut dst, 0, 0x1234, 0xABCD, false);
+        write_u16_pair(&mut dst, 1, 0x5678, 0xEF01, true);
+        assert_eq!(dst[0..4], [0x34, 0x12, 0xCD, 0xAB]);
+        assert_eq!(dst[4..8], [0x56, 0x78, 0xEF, 0x01]);
     }
 }

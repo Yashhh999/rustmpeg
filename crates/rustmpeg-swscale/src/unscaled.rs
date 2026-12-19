@@ -10,6 +10,7 @@
 
 use crate::fmt;
 use crate::fmt::desc;
+use rustmpeg_util::char::av_clip_uint8;
 use rustmpeg_util::pixfmt as pf;
 
 /// `dithers` (swscale_unscaled.c): per-bit-shift ordered dither tables used by
@@ -1374,3 +1375,50 @@ pub fn nv12_to_planar(
 
 
 
+
+/// `uint_y_to_float_y_wrapper` (swscale_unscaled.c): 8-bit gray to grayf32
+/// through the `uint2float_lut` (`(float)i * (1/255)`), written native-endian.
+pub fn uint_y_to_float_y(
+    src: &[u8],
+    src_stride: i64,
+    dst: &mut [u8],
+    dst_stride: i32,
+    width: i32,
+    height: i32,
+) {
+    let dstride = dst_stride as usize;
+    for y in 0..height as usize {
+        let srow = &src[(y as i64 * src_stride) as usize..];
+        let drow = &mut dst[y * dstride..];
+        for x in 0..width as usize {
+            let f = (srow[x] as f32) * (1.0f32 / 255.0f32);
+            drow[4 * x..4 * x + 4].copy_from_slice(&f.to_ne_bytes());
+        }
+    }
+}
+
+/// `float_y_to_uint_y_wrapper` (swscale_unscaled.c): grayf32 to 8-bit gray
+/// with `av_clip_uint8(lrintf(255.0f * src))` (round-to-nearest-even).
+pub fn float_y_to_uint_y(
+    src: &[u8],
+    src_stride: i64,
+    dst: &mut [u8],
+    dst_stride: i32,
+    width: i32,
+    height: i32,
+) {
+    let dstride = dst_stride as usize;
+    for y in 0..height as usize {
+        let srow = &src[(y as i64 * src_stride) as usize..];
+        let drow = &mut dst[y * dstride..];
+        for x in 0..width as usize {
+            let f = f32::from_ne_bytes([
+                srow[4 * x],
+                srow[4 * x + 1],
+                srow[4 * x + 2],
+                srow[4 * x + 3],
+            ]);
+            drow[x] = av_clip_uint8((255.0f32 * f).round_ties_even() as i32) as u8;
+        }
+    }
+}

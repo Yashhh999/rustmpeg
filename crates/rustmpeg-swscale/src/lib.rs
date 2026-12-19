@@ -31,15 +31,17 @@
 //! - The general scaler graph (`slice.c` `initFilter`, `hscale.c` and
 //!   `vscale.c` scalar kernels, `output.c`/`input.c` conversion plumbing) for
 //!   8-bit planar YUV <-> packed RGB, packed YUV inputs and outputs
-//!   (yuyv422/yvyu422/uyvy422/vyu444/ya8), semi-planar inputs and outputs
-//!   (nv12/nv21/nv24/nv42/p010le/p016le), 8/15/16/12/30-bit packed RGB
-//!   inputs and outputs (including the ordered-dither writers), 16-bit
-//!   packed RGB inputs (rgb48/bgr48/rgba64/bgra64, both endiannesses), gray,
-//!   alpha sources (yuva420p -> rgba/bgra, packed RGB(A) -> alpha
-//!   destinations), 9-16 bit little/big-endian planar sources, 9-16-bit
-//!   semi-planar destinations (`yuv2p01xl1/lX/cX`, `yuv2nv12cX_16`), MSB
-//!   planar YUV destinations (`yuv2msbplane1/X`), and planar
-//!   RGB(A) outputs (`yuv2gbrp_full_X_c`, `yuv2gbrpmsb_full_X_c`,
+//!   (yuyv422/yvyu422/uyvy422/vyu444/ya8 plus the 16-bit packed destinations
+//!   y210/y212/y216, xv30/v30x, xv36, xv48, ayuv64 and ya16), semi-planar
+//!   inputs and outputs (nv12/nv21/nv24/nv42/p010le/p016le), 8/15/16/12/30-bit
+//!   packed RGB inputs and outputs (including the ordered-dither writers),
+//!   16-bit packed RGB inputs (rgb48/bgr48/rgba64/bgra64, both endiannesses),
+//!   gray and float-gray outputs (`yuv2plane1/X_float_c`), alpha sources
+//!   (yuva420p -> rgba/bgra, packed RGB(A) -> alpha destinations), 9-16 bit
+//!   little/big-endian planar sources, 9-16-bit semi-planar destinations
+//!   (`yuv2p01xl1/lX/cX`, `yuv2nv12cX_16`), MSB planar YUV destinations
+//!   (`yuv2msbplane1/X`), and planar RGB(A) outputs
+//!   (`yuv2gbrp_full_X_c`, `yuv2gbrpmsb_full_X_c`,
 //!   `yuv2gbrp16_full_X_c`) with bilinear/bicubic/point filters, including
 //!   full-chroma-interpolation outputs and range conversion.
 //!

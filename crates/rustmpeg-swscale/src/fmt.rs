@@ -106,6 +106,19 @@ pub const AV_PIX_FMT_YUVA420P16LE: i32 = 93;
 pub const AV_PIX_FMT_YUV444P: i32 = 5;
 pub const AV_PIX_FMT_YVYU422: i32 = 108;
 pub const AV_PIX_FMT_VYU444: i32 = 230;
+pub const AV_PIX_FMT_GRAYF32BE: i32 = 182;
+pub const AV_PIX_FMT_GRAYF32LE: i32 = 183;
+pub const AV_PIX_FMT_AYUV64LE: i32 = 155;
+pub const AV_PIX_FMT_AYUV64BE: i32 = 156;
+pub const AV_PIX_FMT_Y210LE: i32 = 192;
+pub const AV_PIX_FMT_Y212LE: i32 = 212;
+pub const AV_PIX_FMT_Y216LE: i32 = 240;
+pub const AV_PIX_FMT_XV30LE: i32 = 214;
+pub const AV_PIX_FMT_XV36BE: i32 = 215;
+pub const AV_PIX_FMT_XV36LE: i32 = 216;
+pub const AV_PIX_FMT_XV48BE: i32 = 241;
+pub const AV_PIX_FMT_XV48LE: i32 = 242;
+pub const AV_PIX_FMT_V30XLE: i32 = 232;
 
 #[inline]
 pub fn desc(fmt: i32) -> Option<&'static PixDesc> {
@@ -236,6 +249,13 @@ pub fn is_swapped_chroma(fmt: i32) -> bool {
 #[inline]
 pub fn is_float(fmt: i32) -> bool {
     d(fmt).flags & AV_PIX_FMT_FLAG_FLOAT != 0
+}
+
+/// `isFloat16` (swscale_internal.h): float format with 16-bit storage
+/// (half floats).
+#[inline]
+pub fn is_float16(fmt: i32) -> bool {
+    is_float(fmt) && depth(fmt) == 16
 }
 
 /// `isBayer` (swscale_internal.h).

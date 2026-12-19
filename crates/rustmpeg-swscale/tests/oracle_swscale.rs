@@ -263,15 +263,33 @@ fn msb_and_semi_planar_output_paths_are_ported() {
 }
 
 #[test]
-fn float_gray_output_returns_an_error() {
-    // `yuv2plane1_float_c` is not ported: grayf32 destinations are rejected.
+fn packed_yuv_and_float_gray_output_paths_are_ported() {
+    // The 16-bit packed YUV destinations (Y210/Y212/Y216, XV30/XV36/XV48,
+    // AYUV64, YA16) and the float gray writers are selected by
+    // ff_sws_init_output_funcs; none may be rejected.
     let src_fmt = fmt_by_name("yuv420p");
     let src = zero_frame(src_fmt, 16, 12);
-    for name in ["grayf32le", "grayf32be"] {
-        let ctx = SwsContext::new(16, 12, src_fmt, 20, 18, fmt_by_name(name), 4);
+    for name in [
+        "ya16le",
+        "ya16be",
+        "y210le",
+        "y212le",
+        "y216le",
+        "xv30le",
+        "xv36le",
+        "xv36be",
+        "xv48le",
+        "xv48be",
+        "ayuv64le",
+        "ayuv64be",
+        "grayf32le",
+        "grayf32be",
+    ] {
+        let dst_fmt = fmt_by_name(name);
+        let ctx = SwsContext::new(16, 12, src_fmt, 20, 18, dst_fmt, 4);
         match sws_scale_frame(&src, &ctx) {
-            Err(e) => assert_eq!(e.code(), -22, "{name}"),
-            Ok(_) => panic!("{name}: expected an error"),
+            Ok(_) => {}
+            Err(e) => panic!("{name}: converter error {}", e.code()),
         }
     }
 }

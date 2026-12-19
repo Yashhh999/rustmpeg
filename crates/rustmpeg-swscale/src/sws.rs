@@ -142,6 +142,10 @@ pub enum Op {
     Bswap { bytes: usize },
     /// `planarToP01xWrapper` / `planar8ToP01xleWrapper`
     P01x { eight_bit: bool },
+    /// `uint_y_to_float_y_wrapper` (GRAY8 -> GRAYF32)
+    UintYToFloatY,
+    /// `float_y_to_uint_y_wrapper` (GRAYF32 -> GRAY8)
+    FloatYToUintY,
     /// `rgbToRgbWrapper`
     RgbToRgb { conv: crate::rgbconv::RgbConv },
     /// `planarRgbToRgbWrapper`
@@ -180,9 +184,10 @@ fn is_planar_gray(fmt: i32) -> bool {
     fmt::is_gray(fmt) && !fmt::is_alpha(fmt)
 }
 
-/// `handle_jpeg`: gray formats (and YUVJ) are full range.
+/// `handle_jpeg`: gray formats (and YUVJ) are full range. The float gray
+/// formats are not in upstream's switch, so they keep the caller's range.
 fn is_jpeg_range(fmt: i32) -> bool {
-    fmt::is_gray(fmt)
+    (fmt::is_gray(fmt) && !fmt::is_float(fmt))
         || matches!(
             fmt,
             AV_PIX_FMT_YUVJ420P | AV_PIX_FMT_YUVJ444P
@@ -478,6 +483,14 @@ impl Sws {
             return Some(Op::Yvu9);
         }
 
+        // uint Y to float Y / float Y to uint Y
+        if src_fmt == AV_PIX_FMT_GRAY8 && dst_fmt == crate::fmt::AV_PIX_FMT_GRAYF32LE {
+            return Some(Op::UintYToFloatY);
+        }
+        if src_fmt == crate::fmt::AV_PIX_FMT_GRAYF32LE && dst_fmt == AV_PIX_FMT_GRAY8 {
+            return Some(Op::FloatYToUintY);
+        }
+
         // bgr24toYV12
         if src_fmt == AV_PIX_FMT_BGR24
             && dst_fmt == AV_PIX_FMT_YUV420P
@@ -635,15 +648,20 @@ impl Sws {
         // simple copy
         let same_sub = self.chr_dst_h_sub == self.chr_src_h_sub
             && self.chr_dst_v_sub == self.chr_src_v_sub;
+        // 9.1 guards the near-identical-format copies with a float check so
+        // that gray8 <-> grayf32 reaches the dedicated wrappers above.
+        let float_compat = fmt::is_float(src_fmt) == fmt::is_float(dst_fmt)
+            && fmt::is_float16(src_fmt) == fmt::is_float16(dst_fmt);
         if src_fmt == dst_fmt
-            || (fmt::is_planar_yuv(src_fmt) && is_planar_gray(dst_fmt))
-            || (fmt::is_planar_yuv(dst_fmt) && is_planar_gray(src_fmt))
-            || (is_planar_gray(dst_fmt) && is_planar_gray(src_fmt))
-            || (fmt::is_planar_yuv(src_fmt)
-                && fmt::is_planar_yuv(dst_fmt)
-                && same_sub
-                && fmt::is_semi_planar_yuv(src_fmt) == fmt::is_semi_planar_yuv(dst_fmt)
-                && fmt::is_swapped_chroma(src_fmt) == fmt::is_swapped_chroma(dst_fmt))
+            || (float_compat
+                && ((fmt::is_planar_yuv(src_fmt) && is_planar_gray(dst_fmt))
+                    || (fmt::is_planar_yuv(dst_fmt) && is_planar_gray(src_fmt))
+                    || (is_planar_gray(dst_fmt) && is_planar_gray(src_fmt))
+                    || (fmt::is_planar_yuv(src_fmt)
+                        && fmt::is_planar_yuv(dst_fmt)
+                        && same_sub
+                        && fmt::is_semi_planar_yuv(src_fmt) == fmt::is_semi_planar_yuv(dst_fmt)
+                        && fmt::is_swapped_chroma(src_fmt) == fmt::is_swapped_chroma(dst_fmt))))
         {
             if fmt::is_packed(src_fmt) {
                 return Some(Op::CopyPacked);
@@ -770,6 +788,8 @@ impl Sws {
             Op::Yvu9 => self.run_yvu9(src, &mut planes),
             Op::Bswap { bytes } => self.run_bswap(src, &mut planes, *bytes),
             Op::P01x { eight_bit } => self.run_p01x(src, &mut planes, *eight_bit),
+            Op::UintYToFloatY => self.run_uint_y_to_float_y(src, &mut planes),
+            Op::FloatYToUintY => self.run_float_y_to_uint_y(src, &mut planes),
             Op::RgbToRgb { conv } => self.run_rgb_to_rgb(src, &mut planes, *conv),
             Op::PlanarRgbToRgb => self.run_planar_rgb_to_rgb(src, &mut planes),
             Op::PlanarRgbaToRgb => self.run_planar_rgba_to_rgb(src, &mut planes),
@@ -1180,6 +1200,28 @@ impl Sws {
                 self.dst_fmt,
             );
         }
+    }
+
+    fn run_uint_y_to_float_y(&self, src: &AVFrame, dst: &mut PlaneBufs) {
+        unscaled::uint_y_to_float_y(
+            src.plane(0),
+            src.linesize[0] as i64,
+            &mut dst.data[0],
+            dst.stride[0],
+            self.src_w,
+            self.src_h,
+        );
+    }
+
+    fn run_float_y_to_uint_y(&self, src: &AVFrame, dst: &mut PlaneBufs) {
+        unscaled::float_y_to_uint_y(
+            src.plane(0),
+            src.linesize[0] as i64,
+            &mut dst.data[0],
+            dst.stride[0],
+            self.src_w,
+            self.src_h,
+        );
     }
 
     fn run_rgb_to_rgb(

@@ -202,6 +202,18 @@ output):
 | `yuv420p_to_p016le_80x60_bicubic`, `yuv420p_to_p016be_80x48`, `yuv422p_to_p016le_80x48` | `yuv2plane1/X_16` + `yuv2nv12cX_16` (P016, LE/BE) |
 | `yuv444p_to_p410le_80x60_bicubic`, `yuv422p_to_p210le_80x48`, `yuv422p_to_p216le_80x60_bicubic` | the same P01x/16-bit writers for 4:4:4 and 4:2:2 semi-planar destinations |
 
+Newer additions (the seventh wave - float gray output and the 16-bit packed
+YUV destinations):
+
+| fixture | path exercised |
+| --- | --- |
+| `yuv420p_to_grayf32le/be`, `yuv420p_to_grayf32le_80x60_bicubic`, `yuv420p16le_to_grayf32le_80x60_bicubic` | float gray output (`yuv2plane1_float_c`, `yuv2planeX_float_c`; LE native, BE byte-swapped). Range conversion is skipped for 32-bit destinations like upstream's `dstBpc < 32` guard |
+| `gray8_to_grayf32le`, `grayf32le_to_gray8` | `uint_y_to_float_y_wrapper` / `float_y_to_uint_y_wrapper` (unscaled float gray, `uint2float_lut`, `lrintf` rounding) |
+| `yuv420p_to_ya16le`, `yuv420p_to_ya16be_80x60_bicubic`, `yuv420p_to_ya16le_128x96_fastbilin`, `yuv420p_to_ya16le_80x60_fastbilin`, `yuv420p_to_ya16le_37x23_fastbilin`, `yuv420p_to_ya16le_128x96_bilinear`, `yuva420p_to_ya16le` | the YA16 writers (`yuv2ya16_{1,2,X}_c`, LE/BE; the fast-bilinear 2x cases hit the `_2` two-tap template) |
+| `yuv420p_to_y210le/y212le/y216le`, `yuv422p_to_y210le_80x60_bicubic` | `yuv2y2xx_wrapper` (Y210/Y212) and `yuv2y216le_X_c` |
+| `yuv420p_to_xv30le`, `yuv420p_to_v30xle`, `yuv420p_to_xv36le/be`, `yuv420p_to_xv36le_80x60_bicubic` | `yuv2v30_X_c_template` (shift 0 and 2) and `yuv2xv36_X_c` (LE/BE) |
+| `yuv420p_to_xv48le/be`, `yuva420p_to_xv48le`, `yuv420p_to_ayuv64le/be`, `yuva420p_to_ayuv64le`, `yuv420p_to_ayuv64le_80x60_bicubic` | `yuv2ayuv64_X_c` (AYUV64 and XV48, LE/BE, alpha source) |
+
 ## Limits
 
 * Planar RGB(A) as general-graph *input* is ported for 8-bit GBRP/GBRAP
@@ -225,15 +237,32 @@ output):
   destinations (`yuv2p01xl1/lX/cX` for P010/P012/NV20/P210/P410/...,
   `yuv2nv12cX_16` for P016/P216/P416) and the MSB-style planar YUV writers
   (`yuv2msbplane1/X` for yuv444p10msb/12msb). Float gray output
-  (`yuv2plane1_float_c`) is not ported and is rejected, as are the remaining
-  packed-YUV general-graph destinations (Y210/Y212/Y216, XV30/XV36/XV48,
-  AYUV64, YA16, ...), whose writers are not implemented.
+  (`yuv2plane1/X_float_c` for grayf32le/be) is ported as well, together with
+  the 16-bit packed-YUV destinations (Y210/Y212/Y216, XV30/V30X,
+  XV36/XV48, AYUV64, YA16). The packed-YUV destinations without a ported
+  writer are the 8-bit AYUV/VUYA/VUYX/UYVA family and MONOWHITE/MONOBLACK.
+* `grayf32` destinations go through the general graph's float writers; the
+  32-bit destination also disables range conversion (`dstBpc < 32` guard).
+  `gray8 <-> grayf32` same-size conversions are the unscaled
+  `uint_y_to_float_y_wrapper` / `float_y_to_uint_y_wrapper`.
+* The float writers follow the upstream templates, which use
+  `HAVE_BIGENDIAN` for the "native" variant: on this little-endian host
+  `grayf32le` is native and `grayf32be` byte-swapped.
 * The YA8 kernels inside `palToRgbWrapper`/`palToGbrpWrapper` are
   unreachable in 9.1 (`usePal` does not list YA8); YA8 is handled by the
   general graph instead, with fixtures above.
-* Odd-width packed YUV422/444 output is not oracle-comparable: upstream's
-  last pixel pair reads an uninitialized padding luma sample. This crate
-  clamps such reads to the row; fixtures use even widths.
+* Odd-width packed YUV output is not oracle-comparable: upstream's last
+  pixel pair reads an uninitialized padding luma sample (the 8-bit
+  `yuv2422` writers and Y210/Y212/Y216). This crate clamps such reads to
+  the row; fixtures use even widths. Odd widths additionally force
+  full-chroma interpolation and select a different output path for some
+  targets. The YA16, XV30/V30X, XV36, XV48 and AYUV64 writers are
+  per-pixel (or read exactly `dstW` samples) and width-independent.
+* The 16-bit packed YUV writers are selected only as `yuv2packedX`
+  upstream (except YA16, which has 1/2/X variants), so the general graph
+  always takes the X path for them even when both filters are 1-tap.
+  XV30BE/Y210BE/Y212BE/Y216BE have no writer in 9.1 (only the LE variants
+  are installed) and are rejected.
 * Bayer -> RGB24/RGB48(LE)/YUV420P is ported for whole slices. References
   are generated with `-filter_threads 1`: when the graph runs
   multi-threaded upstream slices at `dst_slice_align` (2 for Bayer, 4 for
