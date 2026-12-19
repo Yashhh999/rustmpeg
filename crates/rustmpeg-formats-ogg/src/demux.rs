@@ -3,7 +3,8 @@
 //! Faithful port of the release/9.1 state machine: page reader with CRC
 //! validation, per-serial stream table, segment-table packet assembly,
 //! codec header/data dispatch, granule based PTS calculation and the
-//! seek/save/restore duration probe.
+//! save/restore duration probe. Seeking (`ogg_read_seek` /
+//! `ogg_read_timestamp`) lives in [`crate::seek`].
 
 use rustmpeg_codec_core::codec_id::*;
 use rustmpeg_format_core::avio::AvioRead;
@@ -163,7 +164,7 @@ pub struct OggDemuxer {
     headers: i32,
     curidx: i32,
     page_pos: i64,
-    data_offset: i64,
+    pub(crate) data_offset: i64,
     state: Option<Box<OggState>>,
 }
 
@@ -298,7 +299,7 @@ impl OggDemuxer {
     }
 
     /// `ogg_reset`.
-    fn reset(&mut self, io: &mut dyn AvioRead) {
+    pub(crate) fn reset(&mut self, io: &mut dyn AvioRead) {
         let start_pos = io.avio_tell();
         let data_offset = self.data_offset;
         for os in &mut self.streams {
@@ -486,7 +487,7 @@ impl OggDemuxer {
 
     /// `ogg_packet`: assemble the next complete packet.
     #[allow(clippy::too_many_arguments)]
-    fn packet(
+    pub(crate) fn packet(
         &mut self,
         ctx: &mut AVFormatContext,
         io: &mut dyn AvioRead,
@@ -643,7 +644,7 @@ impl OggDemuxer {
     }
 
     /// `ogg_calc_pts`.
-    fn calc_pts(
+    pub(crate) fn calc_pts(
         &mut self,
         ctx: &mut AVFormatContext,
         idx: usize,
@@ -689,7 +690,7 @@ impl OggDemuxer {
     }
 
     /// `ogg_validate_keyframe` (Theora/VP8 only).
-    fn validate_keyframe(
+    pub(crate) fn validate_keyframe(
         &mut self,
         ctx: &AVFormatContext,
         idx: usize,
@@ -967,6 +968,16 @@ impl InputFormat for OggDemuxer {
 
             return Ok(pkt);
         }
+    }
+
+    fn read_seek(
+        &mut self,
+        ctx: &mut AVFormatContext,
+        io: &mut dyn AvioRead,
+        ts: i64,
+        by_bytes: bool,
+    ) -> Result<(), i32> {
+        self.read_seek_local(ctx, io, ts, by_bytes)
     }
 }
 

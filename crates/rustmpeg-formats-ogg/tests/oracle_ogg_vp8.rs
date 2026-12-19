@@ -28,9 +28,9 @@
 //! comment vendor string), so two runs differ. With it, the serial is the
 //! CRC-32 of the header packets and the vendor string is `ffmpeg`.
 //!
-//! Seek: the Ogg demuxer does not implement `ogg_read_seek` /
-//! `ogg_read_timestamp` (binary search) in this crate. The VP8-specific
-//! seek machinery it depends on is covered instead: page granules mark key
+//! Seek: `ogg_read_seek` / `ogg_read_timestamp` and the ffprobe-level
+//! seek oracle live in `oracle_ogg_extra.rs`; the VP8-specific pieces this
+//! file covers are the ones seeking relies on: page granules mark key
 //! frames (`dist == 0`), `ogg_validate_keyframe` reconciles the flag with
 //! the frame tag, and `keyframe_seek` skips packets until the next marked
 //! key frame.

@@ -5,8 +5,10 @@
 //!   parsing (capture pattern resync, version/header-type/granule/serial/
 //!   page-seq fields, CRC-32 with polynomial 0x04C11DB7), segment-table
 //!   driven packet assembly across pages, per-serial stream discovery,
-//!   chained-stream replacement, granule→PTS mapping and the
-//!   save/restore based duration probe (`ogg_get_length`).
+//!   chained-stream replacement, granule→PTS mapping, the
+//!   save/restore based duration probe (`ogg_get_length`) and seeking
+//!   (`ogg_read_seek`/`ogg_read_timestamp` through the ported
+//!   `libavformat/seek.c` machinery).
 //! - `libavformat/oggparsevorbis.c` (+ `vorbiscomment.c`): Vorbis
 //!   identification/comment/setup headers, Xiph-laced extradata, comment
 //!   metadata and the packet duration/trimming logic.
@@ -55,6 +57,7 @@ pub mod flac;
 pub mod mux;
 pub mod ogm;
 pub mod opus;
+pub mod seek;
 pub mod skeleton;
 pub mod speex;
 pub mod theora;
