@@ -32,6 +32,7 @@ const AV_TIME_BASE: f64 = 1_000_000.0;
 pub(crate) const AVERROR_ENOMEM: i32 = averror(12);
 pub(crate) const AVERROR_ENOSYS: i32 = averror(38);
 pub(crate) const AVERROR_EINVAL: i32 = averror(22);
+pub(crate) const AVERROR_EIO: i32 = averror(5);
 
 // ---------------------------------------------------------------------------
 // IO helper mirroring AVIOContext (checksum, eof and varlen semantics)
@@ -827,7 +828,8 @@ impl NutDemuxer {
             let mut ed = vec![0u8; tmp as usize];
             let ret = r.read(&mut ed);
             if ret != tmp as i32 {
-                return Err(if ret < 0 { ret } else { AVERROR_INVALIDDATA });
+                // ff_get_extradata: returns the read error, else AVERROR(EIO).
+                return Err(if ret < 0 { ret } else { AVERROR_EIO });
             }
             ctx.streams[stream_id].codecpar.extradata = ed;
         }
@@ -898,10 +900,20 @@ impl NutDemuxer {
         let mut target_global = false;
         if chapter_id != 0 && stream_id_plus1 == 0 {
             let start = (chapter_start / u64::from(self.nut.time_base_count)) as i64;
+            let end = start.wrapping_add(chapter_len as i64);
             let tb =
                 self.nut.time_base[(chapter_start % u64::from(self.nut.time_base_count)) as usize];
+            // avpriv_new_chapter: reject end before start (returns NULL, which
+            // nutdec reports as AVERROR(ENOMEM)).
+            if end != AV_NOPTS_VALUE && start > end {
+                return AVERROR_ENOMEM;
+            }
             let idx = match self.chapters.iter().position(|c| c.id == chapter_id) {
-                Some(i) => i,
+                Some(i) => {
+                    // av_dict_set(&chapter->metadata, "title", NULL, 0)
+                    self.chapters[i].metadata.retain(|(k, _)| k != "title");
+                    i
+                }
                 None => {
                     self.chapters.push(NutChapter::default());
                     self.chapters.len() - 1
@@ -911,7 +923,7 @@ impl NutDemuxer {
             ch.id = chapter_id;
             ch.time_base = tb;
             ch.start = start;
-            ch.end = start.wrapping_add(chapter_len as i64);
+            ch.end = end;
             chapter_idx = Some(idx);
         } else if stream_id_plus1 != 0 {
             stream_idx = Some(stream_id_plus1 as usize - 1);
@@ -1822,11 +1834,12 @@ fn sscanf_two_ints(s: &str) -> (Option<i32>, Option<i32>) {
 }
 
 /// `read_sm_data` - side/metadata stored in the frame header (NUT v4).
+/// `is_meta` is unused upstream (the C parameter is kept for the call sites).
 fn read_sm_data(
     ctx: &mut AVFormatContext,
     r: &mut NutReader,
     pkt: &mut AVPacket,
-    is_meta: bool,
+    _is_meta: bool,
     maxpos: i64,
 ) -> i32 {
     let count = r.v();
@@ -1860,9 +1873,7 @@ fn read_sm_data(
                 return AVERROR_INVALIDDATA;
             }
             let value_len = value_len as usize;
-            let side_type = if is_meta {
-                None
-            } else if name == "Palette" {
+            let side_type = if name == "Palette" {
                 Some(crate::nut::side_data::PALETTE)
             } else if name == "Extradata" {
                 Some(crate::nut::side_data::NEW_EXTRADATA)

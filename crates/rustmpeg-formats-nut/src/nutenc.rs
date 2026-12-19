@@ -137,6 +137,69 @@ fn put_packet(w: &mut NutWriter, dyn_buf: &mut Vec<u8>, startcode: u64) -> Resul
 }
 
 // ---------------------------------------------------------------------------
+// ff_standardize_creation_time (libavformat/mux_utils.c + utils.c)
+// ---------------------------------------------------------------------------
+
+/// Days since 1970-01-01 -> civil (year, month, day) (Howard Hinnant's
+/// `civil_from_days`, the Rust stand-in for `gmtime_r`).
+fn civil_from_days(z: i64) -> (i64, u32, u32) {
+    let z = z + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    (if m <= 2 { y + 1 } else { y }, m, d)
+}
+
+/// `ff_dict_set_timestamp` (libavformat/utils.c): replace the first
+/// case-insensitive `key` entry with `%Y-%m-%dT%H:%M:%S.%06dZ` (UTC).
+///
+/// The C code returns `AVERROR_EXTERNAL` when `gmtime_r` fails (on Windows it
+/// rejects some pre-epoch timestamps); the pure Rust calendar conversion has
+/// no such range limit.
+fn dict_set_timestamp(dict: &mut Vec<(String, String)>, key: &str, timestamp: i64) {
+    let microsecs = (timestamp % 1_000_000) as i32;
+    let seconds = timestamp / 1_000_000 - i64::from(microsecs < 0);
+    let days = seconds.div_euclid(86_400);
+    let sod = seconds.rem_euclid(86_400);
+    let (y, mo, d) = civil_from_days(days);
+    let (h, mi, se) = (sod / 3600, (sod % 3600) / 60, sod % 60);
+    let micro = microsecs + i32::from(microsecs < 0) * 1_000_000;
+    let text = format!("{y:04}-{mo:02}-{d:02}T{h:02}:{mi:02}:{se:02}.{micro:06}Z");
+    // av_dict_set keeps the spelling of the entry it finds.
+    if let Some(e) = dict.iter_mut().find(|(k, _)| k.eq_ignore_ascii_case(key)) {
+        e.1 = text;
+    } else {
+        dict.push((key.to_string(), text));
+    }
+}
+
+/// `ff_parse_creation_time_metadata` + `ff_standardize_creation_time`
+/// (libavformat/mux_utils.c): re-serialize a parseable `creation_time` value
+/// as ISO-8601. Returns 0 when absent (no timestamp is invented), the
+/// `av_parse_time` error for a malformed value, or 0 after rewriting.
+fn standardize_creation_time(metadata: &mut Vec<(String, String)>) -> i32 {
+    let Some(value) = metadata
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case("creation_time"))
+        .map(|(_, v)| v.clone())
+    else {
+        return 0;
+    };
+    let mut timestamp = 0i64;
+    let ret = rustmpeg_util::av_parse_time(&mut timestamp, &value, false);
+    if ret < 0 {
+        return ret;
+    }
+    dict_set_timestamp(metadata, "creation_time", timestamp);
+    0
+}
+
+// ---------------------------------------------------------------------------
 // Contexts
 // ---------------------------------------------------------------------------
 
@@ -709,9 +772,8 @@ impl NutMuxer {
 
     /// `write_globalinfo`.
     fn write_globalinfo(&mut self, out: &mut Vec<u8>) {
-        // ff_standardize_creation_time(s) only re-serializes an existing
-        // "creation_time" entry; the string dictionary here keeps its
-        // original formatting (documented limit).
+        // ff_standardize_creation_time(s): the muxer ignores the return value.
+        let _ = standardize_creation_time(&mut self.metadata);
         let mut dyn_buf = Vec::new();
         let mut count = 0u64;
         for (k, v) in &self.metadata {
@@ -768,7 +830,7 @@ impl NutMuxer {
         put_v(out, 0); // stream_id_plus1
         put_s(out, id as i64 + 1); // chapter_id
         put_tt(out, self.nut.time_base_count, tb_idx, ch.start);
-        put_v(out, (ch.end - ch.start) as u64);
+        put_v(out, ch.end.wrapping_sub(ch.start) as u64);
 
         let mut dyn_buf = Vec::new();
         let mut count = 0u64;
@@ -1103,6 +1165,14 @@ impl NutMuxer {
                                 count += 1;
                             }
                         }
+                        // These types belong into the meta section (handled
+                        // only by the is_meta pass) or have no NUT mapping.
+                        t if t == sd::METADATA_UPDATE
+                            || t == sd::STRINGS_METADATA
+                            || t == sd::QUALITY_STATS
+                            || t == sd::IAMF_MIX_GAIN_PARAM
+                            || t == sd::IAMF_DEMIXING_INFO_PARAM
+                            || t == sd::IAMF_RECON_GAIN_INFO_PARAM => {}
                         _ => {
                             // Upstream's default case: any other side data is
                             // stored as user data (the demuxer skips unknown
