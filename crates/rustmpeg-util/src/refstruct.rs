@@ -34,7 +34,11 @@
 //!   because the Rust metadata layout differs);
 //! * a callback that consumed an entry on the init-error path owns it, so the
 //!   port never frees it twice (C `av_free()`s the raw block without running a
-//!   destructor).
+//!   destructor);
+//! * C's pool recycles whole `RefCount` blocks, so a reused entry keeps its
+//!   user pointer; the port recycles the payload `T` itself (moved in and out
+//!   of the pool), so addresses are not preserved. Reuse is observable through
+//!   `init_cb` not running again and through `reset_cb` state.
 
 use std::any::Any;
 use std::sync::{Arc, Mutex};
@@ -82,10 +86,10 @@ struct RefStructInner<T> {
 
 impl<T> Drop for RefStructInner<T> {
     fn drop(&mut self) {
-        if let Some(data) = self.data.take()
-            && let Some(free_cb) = self.free_cb.take()
-        {
-            free_cb(self.opaque.as_deref_mut(), data);
+        if let Some(data) = self.data.take() {
+            if let Some(free_cb) = self.free_cb.take() {
+                free_cb(self.opaque.as_deref_mut(), data);
+            }
         }
     }
 }
@@ -257,17 +261,17 @@ impl<T: Default + Send + 'static> PoolInner<T> {
                         init_cb(opaque.as_deref_mut(), &mut entry)
                     };
                     if ret < 0 {
-                        if pool.pool_flags & AV_REFSTRUCT_POOL_FLAG_RESET_ON_INIT_ERROR != 0
-                            && let Some(reset_cb) = &pool.reset_cb
-                        {
-                            let mut opaque = lock(&pool.opaque);
-                            reset_cb(opaque.as_deref_mut(), &mut entry);
+                        if pool.pool_flags & AV_REFSTRUCT_POOL_FLAG_RESET_ON_INIT_ERROR != 0 {
+                            if let Some(reset_cb) = &pool.reset_cb {
+                                let mut opaque = lock(&pool.opaque);
+                                reset_cb(opaque.as_deref_mut(), &mut entry);
+                            }
                         }
-                        if pool.pool_flags & AV_REFSTRUCT_POOL_FLAG_FREE_ON_INIT_ERROR != 0
-                            && let Some(free_entry_cb) = &pool.free_entry_cb
-                        {
-                            let mut opaque = lock(&pool.opaque);
-                            free_entry_cb(opaque.as_deref_mut(), entry);
+                        if pool.pool_flags & AV_REFSTRUCT_POOL_FLAG_FREE_ON_INIT_ERROR != 0 {
+                            if let Some(free_entry_cb) = &pool.free_entry_cb {
+                                let mut opaque = lock(&pool.opaque);
+                                free_entry_cb(opaque.as_deref_mut(), entry);
+                            }
                         }
                         return None;
                     }
@@ -290,18 +294,24 @@ impl<T: Default + Send + 'static> PoolInner<T> {
                 reset_cb(opaque.as_deref_mut(), &mut data);
             }
             // ref->free == pool_return_entry.
-            let uninited = {
+            enum Returned<T> {
+                ToPool,
+                Free(T),
+            }
+            let action = {
                 let mut state = lock(&pool2.state);
                 if state.uninited {
-                    true
+                    Returned::Free(data)
                 } else {
                     state.available.push(data);
-                    false
+                    Returned::ToPool
                 }
             };
-            if uninited && let Some(free_entry_cb) = &pool2.free_entry_cb {
-                let mut opaque = lock(&pool2.opaque);
-                free_entry_cb(opaque.as_deref_mut(), data);
+            if let Returned::Free(data) = action {
+                if let Some(free_entry_cb) = &pool2.free_entry_cb {
+                    let mut opaque = lock(&pool2.opaque);
+                    free_entry_cb(opaque.as_deref_mut(), data);
+                }
             }
             // dropping pool2 is C's atomic_fetch_sub(&pool->refcount, 1).
         });

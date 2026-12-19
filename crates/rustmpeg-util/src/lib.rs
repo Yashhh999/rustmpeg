@@ -194,6 +194,29 @@ pub use rational::{
     av_q2intfloat, av_reduce, av_sub_q, AVRational,
 };
 
+pub mod timestamp;
+pub mod utils;
+pub mod video_enc_params;
+pub mod video_hint;
+
+pub use timestamp::{
+    av_ts_make_string, av_ts_make_time_string, av_ts_make_time_string2, AV_TS_MAX_STRING_SIZE,
+};
+pub use utils::{
+    av_assert0_fpu, av_fourcc_make_string, av_get_media_type_string, av_get_picture_type_char,
+    av_get_time_base_q, media_type, AV_FOURCC_MAX_STRING_SIZE, AV_TIME_BASE,
+};
+pub use video_enc_params::{
+    av_set_video_enc_params_block, av_set_video_enc_params_header, av_video_enc_params_alloc,
+    av_video_enc_params_block, av_video_enc_params_create_side_data, av_video_enc_params_header,
+    video_enc_params_type, AVVideoBlockParams, AVVideoEncParams,
+};
+pub use video_hint::{
+    av_set_video_hint_header, av_set_video_hint_rect, av_video_hint_alloc,
+    av_video_hint_create_side_data, av_video_hint_get_rect, av_video_hint_header,
+    video_hint_type, AVVideoHint, AVVideoRect,
+};
+
 pub use pixfmt::{
     av_pix_fmt_flags, av_pix_fmt_from_name, av_pix_fmt_is_planar, av_pix_fmt_name,
     AV_PIX_FMT_FLAG_ALPHA, AV_PIX_FMT_FLAG_BE, AV_PIX_FMT_FLAG_BITSTREAM, AV_PIX_FMT_FLAG_FLOAT,
@@ -443,7 +466,11 @@ pub mod pca;
 pub mod pixelutils;
 pub mod random_seed;
 pub mod raw_color_params;
+pub mod refstruct;
 pub mod reverse;
+pub mod slicethread;
+pub mod threadmessage;
+pub mod time;
 
 pub use pca::{ff_pca, ff_pca_add, ff_pca_free, ff_pca_init, PCA};
 pub use pixelutils::{av_pixelutils_get_sad_fn, AvPixelutilsSadFn};
@@ -454,4 +481,27 @@ pub use raw_color_params::{
     av_raw_color_params_alloc, av_raw_color_params_create_side_data, raw_color_params_type,
     AVRawColorParams, AVRawColorParamsCodec, AVProResRawColorParams, AVRW2RawColorParams,
 };
+pub use refstruct::{
+    av_refstruct_alloc_ext, av_refstruct_allocz, av_refstruct_exclusive, av_refstruct_pool_alloc,
+    av_refstruct_pool_alloc_ext, av_refstruct_pool_get, av_refstruct_pool_uninit,
+    av_refstruct_ref, av_refstruct_ref_c, av_refstruct_replace, av_refstruct_unref,
+    AVRefStruct, AVRefStructFree, AVRefStructFreeEntry, AVRefStructInit, AVRefStructOpaque,
+    AVRefStructPool, AVRefStructPoolFree, AVRefStructReset, AV_REFSTRUCT_FLAG_NO_ZEROING,
+    AV_REFSTRUCT_POOL_FLAG_FREE_ON_INIT_ERROR, AV_REFSTRUCT_POOL_FLAG_NO_ZEROING,
+    AV_REFSTRUCT_POOL_FLAG_RESET_ON_INIT_ERROR, AV_REFSTRUCT_POOL_FLAG_ZERO_EVERY_TIME,
+};
 pub use reverse::ff_reverse;
+pub use slicethread::{
+    avpriv_slicethread_create, avpriv_slicethread_create2, avpriv_slicethread_execute,
+    avpriv_slicethread_free, AVSliceThread, AVSliceThreadMain, AVSliceThreadWorker,
+};
+pub use threadmessage::{
+    av_thread_message_flush, av_thread_message_queue_alloc, av_thread_message_queue_free,
+    av_thread_message_queue_nb_elems, av_thread_message_queue_recv,
+    av_thread_message_queue_send, av_thread_message_queue_set_err_recv,
+    av_thread_message_queue_set_err_send, av_thread_message_queue_set_free_func,
+    AVThreadMessageQueue, AV_THREAD_MESSAGE_NONBLOCK,
+};
+pub use time::{
+    av_gettime, av_gettime_relative, av_gettime_relative_is_monotonic, av_usleep,
+};
