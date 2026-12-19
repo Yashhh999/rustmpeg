@@ -3610,3 +3610,7 @@
 ## wave-208 - format-core batch 5: sauce.c, data_uri.c, s337m.c (2026-12-19)
 - [DONE] 3 entries -> rustmpeg-format-core. 19 oracle tests vs the exact C reference plus ffprobe CLI checks (SAUCE tags, data: URI, SMPTE 337M probe 51 / dolby_e).
 - Traps: the SAUCE datatype&&filetype guard and exact 64n+5 comment size; data_uri ignores a missing data: prefix and ;base64x is not base64; s337m probe reads past the buffer and sign-extends EOF into its marker state.
+
+## wave-209 - format-core batch 6: rmsipr.c, qtpalette.c, dvbtxt.c (2026-12-19)
+- [DONE] 3 entries -> rustmpeg-format-core. 5 oracle tests (compiled C goldens + ffprobe for dvbtxt: probe 50, dvb_teletext).
+- Traps: the QT palette keeps the top byte of each BE 16-bit channel and greyscale is 0x20 (Cinepak+greyscale returns 0 before the depth check); SIPR reorder is an involution; the dvbtxt probe checks the size modulo before reading buf[0].

@@ -22784,10 +22784,10 @@
    "c_file": "libavformat/dvbtxt.c",
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-format-core/src/dvbtxt.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-209: dvbtxt.rs - teletext id/unit-id predicates, dvbtxt_probe and the raw-subtitle demuxer. Oracle: ffprobe on a crafted stream (format_name=dvbtxt, probe_score=50, codec_name=dvb_teletext, subtitle). Traps: probe first requires (buf_size+45)%184 == 0, unit id 0xff is stuffing, data-unit length must be 0x2c, score is exactly 50. Limits: need_parsing not represented, raw_packet_size is a field not an AVOption."
   },
   {
    "c_file": "libavformat/dvdclut.c",
@@ -25097,10 +25097,10 @@
    "c_file": "libavformat/qtpalette.c",
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-format-core/src/qtpalette.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-209: qtpalette.rs - all four QuickTime default palettes + ff_get_qtpalette. Golden from compiled C (ffprobe does not expose palettes). Traps: the explicit table keeps the top 8 bits of each BE 16-bit channel; the greyscale flag is 0x20 (not 1), ignored for 1-bit and non-zero table ids, and Cinepak+greyscale returns 0 BEFORE the depth check; color_dec is integer division; an ignored avio_seek can leave the context at EOF."
   },
   {
    "c_file": "libavformat/r3d.c",
@@ -25295,10 +25295,10 @@
    "c_file": "libavformat/rmsipr.c",
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-format-core/src/rmsipr.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-209: rmsipr.rs - SIPR sub-packet reorder (FF_SIPR_SUBPK_SIZE, sipr_swaps, ff_rm_reorder_sipr_data). Golden from the compiled release/9.1 C. Traps: nibbles re-inserted with 4*(i&1) shifts and 4*!(o&1) means shift 4 for even indices; the swap table is a disjoint permutation so the transform is an involution. Callers violating the C contract panic instead of UB."
   },
   {
    "c_file": "libavformat/rpl.c",
