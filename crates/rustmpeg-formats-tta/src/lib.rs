@@ -6,6 +6,18 @@
 //! frames; time_base is 1/sample_rate. APEv2 trailing tags are not
 //! parsed (documented deviation; upstream also parses them only when
 //! the input is seekable), and the muxer writes no APEv2 tag.
+//!
+//! Seeking (`tta_read_seek`) is implemented from the seek table: the
+//! frame index is searched with `ff_index_search_timestamp` semantics
+//! (`libavformat/seek.c`, every TTA index entry is `AVINDEX_KEYFRAME`)
+//! and the packet cursor jumps to the selected frame's payload offset.
+//! The local [`InputFormat::read_seek`] trait has no `flags` argument,
+//! so `AVSEEK_FLAG_BACKWARD` is not modelled (the common no-flag search
+//! is used) and `by_bytes` is ignored exactly as `tta_read_seek` itself
+//! ignores the `AVSEEK_FLAG_BYTE` bit when it hands `flags` to
+//! `av_index_search_timestamp` (upstream `av_seek_frame` normally
+//! intercepts byte seeks in `seek_frame_byte` before the demuxer
+//! callback; the same convention is used by the APE demuxer port).
 
 #![forbid(unsafe_code)]
 
@@ -40,6 +52,7 @@ pub fn probe_bytes(data: &[u8]) -> i32 {
 pub struct TtaDemuxer {
     data: Vec<u8>,
     pos: usize,
+    data_offset: usize,
     frame_sizes: Vec<u32>,
     current_frame: usize,
     frame_size: i64,
@@ -69,6 +82,64 @@ impl TtaDemuxer {
             }
         }
         Ok(())
+    }
+
+    /// `tta_read_seek`: search the frame index for `ts` (stream time base,
+    /// i.e. samples) and reposition the packet cursor to that frame.
+    fn seek(&mut self, io: &mut dyn AvioRead, ts: i64) -> Result<(), i32> {
+        if !self.started {
+            return Err(-1);
+        }
+        let index = index_search_timestamp(self.total_frames, self.frame_size, ts);
+        if index < 0 {
+            return Err(-1);
+        }
+        let index = index as usize;
+        let pos = self.data_offset
+            + self.frame_sizes[..index]
+                .iter()
+                .map(|&s| s as usize)
+                .sum::<usize>();
+        io.avio_seek(pos as i64, 0).map_err(|_| -1)?;
+        self.current_frame = index;
+        self.pos = pos;
+        Ok(())
+    }
+}
+
+/// Port of `ff_index_search_timestamp` (`libavformat/seek.c`) for the TTA
+/// frame index: `nb_entries` keyframe entries with timestamps
+/// `i * frame_size`. `flags` is 0 (neither `AVSEEK_FLAG_BACKWARD` nor
+/// `AVSEEK_FLAG_ANY`), which is what `tta_read_seek` gets for an ordinary
+/// timestamp seek.
+fn index_search_timestamp(nb_entries: usize, frame_size: i64, wanted: i64) -> i32 {
+    let nb = nb_entries as i32;
+    let mut a: i32 = -1;
+    let mut b: i32 = nb;
+    let timestamp = |i: i32| i64::from(i) * frame_size;
+
+    // Optimize appending index entries at the end.
+    if b > 0 && timestamp(b - 1) < wanted {
+        a = b - 1;
+    }
+    while b - a > 1 {
+        let m = (a + b) >> 1;
+        let ts = timestamp(m);
+        if ts >= wanted {
+            b = m;
+        }
+        if ts <= wanted {
+            a = m;
+        }
+    }
+    // m = (flags & AVSEEK_FLAG_BACKWARD) ? a : b, and flags has no BACKWARD.
+    let m = b;
+    // Every TTA index entry carries AVINDEX_KEYFRAME, so the non-keyframe
+    // scan is a no-op.
+    if m == nb {
+        -1
+    } else {
+        m
     }
 }
 
@@ -140,6 +211,7 @@ impl InputFormat for TtaDemuxer {
         }
         self.frame_sizes = sizes;
         self.pos = table_off + table_len + 4;
+        self.data_offset = self.pos;
         self.current_frame = 0;
 
         let tb = rustmpeg_util::AVRational::new(1, samplerate);
@@ -208,6 +280,18 @@ impl InputFormat for TtaDemuxer {
         self.current_frame += 1;
         self.pos += size;
         Ok(pkt)
+    }
+
+    fn read_seek(
+        &mut self,
+        _ctx: &mut AVFormatContext,
+        io: &mut dyn AvioRead,
+        ts: i64,
+        _by_bytes: bool,
+    ) -> Result<(), i32> {
+        // tta_read_seek passes flags straight to av_index_search_timestamp;
+        // the BYTE bit has no meaning there, so by_bytes changes nothing.
+        self.seek(io, ts)
     }
 }
 
@@ -361,5 +445,19 @@ mod tests {
         d[8..10].copy_from_slice(&16u16.to_le_bytes());
         d[10..14].copy_from_slice(&44100u32.to_le_bytes());
         assert_eq!(probe_bytes(&d), 80);
+    }
+
+    #[test]
+    fn index_search_matches_ff_index_search_timestamp() {
+        let fs = 46080;
+        assert_eq!(index_search_timestamp(0, fs, 0), -1);
+        // No AVSEEK_FLAG_BACKWARD: the first entry with timestamp >= wanted.
+        assert_eq!(index_search_timestamp(4, fs, -1), 0);
+        assert_eq!(index_search_timestamp(4, fs, 0), 0);
+        assert_eq!(index_search_timestamp(4, fs, 1), 1);
+        assert_eq!(index_search_timestamp(4, fs, fs), 1);
+        assert_eq!(index_search_timestamp(4, fs, fs + 1), 2);
+        assert_eq!(index_search_timestamp(4, fs, 3 * fs), 3);
+        assert_eq!(index_search_timestamp(4, fs, 3 * fs + 1), -1);
     }
 }
