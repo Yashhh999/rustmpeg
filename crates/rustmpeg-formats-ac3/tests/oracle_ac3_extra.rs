@@ -334,6 +334,265 @@ fn oracle_eac3_vbr_bit_rate() {
     check(&FIXTURES[5]);
 }
 
+/// Expected stream/format/context fields of a mixed-chain file.
+struct Mixed {
+    format_name: &'static str,
+    codec_id: i32,
+    sample_rate: i32,
+    channels: i32,
+    layout_mask: u64,
+    bit_rate: i64,
+    duration_ts: i64,
+    duration_us: i64,
+    sizes: &'static [usize],
+    durations: &'static [i64],
+}
+
+/// Build the (size, pts, duration, pos) packet list from the per-frame sizes
+/// and durations (pts is the running sum, exactly as the parser emits them).
+fn packet_list(sizes: &[usize], durations: &[i64]) -> Vec<Pkt> {
+    let mut pts = 0i64;
+    let mut pos = 0i64;
+    sizes
+        .iter()
+        .zip(durations)
+        .map(|(&size, &duration)| {
+            let p = (size, pts, duration, pos);
+            pts += duration;
+            pos += size as i64;
+            p
+        })
+        .collect()
+}
+
+fn check_mixed(name: &str, data: &[u8], f: &Mixed) {
+    assert_eq!(Ac3Demuxer::probe_bytes(data), 52, "{name} probe");
+    // The probe latch selects the raw demuxer: E-AC-3 wins whenever a chain
+    // contains one E-AC-3 frame, even if the file starts with AC-3.
+    let expect_eac3 = f.codec_id == AV_CODEC_ID_EAC3;
+    assert_eq!(
+        Ac3Demuxer::probe_eac3_bytes(data) != 0,
+        expect_eac3,
+        "{name} eac3 probe"
+    );
+    assert_eq!(
+        Ac3Demuxer::probe_ac3_bytes(data) != 0,
+        !expect_eac3,
+        "{name} ac3 probe"
+    );
+
+    let mut d = Ac3Demuxer::new();
+    let mut ctx = AVFormatContext::new(name);
+    let mut io = MemoryIo::from_slice(data);
+    d.read_header(&mut ctx, &mut io)
+        .unwrap_or_else(|e| panic!("{name} header: {e}"));
+
+    assert_eq!(ctx.format_name, f.format_name, "{name} fmt name");
+    assert_eq!(ctx.start_time, 0, "{name} ctx start");
+    assert_eq!(ctx.duration, f.duration_us, "{name} ctx duration");
+    assert_eq!(ctx.bit_rate, f.bit_rate, "{name} ctx bitrate");
+
+    let st = &ctx.streams[0];
+    assert_eq!(st.codecpar.codec_id, f.codec_id, "{name} codec");
+    assert_eq!(st.codecpar.sample_rate, f.sample_rate, "{name} rate");
+    assert_eq!(st.codecpar.ch_layout.nb_channels, f.channels, "{name} ch");
+    assert_eq!(st.codecpar.ch_layout.mask, f.layout_mask, "{name} mask");
+    assert_eq!(st.codecpar.bit_rate, f.bit_rate, "{name} st bitrate");
+    assert_eq!(st.duration, f.duration_ts, "{name} duration_ts");
+
+    let mut packets = Vec::new();
+    for (i, &(size, pts, dur, pos)) in packet_list(f.sizes, f.durations).iter().enumerate() {
+        let p = d
+            .read_packet(&mut ctx, &mut io)
+            .unwrap_or_else(|e| panic!("{name} pkt {i}: {e}"));
+        assert_eq!(p.size(), size, "{name} pkt {i} size");
+        assert_eq!(p.pts, pts, "{name} pkt {i} pts");
+        assert_eq!(p.dts, pts, "{name} pkt {i} dts");
+        assert_eq!(p.duration, dur, "{name} pkt {i} duration");
+        assert_eq!(p.pos, pos, "{name} pkt {i} pos");
+        assert_eq!(
+            p.data(),
+            &data[pos as usize..pos as usize + size],
+            "{name} pkt {i} data"
+        );
+        packets.push(p);
+    }
+    assert_eq!(
+        d.read_packet(&mut ctx, &mut io).unwrap_err(),
+        AVERROR_EOF,
+        "{name} eof"
+    );
+
+    // Passthrough muxer: the ffmpeg 9.1 remux is byte-identical.
+    let mut out = MemoryIo::new_writable();
+    let mut mctx = AVFormatContext::new("out");
+    mctx.new_stream().codecpar = ctx.streams[0].codecpar.clone();
+    let mut mux: Box<dyn OutputFormat> = if expect_eac3 {
+        Box::new(Eac3Muxer::new())
+    } else {
+        Box::new(Ac3Muxer::new())
+    };
+    mux.write_header(&mut mctx, &mut out).unwrap();
+    for p in &packets {
+        mux.write_packet(&mut mctx, &mut out, p).unwrap();
+    }
+    mux.write_trailer(&mut mctx, &mut out).unwrap();
+    assert_eq!(out.into_bytes(), data, "{name} remux");
+}
+
+/// Mixed chains built from the embedded frames. Upstream probes the whole
+/// file and latches E-AC-3 as soon as a chain contains one E-AC-3 frame, so a
+/// file starting with AC-3 can still open as the `eac3` demuxer. The stream
+/// fields then come from different frames:
+/// * `sample_rate` - the last parser-committed frame (all but the final
+///   flushed one);
+/// * `ch_layout` - the last committed frame for AC-3 (the parser sets it) but
+///   the first decoded frame for E-AC-3 (the parser skips it; the probe
+///   decoder stops once the parameters are complete);
+/// * `bit_rate` - the AC-3 parser average, or the first decoded frame's rate
+///   for E-AC-3 (the parser skips the average).
+///
+/// Values are ffprobe 9.1 output for the composed bytes.
+#[test]
+fn oracle_mixed_chains() {
+    const ST_PKTS: &[usize] = &[768, 768, 768, 768, 1536, 1536, 1536];
+    const SU_PKTS: &[usize] = &[1536, 1536, 1536, 1536, 768, 768, 768];
+    const RATE_PKTS: &[usize] = &[768, 768, 768, 768, 836, 836, 836];
+    const D_48K: &[i64] = &[2880, 2880, 2880, 2880, 2880, 2880, 2880];
+    const D_MIXED: &[i64] = &[2880, 2880, 2880, 2880, 3134, 3134, 3134];
+
+    let plain_stereo = load_hex("tests/ac3/stereo.ac3.hex");
+    let plain_surround = load_hex("tests/ac3/surround51.ac3.hex");
+    let enhanced_stereo = load_hex("tests/eac3/stereo.eac3.hex");
+    let enhanced_surround = load_hex("tests/eac3/surround51.eac3.hex");
+    let f441 = load_hex("tests/mixed/frame_44100.ac3.hex");
+
+    let mut layout = plain_stereo[..4 * 768].to_vec();
+    layout.extend_from_slice(&plain_surround[..3 * 1536]);
+    let mut layout_rev = plain_surround[..4 * 1536].to_vec();
+    layout_rev.extend_from_slice(&plain_stereo[..3 * 768]);
+    let mut rate = plain_stereo[..4 * 768].to_vec();
+    for _ in 0..3 {
+        rate.extend_from_slice(&f441);
+    }
+    let mut ac3_eac3 = plain_stereo[..4 * 768].to_vec();
+    ac3_eac3.extend_from_slice(&enhanced_surround[..3 * 1536]);
+    let mut ac3_eac3_rev = plain_surround[..4 * 1536].to_vec();
+    ac3_eac3_rev.extend_from_slice(&enhanced_stereo[..3 * 768]);
+
+    let cases: Vec<(&str, Vec<u8>, Mixed)> = vec![
+        (
+            "mix_layout.ac3",
+            layout,
+            Mixed {
+                format_name: "ac3",
+                codec_id: AV_CODEC_ID_AC3,
+                sample_rate: 48000,
+                channels: 6,
+                layout_mask: 0x60F,
+                bit_rate: 256000,
+                duration_ts: 21600,
+                duration_us: 240000,
+                sizes: ST_PKTS,
+                durations: D_48K,
+            },
+        ),
+        (
+            "mix_layout_rev.ac3",
+            layout_rev,
+            Mixed {
+                format_name: "ac3",
+                codec_id: AV_CODEC_ID_AC3,
+                sample_rate: 48000,
+                channels: 2,
+                layout_mask: 0x3,
+                bit_rate: 320000,
+                duration_ts: 19008,
+                duration_us: 211200,
+                sizes: SU_PKTS,
+                durations: D_48K,
+            },
+        ),
+        (
+            "mix_rate.ac3",
+            rate,
+            Mixed {
+                format_name: "ac3",
+                codec_id: AV_CODEC_ID_AC3,
+                sample_rate: 44100,
+                channels: 2,
+                layout_mask: 0x3,
+                bit_rate: 192000,
+                duration_ts: 20925,
+                duration_us: 232500,
+                sizes: RATE_PKTS,
+                durations: D_MIXED,
+            },
+        ),
+        (
+            "mix_ac3_eac3.bin",
+            ac3_eac3,
+            Mixed {
+                format_name: "eac3",
+                codec_id: AV_CODEC_ID_EAC3,
+                sample_rate: 48000,
+                channels: 2,
+                layout_mask: 0x3,
+                bit_rate: 192000,
+                duration_ts: 28800,
+                duration_us: 320000,
+                sizes: ST_PKTS,
+                durations: D_48K,
+            },
+        ),
+        (
+            "mix_ac3_eac3_rev.bin",
+            ac3_eac3_rev,
+            Mixed {
+                format_name: "eac3",
+                codec_id: AV_CODEC_ID_EAC3,
+                sample_rate: 48000,
+                channels: 6,
+                layout_mask: 0x60F,
+                bit_rate: 384000,
+                duration_ts: 15840,
+                duration_us: 176000,
+                sizes: SU_PKTS,
+                durations: D_48K,
+            },
+        ),
+        // E-AC-3 stream with a sample-rate change: the parser still updates
+        // avctx->sample_rate on every committed frame (48 kHz frames, then
+        // 44.1 kHz AC-3 ones), while layout and bit rate stay from frame 0.
+        (
+            "mix_eac3_ac3_rate.bin",
+            {
+                let mut d = enhanced_stereo[..4 * 768].to_vec();
+                for _ in 0..3 {
+                    d.extend_from_slice(&f441);
+                }
+                d
+            },
+            Mixed {
+                format_name: "eac3",
+                codec_id: AV_CODEC_ID_EAC3,
+                sample_rate: 44100,
+                channels: 2,
+                layout_mask: 0x3,
+                bit_rate: 192000,
+                duration_ts: 20925,
+                duration_us: 232500,
+                sizes: RATE_PKTS,
+                durations: D_MIXED,
+            },
+        ),
+    ];
+
+    for (name, data, f) in &cases {
+        check_mixed(name, data, f);
+    }
+}
+
 /// Parser commit quirks, verified with ffprobe 9.1 on one-frame files: a
 /// single frame ending exactly at EOF is accounted (the parse call that
 /// finds its sync also flushes it), while trailing bytes make the parser
@@ -348,6 +607,9 @@ fn single_frame_bit_rate_matches_parser_quirks() {
     let mut io = MemoryIo::from_slice(frame);
     d.read_header(&mut ctx, &mut io).unwrap();
     assert_eq!(ctx.streams[0].codecpar.bit_rate, 192000);
+    assert_eq!(ctx.streams[0].codecpar.sample_rate, 48000);
+    assert_eq!(ctx.streams[0].codecpar.ch_layout.nb_channels, 2);
+    assert_eq!(ctx.streams[0].codecpar.ch_layout.mask, 0x3);
     assert_eq!(ctx.streams[0].duration, 2880);
     assert_eq!(ctx.duration, 32000);
     assert_eq!(ctx.bit_rate, 192000);
@@ -358,7 +620,13 @@ fn single_frame_bit_rate_matches_parser_quirks() {
     let mut ctx = AVFormatContext::new("one_pad.ac3");
     let mut io = MemoryIo::from_slice(&padded);
     d.read_header(&mut ctx, &mut io).unwrap();
+    // The frame is never committed (trailing bytes) and the probe decoder
+    // fails after setting only the layout, so ffprobe 9.1 shows sample_rate 0,
+    // stereo, no bit rate and no duration.
     assert_eq!(ctx.streams[0].codecpar.bit_rate, 0);
+    assert_eq!(ctx.streams[0].codecpar.sample_rate, 0);
+    assert_eq!(ctx.streams[0].codecpar.ch_layout.nb_channels, 2);
+    assert_eq!(ctx.streams[0].codecpar.ch_layout.mask, 0x3);
     assert_eq!(ctx.streams[0].duration, AV_NOPTS_VALUE);
     assert_eq!(ctx.duration, AV_NOPTS_VALUE);
     assert_eq!(ctx.bit_rate, 0);
