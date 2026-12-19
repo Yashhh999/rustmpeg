@@ -3873,3 +3873,8 @@
 - PcmRechunk (the filter gxf_write_header installs, n=32768) ported with the full AVBSF send/receive contract and its option surface (nb_out_samples/pad/frame_rate, per-codec silence), plus GxfMuxer::audio_rechunker; write_header rejects non-seekable output with PATCHWELCOME before writing.
 - Oracle: a ffmpeg 9.1 GXF made from a PCM ramp is a remux fixed point - feeding the source in odd packet sizes through PcmRechunk gives BYTE-IDENTICAL muxer output (pad=0 leaves a short tail), and `-f gxf pipe:` exits PATCHWELCOME like upstream. 42 + 12 tests.
 - Traps: av_bsf_send_packet(NULL) sets EOF even with a queued packet, so drain before sending EOF; (unsigned)INT64_MIN is 0 (why audio-only field numbers are 0); the rechunk fixture stays out of the interleave fixture list because dts units differ.
+
+## wave-270 - SIMD batch 4: vsad_intra, block SAD, block SSE (2026-12-20)
+- me_cmp.rs: vsad_intra (VSAD_INTRA), block_sad (SAD) and block_sse (SUM_SQUARED_ERRORS) as AVX2 intrinsics with scalar references, runtime dispatch and exact tails. 9 + 11 + 11 + 11 + 13 tests (AVX2 active on this host; exhaustive constants and lane positions).
+- Traps: `_approx` kernels (vsad_approx, put_no_rnd_pixels8_x2_approx) and the saturating-u16 kernels are deliberately NOT bit-exact with C, so they were discarded; _mm_cvtepu8_epi16 widens only the low 8 bytes; castsi128_si256 leaves the upper lane undefined (use zextsi128).
+- Limits: exact u64 sums (equal to C int for upstream block sizes); any h accepted (upstream assumes even).
