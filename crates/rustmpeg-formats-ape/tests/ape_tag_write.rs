@@ -25,6 +25,10 @@ use rustmpeg_formats_ape::{ape_parse_tag, ape_write_tag, ApeDemuxer, ApeMuxer};
 use rustmpeg_util::opt::{av_dict_set, AVDictionary};
 
 const FFMETADATA_TTA: &[u8] = include_bytes!("ape_tag_write/ffmpeg_meta.tta");
+/// `ffmpeg -i cover_png.ape -map 0:a -c:a tta -fflags +bitexact out.tta` with
+/// the system FFmpeg 9.1: its trailing APEv2 tag is exactly what
+/// `ff_ape_write_tag` emitted for the format metadata of `cover_png.ape`.
+const FFMPEG_COVER_TTA: &[u8] = include_bytes!("ape_tag_write/ffmpeg_cover.tta");
 
 fn extra_dir() -> std::path::PathBuf {
     fixture_dir().join("../ape_tag_extra")
@@ -283,6 +287,62 @@ fn writer_strlen_and_ascii_semantics() {
     // Empty dictionary (or only skipped keys) writes nothing.
     assert!(write_tag(None).is_empty());
     assert!(write_tag(dict(&[("títle", "x")])).is_empty());
+}
+
+/// Trailing APEv2 tag of a file (header included when the footer says so).
+fn trailing_ape_tag(file: &[u8]) -> &[u8] {
+    assert!(file.len() >= 32, "file holds a tag footer");
+    let footer = &file[file.len() - 32..];
+    assert_eq!(&footer[0..8], b"APETAGEX");
+    let size = u32::from_le_bytes(footer[12..16].try_into().unwrap()) as usize;
+    let flags = u32::from_le_bytes(footer[20..24].try_into().unwrap());
+    let header = if flags & (1 << 31) != 0 { 32 } else { 0 };
+    &file[file.len() - size - header..]
+}
+
+#[test]
+fn binary_tag_fields_are_not_reemitted_by_the_writer() {
+    // cover_png.ape = new20.ape + APEv2 tag with one text item (Artist) and
+    // one binary item (Cover Art (Front), a PNG). The binary item's filename
+    // goes to stream 1 metadata and its payload to attached_pic.
+    let data = extra_fixture("cover_png.ape");
+    let mut io = MemoryIo::from_slice(&data);
+    let mut ctx = AVFormatContext::new("cover_png.ape");
+    let start = ape_parse_tag(&mut ctx, &mut io);
+    assert!(start > 0);
+    assert_eq!(
+        dict_pairs(ctx.metadata.as_ref()),
+        vec![("Artist".to_string(), "Someone".to_string())]
+    );
+    assert_eq!(ctx.streams.len(), 1, "picture stream created by the tag");
+    assert_eq!(ctx.streams[0].metadata[0].0, "Cover Art (Front)");
+    assert!(ctx.streams[0].attached_pic.is_some());
+
+    // ff_ape_write_tag walks only format metadata, so the tag it writes is
+    // the one ffmpeg 9.1's TTA muxer produced for the same file - text only.
+    let written = write_tag(ctx.metadata.take());
+    assert_eq!(written, trailing_ape_tag(FFMPEG_COVER_TTA));
+    assert!(!written.windows(9).any(|w| w == b"cover.png"));
+    assert!(!written.windows(8).any(|w| w == b"\x89PNG\r\n\x1a\n"));
+
+    // attach_bin.ape has no format-level text item at all: the binary
+    // attachment never reaches the writer, so nothing is written.
+    let data = extra_fixture("attach_bin.ape");
+    let mut io = MemoryIo::from_slice(&data);
+    let mut ctx = AVFormatContext::new("attach_bin.ape");
+    assert!(ape_parse_tag(&mut ctx, &mut io) > 0);
+    assert!(ctx.metadata.is_none());
+    assert!(write_tag(ctx.metadata.take()).is_empty());
+
+    // Read-back oracle: the rewritten tag carries no picture stream.
+    let mut file = std::fs::read(fixture_dir().join("new20.ape")).unwrap();
+    file.extend_from_slice(&written);
+    if let Some(tags) = ffprobe_tags("binary_dropped", &file) {
+        assert_eq!(
+            tags,
+            BTreeMap::from([("Artist".to_string(), "Someone".to_string())])
+        );
+    }
 }
 
 #[test]

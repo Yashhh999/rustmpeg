@@ -31,9 +31,12 @@
 //! * `AVIOContext` errors inside the tag payload are folded into EOF by
 //!   [`crate::bytes::ByteReader`] (the in-memory IO used by this crate never
 //!   errors mid-stream).
-//! * ape.c only parses tags when `pb->seekable & AVIO_SEEKABLE_NORMAL`; the
-//!   local [`AvioRead`] trait has no seekability query, so the demuxer parses
-//!   whenever a seek to the footer succeeds (all in-memory IOs do).
+//! * ape.c only parses tags when `pb->seekable & AVIO_SEEKABLE_NORMAL`.
+//!   `AvioRead` has no seekability query, so [`crate::ApeDemuxer`] carries
+//!   the flag ([`crate::ApeDemuxer::set_seekable`], default seekable like
+//!   file/memory IO). [`ape_parse_tag`] itself is the unguarded C function.
+//! * Binary tag fields are never re-emitted by [`ape_write_tag`]: see its
+//!   documentation (upstream iterates only `AVFormatContext::metadata`).
 
 use rustmpeg_codec_core::codec_id::{
     AVMEDIA_TYPE_ATTACHMENT, AVMEDIA_TYPE_UNKNOWN, AVMEDIA_TYPE_VIDEO, AV_CODEC_ID_ALIAS_PIX,
@@ -511,6 +514,15 @@ fn standardize_creation_time(metadata: &mut Option<AVDictionary>) -> i32 {
 /// (there is no upstream APE muxer), `creation_time` is first canonicalised
 /// in place, non-ASCII keys are skipped, and nothing is written when the
 /// dictionary is empty or every key was skipped.
+///
+/// Only *text* items are written, because upstream iterates
+/// `AVDictionary *s->metadata` (the format-level dictionary) and always
+/// writes item flags 0. Binary APEv2 items (cover art, attachments) live on
+/// `AVStream::metadata` together with their payloads in
+/// `AVStream::attached_pic` / `AVStream::codecpar.extradata`; they never reach
+/// this dictionary, so a parse -> write round trip drops them exactly like
+/// `ff_ape_write_tag` does. Re-emitting them would mean muxing the streams,
+/// not writing the tag.
 ///
 /// # Errors
 /// Returns the error code reported by `io` when writing the tag bytes fails.

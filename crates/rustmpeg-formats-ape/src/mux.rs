@@ -13,6 +13,11 @@
 //! prefix (not bytes stored in the file), this muxer is a *tag* path, not a
 //! container reconstruction: callers feed it the file-format payloads they
 //! want to keep.
+//!
+//! Only format-level text metadata is written into the tag. Binary APEv2
+//! items (cover art, attachments) belong to streams, and
+//! `ff_ape_write_tag` never looks at stream metadata - see
+//! [`crate::ape_tag::ape_write_tag`].
 
 use rustmpeg_format_core::avio::AvioWrite;
 use rustmpeg_format_core::context::{OutputFormat, AVFormatContext};

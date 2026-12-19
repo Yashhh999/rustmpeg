@@ -86,7 +86,7 @@ pub struct ApeFrame {
 }
 
 /// Monkey's Audio demuxer.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct ApeDemuxer {
     header: ApeHeader,
     frames: Vec<ApeFrame>,
@@ -94,12 +94,49 @@ pub struct ApeDemuxer {
     apetag_start: i64,
     tags: Vec<(String, String)>,
     started: bool,
+    seekable: bool,
+}
+
+impl Default for ApeDemuxer {
+    fn default() -> Self {
+        Self {
+            header: ApeHeader::default(),
+            frames: Vec::new(),
+            currentframe: 0,
+            apetag_start: 0,
+            tags: Vec::new(),
+            started: false,
+            // File- and memory-backed AvioRead implementations (all the ones
+            // in this workspace) correspond to AVIO_SEEKABLE_NORMAL.
+            seekable: true,
+        }
+    }
 }
 
 impl ApeDemuxer {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// `pb->seekable & AVIO_SEEKABLE_NORMAL` for the IO this demuxer will
+    /// read from.
+    ///
+    /// `AvioRead` (rustmpeg-format-core) has no seekability field, so the
+    /// flag is carried here instead of on the IO: file/memory IO is seekable
+    /// (the default), while a caller demuxing from a pipe, socket or
+    /// non-seekable HTTP stream must clear it with [`Self::set_seekable`]
+    /// before `read_header`. ape.c uses the flag for one thing only: the
+    /// trailing APE tag is parsed (and the stream rewound) only when the IO
+    /// is seekable.
+    #[must_use]
+    pub fn seekable(&self) -> bool {
+        self.seekable
+    }
+
+    /// Set the `AVIO_SEEKABLE_NORMAL` equivalent (see [`Self::seekable`]).
+    pub fn set_seekable(&mut self, seekable: bool) {
+        self.seekable = seekable;
     }
 
     /// `ape_probe` on leading bytes: 100 when the magic matches and the
@@ -390,9 +427,18 @@ impl ApeDemuxer {
         // Trailing APE tag (metadata and tag-payload streams; the final
         // packet size already included the tag bytes, exactly like upstream,
         // because it is computed from the file size before this).
-        self.apetag_start = ape_parse_tag(ctx, r.io());
-        self.tags = ape_tag_fields(ctx.metadata.as_ref());
-        let _ = r.seek(0, 0);
+        //
+        // ape.c: `if (pb->seekable & AVIO_SEEKABLE_NORMAL) { ff_ape_parse_tag(s);
+        // avio_seek(pb, 0, SEEK_SET); }`. On a non-seekable stream the tag
+        // parse would have to read (and discard) everything up to the footer
+        // just to seek back, so it is skipped entirely; the caller-provided
+        // flag stands in for the AVIOContext field this port's AvioRead does
+        // not have.
+        if self.seekable {
+            self.apetag_start = ape_parse_tag(ctx, r.io());
+            self.tags = ape_tag_fields(ctx.metadata.as_ref());
+            let _ = r.seek(0, 0); // upstream ignores the result too
+        }
 
         self.header = h;
         self.frames = frames;
