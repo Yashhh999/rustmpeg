@@ -6,6 +6,8 @@
 
 pub mod aqtitle;
 pub mod ass;
+pub mod bintext;
+pub mod dvbsub;
 pub mod jacosub;
 pub mod microdvd;
 pub mod mpl2;
