@@ -16268,10 +16268,10 @@
    "c_file": "libavfilter/af_acopy.c",
    "library": "libavfilter",
    "target_crate": "rustmpeg-filter",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-filter/src/filters59.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-204: filter batch 59 (filters59.rs, audio) - 13 oracle tests byte-exact with -cpuflags 0 -filter_threads 1. acopy: fresh-frame copy for every audio format."
   },
   {
    "c_file": "libavfilter/af_acrossover.c",
@@ -16520,10 +16520,10 @@
    "c_file": "libavfilter/af_anlmdn.c",
    "library": "libavfilter",
    "target_crate": "rustmpeg-filter",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-filter/src/filters59.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-204: filter batch 59 (filters59.rs, audio) - 13 oracle tests byte-exact with -cpuflags 0 -filter_threads 1. anlmdn: scalar C DSP (compute_distance_ssd_c, compute_cache_c), H-sample activate consumption modelled by internal reblocking. Trap: the incremental cache uses window[i+2K] (the K offset applies twice) - visible only at the block tail; EOF consumes the final partial block so output length equals input. Out-of-range weight_lut indices (UB) are clamped."
   },
   {
    "c_file": "libavfilter/af_anlms.c",
@@ -16637,10 +16637,10 @@
    "c_file": "libavfilter/af_ashowinfo.c",
    "library": "libavfilter",
    "target_crate": "rustmpeg-filter",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-filter/src/filters59.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-204: filter batch 59 (filters59.rs, audio) - 13 oracle tests byte-exact with -cpuflags 0 -filter_threads 1. ashowinfo: the full log line incl. per-plane Adler-32 (seed 0), %g timestamps and side-data dumpers; plane hashing uses block_align = bps (not bps*channels) and n: is frame_count_out from 0. Downmix-matrix and IAMF dumpers skipped (no fixture can carry them)."
   },
   {
    "c_file": "libavfilter/af_asoftclip.c",
@@ -16673,10 +16673,10 @@
    "c_file": "libavfilter/af_astats.c",
    "library": "libavfilter",
    "target_crate": "rustmpeg-filter",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-filter/src/filters59.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-204: filter batch 59 (filters59.rs, audio) - 13 oracle tests byte-exact with -cpuflags 0 -filter_threads 1. astats: the complete per-channel state machine (window ring, sorted noise-floor deque, entropy histogram, bit-depth masks), all measure flags, metadata dictionary and print_stats text. Traps: RMS peak/through print nan/huge values when min/max_sigma_x2 stay at +/-DBL_MAX for nb_samples == tc_samples; reset=N prints only the last window; sorted_samples starts at -1.0; several overall values mix float and double casts."
   },
   {
    "c_file": "libavfilter/af_asubboost.c",
@@ -16970,10 +16970,10 @@
    "c_file": "libavfilter/af_replaygain.c",
    "library": "libavfilter",
    "target_crate": "rustmpeg-filter",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-filter/src/filters59.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-204: filter batch 59 (filters59.rs, audio) - 13 oracle tests byte-exact with -cpuflags 0 -filter_threads 1. replaygain: the 20-rate coefficient table, Yule-10 + Butterworth-2 stereo chain, 12000-bin histogram and wrapping u32 gain search. Trap: min_samples = max_samples = sample_rate/20, so the framework RE-PACKAGES frames before the filter sees them - processing raw 1024-sample frames gives a different histogram; calc_stereo_rms multiplies in float then accumulates in double."
   },
   {
    "c_file": "libavfilter/af_rubberband.c",

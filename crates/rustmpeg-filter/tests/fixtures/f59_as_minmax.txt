@@ -1,0 +1,12 @@
+Channel: 1
+Min level: -0.549697
+Max level: 0.646937
+Peak level dB: -3.782758
+Channel: 2
+Min level: -0.449920
+Max level: 0.250000
+Peak level dB: -6.937292
+Overall
+Min level: -0.549697
+Max level: 0.646937
+Peak level dB: -3.782758

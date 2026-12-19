@@ -3597,3 +3597,7 @@
 - 309 fixtures now BYTE-EXACT (74 added): planar RGB(A) OUTPUT (G/B/R order, MSB variants, 10-16-bit LE/BE, alpha), packed-RGB alpha input to alpha destinations, ARGB/ABGR graph input, BE 15/16/12-bit packed RGB input, 8/4-bit ordered dither, 48-bit RGB, yuv444p->yuv420p, corrected Gbrp9/12/14 wrapper routing.
 - Traps: fmt.rs had wrong ids for GBRP12/14 and X2RGB10BE; isPlanarRGB destinations force SWS_FULL_CHR_H_INT; ff_yuv2rgb_get_func_ptr only knows GBRP so GBRAP must use the general graph; packed RGB forces srcBpc=16; the half-chroma RGB32 reader does unsigned mask arithmetic; testsrc2 alpha is constant so alpha fixtures need a ramp source.
 - Remaining: planar RGB as general-graph INPUT (attempted, reverted as inexact for 4:2:0/4:2:2), dither tails for widths not divisible by 8, general-graph 9-14-bit planar YUV output.
+
+## wave-204 - filter batch 59: acopy/ashowinfo/replaygain/astats/anlmdn (2026-12-19)
+- [DONE] af_acopy.c, af_ashowinfo.c, af_replaygain.c, af_astats.c, af_anlmdn.c -> filters59.rs. 13 oracle tests byte-exact.
+- Traps: replaygain repackages frames to rate/20 before filtering; anlmdn's cache offset applies twice; astats prints nan/huge RMS when sigma_x2 stayed at DBL_MAX; ashowinfo hashes planes with block_align = bps.

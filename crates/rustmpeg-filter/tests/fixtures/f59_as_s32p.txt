@@ -1,0 +1,66 @@
+Channel: 1
+DC offset: 0.050717
+Min level: -1180464423.000000
+Max level: 1389287092.000000
+Min difference: 43683.000000
+Max difference: 129176907.000000
+Mean difference: 54161499.714610
+RMS difference: 65376680.078110
+Peak level dB: -3.782757
+RMS level dB: -9.897520
+RMS peak dB: nan
+RMS through dB: 3082.547156
+Crest factor: 2.021800
+Flat factor: 0.000000
+Peak count: 2
+Abs Peak count: 1
+Noise floor dB: -3.782757
+Noise floor count: 1
+Entropy: 0.821460
+Bit depth: 31/32/32/32
+Dynamic range: 65.513364
+Zero crossings: 44
+Zero crossings rate: 0.019955
+Channel: 2
+DC offset: -0.100000
+Min level: -966196002.000000
+Max level: 536870912.000000
+Min difference: 0.000000
+Max difference: 32122001.000000
+Mean difference: 20458857.051724
+RMS difference: 22720129.238036
+Peak level dB: -6.937293
+RMS level dB: -11.472151
+RMS peak dB: nan
+RMS through dB: 3082.547156
+Crest factor: 1.685555
+Flat factor: 4.436975
+Peak count: 45
+Abs Peak count: 30
+Noise floor dB: -6.937293
+Noise floor count: 1
+Entropy: 0.477421
+Bit depth: 30/32/32/32
+Dynamic range: 66.715133
+Zero crossings: 31
+Zero crossings rate: 0.014059
+Overall
+DC offset: -0.100000
+Min level: -1180464423.000000
+Max level: 1389287092.000000
+Min difference: 0.000000
+Max difference: 129176907.000000
+Mean difference: 37310178.383167
+RMS difference: 48940344.147894
+Peak level dB: -3.782757
+RMS level dB: -10.613858
+RMS peak dB: nan
+RMS through dB: 3082.547156
+Flat factor: 4.287857
+Peak count: 23.500000
+Abs Peak count: 15.500000
+Noise floor dB: -3.782757
+Noise floor count: 1.000000
+Entropy: 0.649441
+Bit depth: 31/32/32/32
+Number of samples: 2205
