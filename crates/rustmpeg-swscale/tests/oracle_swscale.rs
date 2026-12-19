@@ -190,3 +190,22 @@ fn oracle_matrix_byte_exact() {
         );
     }
 }
+
+#[test]
+fn unported_planar_rgb_formats_return_an_error() {
+    // Half-float and 32-bit integer planar RGB have no ported reader: the
+    // general graph must reject them instead of panicking or reading planes
+    // that are not there.
+    for name in ["gbrpf16be", "gbrapf16le", "gbrap32be"] {
+        let src_fmt = fmt_by_name(name);
+        let mut src = AVFrame::new();
+        src.width = 4;
+        src.height = 4;
+        src.format = src_fmt;
+        let ctx = SwsContext::new(4, 4, src_fmt, 4, 4, fmt_by_name("yuv420p"), 4);
+        match sws_scale_frame(&src, &ctx) {
+            Err(e) => assert_eq!(e.code(), -22, "{name}"),
+            Ok(_) => panic!("{name}: expected an error"),
+        }
+    }
+}

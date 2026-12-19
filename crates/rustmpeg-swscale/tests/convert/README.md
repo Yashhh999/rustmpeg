@@ -170,11 +170,33 @@ and the fully-written partial dither tails):
 | `gbrp_to_yuv420p16le`, `gbrp_to_gray16le`, `gbrap_alpha_to_yuva420p16le` | planar-RGB input with a 16-bit destination: the 19-bit intermediate (`hScale16To19_c`, `dstBpc > 14`) |
 | `yuv420p_to_{rgb8,bgr8,rgb4,bgr4,rgb4_byte,bgr4_byte,rgb565le,bgr555le,rgb444le}_66x48`, `yuv422p_to_rgb8_66x48` | the `dst_w % 8 == 2` tail of the direct dither converters - the only non-multiple-of-8 remainder whose tail is fully written |
 
+Newer additions (the fifth wave - 9-16-bit planar RGB(A) input and the
+general-graph planar YUV output at 9-14 bit):
+
+| fixture | path exercised |
+| --- | --- |
+| `gbrp9le/9be/10le/10be/12le/14le/14be/16le_to_yuv420p`, `gbrp16be_to_yuv444p`, `gbrp12be_to_yuv422p`, `gbrp14le_to_yuv444p` | 9-16-bit planar RGB input (`planar_rgb16_s16_to_y/_uv`), little and big endian, every supported depth (9/10/12/14/16) |
+| `gbrp10msble/10msbbe_to_yuv420p`, `gbrp12msble/12msbbe_to_yuv444p`, `gbrp10msble_to_yuv420p_80x60_bicubic` | MSB variants (`planar_rgb16_s10/s12_to_y/_uv`, samples read from the high bits) |
+| `gbrap10le/14le/16le_to_yuv420p`, `gbrap16be/12be/12le/14be_to_yuva420p` | 9-16-bit planar RGB(A) input with the alpha reader (`planar_rgb16_s16_to_a`); the `yuva420p` destinations use a non-constant alpha ramp |
+| `gbrpf32le_to_yuv420p`, `gbrpf32be_to_yuv420p_37x23_bicubic`, `gbrpf32be_to_yuv444p`, `gbrapf32le/be_to_yuva420p` | float planar RGB(A) input (`planar_rgbf32_to_y/_uv/_a`, `lrintf` rounding) |
+| `gbrp10le_to_yuv420p_80x60_bicubic`, `gbrp16be_to_yuv420p_80x60_bicubic`, `gbrapf32le_to_yuva420p10le_80x60_bicubic` | high-depth planar RGB(A) input, scaled |
+| `gbrp10le_to_rgb24`, `gbrap10le_to_rgba` | high-depth planar RGB(A) input to packed RGB output (full-chroma X writer) |
+| `gbrpf32le_to_gbrp16le`, `gbrpf32le_to_yuv420p16le_80x60_bicubic`, `gbrp9le_to_yuv420p16le_80x60_bicubic` | float / 9-bit input with a 16-bit destination (19-bit intermediate, `hScale16To19_c`) |
+| `yuv420p_to_yuv420p{9le,10le,12le,14le}_80x60_bicubic`, `yuv420p_to_yuv420p{9be,10be,12be,16be}_80x60_bicubic`, `yuv420p_to_yuv420p{9le,10le}_37x23_bicubic` | general-graph planar YUV output at 9-14 bit (`yuv2plane1/X_10_c_template`) and the big-endian 16-bit writer, both endiannesses |
+| `yuv420p_to_yuv422p10le/12le_80x60_bicubic`, `yuv420p_to_yuv444p14le_80x60_bicubic`, `yuv444p_to_yuv444p10le_80x60_bicubic` | 9-14-bit output for 4:2:2 / 4:4:4 destinations |
+| `yuv420p_to_gray10le/gray14le_80x60_bicubic` | 9-14-bit gray output with range conversion (limited -> full) |
+| `yuv420p10le_to_yuv422p12le_80x60_bicubic`, `yuv420p16le_to_yuv420p10le_80x60_bicubic` | high-depth source to 9-14-bit output |
+| `yuva420p_to_yuva420p10le/16le_80x60_bicubic`, `yuv420p_to_yuva420p10le_80x60_bicubic`, `gbrap16le/10le_to_yuva420p10le_80x60_bicubic`, `gbrapf32le_to_yuva420p10le_80x60_bicubic` | 9-14-bit output with the alpha plane (`yuv420p_to_yuva420p10le` exercises the maximum-value alpha fill) |
+| `gbrp10le_to_yuv420p10le/16le_80x60_bicubic`, `rgb24_to_yuv420p10le_80x60_bicubic`, `rgb24_to_yuv444p10le` | combined high-depth input and 9-14-bit output |
+
 ## Limits
 
-* Planar RGB(A) as general-graph *input* is ported for the 8-bit GBRP/GBRAP
-  formats only (`planar_rgb_to_y/_uv/_a` and, with `chrSrcHSubSample = 1`,
-  `gbr24pToUV_half_c`). 9-16-bit planar RGB(A) input still takes the
+* Planar RGB(A) as general-graph *input* is ported for 8-bit GBRP/GBRAP
+  (`planar_rgb_to_y/_uv/_a` and, with `chrSrcHSubSample = 1`,
+  `gbr24pToUV_half_c`), for 9-16-bit integer GBRP/GBRAP including the MSB
+  variants (`planar_rgb16_s16/s10/s12_to_y/_uv`, `planar_rgb16_s16_to_a`)
+  and for GBRP/GBRAP float32 (`planar_rgbf32_to_y/_uv/_a`). Half-float
+  (GBRPF16/GBRAPF16) and 32-bit integer (GBRAP32) planar RGB still take the
   "unsupported" path.
 * The partial-width tails of the 8/4-bit ordered-dither direct converters
   (`yuv2rgb_c_{8,4,4b}_ordered_dither`) are not oracle-comparable when
@@ -184,9 +206,11 @@ and the fully-written partial dither tails):
   additionally force full-chroma interpolation and select a different output
   path for some targets. Fixtures cover multiples of 8 and the fully-written
   `dst_w % 8 == 2` tail.
-* Planar YUV output depths 9-14 are only reached through
-  `planarCopyWrapper`; the general-graph planar writer handles 8 and 16 bit
-  (plus the planar-RGB X writer, which covers 8-16).
+* Planar YUV output is ported for 8, 9-14 and 16 bit, both endiannesses,
+  through the general graph (`yuv2plane1/X_10_c_template`,
+  `yuv2plane1/X_16_c_template`). Semi-planar 9-16-bit destinations
+  (P010/P012/NV20) and the MSB-style planar writers (`yuv2msbplane*`) are
+  not ported and are rejected with an error, as is float gray output.
 * The YA8 kernels inside `palToRgbWrapper`/`palToGbrpWrapper` are
   unreachable in 9.1 (`usePal` does not list YA8); YA8 is handled by the
   general graph instead, with fixtures above.
