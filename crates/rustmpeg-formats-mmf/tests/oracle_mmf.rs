@@ -18,7 +18,11 @@
 //! Expected stream/packet values below are ffprobe 9.1 output for those
 //! files. At dev time `ffmpeg -i fixture -c copy [-strict -2] -f mmf out.mmf`
 //! reproduced every fixture byte-for-byte, so the mux assertions compare our
-//! output against the embedded oracle bytes directly.
+//! output against the embedded oracle bytes directly. `piped8000_15.mmf` is
+//! the same encode written to a pipe (`-f mmf pipe:1`): `mmf_write_trailer`
+//! patches nothing there, and the final short packet is flagged
+//! `AV_PKT_FLAG_CORRUPT` by `av_get_packet`. Re-muxing it to a seekable
+//! output reproduces `seekable8000_15.mmf`.
 //!
 //! Stream `start_time`/`duration` are `AV_NOPTS_VALUE`: `mmf_read_header`
 //! never sets them (ffprobe's `duration_ts` comes from
@@ -26,7 +30,7 @@
 
 use rustmpeg_codec_core::codec_id::*;
 use rustmpeg_codec_core::codec_par::AVCodecParameters;
-use rustmpeg_format_core::avio::MemoryIo;
+use rustmpeg_format_core::avio::{MemoryIo, AVIO_SEEKABLE_NORMAL};
 use rustmpeg_format_core::context::{flags, AVFormatContext, InputFormat, OutputFormat};
 use rustmpeg_formats_mmf::{
     layout_masks, MmfDemuxer, MmfMuxer, FF_COMPLIANCE_EXPERIMENTAL,
@@ -35,8 +39,8 @@ use rustmpeg_util::{
     pkt_flag, AVPacket, AVRational, AV_NOPTS_VALUE, AVERROR_EOF,
 };
 
-/// `(size, pts, duration, pos)`.
-type Pkt = (usize, i64, i64, i64);
+/// `(size, pts, duration, pos, flags)`.
+type Pkt = (usize, i64, i64, i64, i32);
 
 struct Fixture {
     name: &'static str,
@@ -46,11 +50,17 @@ struct Fixture {
     /// Stereo muxing needs `-strict -2` / `FF_COMPLIANCE_EXPERIMENTAL`.
     strict: bool,
     bitexact: bool,
+    /// Whether the output models a seekable file (`AVIO_SEEKABLE_NORMAL`)
+    /// rather than a pipe; `mmf_write_trailer` patches only the former.
+    seekable: bool,
     sample_rate: i32,
     channels: i32,
     bit_rate: i64,
     packets: &'static [Pkt],
 }
+
+const KEY: i32 = pkt_flag::KEY;
+const KEY_CORRUPT: i32 = pkt_flag::KEY | pkt_flag::CORRUPT;
 
 const FIXTURES: &[Fixture] = &[
     Fixture {
@@ -59,10 +69,11 @@ const FIXTURES: &[Fixture] = &[
         remux_hex: "tests/fixtures/mono8000_01.mmf.hex",
         strict: false,
         bitexact: false,
+        seekable: true,
         sample_rate: 8000,
         channels: 1,
         bit_rate: 32000,
-        packets: &[(1024, 0, 2048, 92)],
+        packets: &[(1024, 0, 2048, 92, KEY)],
     },
     Fixture {
         name: "mono8000_2s.mmf",
@@ -70,10 +81,14 @@ const FIXTURES: &[Fixture] = &[
         remux_hex: "tests/fixtures/mono8000_2s.mmf.hex",
         strict: false,
         bitexact: false,
+        seekable: true,
         sample_rate: 8000,
         channels: 1,
         bit_rate: 32000,
-        packets: &[(4096, 0, 8192, 92), (4096, 8192, 8192, 4188)],
+        packets: &[
+            (4096, 0, 8192, 92, KEY),
+            (4096, 8192, 8192, 4188, KEY),
+        ],
     },
     Fixture {
         name: "mono8000_25s.mmf",
@@ -81,13 +96,14 @@ const FIXTURES: &[Fixture] = &[
         remux_hex: "tests/fixtures/mono8000_25s.mmf.hex",
         strict: false,
         bitexact: false,
+        seekable: true,
         sample_rate: 8000,
         channels: 1,
         bit_rate: 32000,
         packets: &[
-            (4096, 0, 8192, 92),
-            (4096, 8192, 8192, 4188),
-            (2048, 16384, 4096, 8284),
+            (4096, 0, 8192, 92, KEY),
+            (4096, 8192, 8192, 4188, KEY),
+            (2048, 16384, 4096, 8284, KEY),
         ],
     },
     Fixture {
@@ -96,10 +112,11 @@ const FIXTURES: &[Fixture] = &[
         remux_hex: "tests/fixtures/stereo8000_01.mmf.hex",
         strict: true,
         bitexact: false,
+        seekable: true,
         sample_rate: 8000,
         channels: 2,
         bit_rate: 32000,
-        packets: &[(1024, 0, 1024, 92)],
+        packets: &[(1024, 0, 1024, 92, KEY)],
     },
     Fixture {
         name: "mono44100_01.mmf",
@@ -107,10 +124,11 @@ const FIXTURES: &[Fixture] = &[
         remux_hex: "tests/fixtures/mono44100_01.mmf.hex",
         strict: false,
         bitexact: false,
+        seekable: true,
         sample_rate: 44100,
         channels: 1,
         bit_rate: 176_400,
-        packets: &[(3072, 0, 6144, 92)],
+        packets: &[(3072, 0, 6144, 92, KEY)],
     },
     Fixture {
         name: "mono11025_02.mmf",
@@ -118,10 +136,11 @@ const FIXTURES: &[Fixture] = &[
         remux_hex: "tests/fixtures/mono11025_02.mmf.hex",
         strict: false,
         bitexact: false,
+        seekable: true,
         sample_rate: 11025,
         channels: 1,
         bit_rate: 44100,
-        packets: &[(2048, 0, 4096, 92)],
+        packets: &[(2048, 0, 4096, 92, KEY)],
     },
     Fixture {
         name: "aspi_variant.mmf",
@@ -131,10 +150,11 @@ const FIXTURES: &[Fixture] = &[
         remux_hex: "tests/fixtures/mono8000_01.mmf.hex",
         strict: false,
         bitexact: false,
+        seekable: true,
         sample_rate: 8000,
         channels: 1,
         bit_rate: 32000,
-        packets: &[(1024, 0, 2048, 103)],
+        packets: &[(1024, 0, 2048, 103, KEY)],
     },
     Fixture {
         name: "mono8000_01_bitexact.mmf",
@@ -142,10 +162,74 @@ const FIXTURES: &[Fixture] = &[
         remux_hex: "tests/fixtures/mono8000_01_bitexact.mmf.hex",
         strict: false,
         bitexact: true,
+        seekable: true,
         sample_rate: 8000,
         channels: 1,
         bit_rate: 32000,
-        packets: &[(1024, 0, 2048, 83)],
+        packets: &[(1024, 0, 2048, 83, KEY)],
+    },
+    Fixture {
+        name: "mono4000_05.mmf",
+        hex: "tests/fixtures/mono4000_05.mmf.hex",
+        remux_hex: "tests/fixtures/mono4000_05.mmf.hex",
+        strict: false,
+        bitexact: false,
+        seekable: true,
+        sample_rate: 4000,
+        channels: 1,
+        bit_rate: 16000,
+        packets: &[(1024, 0, 2048, 92, KEY)],
+    },
+    Fixture {
+        name: "mono22050_05.mmf",
+        hex: "tests/fixtures/mono22050_05.mmf.hex",
+        remux_hex: "tests/fixtures/mono22050_05.mmf.hex",
+        strict: false,
+        bitexact: false,
+        seekable: true,
+        sample_rate: 22050,
+        channels: 1,
+        bit_rate: 88200,
+        packets: &[
+            (4096, 0, 8192, 92, KEY),
+            (2048, 8192, 4096, 4188, KEY),
+        ],
+    },
+    Fixture {
+        // The same encode written to a pipe: avio is not seekable, so
+        // mmf_write_trailer patches nothing (the Awa size stays
+        // 0xffffffff) and the final short packet is flagged CORRUPT by
+        // av_get_packet.
+        name: "piped8000_15.mmf (non-seekable)",
+        hex: "tests/fixtures/piped8000_15.mmf.hex",
+        remux_hex: "tests/fixtures/piped8000_15.mmf.hex",
+        strict: false,
+        bitexact: false,
+        seekable: false,
+        sample_rate: 8000,
+        channels: 1,
+        bit_rate: 32000,
+        packets: &[
+            (4096, 0, 8192, 92, KEY),
+            (2048, 8192, 4096, 4188, KEY_CORRUPT),
+        ],
+    },
+    Fixture {
+        // The same piped input re-muxed to a seekable output: the trailer
+        // patches restore the canonical file produced by ffmpeg.
+        name: "piped8000_15.mmf (re-muxed seekable)",
+        hex: "tests/fixtures/piped8000_15.mmf.hex",
+        remux_hex: "tests/fixtures/seekable8000_15.mmf.hex",
+        strict: false,
+        bitexact: false,
+        seekable: true,
+        sample_rate: 8000,
+        channels: 1,
+        bit_rate: 32000,
+        packets: &[
+            (4096, 0, 8192, 92, KEY),
+            (2048, 8192, 4096, 4188, KEY_CORRUPT),
+        ],
     },
 ];
 
@@ -217,7 +301,7 @@ fn check(f: &Fixture) {
     // Packet-by-packet parity with ffprobe.
     let tb = ctx.streams[0].time_base;
     let mut packets: Vec<Vec<u8>> = Vec::new();
-    for (i, &(size, pts, duration, pos)) in f.packets.iter().enumerate() {
+    for (i, &(size, pts, duration, pos, pflags)) in f.packets.iter().enumerate() {
         let p = demux
             .read_packet(&mut ctx, &mut io)
             .unwrap_or_else(|e| panic!("{} pkt {i}: {e}", f.name));
@@ -227,7 +311,7 @@ fn check(f: &Fixture) {
         assert_eq!(p.duration, duration, "{} pkt {i} duration", f.name);
         assert_eq!(p.pos, pos, "{} pkt {i} pos", f.name);
         assert_eq!(p.stream_index, 0, "{} pkt {i} stream", f.name);
-        assert_eq!(p.flags, pkt_flag::KEY, "{} pkt {i} flags", f.name);
+        assert_eq!(p.flags, pflags, "{} pkt {i} flags", f.name);
         assert_eq!(p.time_base, tb, "{} pkt {i} tb", f.name);
         packets.push(p.data().to_vec());
     }
@@ -244,6 +328,7 @@ fn check(f: &Fixture) {
     if f.strict {
         mux.strict_std_compliance = FF_COMPLIANCE_EXPERIMENTAL;
     }
+    mux.pb_seekable = if f.seekable { AVIO_SEEKABLE_NORMAL } else { 0 };
     let mut mctx = AVFormatContext::new("out.mmf");
     if f.bitexact {
         mctx.flags |= flags::BITEXACT;
@@ -305,4 +390,24 @@ fn oracle_mmf_aspi_skipped_chunk() {
 #[test]
 fn oracle_mmf_bitexact_version() {
     check(&FIXTURES[7]);
+}
+
+#[test]
+fn oracle_mmf_4000() {
+    check(&FIXTURES[8]);
+}
+
+#[test]
+fn oracle_mmf_22050() {
+    check(&FIXTURES[9]);
+}
+
+#[test]
+fn oracle_mmf_pipe_nonseekable() {
+    check(&FIXTURES[10]);
+}
+
+#[test]
+fn oracle_mmf_pipe_remux_seekable() {
+    check(&FIXTURES[11]);
 }

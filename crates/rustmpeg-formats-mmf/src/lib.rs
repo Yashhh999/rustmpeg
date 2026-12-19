@@ -35,9 +35,23 @@
 //! - `AVIOContext` here is forward-only (`AvioWrite` has no seek), so the
 //!   trailer's seek-back length patches are applied by [`MmfMuxer::patch`] on
 //!   the finished buffer (same pattern as the AU muxer's `patch_sizes`).
-//!   `write_trailer` itself only flushes.
+//!   `write_trailer` itself only flushes. Like `mmf_write_trailer`, `patch`
+//!   only runs when the output is `AVIO_SEEKABLE_NORMAL` (see
+//!   [`MmfMuxer::pb_seekable`]): on a pipe upstream leaves every length field
+//!   untouched, including the `Awa` size placeholder `0xffffffff` written by
+//!   `ff_start_tag`.
 //! - `AVFormatContext` has no `strict_std_compliance`; [`MmfMuxer`] carries it
 //!   as a public field (default 0 = `FF_COMPLIANCE_NORMAL`).
+//! - `avpriv_set_pts_info(st, 64, 1, rate)` is honoured in both directions,
+//!   including `pts_wrap_bits = 64` (the local `AVStream` default is 33).
+//! - The muxer registration's `FF_OFMT_FLAG_MAX_ONE_OF_EACH |
+//!   FF_OFMT_FLAG_ONLY_DEFAULT_CODECS` stream checks from `init_muxer` run in
+//!   [`MmfMuxer::write_header`] through [`validate_streams`] because the
+//!   shared muxer core is outside this crate. [`output_format_desc`] carries
+//!   the `AVOutputFormat` lookup fields (extensions, MIME type, default
+//!   codecs) of `ff_mmf_muxer`.
+//! - `av_get_packet` sets `AV_PKT_FLAG_CORRUPT` on a short read; the demuxer
+//!   keeps that flag when `Awa` claims more bytes than the file holds.
 
 #![forbid(unsafe_code)]
 // C-width casts are intentional in this literal port: AVIO offsets are
@@ -48,21 +62,24 @@
     clippy::cast_sign_loss
 )]
 
-use rustmpeg_codec_core::codec_id::{AVMEDIA_TYPE_AUDIO, AV_CODEC_ID_ADPCM_YAMAHA};
+use rustmpeg_codec_core::codec_id::{
+    AVMEDIA_TYPE_AUDIO, AVMEDIA_TYPE_SUBTITLE, AVMEDIA_TYPE_VIDEO, AV_CODEC_ID_ADPCM_YAMAHA,
+    AV_CODEC_ID_NONE,
+};
 use rustmpeg_codec_core::codec_par::{AVCodecParameters, ChannelLayout};
-use rustmpeg_format_core::avio::{AvioRead, AvioWrite};
+use rustmpeg_format_core::avformat::avpriv_set_pts_info;
+use rustmpeg_format_core::avio::{AvioRead, AvioWrite, AVIO_SEEKABLE_NORMAL};
 use rustmpeg_format_core::aviobuf::SEEK_CUR;
-use rustmpeg_format_core::context::{flags, AVFormatContext, InputFormat, OutputFormat};
+use rustmpeg_format_core::context::{flags, AVFormatContext, AVStream, InputFormat, OutputFormat};
 use rustmpeg_format_core::demux::{is_relative, RELATIVE_TS_BASE};
-use rustmpeg_format_core::format::AVFMT_GENERIC_INDEX;
+use rustmpeg_format_core::format::{AVFMT_GENERIC_INDEX, OutputFormatDesc};
 use rustmpeg_format_core::seek::{
     av_add_index_entry, ff_reduce_index, SeekCaps, SeekContext, SeekFormat, SeekIo,
     AVINDEX_KEYFRAME,
 };
 use rustmpeg_util::intreadwrite::{av_rb32, av_rl32, av_wb32};
 use rustmpeg_util::{
-    pkt_flag, AVPacket, AVRational, AV_NOPTS_VALUE, AVERROR_EOF, AVERROR_INVALIDDATA,
-    AVERROR_PATCHWELCOME,
+    pkt_flag, AVPacket, AV_NOPTS_VALUE, AVERROR_EOF, AVERROR_INVALIDDATA, AVERROR_PATCHWELCOME,
 };
 
 /// `AVPROBE_SCORE_MAX`.
@@ -81,6 +98,37 @@ pub const LIBAVFORMAT_IDENT: &str = "Lavf63.16.100";
 
 /// `FF_COMPLIANCE_EXPERIMENTAL` (libavcodec/defs.h): `-strict -2`.
 pub const FF_COMPLIANCE_EXPERIMENTAL: i32 = -2;
+
+/// `FF_OFMT_FLAG_ALLOW_FLUSH` (libavformat/mux.h).
+pub const FF_OFMT_FLAG_ALLOW_FLUSH: i32 = 1 << 1;
+/// `FF_OFMT_FLAG_MAX_ONE_OF_EACH` (libavformat/mux.h).
+pub const FF_OFMT_FLAG_MAX_ONE_OF_EACH: i32 = 1 << 2;
+/// `FF_OFMT_FLAG_ONLY_DEFAULT_CODECS` (libavformat/mux.h).
+pub const FF_OFMT_FLAG_ONLY_DEFAULT_CODECS: i32 = 1 << 3;
+
+/// `ff_mmf_muxer.flags_internal`.
+pub const MMF_MUXER_FLAGS_INTERNAL: i32 =
+    FF_OFMT_FLAG_MAX_ONE_OF_EACH | FF_OFMT_FLAG_ONLY_DEFAULT_CODECS;
+
+/// `ff_mmf_muxer.p.mime_type`.
+pub const MIME_TYPE: &str = "application/vnd.smaf";
+/// `ff_mmf_muxer.p.extensions`.
+pub const EXTENSIONS: &str = "mmf";
+
+/// The `AVOutputFormat` lookup fields of `ff_mmf_muxer` (the local trait
+/// carries no format metadata, so they live in this descriptor).
+#[must_use]
+pub fn output_format_desc() -> OutputFormatDesc {
+    OutputFormatDesc {
+        name: "mmf",
+        extensions: Some(EXTENSIONS),
+        mime_type: Some(MIME_TYPE),
+        flags: 0,
+        video_codec: AV_CODEC_ID_NONE,
+        audio_codec: AV_CODEC_ID_ADPCM_YAMAHA,
+        subtitle_codec: AV_CODEC_ID_NONE,
+    }
+}
 
 /// `FourCC`s as `MKTAG` values (little-endian packed, the demuxer reads
 /// `avio_rl32`).
@@ -228,10 +276,11 @@ impl MmfDemuxer {
 
     /// The read half of `mmf_read_packet` (`av_get_packet`): up to `MAX_SIZE`
     /// bytes of the `Awa` payload, short at EOF, or `AVERROR_EOF`. Returns the
-    /// packet position (taken before the read, like `av_get_packet`) and the
-    /// payload. Shared by [`MmfDemuxer::read_packet`] and
+    /// packet position (taken before the read, like `av_get_packet`), the
+    /// payload and whether the read was short (`av_get_packet` then sets
+    /// `AV_PKT_FLAG_CORRUPT`). Shared by [`MmfDemuxer::read_packet`] and
     /// [`MmfSeekable`]'s `SeekFormat::read_packet`.
-    fn read_raw_packet(&mut self, io: &mut dyn AvioRead) -> Result<(i64, Vec<u8>), i32> {
+    fn read_raw_packet(&mut self, io: &mut dyn AvioRead) -> Result<(i64, Vec<u8>, bool), i32> {
         let left = self.data_end - io.avio_tell();
         let size = left.min(MAX_SIZE);
         if io.avio_eof() || size <= 0 {
@@ -240,17 +289,24 @@ impl MmfDemuxer {
         let pos = io.avio_tell();
         let mut buf = vec![0u8; size as usize];
         let mut n = 0usize;
+        let mut err = 0i32;
         while n < buf.len() {
             match io.avio_read(&mut buf[n..]) {
-                Ok(0) | Err(_) => break,
+                Ok(0) => break,
                 Ok(k) => n += k,
+                Err(e) => {
+                    err = e;
+                    break;
+                }
             }
         }
         if n == 0 {
-            return Err(AVERROR_EOF);
+            // av_get_packet: an empty packet is unref'd and the read error
+            // (or AVERROR_EOF for a clean EOF) is returned.
+            return Err(if err != 0 { err } else { AVERROR_EOF });
         }
         buf.truncate(n);
-        Ok((pos, buf))
+        Ok((pos, buf, n < size as usize))
     }
 }
 
@@ -330,7 +386,9 @@ impl InputFormat for MmfDemuxer {
         st.codecpar.ch_layout = default_channel_layout((params >> 7) + 1);
         st.codecpar.bits_per_coded_sample = 4;
         st.codecpar.bit_rate = i64::from(rate) * 4;
-        st.time_base = AVRational::new(1, rate);
+        // avpriv_set_pts_info(st, 64, 1, rate): time_base 1/rate and
+        // pts_wrap_bits 64.
+        avpriv_set_pts_info(st, 64, 1, rate as u32);
         ctx.format_name = "mmf".to_string();
         ctx.format_long_name = "Yamaha SMAF".to_string();
         Ok(())
@@ -341,7 +399,7 @@ impl InputFormat for MmfDemuxer {
         ctx: &mut AVFormatContext,
         io: &mut dyn AvioRead,
     ) -> Result<AVPacket, i32> {
-        let (pos, buf) = self.read_raw_packet(io)?;
+        let (pos, buf, corrupt) = self.read_raw_packet(io)?;
 
         let par = &ctx.streams[0].codecpar;
         let mut pkt = AVPacket::new(&buf);
@@ -351,8 +409,13 @@ impl InputFormat for MmfDemuxer {
         pkt.dts = self.pts;
         pkt.duration = audio_frame_duration(par, buf.len());
         pkt.time_base = ctx.streams[0].time_base;
-        // ffprobe reports every MMF audio packet with AV_PKT_FLAG_KEY.
+        // ffprobe reports every MMF audio packet with AV_PKT_FLAG_KEY;
+        // av_get_packet keeps AV_PKT_FLAG_CORRUPT on a short read (mmf.c does
+        // not clear it, unlike ff_pcm_read_packet).
         pkt.flags = pkt_flag::KEY;
+        if corrupt {
+            pkt.flags |= pkt_flag::CORRUPT;
+        }
         self.pts += pkt.duration;
         Ok(pkt)
     }
@@ -488,7 +551,7 @@ impl SeekFormat for MmfSeekable {
             io,
             eof: false,
         };
-        let (pos, buf) = match self.demux.read_raw_packet(&mut bridge) {
+        let (pos, buf, corrupt) = match self.demux.read_raw_packet(&mut bridge) {
             Ok(v) => v,
             Err(e) => return e,
         };
@@ -519,6 +582,9 @@ impl SeekFormat for MmfSeekable {
         pkt.duration = duration;
         pkt.time_base = self.ctx.streams[0].time_base;
         pkt.flags = pkt_flag::KEY;
+        if corrupt {
+            pkt.flags |= pkt_flag::CORRUPT;
+        }
 
         if pkt.flags & pkt_flag::KEY != 0 && pkt.dts != AV_NOPTS_VALUE {
             ff_reduce_index(s, 0);
@@ -557,7 +623,7 @@ fn wb32(io: &mut dyn AvioWrite, v: u32) -> Result<(), i32> {
 
 /// Yamaha SMAF muxer state (`MMFContext` write side + positions for the
 /// trailer's seek-back patches).
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct MmfMuxer {
     atrpos: i64,
     atsqpos: i64,
@@ -567,6 +633,25 @@ pub struct MmfMuxer {
     /// `AVFormatContext.strict_std_compliance` has no home in the shared
     /// context; 0 = `FF_COMPLIANCE_NORMAL`, -2 = experimental (stereo).
     pub strict_std_compliance: i32,
+    /// `AVIOContext.seekable` (`AVIO_SEEKABLE_*`). `mmf_write_trailer` patches
+    /// the length fields only when `AVIO_SEEKABLE_NORMAL` is set; a pipe has
+    /// `seekable = 0` and keeps the header placeholders. Defaults to
+    /// `AVIO_SEEKABLE_NORMAL` (a regular file).
+    pub pb_seekable: i32,
+}
+
+impl Default for MmfMuxer {
+    fn default() -> Self {
+        Self {
+            atrpos: 0,
+            atsqpos: 0,
+            awapos: 0,
+            stereo: 0,
+            sample_rate: 0,
+            strict_std_compliance: 0,
+            pb_seekable: AVIO_SEEKABLE_NORMAL,
+        }
+    }
 }
 
 impl MmfMuxer {
@@ -578,8 +663,12 @@ impl MmfMuxer {
     /// `mmf_write_trailer` seek-back updates, applied to the finished output
     /// buffer: `Awa` size, `ATR` size (upstream patches it to
     /// `file_end - atrpos`, not the track-chunk length!), `MMMD` file size and
-    /// the `Atsq` "play wav / nop / end of sequence" bytes.
+    /// the `Atsq` "play wav / nop / end of sequence" bytes. Like upstream,
+    /// nothing happens unless the output is `AVIO_SEEKABLE_NORMAL`.
     pub fn patch(&self, buf: &mut [u8]) {
+        if self.pb_seekable & AVIO_SEEKABLE_NORMAL == 0 {
+            return;
+        }
         let pos = buf.len() as i64;
         if self.awapos >= 4 && self.awapos <= pos {
             write_be32_at(buf, (self.awapos - 4) as usize, (pos - self.awapos) as u32);
@@ -608,6 +697,47 @@ impl MmfMuxer {
     }
 }
 
+/// `init_muxer()`'s `FF_OFMT_FLAG_MAX_ONE_OF_EACH | FF_OFMT_FLAG_ONLY_DEFAULT_CODECS`
+/// block for `ff_mmf_muxer`: at most one audio stream, no video/subtitle/data
+/// streams, and audio must be ADPCM Yamaha. Returns `AVERROR(EINVAL)` (-22)
+/// exactly where upstream refuses to open the output (the shared muxer core
+/// is outside this crate, so `write_header` runs it).
+pub fn validate_streams(streams: &[AVStream]) -> Result<(), i32> {
+    // nb_type[AVMEDIA_TYPE_VIDEO / AUDIO / SUBTITLE], like init_muxer's
+    // default_codec_offsets-indexed counters.
+    let mut nb_type = [0u32; 3];
+    for st in streams {
+        let par = &st.codecpar;
+        let (nb, default_codec_id) = match par.codec_type {
+            AVMEDIA_TYPE_VIDEO => {
+                nb_type[0] += 1;
+                (nb_type[0], AV_CODEC_ID_NONE)
+            }
+            AVMEDIA_TYPE_AUDIO => {
+                nb_type[1] += 1;
+                (nb_type[1], AV_CODEC_ID_ADPCM_YAMAHA)
+            }
+            AVMEDIA_TYPE_SUBTITLE => {
+                nb_type[2] += 1;
+                (nb_type[2], AV_CODEC_ID_NONE)
+            }
+            // Codec types outside default_codec_offsets have no default codec.
+            _ => (0, AV_CODEC_ID_NONE),
+        };
+        if MMF_MUXER_FLAGS_INTERNAL & FF_OFMT_FLAG_ONLY_DEFAULT_CODECS != 0
+            && default_codec_id != AV_CODEC_ID_NONE
+            && par.codec_id != default_codec_id
+        {
+            return Err(-22);
+        } else if default_codec_id == AV_CODEC_ID_NONE
+            || (MMF_MUXER_FLAGS_INTERNAL & FF_OFMT_FLAG_MAX_ONE_OF_EACH != 0 && nb > 1)
+        {
+            return Err(-22);
+        }
+    }
+    Ok(())
+}
+
 impl OutputFormat for MmfMuxer {
     fn name(&self) -> &'static str {
         "mmf"
@@ -625,21 +755,20 @@ impl OutputFormat for MmfMuxer {
         if ctx.streams.is_empty() {
             return Err(-22);
         }
-        let par = &ctx.streams[0].codecpar;
-        // `FF_OFMT_FLAG_ONLY_DEFAULT_CODECS` check from init_muxer (the shared
-        // muxer core is outside this crate): mmf only carries ADPCM Yamaha.
-        if par.codec_type != AVMEDIA_TYPE_AUDIO || par.codec_id != AV_CODEC_ID_ADPCM_YAMAHA {
-            return Err(-22);
-        }
-        let rate = mmf_rate_code(par.sample_rate);
+        // The registration constraints init_muxer applies before
+        // mmf_write_header (MAX_ONE_OF_EACH + ONLY_DEFAULT_CODECS).
+        validate_streams(&ctx.streams)?;
+        let sample_rate = ctx.streams[0].codecpar.sample_rate;
+        let channels = ctx.streams[0].codecpar.ch_layout.nb_channels;
+        let rate = mmf_rate_code(sample_rate);
         if rate < 0 {
             return Err(-22); // AVERROR(EINVAL): unsupported sample rate
         }
-        self.stereo = i32::from(par.ch_layout.nb_channels > 1);
+        self.stereo = i32::from(channels > 1);
         if self.stereo != 0 && self.strict_std_compliance > FF_COMPLIANCE_EXPERIMENTAL {
             return Err(-22); // stereo is experimental
         }
-        self.sample_rate = par.sample_rate;
+        self.sample_rate = sample_rate;
         let version = if ctx.flags & flags::BITEXACT != 0 {
             "VN:Lavf,".to_string()
         } else {
@@ -673,10 +802,13 @@ impl OutputFormat for MmfMuxer {
         io.avio_write(&[0u8; 16])?; // filled by `patch`
 
         io.avio_write(b"Awa\x01")?;
-        wb32(io, 0)?; // patched by `patch`
+        // ff_start_tag() writes the placeholder -1; mmf_write_trailer patches
+        // it only on seekable output, so a pipe keeps 0xffffffff.
+        wb32(io, 0xffff_ffff)?;
         self.awapos = io.avio_tell();
 
-        ctx.streams[0].time_base = AVRational::new(1, par.sample_rate);
+        // avpriv_set_pts_info(s->streams[0], 64, 1, sample_rate).
+        avpriv_set_pts_info(&mut ctx.streams[0], 64, 1, sample_rate as u32);
         Ok(())
     }
 
@@ -704,9 +836,11 @@ impl OutputFormat for MmfMuxer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rustmpeg_codec_core::codec_id::AV_CODEC_ID_PCM_S16LE;
+    use rustmpeg_codec_core::codec_id::{
+        AVMEDIA_TYPE_DATA, AV_CODEC_ID_PCM_S16LE, AV_CODEC_ID_SUBRIP,
+    };
     use rustmpeg_format_core::avio::MemoryIo;
-    use rustmpeg_util::AV_NOPTS_VALUE;
+    use rustmpeg_util::{AVRational, AV_NOPTS_VALUE};
 
     fn wb32v(v: u32) -> [u8; 4] {
         v.to_be_bytes()
@@ -797,6 +931,8 @@ mod tests {
         assert_eq!(st.codecpar.block_align, 0);
         assert_eq!(st.codecpar.bit_rate, 32000);
         assert_eq!(st.time_base, AVRational::new(1, 8000));
+        // avpriv_set_pts_info(st, 64, 1, rate).
+        assert_eq!(st.pts_wrap_bits, 64);
         assert_eq!(st.start_time, AV_NOPTS_VALUE);
         assert_eq!(st.duration, AV_NOPTS_VALUE);
         assert_eq!(st.metadata.len(), 0);
@@ -998,5 +1134,141 @@ mod tests {
         mux.patch(&mut empty);
         let mut tiny = [0u8; 3];
         mux.patch(&mut tiny);
+    }
+
+    #[test]
+    fn pts_info_sets_wrap_bits_64() {
+        let f = build_mmf(0x11, *b"Awa\x01", &[0u8; 8]);
+        let mut d = MmfDemuxer::new();
+        let mut ctx = AVFormatContext::new("t.mmf");
+        let mut io = MemoryIo::from_slice(&f);
+        d.read_header(&mut ctx, &mut io).unwrap();
+        assert_eq!(ctx.streams[0].pts_wrap_bits, 64);
+
+        let mut mux = MmfMuxer::new();
+        let mut mctx = mux_ctx(AV_CODEC_ID_ADPCM_YAMAHA, 8000, 1);
+        let mut out = MemoryIo::new_writable();
+        mux.write_header(&mut mctx, &mut out).unwrap();
+        assert_eq!(mctx.streams[0].pts_wrap_bits, 64);
+        assert_eq!(mctx.streams[0].time_base, AVRational::new(1, 8000));
+    }
+
+    #[test]
+    fn short_read_sets_corrupt_flag() {
+        // Awa claims 100 bytes but only 10 are present: av_get_packet keeps
+        // AV_PKT_FLAG_CORRUPT on the short read (mmf.c does not clear it).
+        let mut f = Vec::new();
+        f.extend_from_slice(b"MMMD");
+        f.extend_from_slice(&wb32v(0));
+        f.extend_from_slice(b"CNTI");
+        f.extend_from_slice(&wb32v(0));
+        f.extend_from_slice(b"ATR\x00");
+        f.extend_from_slice(&wb32v(0));
+        f.extend_from_slice(&[0, 0, 0x11, 0, 2, 2]);
+        f.extend_from_slice(b"Awa\x01");
+        f.extend_from_slice(&wb32v(100));
+        f.extend_from_slice(&[7u8; 10]);
+        let mut d = MmfDemuxer::new();
+        let mut ctx = AVFormatContext::new("t.mmf");
+        let mut io = MemoryIo::from_slice(&f);
+        d.read_header(&mut ctx, &mut io).unwrap();
+        let p = d.read_packet(&mut ctx, &mut io).unwrap();
+        assert_eq!(p.flags, pkt_flag::KEY | pkt_flag::CORRUPT);
+        assert_eq!(d.read_packet(&mut ctx, &mut io).unwrap_err(), AVERROR_EOF);
+    }
+
+    #[test]
+    fn mux_stream_constraints_match_init_muxer() {
+        let write = |ctx: &mut AVFormatContext| {
+            let mut mux = MmfMuxer::new();
+            let mut io = MemoryIo::new_writable();
+            mux.write_header(ctx, &mut io)
+        };
+
+        // Single ADPCM Yamaha audio stream: accepted.
+        let mut ctx = mux_ctx(AV_CODEC_ID_ADPCM_YAMAHA, 8000, 1);
+        assert!(write(&mut ctx).is_ok());
+
+        // Two audio streams: "mmf muxer does not support more than one
+        // stream of type audio".
+        let mut ctx = mux_ctx(AV_CODEC_ID_ADPCM_YAMAHA, 8000, 1);
+        let st = ctx.new_stream();
+        st.codecpar = AVCodecParameters::new(AVMEDIA_TYPE_AUDIO, AV_CODEC_ID_ADPCM_YAMAHA);
+        st.codecpar.sample_rate = 8000;
+        assert_eq!(write(&mut ctx), Err(-22));
+
+        // Wrong audio codec: "mmf muxer supports only codec adpcm_yamaha
+        // for type audio".
+        let mut ctx = mux_ctx(AV_CODEC_ID_PCM_S16LE, 8000, 1);
+        assert_eq!(write(&mut ctx), Err(-22));
+
+        // Video: "mmf muxer does not support any stream of type video".
+        let mut ctx = AVFormatContext::new("o.mmf");
+        let st = ctx.new_stream();
+        st.codecpar = AVCodecParameters::new(AVMEDIA_TYPE_VIDEO, AV_CODEC_ID_PCM_S16LE);
+        assert_eq!(write(&mut ctx), Err(-22));
+
+        // Subtitle: "mmf muxer does not support any stream of type subtitle".
+        let mut ctx = AVFormatContext::new("o.mmf");
+        let st = ctx.new_stream();
+        st.codecpar = AVCodecParameters::new(AVMEDIA_TYPE_SUBTITLE, AV_CODEC_ID_SUBRIP);
+        assert_eq!(write(&mut ctx), Err(-22));
+
+        // Data streams have no default codec entry either.
+        let mut ctx = AVFormatContext::new("o.mmf");
+        let st = ctx.new_stream();
+        st.codecpar = AVCodecParameters::new(AVMEDIA_TYPE_DATA, AV_CODEC_ID_NONE);
+        assert_eq!(write(&mut ctx), Err(-22));
+
+        // Any offending stream rejects the whole mux, not just stream 0.
+        let mut ctx = mux_ctx(AV_CODEC_ID_ADPCM_YAMAHA, 8000, 1);
+        let st = ctx.new_stream();
+        st.codecpar = AVCodecParameters::new(AVMEDIA_TYPE_VIDEO, AV_CODEC_ID_PCM_S16LE);
+        assert_eq!(write(&mut ctx), Err(-22));
+    }
+
+    #[test]
+    fn mux_nonseekable_leaves_placeholders() {
+        let mut mux = MmfMuxer::new();
+        mux.pb_seekable = 0;
+        let mut ctx = mux_ctx(AV_CODEC_ID_ADPCM_YAMAHA, 8000, 1);
+        let mut io = MemoryIo::new_writable();
+        mux.write_header(&mut ctx, &mut io).unwrap();
+        mux.write_packet(&mut ctx, &mut io, &AVPacket::new(&[0x11u8; 1024]))
+            .unwrap();
+        mux.write_trailer(&mut ctx, &mut io).unwrap();
+        let mut bytes = io.into_bytes();
+        assert_eq!(&bytes[4..8], &[0, 0, 0, 0]); // MMMD size
+        assert_eq!(&bytes[50..54], &[0, 0, 0, 0]); // ATR size
+        assert_eq!(&bytes[64..68], &wb32v(16)); // static Atsq chunk size
+        assert_eq!(&bytes[68..84], &[0u8; 16]); // Atsq payload
+        assert_eq!(&bytes[88..92], &[0xff; 4]); // ff_start_tag placeholder
+        mux.patch(&mut bytes);
+        assert_eq!(&bytes[4..8], &[0, 0, 0, 0]);
+        assert_eq!(&bytes[88..92], &[0xff; 4]);
+
+        // The same buffer is patched once the output is seekable.
+        mux.pb_seekable = AVIO_SEEKABLE_NORMAL;
+        mux.patch(&mut bytes);
+        assert_eq!(
+            u32::from_be_bytes(bytes[4..8].try_into().unwrap()) as usize,
+            bytes.len() - 8
+        );
+        assert_eq!(u32::from_be_bytes(bytes[88..92].try_into().unwrap()), 1024);
+    }
+
+    #[test]
+    fn output_format_desc_matches_mmf_muxer() {
+        let d = output_format_desc();
+        assert_eq!(d.name, "mmf");
+        assert_eq!(d.extensions, Some("mmf"));
+        assert_eq!(d.mime_type, Some("application/vnd.smaf"));
+        assert_eq!(d.video_codec, AV_CODEC_ID_NONE);
+        assert_eq!(d.audio_codec, AV_CODEC_ID_ADPCM_YAMAHA);
+        assert_eq!(d.subtitle_codec, AV_CODEC_ID_NONE);
+        assert_eq!(
+            MMF_MUXER_FLAGS_INTERNAL,
+            FF_OFMT_FLAG_MAX_ONE_OF_EACH | FF_OFMT_FLAG_ONLY_DEFAULT_CODECS
+        );
     }
 }
