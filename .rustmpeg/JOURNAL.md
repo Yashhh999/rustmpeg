@@ -3678,3 +3678,15 @@
 - [DONE] libavformat/pcm.c -> formats-aiff/src/pcm.rs (ff_pcm_default_packet_size/read_packet/read_seek); the AIFF demuxer now delegates its time seek to it.
 - Oracle: 4 real AIFF/AIFC files - stream params and every packet match ffprobe, per-packet PTS seeks land exactly, mid-block seeks round up (ADPCM 1->64, BACKWARD rounds down) and the overflow guard returns -1. 13 + 6 + 4 tests green.
 - Traps: rounding only differs for block_duration != 1; byte_rate prefers bit_rate>>3; i64::MIN from av_rescale_rnd is kept wrapping.
+
+## wave-229 - swscale continuation 7: 9-16-bit planar RGB input + 9-14-bit planar YUV output (2026-12-19)
+- 411 fixtures now BYTE-EXACT (62 added): planar RGB 9-16-bit MSB/LE/BE and F32 input, alpha readers, general-graph planar YUV writers at 9-14 bit, 16-bit endianness, mixed depths.
+- Fixed fmt.rs GBRAP12/14 ids (they collided with other formats), should_dither for float sources, and 16-bit writer endianness.
+- Traps: planar RGB uses hScale shift 13/9 (F32 overrides to 15/11); float sources use the neutral dither; 9-14-bit writers read the 15-bit intermediate as int16 with unsigned clipping while the 16-bit writer differs.
+- Remaining: half-float and 32-bit int planar RGB input, semi-planar 9-16-bit and MSB planar YUV writers, float gray output.
+
+## wave-230 - VOC seek/tag fidelity, GXF timestamp+interleaver, MMF generic seek, SIMD AVX2 kernels (2026-12-19)
+- VOC: read_seek forwards flags to the index search (BACKWARD picks the last entry <= ts) and the muxer validates caller codec_tag like init_muxer. 10+11+15 tests green, remuxes byte-identical.
+- GXF: gxf_read_timestamp + gxf_interleave_packet/gxf_compare_field_nb with the mux.c queue (GxfInterleaver). 30+10 tests; out-of-order packets re-interleave to the file order and remux byte-identically.
+- MMF: AVFMT_GENERIC_INDEX seek via the literal seek.c port (MmfSeekable). 12+8+2 tests; 24 seek landings match ffprobe.
+- SIMD: hpeldsp x2/xy2 put/avg + me_cmp sad_x2 as AVX2 intrinsics with scalar fallback. 8+11 tests (exhaustive byte-pair and boundary windows).
