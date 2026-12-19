@@ -289,7 +289,9 @@ impl Sws {
         if fmt::is_any_rgb(src_fmt)
             && src_w & 1 == 0
             && flags & crate::scale::SWS_FULL_CHR_H_INP == 0
-            && !fmt::is_planar_rgb(src_fmt)
+            // Upstream exempts every high-bit-depth planar RGB format from
+            // the chroma drop; 8-bit GBRP/GBRAP are *not* exempt.
+            && !(fmt::is_planar_rgb(src_fmt) && fmt::depth(src_fmt) > 8)
             && !matches!(
                 src_fmt,
                 crate::fmt::AV_PIX_FMT_RGB8

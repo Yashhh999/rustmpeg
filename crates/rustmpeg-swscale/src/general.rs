@@ -120,6 +120,9 @@ pub enum LumIn {
     },
     /// Semi-planar 16-bit luma (P010/P016): `p010LEToY_c` / `p016LEToY_c`.
     P01x { shift: i32, be: bool },
+    /// Planar RGB(A) luma (`planar_rgb_to_y`): plane 0 is G, plane 1 B,
+    /// plane 2 R.
+    PlanarRgb { depth: i32, be: bool },
 }
 
 /// Chroma input conversion functions.
@@ -169,6 +172,12 @@ pub enum ChrIn {
     /// Semi-planar 8-bit chroma at full resolution (NV24/NV42:
     /// `nv12ToUV_c` / `nv21ToUV_c`).
     Nv24 { swap: bool },
+    /// Planar RGB(A) chroma (`planar_rgb_to_uv`): plane 0 is G, plane 1 B,
+    /// plane 2 R.
+    PlanarRgb { depth: i32, be: bool },
+    /// Planar RGB(A) chroma with horizontal subsampling
+    /// (`gbr24pToUV_half_c`): averages two horizontally adjacent samples.
+    PlanarRgbHalf { depth: i32, be: bool },
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -610,6 +619,17 @@ impl GeneralCtx {
                 fmt::AV_PIX_FMT_YA8 => LumIn::Yuyv422,
                 AV_PIX_FMT_P010LE => LumIn::P01x { shift: 6, be: false },
                 fmt::AV_PIX_FMT_P016LE => LumIn::P01x { shift: 0, be: false },
+                _ if fmt::is_planar_rgb(src_fmt) => {
+                    let depth = fmt::depth(src_fmt);
+                    if depth > 8 {
+                        // Only the 8-bit planar RGB readers are ported.
+                        return Err(SwsError(-22));
+                    }
+                    LumIn::PlanarRgb {
+                        depth,
+                        be: fmt::is_be(src_fmt),
+                    }
+                }
                 _ if fmt::is_yuv(src_fmt) || fmt::is_gray(src_fmt) => LumIn::Passthrough,
                 _ => return Err(SwsError(-22)),
             }
@@ -700,6 +720,23 @@ impl GeneralCtx {
                 fmt::AV_PIX_FMT_P016LE => ChrIn::P01x { shift: 0, be: false },
                 fmt::AV_PIX_FMT_NV24 => ChrIn::Nv24 { swap: false },
                 fmt::AV_PIX_FMT_NV42 => ChrIn::Nv24 { swap: true },
+                _ if fmt::is_planar_rgb(src_fmt) => {
+                    let depth = fmt::depth(src_fmt);
+                    if depth > 8 {
+                        return Err(SwsError(-22));
+                    }
+                    if sws.chr_src_h_sub > 0 {
+                        ChrIn::PlanarRgbHalf {
+                            depth,
+                            be: fmt::is_be(src_fmt),
+                        }
+                    } else {
+                        ChrIn::PlanarRgb {
+                            depth,
+                            be: fmt::is_be(src_fmt),
+                        }
+                    }
+                }
                 _ if fmt::is_yuv(src_fmt) => ChrIn::Passthrough,
                 _ => return Err(SwsError(-22)),
             }
@@ -1176,6 +1213,104 @@ impl GeneralCtx {
         (u, v)
     }
 
+    /// `planar_rgb_to_y` (input.c): 8-bit planar RGB(A) luma. `g`/`b`/`r`
+    /// are the G/B/R plane rows; the arithmetic is unsigned in C.
+    fn planar_rgb_to_y(&self, g: &[u8], b: &[u8], r: &[u8], width: i32) -> Vec<u16> {
+        let (ry, gy, by) = (
+            self.rgb2yuv[RY_IDX],
+            self.rgb2yuv[GY_IDX],
+            self.rgb2yuv[BY_IDX],
+        );
+        (0..width as usize)
+            .map(|i| {
+                let sum = (ry as u32)
+                    .wrapping_mul(r[i] as u32)
+                    .wrapping_add((gy as u32).wrapping_mul(g[i] as u32))
+                    .wrapping_add((by as u32).wrapping_mul(b[i] as u32))
+                    .wrapping_add(0x801 << (RGB2YUV_SHIFT - 7));
+                ((sum as i32) >> (RGB2YUV_SHIFT - 6)) as u16
+            })
+            .collect()
+    }
+
+    /// `planar_rgb_to_uv` (input.c): 8-bit planar RGB(A) chroma.
+    fn planar_rgb_to_uv(
+        &self,
+        g: &[u8],
+        b: &[u8],
+        r: &[u8],
+        width: i32,
+    ) -> (Vec<u16>, Vec<u16>) {
+        let (ru, gu, bu) = (
+            self.rgb2yuv[RU_IDX],
+            self.rgb2yuv[GU_IDX],
+            self.rgb2yuv[BU_IDX],
+        );
+        let (rv, gv, bv) = (
+            self.rgb2yuv[RV_IDX],
+            self.rgb2yuv[GV_IDX],
+            self.rgb2yuv[BV_IDX],
+        );
+        let mut u = vec![0u16; width as usize];
+        let mut v = vec![0u16; width as usize];
+        for i in 0..width as usize {
+            let acc_u = (ru as u32)
+                .wrapping_mul(r[i] as u32)
+                .wrapping_add((gu as u32).wrapping_mul(g[i] as u32))
+                .wrapping_add((bu as u32).wrapping_mul(b[i] as u32))
+                .wrapping_add(0x4001 << (RGB2YUV_SHIFT - 7));
+            let acc_v = (rv as u32)
+                .wrapping_mul(r[i] as u32)
+                .wrapping_add((gv as u32).wrapping_mul(g[i] as u32))
+                .wrapping_add((bv as u32).wrapping_mul(b[i] as u32))
+                .wrapping_add(0x4001 << (RGB2YUV_SHIFT - 7));
+            u[i] = ((acc_u as i32) >> (RGB2YUV_SHIFT - 6)) as u16;
+            v[i] = ((acc_v as i32) >> (RGB2YUV_SHIFT - 6)) as u16;
+        }
+        (u, v)
+    }
+
+    /// `gbr24pToUV_half_c` (input.c): 8-bit planar RGB(A) chroma with
+    /// horizontal subsampling. Reads two adjacent samples per output.
+    fn gbr24p_to_uv_half(
+        &self,
+        g: &[u8],
+        b: &[u8],
+        r: &[u8],
+        width: i32,
+    ) -> (Vec<u16>, Vec<u16>) {
+        let (ru, gu, bu) = (
+            self.rgb2yuv[RU_IDX],
+            self.rgb2yuv[GU_IDX],
+            self.rgb2yuv[BU_IDX],
+        );
+        let (rv, gv, bv) = (
+            self.rgb2yuv[RV_IDX],
+            self.rgb2yuv[GV_IDX],
+            self.rgb2yuv[BV_IDX],
+        );
+        let mut u = vec![0u16; width as usize];
+        let mut v = vec![0u16; width as usize];
+        for i in 0..width as usize {
+            let g = g[2 * i] as u32 + g[2 * i + 1] as u32;
+            let b = b[2 * i] as u32 + b[2 * i + 1] as u32;
+            let r = r[2 * i] as u32 + r[2 * i + 1] as u32;
+            let acc_u = (ru as u32)
+                .wrapping_mul(r)
+                .wrapping_add((gu as u32).wrapping_mul(g))
+                .wrapping_add((bu as u32).wrapping_mul(b))
+                .wrapping_add(0x4001 << (RGB2YUV_SHIFT - 6));
+            let acc_v = (rv as u32)
+                .wrapping_mul(r)
+                .wrapping_add((gv as u32).wrapping_mul(g))
+                .wrapping_add((bv as u32).wrapping_mul(b))
+                .wrapping_add(0x4001 << (RGB2YUV_SHIFT - 6));
+            u[i] = ((acc_u as i32) >> (RGB2YUV_SHIFT - 6 + 1)) as u16;
+            v[i] = ((acc_v as i32) >> (RGB2YUV_SHIFT - 6 + 1)) as u16;
+        }
+        (u, v)
+    }
+
     /// Convert a native-depth planar row into `u16` samples.
     fn planar_u16_row(&self, src: &AVFrame, plane: usize, row: i32, width: i32) -> Vec<u16> {
         let data = self.src_row(src, plane, row);
@@ -1196,6 +1331,17 @@ impl GeneralCtx {
             hscale::hscale16to15(out, &u16s, &self.h_lum, 8, true);
         } else {
             hscale::hscale16to19(out, &u16s, &self.h_lum, 8, true);
+        }
+    }
+
+    /// Horizontal scaling of unsigned 16-bit samples produced by an input
+    /// conversion function. `depth` is the pixel format's component depth
+    /// (the C hScale16To15/19 look it up from the source descriptor).
+    fn hscale_from_u16(&self, out: &mut [i32], src: &[u16], depth: i32) {
+        if self.dst_bpc <= 14 {
+            hscale::hscale16to15(out, src, &self.h_lum, depth, true);
+        } else {
+            hscale::hscale16to19(out, src, &self.h_lum, depth, true);
         }
     }
 
@@ -1315,6 +1461,14 @@ impl GeneralCtx {
                     hscale::hscale16to19(&mut out, &conv, &self.h_lum, self.src_depth, false);
                 }
             }
+            LumIn::PlanarRgb { depth, .. } => {
+                // `planar_rgb_to_y`: G/B/R are planes 0/1/2.
+                let g = self.src_row(src, 0, y);
+                let b = self.src_row(src, 1, y);
+                let r = self.src_row(src, 2, y);
+                let conv = self.planar_rgb_to_y(g, b, r, self.src_w);
+                self.hscale_from_u16(&mut out, &conv, depth);
+            }
         }
         if let Some(rc) = &self.lum_range {
             if self.dst_bpc <= 14 {
@@ -1388,6 +1542,21 @@ impl GeneralCtx {
                 hscale::hscale16to15(&mut out, &a, &self.h_lum, 16, true);
             } else {
                 hscale::hscale16to19(&mut out, &a, &self.h_lum, 16, true);
+            }
+            return out;
+        }
+        if fmt::is_planar_rgb(self.src_fmt) && self.src_depth <= 8 {
+            // `planar_rgb_to_a`: alpha is plane 3, expanded to 15 bits, then
+            // the 16-bit hscale (planar RGB sources have srcBpc = 16).
+            let data = self.src_row(src, 3, y);
+            let a: Vec<u16> = data[..self.src_w as usize]
+                .iter()
+                .map(|&v| (v as u16) << 6)
+                .collect();
+            if self.dst_bpc <= 14 {
+                hscale::hscale16to15(&mut out, &a, &self.h_lum, 8, true);
+            } else {
+                hscale::hscale16to19(&mut out, &a, &self.h_lum, 8, true);
             }
             return out;
         }
@@ -1501,6 +1670,29 @@ impl GeneralCtx {
                 }
                 ChrIn::Ones => {
                     // handled above
+                }
+                ChrIn::PlanarRgb { depth, .. } | ChrIn::PlanarRgbHalf { depth, .. } => {
+                    // `chr_convert`: the G plane follows the luma row
+                    // (`sp0 = (sliceY - (plane0.sliceY >> vsub)) << vsub`),
+                    // while B/R follow the chroma row (`sp1`). With
+                    // horizontal subsampling `gbr24pToUV_half_c` replaces
+                    // `planar_rgb_to_uv` and reads two samples per output.
+                    let g_row = row << self.chr_src_v_sub;
+                    let g = self.src_row(src, 0, g_row);
+                    let b = self.src_row(src, 1, row);
+                    let r = self.src_row(src, 2, row);
+                    let (cu, cv) = if matches!(self.chr_in, ChrIn::PlanarRgbHalf { .. }) {
+                        self.gbr24p_to_uv_half(g, b, r, self.chr_src_w)
+                    } else {
+                        self.planar_rgb_to_uv(g, b, r, self.chr_src_w)
+                    };
+                    if self.dst_bpc <= 14 {
+                        hscale::hscale16to15(&mut u, &cu, &self.h_chr, depth, true);
+                        hscale::hscale16to15(&mut v, &cv, &self.h_chr, depth, true);
+                    } else {
+                        hscale::hscale16to19(&mut u, &cu, &self.h_chr, depth, true);
+                        hscale::hscale16to19(&mut v, &cv, &self.h_chr, depth, true);
+                    }
                 }
                 ChrIn::Yuyv422 | ChrIn::Uyvy422 | ChrIn::Yvyu422 | ChrIn::Vyu444 | ChrIn::Nv12 | ChrIn::Nv21 | ChrIn::Nv24 { .. } => {
                     // `yuy2ToUV_c` / `uyvyToUV_c` / `nv12ToUV_c` /

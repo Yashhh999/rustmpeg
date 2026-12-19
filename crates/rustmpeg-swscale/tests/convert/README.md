@@ -156,17 +156,34 @@ Newer additions (the third wave - planar RGB output, packed-RGB alpha input,
 | `rgb48le_to_gbrp12le`, `rgba64le_to_gbrp9le`, `gbrp14le_to_rgb48le` | `Rgb16ToPlanarRgb16Wrapper` / `planarRgb16ToRgb16Wrapper` for the gbrp9/12/14 destinations (format ids 134-137) |
 | `yuv444p_to_yuv420p` | full-resolution chroma through the vertical scaler |
 
+Newer additions (the fourth wave - planar RGB(A) input to the general graph
+and the fully-written partial dither tails):
+
+| fixture | path exercised |
+| --- | --- |
+| `gbrp_to_yuv420p/422p/444p`, `gbrap_to_yuv420p/422p/444p` | 8-bit planar RGB(A) as general-graph input (`planar_rgb_to_y`, `planar_rgb_to_uv`) |
+| `gbrp_to_yuv420p_65x49`, `gbrp_to_yuv422p_65x49` | odd source width: the chroma drop condition requires an even width, so the full-width `planar_rgb_to_uv` reader is used |
+| `gbrp_to_yuv420p_80x60_{bicubic,fastbilin,bilinear}`, `gbrp_to_yuv422p_80x60_bicubic`, `gbrp_to_yuv444p_37x24_bicubic`, `gbrp_to_yuv420p_37x23_bicubic`, `gbrp_to_yuv420p_32x24_bicubic` | scaled planar-RGB input; `32x24` and `37x23` hit `chrSrcHSubSample = 1` (`gbr24pToUV_half_c`), `80x60`/`128x96` keep full-width chroma |
+| `gbrp_to_yuv420p_128x96_bicubic` | 4:2:0 destination with an upscaled chroma source (hsub stays 0) |
+| `gbrap_to_yuva420p`, `gbrap_alpha_to_yuva420p`, `gbrap_alpha_to_yuva420p_37x23_bicubic`, `gbrap_alpha_to_rgba_80x60_bicubic` | `planar_rgb_to_a` alpha input (the `alpha` fixtures use a non-constant alpha ramp) |
+| `gbrp_to_rgb565le`, `gbrp_to_rgb24_80x60_bicubic`, `gbrp_to_rgb24_37x23_bicubic`, `gbrp_to_rgb24_32x24_bicubic`, `gbrp_to_rgba_80x60_bicubic`, `gbrp_to_gray8` | planar-RGB input to packed-RGB / gray destinations (full-chroma `yuv2packedX` writers) |
+| `gbrp_to_yuv420p16le`, `gbrp_to_gray16le`, `gbrap_alpha_to_yuva420p16le` | planar-RGB input with a 16-bit destination: the 19-bit intermediate (`hScale16To19_c`, `dstBpc > 14`) |
+| `yuv420p_to_{rgb8,bgr8,rgb4,bgr4,rgb4_byte,bgr4_byte,rgb565le,bgr555le,rgb444le}_66x48`, `yuv422p_to_rgb8_66x48` | the `dst_w % 8 == 2` tail of the direct dither converters - the only non-multiple-of-8 remainder whose tail is fully written |
+
 ## Limits
 
-* Planar RGB(A) as general-graph *input* (e.g. `gbrp -> yuv420p`) is not
-  ported (`readLumPlanar`/`readChrPlanar`/`readAlpPlanar`); planar RGB is
-  supported as an output and through the unscaled RGB wrappers.
+* Planar RGB(A) as general-graph *input* is ported for the 8-bit GBRP/GBRAP
+  formats only (`planar_rgb_to_y/_uv/_a` and, with `chrSrcHSubSample = 1`,
+  `gbr24pToUV_half_c`). 9-16-bit planar RGB(A) input still takes the
+  "unsupported" path.
 * The partial-width tails of the 8/4-bit ordered-dither direct converters
-  (`yuv2rgb_c_{8,4,4b}_ordered_dither`) are not oracle-comparable for widths
-  that are not a multiple of 8: upstream's tail blocks leave bytes unwritten
-  (the reference then contains leftover buffer content), and odd widths force
-  full-chroma interpolation which selects a different output path. Fixtures
-  use widths divisible by 8.
+  (`yuv2rgb_c_{8,4,4b}_ordered_dither`) are not oracle-comparable when
+  `dst_w % 8` is 4 or 6 (8/4b converters) or any odd remainder (packed 4-bit,
+  whose last low nibble is never written): upstream's tail blocks leave bytes
+  unwritten, so the reference contains leftover heap content. Odd widths
+  additionally force full-chroma interpolation and select a different output
+  path for some targets. Fixtures cover multiples of 8 and the fully-written
+  `dst_w % 8 == 2` tail.
 * Planar YUV output depths 9-14 are only reached through
   `planarCopyWrapper`; the general-graph planar writer handles 8 and 16 bit
   (plus the planar-RGB X writer, which covers 8-16).
