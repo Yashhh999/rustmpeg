@@ -1,0 +1,3 @@
+[stderr]
+asf_short_header.asf: Invalid data found when processing input
+[rc=1]

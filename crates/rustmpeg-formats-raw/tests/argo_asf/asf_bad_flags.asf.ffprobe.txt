@@ -1,0 +1,5 @@
+[stderr]
+[argo_asf @ 00000296faa54800] Nonstandard flags (0x00000000) is not implemented. Update your FFmpeg version to the newest one from Git. If the problem still occurs, it means that your file has a feature which has not been implemented.
+[argo_asf @ 00000296faa54800] If you want to help, upload a sample of this file to https://streams.videolan.org/upload/ and contact the ffmpeg-devel mailing list. (ffmpeg-devel@ffmpeg.org)
+asf_bad_flags.asf: Not yet implemented in FFmpeg, patches welcome
+[rc=1]

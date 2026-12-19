@@ -341,7 +341,9 @@ fn compute_bitrate(par: &AVCodecParameters) -> i64 {
 
 /// `ff_get_wav_header` (riffdec.c), little-endian path (DXA passes
 /// `big_endian = 0`).
-fn get_wav_header(
+///
+/// Shared with the ACT demuxer, which calls the same function.
+pub(crate) fn get_wav_header(
     io: &mut dyn AvioRead,
     par: &mut AVCodecParameters,
     mut size: i32,

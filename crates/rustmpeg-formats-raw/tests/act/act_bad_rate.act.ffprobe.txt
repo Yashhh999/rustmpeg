@@ -1,0 +1,4 @@
+[stderr]
+[act @ 0000024463307540] Sample rate 44100 is not supported.
+act_bad_rate.act: Invalid data found when processing input
+[rc=1]

@@ -1,0 +1,3 @@
+[stderr]
+asf_multi_chunk.asf: Invalid data found when processing input
+[rc=1]

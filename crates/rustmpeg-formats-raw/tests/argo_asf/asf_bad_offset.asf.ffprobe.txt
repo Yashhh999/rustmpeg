@@ -1,0 +1,3 @@
+[stderr]
+asf_bad_offset.asf: Invalid data found when processing input
+[rc=1]

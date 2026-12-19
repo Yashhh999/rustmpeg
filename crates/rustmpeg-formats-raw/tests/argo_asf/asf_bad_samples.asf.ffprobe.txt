@@ -1,0 +1,4 @@
+[stderr]
+[argo_asf @ 000002d882d34fc0] Invalid sample count. Got 31, expected 32
+asf_bad_samples.asf: Invalid data found when processing input
+[rc=1]
