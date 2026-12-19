@@ -48,8 +48,10 @@ pub fn read_size(data: &[u8], pos: usize) -> Result<(i64, usize), i32> {
     for i in 1..nlen {
         val = (val << 8) | data[pos + i] as u64;
     }
-    // unknown = all value bits set
-    let total_bits = 7 * nlen as u32 - leading as u32;
+    // unknown = all value bits set. A length of `nlen` bytes has
+    // `8*nlen - nlen = 7*nlen` value bits (the marker is one bit of the
+    // first byte), so `read_size` recognises e.g. 0x7FFF (2-byte unknown).
+    let total_bits = 7 * nlen as u32;
     let unknown_val = if total_bits >= 64 { u64::MAX } else { (1u64 << total_bits) - 1 };
     if val == unknown_val {
         Ok((-1, nlen))
@@ -85,15 +87,12 @@ pub fn write_size_min(out: &mut Vec<u8>, size: u64) {
 
 pub fn write_size_width(out: &mut Vec<u8>, size: u64, width: usize) {
     let mut buf = vec![0u8; width];
-    // marker bit at position: byte0 bit (7-(width-1))... marker = 1 << (8-width) in first byte's high bits: value = 0x80>>(width-1)
-    let marker: u64 = 1u64 << (56 - (width as u32 - 1) * 8 + (8 - width as u32));
-    // Simpler: construct big-endian integer of width bytes with marker ORed:
+    // Place the size bits into the low (7*width) bits and set the marker bit
+    // above them: the marker sits at bit (7*width) from the LSB side.
     let mut v: u64 = size;
-    // place size bits into low (7*width) bits, set marker bit above them:
-    let marker_bit = 7 * width as u32; // bit position of marker in the width*8-bit field counting from LSB=0? 
-    // total field bits = width*8; value bits = 7*width; marker at bit (7*width) from LSB side of field.
+    let marker_bit = 7 * width as u32;
     v |= 1u64 << marker_bit;
-    // store low `width` bytes big-endian (v fits in width bytes since marker at 7w <= 8w-1)
+    // Store the low `width` bytes big-endian (v fits: marker at 7w <= 8w-1).
     for i in (0..width).rev() {
         buf[i] = (v & 0xFF) as u8;
         v >>= 8;

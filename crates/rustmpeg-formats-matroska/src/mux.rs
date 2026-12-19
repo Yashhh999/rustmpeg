@@ -20,21 +20,21 @@
 
 use crate::attachments;
 use crate::codec_tags::mkv_string_for_codec;
-use crate::demux::{MatroskaDemuxer, ID_ATTACHMENTS, ID_CHAPTERS, ID_CUES, ID_DATEUTC, ID_DURATION, ID_CLUSTER, ID_EBML_HEADER, ID_INFO, ID_SEGMENT, ID_SEEKHEAD, ID_TRACKS};
+use crate::demux::{ID_ATTACHMENTS, ID_CHAPTERS, ID_CUES, ID_DATEUTC, ID_DURATION, ID_CLUSTER, ID_EBML_HEADER, ID_INFO, ID_SEGMENT, ID_SEEKHEAD, ID_TRACKS};
 use crate::language::{ff_convert_lang_to, AV_LANG_ISO639_2_BIBL};
 use crate::tags::{
     list_metadata_conv, metadata_conv, MetadataConv, ID_SIMPLETAG, ID_TAG, ID_TAGLANG, ID_TAGNAME,
     ID_TAGSTRING, ID_TAGS, ID_TAGTARGETS, ID_TAGTARGETS_ATTACHUID, ID_TAGTARGETS_CHAPTERUID,
     ID_TAGTARGETS_TRACKUID, MKV_METADATA_CONV,
 };
-use rustmpeg_format_core::context::InputFormat as MkvInputFormat;
 use crate::ebml::{write_id, write_size_min, write_size_width, write_uint};
 use rustmpeg_codec_core::codec_id::*;
 use rustmpeg_format_core::avio::{AvioWrite, MemoryIo};
-use rustmpeg_format_core::context::{OutputFormat, AVFormatContext};
+use rustmpeg_format_core::aviobuf::{avio_get_dyn_buf, avio_open_dyn_buf};
+use rustmpeg_format_core::context::{disposition, AVFormatContext, OutputFormat};
 use rustmpeg_util::error::averror;
 use rustmpeg_util::opt::AVDictionary;
-use rustmpeg_util::{AVRational, AVPacket};
+use rustmpeg_util::{AVERROR_INVALIDDATA, AVRational, AVPacket};
 
 /// `EINVAL` (matroskaenc error paths).
 const EINVAL: i32 = 22;
@@ -228,6 +228,9 @@ pub struct MatroskaMuxer {
     /// `mkv->tracks[i].duration` in stream time_base units
     /// (`FFMAX(ts + duration)` over the stream's packets).
     track_durations: Vec<i64>,
+    /// `mkv->tracks[i].ts_offset` (codec-delay offset added to packet
+    /// timestamps before writing, in stream time_base units).
+    ts_offsets: Vec<i64>,
     /// DURATION SimpleTags assembled by `write_trailer` at their absolute
     /// output position; applied by [`finish_buffer`] because the output is
     /// not seekable.
@@ -300,8 +303,12 @@ impl MatroskaMuxer {
         }
     }
 
-    fn write_block(&mut self, io: &mut dyn AvioWrite, pkt: &AVPacket) -> Result<(), i32> {
-        let ts_ms = pkt_pts_ms(pkt);
+    fn write_block(
+        &mut self,
+        io: &mut dyn AvioWrite,
+        pkt: &AVPacket,
+        ts_ms: i64,
+    ) -> Result<(), i32> {
         // SimpleBlock
         let rel_ts = ts_ms - self.cluster_pts_ms;
         let mut block = Vec::new();
@@ -341,11 +348,12 @@ impl MatroskaMuxer {
         io: &mut dyn AvioWrite,
         pkt: &AVPacket,
     ) -> Result<(), i32> {
-        let ts_ms = pkt_pts_ms(pkt);
+        let ts_ms = self.packet_ts_ms(pkt);
         // mkv_write_packet_internal(): mkv->duration / track->duration are
         // the running maxima of ts + duration in the stream time_base.
         let idx = pkt.stream_index.max(0) as usize;
-        let ts = if pkt.pts == rustmpeg_util::AV_NOPTS_VALUE { 0 } else { pkt.pts };
+        let ts = if pkt.pts == rustmpeg_util::AV_NOPTS_VALUE { 0 } else { pkt.pts }
+            + self.ts_offsets.get(idx).copied().unwrap_or(0);
         if let Some(d) = self.track_durations.get_mut(idx) {
             *d = (*d).max(ts + pkt.duration.max(0));
         }
@@ -368,7 +376,20 @@ impl MatroskaMuxer {
             self.flush_cluster(io)?;
             self.start_cluster(io, ts_ms)?;
         }
-        self.write_block(io, pkt)
+        self.write_block(io, pkt, ts_ms)
+    }
+
+    /// `ts = pkt->pts; ts += track->ts_offset;` in the stream time base,
+    /// then rescaled to the millisecond file clock.
+    fn packet_ts_ms(&self, pkt: &AVPacket) -> i64 {
+        let idx = pkt.stream_index.max(0) as usize;
+        let ts = if pkt.pts == rustmpeg_util::AV_NOPTS_VALUE { 0 } else { pkt.pts }
+            + self.ts_offsets.get(idx).copied().unwrap_or(0);
+        if pkt.time_base.den == 0 || pkt.time_base.num == 0 {
+            ts
+        } else {
+            rustmpeg_util::av_rescale_q(ts, pkt.time_base, AVRational::new(1, 1000))
+        }
     }
 
     fn build_header(&mut self, ctx: &mut AVFormatContext, out: &mut Vec<u8>) -> Result<(), i32> {
@@ -381,6 +402,7 @@ impl MatroskaMuxer {
         self.track_numbers.clear();
         self.duration_offsets.clear();
         self.track_durations.clear();
+        self.ts_offsets = vec![0; ctx.streams.len()];
         self.duration_patches.clear();
         // EBML header
         let mut h = ElemWriter::new();
@@ -444,6 +466,7 @@ impl MatroskaMuxer {
         out.extend_from_slice(&iw.buf);
 
         // Tracks
+        // Tracks (mkv_write_tracks -> mkv_write_track)
         let tracks_start = out.len();
         let mut tracks = ElemWriter::new();
         let mut nb_tracks = 0u64;
@@ -456,9 +479,12 @@ impl MatroskaMuxer {
             }
             nb_tracks += 1;
             self.track_numbers.push(nb_tracks);
+            let par = &st.codecpar;
+            let webm = self.webm;
             let mut te = ElemWriter::new();
             te.uint_elem(0xD7, nb_tracks); // TrackNumber
-            te.uint_elem(0x73C5, (i + 1) as u64); // TrackUID
+            te.uid_elem(0x73C5, (i + 1) as u64); // TrackUID
+            te.uint_elem(0x9C, 0); // TrackFlagLacing: no lacing (yet)
             if let Some(title) = meta_get_list(&st.metadata, "title") {
                 te.str_elem(0x536E, title); // TrackName
             }
@@ -467,54 +493,187 @@ impl MatroskaMuxer {
                 _ => "und",
             };
             te.str_elem(0x22B59C, language); // TrackLanguage
-            let ttype: u64 = match st.codecpar.codec_type {
+            // The default value of TrackFlagDefault is 1, so the element is
+            // only written when it must be cleared.
+            let is_default = st.disposition & disposition::DEFAULT != 0;
+            if !is_default {
+                te.uint_elem(0x88, 0); // TrackFlagDefault
+            }
+            if st.disposition & disposition::FORCED != 0 {
+                te.uint_elem(0x55AA, 1); // TrackFlagForced
+            }
+            if !webm {
+                if st.disposition & disposition::COMMENT != 0 {
+                    te.uint_elem(0x55AF, 1); // TrackFlagCommentary
+                }
+                if st.disposition & disposition::HEARING_IMPAIRED != 0 {
+                    te.uint_elem(0x55AB, 1); // TrackFlagHearingImpaired
+                }
+                if st.disposition & disposition::VISUAL_IMPAIRED != 0 {
+                    te.uint_elem(0x55AC, 1); // TrackFlagVisualImpaired
+                }
+                let orig_dub = st.disposition & (disposition::ORIGINAL | disposition::DUB);
+                if orig_dub != 0 && orig_dub != (disposition::ORIGINAL | disposition::DUB) {
+                    te.uint_elem(
+                        0x55AE,
+                        u64::from(st.disposition & disposition::ORIGINAL != 0),
+                    ); // TrackFlagOriginal
+                }
+            }
+            let mut track_type: u64 = match par.codec_type {
                 AVMEDIA_TYPE_VIDEO => 1,
                 AVMEDIA_TYPE_AUDIO => 2,
                 AVMEDIA_TYPE_SUBTITLE => 0x11,
                 _ => 0x21,
             };
-            te.uint_elem(0x83, ttype);
-            te.uint_elem(0xB9, 1); // FlagEnabled
-            te.uint_elem(0x88, 1); // FlagDefault
-            let codec_str = mkv_string_for_codec(st.codecpar.codec_id)
-                .unwrap_or("V_UNCOMPRESSED");
-            // rawvideo in matroska needs V_UNCOMPRESSED + pixel format via codec private? Upstream stores V_FOURCC/<fourcc>. For yuv420p oracle uses "V_MPEG4/ISO/AVC"... rawvideo testsrc oracle file used codec V_UNCOMPRESSED? ffprobe said rawvideo (I420 / 0x30323449) -> V_FOURCC with tag 'I420'. Emulate:
-            let codec_str_owned: String = if st.codecpar.codec_id == AV_CODEC_ID_RAWVIDEO {
-                "V_UNCOMPRESSED".to_string()
-            } else {
-                codec_str.to_string()
-            };
-            te.str_elem(0x86, &codec_str_owned);
-            let raw_fourcc: Option<[u8; 4]> = if st.codecpar.codec_id == AV_CODEC_ID_RAWVIDEO {
-                Some(pix_fmt_fourcc(st.codecpar.format))
-            } else {
-                None
-            };
-            if st.codec_type_is_video() {
-                let mut vid = ElemWriter::new();
-                let disp_w = st.codecpar.width;
-                let disp_h = st.codecpar.height;
-                vid.uint_elem(0xB0, disp_w as u64);
-                vid.uint_elem(0xBA, disp_h as u64);
-                vid.uint_elem(0x54B0, disp_w as u64);
-                vid.uint_elem(0x54BA, disp_h as u64);
-                if let Some(fcc) = raw_fourcc {
-                    vid.bytes_elem(0x2EB524, &fcc);
-                }
-                te.master(0xE0, &vid.buf);
-            } else if st.codecpar.codec_type == AVMEDIA_TYPE_AUDIO {
-                let mut aud = ElemWriter::new();
-                aud.float64_elem(0xB5, st.codecpar.sample_rate as f64);
-                aud.uint_elem(0x9F, st.codecpar.ch_layout.nb_channels.max(1) as u64);
-                if st.codecpar.format >= 0 {
-                    let bits = rustmpeg_util::av_get_bytes_per_sample(st.codecpar.format) * 8;
-                    if bits > 0 {
-                        aud.uint_elem(0x6264, bits as u64);
+            let codec_str_owned: String = if webm {
+                if par.codec_id == AV_CODEC_ID_WEBVTT {
+                    let (codec_id, ttype) = if st.disposition & disposition::CAPTIONS != 0 {
+                        ("D_WEBVTT/CAPTIONS", 0x11u64)
+                    } else if st.disposition & disposition::DESCRIPTIONS != 0 {
+                        ("D_WEBVTT/DESCRIPTIONS", 0x21)
+                    } else if st.disposition & disposition::METADATA != 0 {
+                        ("D_WEBVTT/METADATA", 0x21)
+                    } else {
+                        ("D_WEBVTT/SUBTITLES", 0x11)
+                    };
+                    track_type = ttype;
+                    codec_id.to_string()
+                } else {
+                    match crate::codec_tags::webm_string_for_codec(par.codec_id) {
+                        Some(s) => s.to_string(),
+                        // "Only VP8 or VP9 or AV1 video and Vorbis or Opus
+                        // audio and WebVTT subtitles are supported for WebM."
+                        None => return Err(averror(EINVAL)),
                     }
                 }
-                te.master(0xE1, &aud.buf);
+            } else if par.codec_id == AV_CODEC_ID_RAWVIDEO {
+                // matroskaenc keeps rawvideo native (V_UNCOMPRESSED) unless a
+                // codec_tag is set, which needs ff_codec_bmp_tags.
+                "V_UNCOMPRESSED".to_string()
+            } else {
+                mkv_string_for_codec(par.codec_id)
+                    .unwrap_or("V_UNCOMPRESSED")
+                    .to_string()
+            };
+            te.str_elem(0x86, &codec_str_owned); // CodecID
+            match par.codec_type {
+                AVMEDIA_TYPE_VIDEO => {
+                    te.uint_elem(0x83, track_type); // TrackType: video
+                    let frame_rate = if st.avg_frame_rate.num > 0 && st.avg_frame_rate.den > 0 {
+                        st.avg_frame_rate
+                    } else if st.r_frame_rate.num > 0 && st.r_frame_rate.den > 0 {
+                        st.r_frame_rate
+                    } else {
+                        AVRational::new(0, 1)
+                    };
+                    if frame_rate.num > 0 {
+                        // mkv_write_default_duration(av_inv_q(frame_rate)).
+                        let dur = AVRational::new(frame_rate.den, frame_rate.num);
+                        let ns = 1_000_000_000i64 * i64::from(dur.num) / i64::from(dur.den);
+                        te.uint_elem(0x23E383, ns as u64); // TrackDefaultDuration
+                    }
+                    let mut vid = ElemWriter::new();
+                    vid.uint_elem(0xB0, par.width as u64); // PixelWidth
+                    vid.uint_elem(0xBA, par.height as u64); // PixelHeight
+                    Self::write_field_order(&mut vid, webm, par.field_order);
+                    // DisplayWidth/Height (single source view or DAR).
+                    let cropped_w = par.width;
+                    let cropped_h = par.height;
+                    if st.sample_aspect_ratio.num != 0 && st.sample_aspect_ratio.den != 0 {
+                        let d_width = rustmpeg_util::av_rescale(
+                            cropped_w as i64,
+                            i64::from(st.sample_aspect_ratio.num),
+                            i64::from(st.sample_aspect_ratio.den),
+                        );
+                        if d_width != cropped_w as i64 {
+                            if webm {
+                                vid.uint_elem(0x54B0, d_width as u64);
+                                vid.uint_elem(0x54BA, cropped_h as u64);
+                            } else {
+                                let (n, d, _) = rustmpeg_util::av_reduce(
+                                    cropped_w as i64 * i64::from(st.sample_aspect_ratio.num),
+                                    cropped_h as i64 * i64::from(st.sample_aspect_ratio.den),
+                                    1024 * 1024,
+                                );
+                                vid.uint_elem(0x54B0, n as u64);
+                                vid.uint_elem(0x54BA, d as u64);
+                                vid.uint_elem(0x54B2, 3); // DisplayUnit: DAR
+                            }
+                        }
+                    } else if !webm {
+                        vid.uint_elem(0x54B2, 4); // DisplayUnit: unknown
+                    }
+                    if par.codec_id == AV_CODEC_ID_RAWVIDEO {
+                        vid.bytes_elem(0x2EB524, &pix_fmt_fourcc(par.format)); // ColourSpace
+                    }
+                    Self::write_video_color(&mut vid, par);
+                    te.master(0xE0, &vid.buf); // Video
+                }
+                AVMEDIA_TYPE_AUDIO => {
+                    if par.initial_padding != 0 {
+                        let codec_delay = rustmpeg_util::av_rescale_q(
+                            i64::from(par.initial_padding),
+                            AVRational::new(1, par.sample_rate),
+                            AVRational::new(1, 1_000_000_000),
+                        );
+                        if codec_delay < 0 {
+                            return Err(averror(EINVAL));
+                        }
+                        te.uint_elem(0x56AA, codec_delay as u64); // CodecDelay
+                        // mkv_write_track(): track->ts_offset, used to shift
+                        // packet timestamps before writing.
+                        self.ts_offsets[i] = rustmpeg_util::av_rescale_q(
+                            i64::from(par.initial_padding),
+                            AVRational::new(1, par.sample_rate),
+                            st.time_base,
+                        );
+                    }
+                    if par.codec_id == AV_CODEC_ID_OPUS {
+                        te.uint_elem(0x56BB, 80_000_000); // SeekPreRoll (80 ms)
+                    }
+                    te.uint_elem(0x83, track_type); // TrackType: audio
+                    let frame_samples = par.frame_size.max(0);
+                    if frame_samples > 0 && par.sample_rate > 0 {
+                        te.uint_elem(
+                            0x23E383,
+                            (1_000_000_000i64 * i64::from(frame_samples)
+                                / i64::from(par.sample_rate)) as u64,
+                        ); // TrackDefaultDuration
+                    }
+                    let mut aud = ElemWriter::new();
+                    aud.uint_elem(0x9F, par.ch_layout.nb_channels.max(1) as u64); // Channels
+                    aud.float64_elem(0xB5, par.sample_rate as f64); // SamplingFrequency
+                    let mut bit_depth = 0;
+                    if par.bits_per_raw_sample > 0 {
+                        bit_depth = par.bits_per_raw_sample;
+                    } else if par.format >= 0 {
+                        bit_depth = rustmpeg_util::av_get_bytes_per_sample(par.format) << 3;
+                    }
+                    if bit_depth == 0 {
+                        bit_depth = par.bits_per_coded_sample;
+                    }
+                    if bit_depth > 0 {
+                        aud.uint_elem(0x6264, bit_depth as u64); // BitDepth
+                    }
+                    te.master(0xE1, &aud.buf); // Audio
+                }
+                AVMEDIA_TYPE_SUBTITLE => {
+                    te.uint_elem(0x83, track_type); // TrackType: subtitle
+                    if !webm && st.disposition & disposition::DESCRIPTIONS != 0 {
+                        te.uint_elem(0x55AD, 1); // TrackFlagTextDescriptions
+                    }
+                }
+                _ => {
+                    te.uint_elem(0x83, track_type); // TrackType: metadata
+                }
             }
-            tracks.master(0xAE, &te.buf);
+            // mkv_assemble_codecprivate / mkv_put_codecprivate.
+            let private = Self::assemble_codecprivate(par)?;
+            if !private.is_empty() {
+                te.bytes_elem(0x63A2, &private); // CodecPrivate
+            }
+            tracks.master(0xAE, &te.buf); // TrackEntry
         }
         if nb_tracks > 0 {
             // mkv_write_tracks(): no Tracks element for an attachments-only
@@ -872,15 +1031,6 @@ impl MatroskaMuxer {
     }
 }
 
-trait StreamTypeExt {
-    fn codec_type_is_video(&self) -> bool;
-}
-impl StreamTypeExt for rustmpeg_format_core::context::AVStream {
-    fn codec_type_is_video(&self) -> bool {
-        self.codecpar.codec_type == AVMEDIA_TYPE_VIDEO
-    }
-}
-
 fn pix_fmt_fourcc(fmt: i32) -> [u8; 4] {
     match fmt {
         rustmpeg_util::AV_PIX_FMT_YUV420P => *b"I420",
@@ -888,6 +1038,233 @@ fn pix_fmt_fourcc(fmt: i32) -> [u8; 4] {
         rustmpeg_util::AV_PIX_FMT_BGR24 => *b"BGR\0",
         rustmpeg_util::AV_PIX_FMT_GRAY8 => *b"Y800",
         _ => *b"I420",
+    }
+}
+
+
+impl MatroskaMuxer {
+    /// `put_xiph_size()`: Xiph lacing size (255 chunks plus the remainder).
+    fn put_xiph_size(out: &mut Vec<u8>, size: usize) {
+        for _ in 0..size / 255 {
+            out.push(255);
+        }
+        out.push((size % 255) as u8);
+    }
+
+    /// `avpriv_split_xiph_headers` (libavcodec/xiph.c): the 16-bit form and
+    /// the `0x02` lacing form.
+    fn split_xiph_headers(
+        extradata: &[u8],
+        first_header_size: usize,
+    ) -> Option<([&[u8]; 3], [usize; 3])> {
+        let mut start: [&[u8]; 3] = [&[], &[], &[]];
+        let mut len = [0usize; 3];
+        if extradata.len() >= 6
+            && u16::from_be_bytes([extradata[0], extradata[1]]) as usize == first_header_size
+        {
+            let mut p = 0usize;
+            let mut overall_len = 6usize;
+            for i in 0..3 {
+                len[i] = u16::from_be_bytes([extradata[p], extradata[p + 1]]) as usize;
+                p += 2;
+                if p + len[i] > extradata.len() {
+                    return None;
+                }
+                start[i] = &extradata[p..p + len[i]];
+                p += len[i];
+                if overall_len > extradata.len() - len[i] {
+                    return None;
+                }
+                overall_len += len[i];
+            }
+        } else if extradata.len() >= 3 && extradata[0] == 2 {
+            let mut p = 1usize;
+            let mut overall_len = 3usize;
+            for i in 0..2 {
+                len[i] = 0;
+                while overall_len < extradata.len() && extradata[p] == 0xFF {
+                    len[i] += 0xFF;
+                    overall_len += 0x100;
+                    p += 1;
+                }
+                if p >= extradata.len() {
+                    return None;
+                }
+                len[i] += extradata[p] as usize;
+                overall_len += extradata[p] as usize;
+                if overall_len > extradata.len() {
+                    return None;
+                }
+                p += 1;
+            }
+            len[2] = extradata.len() - overall_len;
+            start[0] = &extradata[p..];
+            start[1] = &extradata[p + len[0]..];
+            start[2] = &extradata[p + len[0] + len[1]..];
+        } else {
+            return None;
+        }
+        Some((start, len))
+    }
+
+    /// `put_xiph_codecpriv()`.
+    fn put_xiph_codecpriv(out: &mut Vec<u8>, codec_id: i32, extradata: &[u8]) -> Result<(), i32> {
+        let first_header_size = if codec_id == AV_CODEC_ID_VORBIS { 30 } else { 42 };
+        let Some((headers, lens)) = Self::split_xiph_headers(extradata, first_header_size) else {
+            return Err(AVERROR_INVALIDDATA);
+        };
+        out.push(2); // number of packets - 1
+        Self::put_xiph_size(out, lens[0]);
+        Self::put_xiph_size(out, lens[1]);
+        for (header, len) in headers.iter().zip(lens.iter()) {
+            out.extend_from_slice(&header[..*len]);
+        }
+        Ok(())
+    }
+
+    /// `ff_flac_is_native_layout`: the eight FLAC channel orders.
+    fn flac_is_native_layout(mask: u64) -> bool {
+        matches!(mask, 0x4 | 0x3 | 0x7 | 0x33 | 0x607 | 0x60F | 0x70F | 0x63F)
+    }
+
+    /// `put_flac_codecpriv()`: `fLaC` + STREAMINFO, plus a Vorbis comment
+    /// carrying the channel mask when the layout is not FLAC-native.
+    fn put_flac_codecpriv(out: &mut Vec<u8>, par: &rustmpeg_codec_core::codec_par::AVCodecParameters) -> Result<(), i32> {
+        const FLAC_STREAMINFO_SIZE: usize = 34;
+        if par.extradata.len() < FLAC_STREAMINFO_SIZE {
+            return Err(AVERROR_INVALIDDATA);
+        }
+        let mask = par.ch_layout.mask;
+        let write_comment = mask != 0 && mask & !0x3FFFF == 0 && !Self::flac_is_native_layout(mask);
+        out.extend_from_slice(b"fLaC");
+        out.push(if write_comment { 0x00 } else { 0x80 });
+        out.extend_from_slice(&[0x00, 0x00, 0x22]);
+        out.extend_from_slice(&par.extradata[..FLAC_STREAMINFO_SIZE]);
+        if write_comment {
+            let vendor = b"rustmpeg";
+            let mut vc = Vec::new();
+            vc.extend_from_slice(&(vendor.len() as u32).to_le_bytes());
+            vc.extend_from_slice(vendor);
+            vc.extend_from_slice(&1u32.to_le_bytes());
+            let entry = format!("WAVEFORMATEXTENSIBLE_CHANNEL_MASK=0x{mask:X}");
+            vc.extend_from_slice(&(entry.len() as u32).to_le_bytes());
+            vc.extend_from_slice(entry.as_bytes());
+            out.push(0x84); // VORBIS_COMMENT, last block
+            out.extend_from_slice(&(vc.len() as u32).to_be_bytes()[1..]);
+            out.extend_from_slice(&vc);
+        }
+        Ok(())
+    }
+
+    /// `mkv_write_field_order()`.
+    fn write_field_order(w: &mut ElemWriter, webm: bool, order: i32) {
+        use rustmpeg_codec_core::codec_par::field_order as fo;
+        match order {
+            fo::UNKNOWN => {
+                if webm {
+                    w.uint_elem(0x9A, 0); // VideoFlagInterlaced: undetermined
+                }
+            }
+            fo::PROGRESSIVE => w.uint_elem(0x9A, 2),
+            fo::TT | fo::BB | fo::TB | fo::BT => {
+                w.uint_elem(0x9A, 1); // interlaced
+                let v = match order {
+                    fo::TT => 1,
+                    fo::BB => 6,
+                    fo::TB => 9,
+                    fo::BT => 14,
+                    _ => 2,
+                };
+                w.uint_elem(0x9D, v); // VideoFieldOrder
+            }
+            _ => {}
+        }
+    }
+
+    /// `mkv_write_video_color()` (the plain codecpar fields; mastering
+    /// display / content light side data has no local AVStream home).
+    fn write_video_color(w: &mut ElemWriter, par: &rustmpeg_codec_core::codec_par::AVCodecParameters) {
+        use rustmpeg_codec_core::codec_par::color as c;
+        if par.color_trc != c::TRC_UNSPECIFIED && par.color_trc < 19 {
+            w.uint_elem(0x55BA, par.color_trc as u64);
+        }
+        if par.color_space != c::SPC_UNSPECIFIED && par.color_space < 15 {
+            w.uint_elem(0x55B1, par.color_space as u64);
+        }
+        if par.color_primaries != c::PRIM_UNSPECIFIED && par.color_primaries < 23 {
+            w.uint_elem(0x55BB, par.color_primaries as u64);
+        }
+        if par.color_range != c::RANGE_UNSPECIFIED && par.color_range < 3 {
+            w.uint_elem(0x55B9, par.color_range as u64);
+        }
+    }
+
+    /// `mkv_assemble_native_codecprivate()` for the native-id path.
+    fn assemble_codecprivate(
+        par: &rustmpeg_codec_core::codec_par::AVCodecParameters,
+    ) -> Result<Vec<u8>, i32> {
+        let ex = &par.extradata;
+        let mut out = Vec::new();
+        match par.codec_id {
+            AV_CODEC_ID_VORBIS | AV_CODEC_ID_THEORA => {
+                Self::put_xiph_codecpriv(&mut out, par.codec_id, ex)?;
+            }
+            AV_CODEC_ID_AV1 => {
+                if !ex.is_empty() {
+                    let mut pb = avio_open_dyn_buf();
+                    let ret = rustmpeg_format_core::av1::ff_isom_write_av1c(&mut pb, ex, true);
+                    if ret < 0 {
+                        return Err(ret);
+                    }
+                    let (_n, buf) = avio_get_dyn_buf(&mut pb);
+                    out = buf;
+                }
+            }
+            AV_CODEC_ID_FLAC => Self::put_flac_codecpriv(&mut out, par)?,
+            AV_CODEC_ID_WAVPACK => {
+                if ex.len() == 2 {
+                    out.extend_from_slice(ex);
+                } else {
+                    out.extend_from_slice(&0x0410u16.to_le_bytes());
+                }
+            }
+            AV_CODEC_ID_H264 => {
+                let mut pb = avio_open_dyn_buf();
+                let ret = rustmpeg_format_core::avc::ff_isom_write_avcc(&mut pb, ex);
+                if ret < 0 {
+                    return Err(ret);
+                }
+                let (_n, buf) = avio_get_dyn_buf(&mut pb);
+                out = buf;
+            }
+            AV_CODEC_ID_ALAC => {
+                if ex.len() < 36 {
+                    return Err(AVERROR_INVALIDDATA);
+                }
+                out.extend_from_slice(&ex[12..]);
+            }
+            AV_CODEC_ID_AAC => out.extend_from_slice(ex),
+            AV_CODEC_ID_ARIB_CAPTION => {
+                use rustmpeg_codec_core::profiles::{
+                    AV_PROFILE_ARIB_PROFILE_A, AV_PROFILE_ARIB_PROFILE_C,
+                };
+                let (stream_identifier, data_component_id) = match par.profile {
+                    AV_PROFILE_ARIB_PROFILE_A => (0x30u8, 0x0008u16),
+                    AV_PROFILE_ARIB_PROFILE_C => (0x87, 0x0012),
+                    _ => return Err(AVERROR_INVALIDDATA),
+                };
+                out.push(stream_identifier);
+                out.extend_from_slice(&data_component_id.to_be_bytes());
+            }
+            _ => {
+                if par.codec_id == AV_CODEC_ID_PRORES && par.codec_tag != 0 {
+                    out.extend_from_slice(&par.codec_tag.to_le_bytes());
+                } else if !ex.is_empty() && par.codec_id != AV_CODEC_ID_TTA {
+                    out.extend_from_slice(ex);
+                }
+            }
+        }
+        Ok(out)
     }
 }
 
@@ -928,7 +1305,7 @@ impl OutputFormat for MatroskaMuxer {
             .map_or(0, |s| s.codecpar.codec_type);
         if self.dash && self.cluster_open {
             // mkv_write_packet(): cluster split rules.
-            let cluster_time = pkt_pts_ms(pkt) - self.cluster_pts_ms;
+            let cluster_time = self.packet_ts_ms(pkt) - self.cluster_pts_ms;
             let keyframe = pkt.flags & rustmpeg_util::pkt_flag::KEY != 0;
             let start_new_cluster = if codec_type == AVMEDIA_TYPE_VIDEO {
                 // WebM DASH: first block of every Cluster is a key frame.
@@ -980,16 +1357,6 @@ impl OutputFormat for MatroskaMuxer {
     }
 }
 
-fn pkt_pts_ms(pkt: &AVPacket) -> i64 {
-    if pkt.pts == rustmpeg_util::AV_NOPTS_VALUE {
-        return 0;
-    }
-    if pkt.time_base.den == 0 || pkt.time_base.num == 0 {
-        return pkt.pts;
-    }
-    rustmpeg_util::av_rescale_q(pkt.pts, pkt.time_base, AVRational::new(1, 1000))
-}
-
 /// In-memory finish helper: patches SeekHead positions + Duration into a
 /// completed mux buffer (used by CLI/tests with MemoryIo).
 pub fn patch_seekhead(buf: &mut [u8], info_pos: usize, tracks_pos: usize, cues_pos: usize, duration_ms: f64) {
@@ -1014,7 +1381,7 @@ fn patch_seekhead_entries(
     let seg_data_start = find_segment_data_start(buf).unwrap_or(0);
     let mut entries = ElemWriter::new();
     let mut seek = ElemWriter::new();
-    let mut entry = |seek: &mut ElemWriter, id_bytes: &[u8], abs_pos: usize| {
+    let entry = |seek: &mut ElemWriter, id_bytes: &[u8], abs_pos: usize| {
         let rel = (abs_pos - seg_data_start) as u64;
         let mut e = ElemWriter::new();
         e.bytes_elem(0x53AB, id_bytes);
@@ -1056,7 +1423,7 @@ fn patch_seekhead_entries(
             let mut tmp = Vec::new();
             write_size_min(&mut tmp, (cap - n - 2) as u64);
             // ensure total fits
-            if tmp.len() + 1 <= cap - n {
+            if tmp.len() < cap - n {
                 buf[content_start + n + 1..content_start + n + 1 + tmp.len()].copy_from_slice(&tmp);
                 for b in &mut buf[content_start + n + 1 + tmp.len()..content_start + cap] {
                     *b = 0;
@@ -1103,13 +1470,27 @@ pub fn finish_buffer(buf: &mut Vec<u8>, mux: &MatroskaMuxer, duration_ms: f64) {
     } else {
         let pos = buf.len();
         let mut cues = ElemWriter::new();
-        for (tc, track, cluster_pos) in &mux.cues {
-            let mut pos_el = ElemWriter::new();
-            pos_el.uint_elem(0xF7, *track as u64);
-            pos_el.uint_elem(0xF1, *cluster_pos as u64);
+        // mkv_assemble_cues(): entries with the exact same timestamp share
+        // one CuePoint; a track appears at most once per CuePoint (the
+        // subtitle exception is not modelled).
+        let mut i = 0usize;
+        while i < mux.cues.len() {
+            let pts = mux.cues[i].0;
             let mut point = ElemWriter::new();
-            point.uint_elem(0xB3, *tc as u64);
-            point.master(0xB7, &pos_el.buf);
+            point.uint_elem(0xB3, pts as u64);
+            let mut seen_tracks: Vec<i64> = Vec::new();
+            while i < mux.cues.len() && mux.cues[i].0 == pts {
+                let (_tc, track, cluster_pos) = mux.cues[i];
+                i += 1;
+                if seen_tracks.contains(&track) {
+                    continue;
+                }
+                seen_tracks.push(track);
+                let mut pos_el = ElemWriter::new();
+                pos_el.uint_elem(0xF7, track as u64);
+                pos_el.uint_elem(0xF1, cluster_pos as u64);
+                point.master(0xB7, &pos_el.buf);
+            }
             cues.master(0xBB, &point.buf);
         }
         let mut w = ElemWriter::new();
@@ -1143,6 +1524,7 @@ mod tests {
     use crate::demux::MatroskaDemuxer;
     use rustmpeg_codec_core::codec_par::ChannelLayout;
     use rustmpeg_format_core::avio::MemoryIo;
+    use rustmpeg_format_core::context::InputFormat;
     use rustmpeg_util::{AVBuffer, AVFrame};
 
     #[test]
@@ -1272,5 +1654,145 @@ mod tests {
         assert_eq!(n, 3);
         let _ = AVFrame::new();
         let _ = AVBuffer::new(0);
+    }
+
+    fn params(codec_id: i32) -> rustmpeg_codec_core::codec_par::AVCodecParameters {
+        let mut par = rustmpeg_codec_core::codec_par::AVCodecParameters::default();
+        par.codec_id = codec_id;
+        par
+    }
+
+    #[test]
+    fn codecprivate_native_passthrough() {
+        let mut par = params(AV_CODEC_ID_H264);
+        // An existing avcC record is passed through by ff_isom_write_avcc.
+        let avcc = [1u8, 0x64, 0, 0x1E, 0xFF, 0xE1, 0, 2, 0x67, 0x64, 1, 0, 4, 0x68];
+        par.extradata = avcc.to_vec();
+        assert_eq!(
+            MatroskaMuxer::assemble_codecprivate(&par).unwrap(),
+            avcc.to_vec()
+        );
+
+        let mut par = params(AV_CODEC_ID_AAC);
+        par.extradata = vec![0x12, 0x10];
+        assert_eq!(MatroskaMuxer::assemble_codecprivate(&par).unwrap(), vec![0x12, 0x10]);
+
+        // TTA extradata is intentionally not written.
+        let mut par = params(AV_CODEC_ID_TTA);
+        par.extradata = vec![1, 2, 3];
+        assert!(MatroskaMuxer::assemble_codecprivate(&par).unwrap().is_empty());
+    }
+
+    #[test]
+    fn codecprivate_wavpack_and_alac() {
+        let mut par = params(AV_CODEC_ID_WAVPACK);
+        par.extradata = vec![0x10, 0x04];
+        assert_eq!(MatroskaMuxer::assemble_codecprivate(&par).unwrap(), vec![0x10, 0x04]);
+        par.extradata.clear();
+        assert_eq!(MatroskaMuxer::assemble_codecprivate(&par).unwrap(), vec![0x10, 0x04]);
+
+        // ALAC: the 12-byte QuickTime atom fields are stripped.
+        let mut par = params(AV_CODEC_ID_ALAC);
+        let mut atom = Vec::new();
+        atom.extend_from_slice(&36u32.to_be_bytes());
+        atom.extend_from_slice(b"alac");
+        atom.extend_from_slice(&0u32.to_be_bytes());
+        atom.extend_from_slice(&[9u8; 24]);
+        par.extradata = atom;
+        assert_eq!(
+            MatroskaMuxer::assemble_codecprivate(&par).unwrap(),
+            vec![9u8; 24]
+        );
+        // Too short: EINVAL-style error.
+        let mut par = params(AV_CODEC_ID_ALAC);
+        par.extradata = vec![0; 35];
+        assert_eq!(
+            MatroskaMuxer::assemble_codecprivate(&par),
+            Err(AVERROR_INVALIDDATA)
+        );
+    }
+
+    #[test]
+    fn codecprivate_flac_and_xiph() {
+        // FLAC: fLaC + STREAMINFO block header + 34-byte STREAMINFO.
+        let mut par = params(AV_CODEC_ID_FLAC);
+        par.extradata = (0..34u8).collect();
+        let out = MatroskaMuxer::assemble_codecprivate(&par).unwrap();
+        assert_eq!(&out[..4], b"fLaC");
+        assert_eq!(&out[4..8], &[0x80, 0x00, 0x00, 0x22]);
+        assert_eq!(&out[8..], &par.extradata[..]);
+        assert_eq!(out.len(), 8 + 34);
+
+        // Vorbis extradata in the 0x02-lacing form: 3 headers 1/2/3 bytes.
+        let mut par = params(AV_CODEC_ID_VORBIS);
+        par.extradata = vec![2, 1, 2, 0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xEF];
+        let out = MatroskaMuxer::assemble_codecprivate(&par).unwrap();
+        // 2 packets - 1, then xiph sizes 1 and 2, then the three headers.
+        assert_eq!(out, vec![2, 1, 2, 0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xEF]);
+        // Corrupt extradata: error.
+        par.extradata = vec![0xFF];
+        assert_eq!(
+            MatroskaMuxer::assemble_codecprivate(&par),
+            Err(AVERROR_INVALIDDATA)
+        );
+    }
+
+    #[test]
+    fn codecprivate_arabic_caption() {
+        let mut par = params(AV_CODEC_ID_ARIB_CAPTION);
+        par.profile = rustmpeg_codec_core::profiles::AV_PROFILE_ARIB_PROFILE_A;
+        assert_eq!(
+            MatroskaMuxer::assemble_codecprivate(&par).unwrap(),
+            vec![0x30, 0x00, 0x08]
+        );
+        par.profile = rustmpeg_codec_core::profiles::AV_PROFILE_ARIB_PROFILE_C;
+        assert_eq!(
+            MatroskaMuxer::assemble_codecprivate(&par).unwrap(),
+            vec![0x87, 0x00, 0x12]
+        );
+        par.profile = -99;
+        assert_eq!(
+            MatroskaMuxer::assemble_codecprivate(&par),
+            Err(AVERROR_INVALIDDATA)
+        );
+    }
+
+    #[test]
+    fn track_entry_writes_codecprivate_and_flags() {
+        let mut io = MemoryIo::new_writable();
+        let mut mux = MatroskaMuxer::new();
+        let mut ctx = AVFormatContext::new("out.mkv");
+        {
+            let st = ctx.new_stream();
+            st.codecpar.codec_id = AV_CODEC_ID_AAC;
+            st.codecpar.codec_type = AVMEDIA_TYPE_AUDIO;
+            st.codecpar.sample_rate = 48000;
+            st.codecpar.ch_layout = ChannelLayout { mask: 0, nb_channels: 1 };
+            st.codecpar.extradata = vec![0x12, 0x10];
+            st.codecpar.initial_padding = 1024;
+            st.disposition = rustmpeg_format_core::context::disposition::FORCED;
+            st.time_base = AVRational::new(1, 1000);
+        }
+        mux.write_header(&mut ctx, &mut io).expect("header");
+        mux.write_trailer(&mut ctx, &mut io).expect("trailer");
+        let bytes = io.into_bytes();
+        // CodecPrivate id 0x63A2 followed by size 2 and the AAC config.
+        assert!(bytes.windows(5).any(|w| w == [0x63, 0xA2, 0x82, 0x12, 0x10]));
+        // TrackFlagForced 0x55AA = 1.
+        assert!(bytes.windows(5).any(|w| w == [0x55, 0xAA, 0x81, 0x01, 0x00])
+            || bytes.windows(4).any(|w| w == [0x55, 0xAA, 0x81, 0x01]));
+        // CodecDelay 0x56AA: 1024/48000 s = 21.333 ms -> 21333333 ns.
+        assert!(bytes.windows(7).any(|w| w == [0x56, 0xAA, 0x84, 0x01, 0x45, 0x85, 0x55]));
+        // Demux roundtrip: initial padding and forced disposition.
+        let mut demux = MatroskaDemuxer::new();
+        let mut dctx = AVFormatContext::new("out.mkv");
+        let mut rio = MemoryIo::from_slice(&bytes);
+        demux.read_header(&mut dctx, &mut rio).expect("demux header");
+        assert_eq!(dctx.streams[0].codecpar.initial_padding, 1024);
+        assert_eq!(
+            dctx.streams[0].disposition & rustmpeg_format_core::context::disposition::FORCED,
+            rustmpeg_format_core::context::disposition::FORCED
+        );
+        assert_eq!(dctx.streams[0].codecpar.extradata, vec![0x12, 0x10]);
     }
 }

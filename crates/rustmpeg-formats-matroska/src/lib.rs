@@ -1,7 +1,9 @@
 //! `rustmpeg-formats-matroska` — Matroska/WebM demuxer & muxer.
-//! EBML reader/writer, header/info/tracks parsing, cluster SimpleBlock
-//! reading (no lacing in wave-5 mux output; demux handles Xiph/fixed/
-//! EBML lacing per matroskadec), SeekHead pointing at Info/Tracks/Cues.
+//! EBML reader/writer, header/info/tracks parsing, cluster block reading
+//! (lacing: none/Xiph/fixed/EBML), CodecPrivate extradata, packet
+//! durations, Cues-based seeking, SeekHead resolution, content
+//! encodings (header stripping and zlib), and the muxer's EBML layout with
+//! SeekHead/Cues patching (see [`mux`] and [`mux::finish_buffer`]).
 //!
 //! Chapters are parsed into `AVFormatContext.chapters` (matroskadec
 //! `matroska_chapters` + `avpriv_new_chapter`) and written by the muxer
@@ -24,6 +26,12 @@
 //!   one file per chunk over the crate's Matroska/WebM muxer).
 //! - [`webmdashenc`]: `webmdashenc.c`, the WebM DASH Manifest XML muxer
 //!   consuming `webm_dash_manifest_*` stream metadata.
+//!
+//! `AUDIT.md` (crate root) records the function-by-function audit of
+//! `matroskadec.c`, `matroskaenc.c`, `matroska.c`, `webm_chunk.c` and
+//! `webmdashenc.c` against release/9.1, including the documented limits
+//! (no coded side data in the local `AVStream`, no LZO/BZLIB, no
+//! RealAudio reassembly, no `webm_dash_manifest` demuxer, ...).
 
 #![forbid(unsafe_code)]
 
@@ -31,6 +39,7 @@ pub mod attachments;
 pub mod codec_tags;
 pub mod demux;
 pub mod ebml;
+pub mod inflate;
 pub mod language;
 pub mod mux;
 pub mod tags;

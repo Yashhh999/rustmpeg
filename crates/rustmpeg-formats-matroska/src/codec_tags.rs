@@ -78,6 +78,19 @@ pub const MKV_CODEC_TAGS: &[(&str, i32)] = &[
     ("V_VP9", 166), // AV_CODEC_ID_VP9
 ];
 
+/// `ff_webm_codec_tags` (libavformat/matroska.c): the codecs allowed in WebM.
+pub const WEBM_CODEC_TAGS: &[(&str, i32)] = &[
+    ("V_VP8", 139), // AV_CODEC_ID_VP8
+    ("V_VP9", 166), // AV_CODEC_ID_VP9
+    ("V_AV1", 222), // AV_CODEC_ID_AV1
+    ("A_VORBIS", 399), // AV_CODEC_ID_VORBIS
+    ("A_OPUS", 454), // AV_CODEC_ID_OPUS
+    ("D_WEBVTT/SUBTITLES", 523), // AV_CODEC_ID_WEBVTT
+    ("D_WEBVTT/CAPTIONS", 523), // AV_CODEC_ID_WEBVTT
+    ("D_WEBVTT/DESCRIPTIONS", 523), // AV_CODEC_ID_WEBVTT
+    ("D_WEBVTT/METADATA", 523), // AV_CODEC_ID_WEBVTT
+];
+
 /// `av_strstart` prefix match used by matroskadec (first match wins).
 pub fn mkv_codec_id_from_string(s: &str) -> i32 {
     for (tag, id) in MKV_CODEC_TAGS {
@@ -92,4 +105,9 @@ pub fn mkv_codec_id_from_string(s: &str) -> i32 {
 /// Reverse lookup for muxing (first match).
 pub fn mkv_string_for_codec(id: i32) -> Option<&'static str> {
     MKV_CODEC_TAGS.iter().find(|e| e.1 == id).map(|e| e.0)
+}
+
+/// Reverse lookup in `ff_webm_codec_tags` (WebM muxing restriction).
+pub fn webm_string_for_codec(id: i32) -> Option<&'static str> {
+    WEBM_CODEC_TAGS.iter().find(|e| e.1 == id).map(|e| e.0)
 }
