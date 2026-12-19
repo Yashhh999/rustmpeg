@@ -255,6 +255,31 @@ const FIXTURES: &[Fixture] = &[
     },
 ];
 
+/// `ffmpeg -f s16le -ar 48000 -ac 1 -i pcm_ramp.raw -c:a copy -f gxf
+/// gxf_audio_rechunk.gxf` for 40000 samples of the s16le ramp
+/// `(i * 37) & 0xffff`: the muxer's `pcm_rechunk` BSF re-chunks to 32768
+/// samples and pads the 7232-sample tail with zeros. Kept out of
+/// [`FIXTURES`]: [`oracle_gxf_interleave`] compares the interleaver's dts
+/// (audio samples) with the file's field number, which only coincide while
+/// every audio packet is the first one (dts 0).
+const AUDIO_RECHUNK: Fixture = Fixture {
+    name: "gxf_audio_rechunk.gxf",
+    hex: "tests/fixtures/gxf_audio_rechunk.gxf.hex",
+    height: 0,
+    video_bit_rate: 0,
+    creation_time: None,
+    streams: &[
+        StreamExpect::new(AVMEDIA_TYPE_AUDIO, AV_CODEC_ID_PCM_S16LE, AVRational::new(1, 100))
+            .timing(0, 0)
+            .audio(48000, 1, 16, 768000, 2),
+        StreamExpect::new(AVMEDIA_TYPE_UNKNOWN, AV_CODEC_ID_NONE, AVRational::new(1, 100)).timing(0, 0),
+    ],
+    packets: &[(0, 65536, 0, 4732), (0, 65536, 0, 70300)],
+    timecode: None,
+    timecode_at_mark_in: Some("00:00:00:00"),
+    timecode_at_mark_out: Some("00:00:00:00"),
+};
+
 fn load_hex(path: &str) -> Vec<u8> {
     let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{path}: {e}"));
     text.split_whitespace()
@@ -468,6 +493,95 @@ fn oracle_gxf_timecode() {
 #[test]
 fn oracle_gxf_creation_time() {
     check(&FIXTURES[7]);
+}
+
+/// The `pcm_rechunk` BSF `gxf_write_header` installs (`n=32768`): the source
+/// PCM is re-chunked into 32768-sample packets with a zero-padded tail before
+/// the muxer pads each packet to `GXF_AUDIO_PACKET_SIZE`.
+#[test]
+fn oracle_gxf_audio_rechunk() {
+    let f = &AUDIO_RECHUNK;
+    // The usual demux assertions and the plain remux fixed point.
+    check(f);
+    let data = load_hex(f.hex);
+    let (ctx, _dmx, packets) = demux(f, &data);
+
+    // The source PCM is the fixture's audio payload without the last
+    // packet's zero padding (2 * 32768 samples stored, 40000 are real).
+    let mut stored = Vec::new();
+    for p in &packets {
+        stored.extend_from_slice(p.data());
+    }
+    let pcm = stored[..40000 * 2].to_vec();
+    // Sanity: it is the (i * 37) & 0xffff ramp the oracle was made from.
+    for (i, s) in pcm.chunks_exact(2).enumerate() {
+        assert_eq!(
+            u16::from_le_bytes([s[0], s[1]]) as usize,
+            (i * 37) & 0xffff,
+            "pcm sample {i}"
+        );
+    }
+
+    // Feed it in odd-sized packets through the filter GXF installs.
+    let mut bsf = GxfMuxer::audio_rechunker(&ctx.streams[0].codecpar).unwrap();
+    let mut rechunked = Vec::new();
+    let sizes = [1usize, 17, 999, 1000, 4096];
+    let (mut off, mut pts, mut k) = (0usize, 0i64, 0usize);
+    while off < pcm.len() {
+        let n = (sizes[k % sizes.len()] * 2).min(pcm.len() - off);
+        k += 1;
+        let mut p = AVPacket::new(&pcm[off..off + n]);
+        p.pts = pts;
+        p.dts = pts;
+        p.time_base = AVRational::new(1, 48000);
+        bsf.send_packet(p).unwrap();
+        loop {
+            match bsf.receive_packet() {
+                Ok(o) => rechunked.push(o),
+                Err(_) => break,
+            }
+        }
+        off += n;
+        pts += (n / 2) as i64;
+    }
+    bsf.send_eof();
+    loop {
+        match bsf.receive_packet() {
+            Ok(o) => rechunked.push(o),
+            Err(_) => break,
+        }
+    }
+    assert_eq!(rechunked.len(), 2);
+    assert!(rechunked.iter().all(|p| p.size() == 65536));
+    // The tail is padded: 7232 real samples then s16le silence.
+    assert!(rechunked[1].data()[7232 * 2..].iter().all(|&b| b == 0));
+
+    // Muxing the rechunked packets is byte-identical to the oracle file.
+    let bytes = remux(f, &ctx, &rechunked);
+    assert!(bytes == data, "{}", diff_report(f.name, &bytes, &data));
+
+    // With pad=0 the tail stays short (the muxer pads it on its own). Drain
+    // between packets: C's av_bsf_get_packet_ref returns EOF before a still
+    // queued packet once av_bsf_send_packet(NULL) has been called.
+    let mut bsf = GxfMuxer::audio_rechunker(&ctx.streams[0].codecpar).unwrap();
+    bsf.pad = false;
+    bsf.send_packet(AVPacket::new(&pcm)).unwrap();
+    let mut short = Vec::new();
+    loop {
+        match bsf.receive_packet() {
+            Ok(o) => short.push(o),
+            Err(_) => break,
+        }
+    }
+    bsf.send_eof();
+    loop {
+        match bsf.receive_packet() {
+            Ok(o) => short.push(o),
+            Err(_) => break,
+        }
+    }
+    let sizes: Vec<usize> = short.iter().map(AVPacket::size).collect();
+    assert_eq!(sizes, [65536, 7232 * 2]);
 }
 
 #[test]

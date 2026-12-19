@@ -73,9 +73,11 @@
 //!   with the `mux.c` packet queue it drains, for callers that start from
 //!   un-ordered packets.
 //! - The `pcm_rechunk` bitstream filter the muxer installs on PCM audio
-//!   (`n=32768`) is likewise outside this crate: callers hand over packets of
-//!   at most `GXF_SAMPLES_PER_FRAME` samples (the demuxer's packets already
-//!   are), and the audio media packet is padded to
+//!   (`n=GXF_SAMPLES_PER_FRAME`, padding on) is ported as [`PcmRechunk`]
+//!   with the `AVBSFContext` send/receive contract;
+//!   [`GxfMuxer::audio_rechunker`] returns it configured like
+//!   `gxf_write_header`. The muxer API has no BSF chain, so callers feed its
+//!   output to `write_packet`; the audio media packet is then padded to
 //!   `GXF_AUDIO_PACKET_SIZE` bytes exactly like `gxfenc.c`.
 //! - `AVStream` here has no `need_parsing` or `priv_data` codec context;
 //!   `avpriv_set_pts_info` is ported as its `av_reduce` + validity check plus
@@ -83,9 +85,10 @@
 //!   ones), so `time_base` and `pts_wrap_bits` are bit-exact (the
 //!   `pts_wrap_reference`/`pts_wrap_behavior` fields it does not touch are
 //!   not modelled).
-//! - The `gxf` muxer rejects non-seekable output upstream; `AvioWrite` has no
-//!   seekability flag, and the deferred-patch design works on a forward-only
-//!   writer, so no such check is performed.
+//! - `AvioWrite` has no seekability flag, so [`GxfMuxer::pb_seekable`]
+//!   (`AVIOContext.seekable`, default `AVIO_SEEKABLE_NORMAL`) models it:
+//!   `write_header` rejects anything else with `AVERROR_PATCHWELCOME`,
+//!   exactly like the `gxf` muxer's streamed-output check.
 
 #![forbid(unsafe_code)]
 // C-width casts are intentional in this literal port (uint32_t/int truncation
@@ -100,22 +103,29 @@
 
 use rustmpeg_codec_core::codec_id::{
     AV_CODEC_ID_AC3, AV_CODEC_ID_DNXHD, AV_CODEC_ID_DVVIDEO, AV_CODEC_ID_H264, AV_CODEC_ID_MJPEG,
-    AV_CODEC_ID_MPEG1VIDEO, AV_CODEC_ID_MPEG2VIDEO, AV_CODEC_ID_NONE, AV_CODEC_ID_PCM_S16LE,
-    AV_CODEC_ID_PCM_S24LE, AV_CODEC_ID_SMPTE_2038, AV_CODEC_ID_VP8, AV_CODEC_ID_VP9,
-    AVMEDIA_TYPE_ATTACHMENT, AVMEDIA_TYPE_AUDIO, AVMEDIA_TYPE_DATA, AVMEDIA_TYPE_SUBTITLE,
-    AVMEDIA_TYPE_UNKNOWN, AVMEDIA_TYPE_VIDEO,
+    AV_CODEC_ID_MPEG1VIDEO, AV_CODEC_ID_MPEG2VIDEO, AV_CODEC_ID_NONE, AV_CODEC_ID_PCM_ALAW,
+    AV_CODEC_ID_PCM_F16LE, AV_CODEC_ID_PCM_F24LE, AV_CODEC_ID_PCM_F32BE, AV_CODEC_ID_PCM_F32LE,
+    AV_CODEC_ID_PCM_F64BE, AV_CODEC_ID_PCM_F64LE, AV_CODEC_ID_PCM_MULAW, AV_CODEC_ID_PCM_S16BE,
+    AV_CODEC_ID_PCM_S16LE, AV_CODEC_ID_PCM_S24BE, AV_CODEC_ID_PCM_S24DAUD, AV_CODEC_ID_PCM_S24LE,
+    AV_CODEC_ID_PCM_S32BE, AV_CODEC_ID_PCM_S32LE, AV_CODEC_ID_PCM_S64BE, AV_CODEC_ID_PCM_S64LE,
+    AV_CODEC_ID_PCM_S8, AV_CODEC_ID_PCM_SGA, AV_CODEC_ID_PCM_U8, AV_CODEC_ID_PCM_VIDC,
+    AV_CODEC_ID_SMPTE_2038, AV_CODEC_ID_VP8, AV_CODEC_ID_VP9, AVMEDIA_TYPE_ATTACHMENT,
+    AVMEDIA_TYPE_AUDIO, AVMEDIA_TYPE_DATA, AVMEDIA_TYPE_SUBTITLE, AVMEDIA_TYPE_UNKNOWN,
+    AVMEDIA_TYPE_VIDEO,
 };
-use rustmpeg_codec_core::codec_par::ChannelLayout;
-use rustmpeg_format_core::avio::{AvioRead, AvioWrite};
+use rustmpeg_codec_core::codec_par::{AVCodecParameters, ChannelLayout};
+use rustmpeg_format_core::avio::{AvioRead, AvioWrite, AVIO_SEEKABLE_NORMAL};
 use rustmpeg_format_core::context::{flags, AVFormatContext, AVStream, InputFormat, OutputFormat};
 use rustmpeg_util::intreadwrite::{
     av_rb16, av_rb32, av_rl32, av_rl64, av_wb16, av_wb24, av_wb32, av_wl16, av_wl32, av_wl64,
 };
 use rustmpeg_util::parseutils::av_parse_time;
 use rustmpeg_util::{
-    av_dict_get, av_dict_set, av_log2, av_reduce, av_rescale_q, av_rescale_rnd, AvRounding,
-    AVDictionary, AVPacket, AVRational, AV_NOPTS_VALUE, AVERROR_EOF, AVERROR_INVALIDDATA,
+    av_dict_get, av_dict_set, av_log2, av_reduce, av_rescale_q, av_rescale_q_rnd, av_rescale_rnd,
+    AvRounding, AVDictionary, AVPacket, AVRational, AV_NOPTS_VALUE, AVERROR_EOF,
+    AVERROR_INVALIDDATA, AVERROR_PATCHWELCOME,
 };
+use std::collections::VecDeque;
 
 /// `AVPROBE_SCORE_MAX`.
 pub const AVPROBE_SCORE_MAX: i32 = 100;
@@ -336,13 +346,32 @@ fn set_pts_info(st: &mut AVStream, pts_wrap_bits: i32, pts_num: i32, pts_den: i3
     st.pts_wrap_bits = pts_wrap_bits;
 }
 
-/// `av_get_bits_per_sample` subset: only the codecs GXF carries. The GXF
-/// demuxer calls it for PCM S24LE / PCM S16LE (24 / 16 bits).
+/// `av_get_bits_per_sample` (libavcodec/utils.c) for the codecs this crate
+/// meets: the GXF demuxer calls it for PCM S24LE / PCM S16LE, and the
+/// `pcm_rechunk` port calls it for every PCM codec that filter accepts
+/// (`av_get_exact_bits_per_sample`; none of them are ADPCM, so the extra
+/// switch cases of the C function cannot trigger).
 #[must_use]
 pub fn av_get_bits_per_sample(codec_id: i32) -> i32 {
     match codec_id {
-        AV_CODEC_ID_PCM_S16LE => 16,
-        AV_CODEC_ID_PCM_S24LE => 24,
+        AV_CODEC_ID_PCM_ALAW
+        | AV_CODEC_ID_PCM_MULAW
+        | AV_CODEC_ID_PCM_VIDC
+        | AV_CODEC_ID_PCM_S8
+        | AV_CODEC_ID_PCM_SGA
+        | AV_CODEC_ID_PCM_U8 => 8,
+        AV_CODEC_ID_PCM_S16BE | AV_CODEC_ID_PCM_S16LE => 16,
+        AV_CODEC_ID_PCM_S24DAUD | AV_CODEC_ID_PCM_S24BE | AV_CODEC_ID_PCM_S24LE => 24,
+        AV_CODEC_ID_PCM_S32LE
+        | AV_CODEC_ID_PCM_S32BE
+        | AV_CODEC_ID_PCM_F32LE
+        | AV_CODEC_ID_PCM_F32BE
+        | AV_CODEC_ID_PCM_F24LE
+        | AV_CODEC_ID_PCM_F16LE => 32,
+        AV_CODEC_ID_PCM_F64BE
+        | AV_CODEC_ID_PCM_F64LE
+        | AV_CODEC_ID_PCM_S64BE
+        | AV_CODEC_ID_PCM_S64LE => 64,
         _ => 0,
     }
 }
@@ -1340,7 +1369,7 @@ struct UmfLayout {
 
 /// GXF muxer state (`GXFContext` plus recorded file offsets for the
 /// deferred trailer patches).
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct GxfMuxer {
     pub nb_fields: u32,
     pub audio_tracks: u16,
@@ -1369,15 +1398,63 @@ pub struct GxfMuxer {
     /// Parsed `creation_time` in seconds: the metadata value when present
     /// (`ff_parse_creation_time_metadata`), else the value the caller set.
     pub creation_time: i64,
+    /// `AVIOContext.seekable` (`AVIO_SEEKABLE_*`). `gxf_write_header`
+    /// rejects output that is not `AVIO_SEEKABLE_NORMAL` with
+    /// `AVERROR_PATCHWELCOME`; the local `AvioWrite` has no seekability flag,
+    /// so callers model a pipe by setting this to 0. Defaults to
+    /// `AVIO_SEEKABLE_NORMAL` (a regular file).
+    pub pb_seekable: i32,
     flt_pos: i64,
     umf_pos: i64,
     filename: String,
+}
+
+impl Default for GxfMuxer {
+    fn default() -> Self {
+        Self {
+            nb_fields: 0,
+            audio_tracks: 0,
+            mpeg_tracks: 0,
+            umf_start_offset: 0,
+            umf_track_offset: 0,
+            umf_media_offset: 0,
+            umf_length: 0,
+            umf_track_size: 0,
+            umf_media_size: 0,
+            time_base: AVRational::new(0, 0),
+            flags: 0,
+            timecode_track: GxfStreamContext::default(),
+            flt_entries: Vec::new(),
+            map_offsets: Vec::new(),
+            packet_count: 0,
+            tc: GxfTimecode::default(),
+            streams: Vec::new(),
+            timecode: None,
+            creation_time: 0,
+            pb_seekable: AVIO_SEEKABLE_NORMAL,
+            flt_pos: 0,
+            umf_pos: 0,
+            filename: String::new(),
+        }
+    }
 }
 
 impl GxfMuxer {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// The `pcm_rechunk` bitstream filter `gxf_write_header` installs on
+    /// every PCM audio stream (`n=GXF_SAMPLES_PER_FRAME`, padding on),
+    /// initialized for `par`. Feed its output to [`GxfMuxer::write_packet`];
+    /// without it a short audio packet is padded to `GXF_AUDIO_PACKET_SIZE`
+    /// individually instead of being re-chunked first.
+    pub fn audio_rechunker(par: &AVCodecParameters) -> Result<PcmRechunk, i32> {
+        let mut bsf = PcmRechunk::new();
+        bsf.nb_out_samples = GXF_SAMPLES_PER_FRAME;
+        bsf.init(par)?;
+        Ok(bsf)
     }
 
     /// Regenerate and copy the map/FLT/UMF packets into the finished output
@@ -2047,6 +2124,10 @@ impl OutputFormat for GxfMuxer {
         io: &mut dyn AvioWrite,
     ) -> Result<(), i32> {
         // gxf_write_header
+        if self.pb_seekable & AVIO_SEEKABLE_NORMAL == 0 {
+            // "gxf muxer does not support streamed output, patch welcome"
+            return Err(AVERROR_PATCHWELCOME);
+        }
         self.flags |= 0x0008_0000; // material is simple clip
         self.streams.clear();
         self.map_offsets.clear();
@@ -2109,8 +2190,9 @@ impl OutputFormat for GxfMuxer {
                 if ctx.streams[i].codecpar.ch_layout.nb_channels != 1 {
                     return Err(-22); // only mono tracks are allowed
                 }
-                // ff_stream_add_bitstream_filter(st, "pcm_rechunk", ...) is
-                // outside this crate (see the crate docs).
+                // ff_stream_add_bitstream_filter(st, "pcm_rechunk", ...):
+                // the filter runs outside the muxer; see [`PcmRechunk`] and
+                // [`GxfMuxer::audio_rechunker`].
                 sc.track_type = 2;
                 sc.sample_rate = ctx.streams[i].codecpar.sample_rate as u32;
                 set_pts_info(&mut ctx.streams[i], 64, 1, sc.sample_rate as i32);
@@ -2544,6 +2626,353 @@ impl GxfInterleaver {
             }
         }
         Some(pkt)
+    }
+}
+
+// ------------------------------------------------------------- pcm_rechunk
+//
+// `libavcodec/bsf/pcm_rechunk.c` (release/9.1): the bitstream filter
+// `gxf_write_header` installs on every PCM audio stream with
+// `n=GXF_SAMPLES_PER_FRAME`. The local `OutputFormat` API has no
+// bitstream-filter chain, so callers run this filter between their audio
+// source and [`GxfMuxer::write_packet`]; [`GxfMuxer::audio_rechunker`] returns
+// it configured exactly like the muxer does.
+//
+// The `AVBSFContext` send/receive contract is modelled directly:
+// [`PcmRechunk::send_packet`] queues one input packet (an empty packet or
+// [`PcmRechunk::send_eof`] signals EOF, like `av_bsf_send_packet(ctx, NULL)`),
+// and [`PcmRechunk::receive_packet`] returns the next output packet,
+// `AVERROR(EAGAIN)` when more input is needed, or `AVERROR_EOF` once the
+// stream is drained.
+
+/// `AVERROR(EAGAIN)`.
+const AVERROR_EAGAIN: i32 = -11;
+
+/// `pcm_rechunk`'s `codec_ids[]` list: the PCM codecs the filter accepts
+/// (`av_bsf_init` rejects everything else with `AVERROR(EINVAL)`).
+fn pcm_rechunk_codec_supported(codec_id: i32) -> bool {
+    matches!(
+        codec_id,
+        AV_CODEC_ID_PCM_ALAW
+            | AV_CODEC_ID_PCM_F16LE
+            | AV_CODEC_ID_PCM_F24LE
+            | AV_CODEC_ID_PCM_F32BE
+            | AV_CODEC_ID_PCM_F32LE
+            | AV_CODEC_ID_PCM_F64BE
+            | AV_CODEC_ID_PCM_F64LE
+            | AV_CODEC_ID_PCM_MULAW
+            | AV_CODEC_ID_PCM_S16BE
+            | AV_CODEC_ID_PCM_S16LE
+            | AV_CODEC_ID_PCM_S24BE
+            | AV_CODEC_ID_PCM_S24DAUD
+            | AV_CODEC_ID_PCM_S24LE
+            | AV_CODEC_ID_PCM_S32BE
+            | AV_CODEC_ID_PCM_S32LE
+            | AV_CODEC_ID_PCM_S64BE
+            | AV_CODEC_ID_PCM_S64LE
+            | AV_CODEC_ID_PCM_S8
+            | AV_CODEC_ID_PCM_SGA
+            | AV_CODEC_ID_PCM_U8
+            | AV_CODEC_ID_PCM_VIDC
+    )
+}
+
+/// `av_packet_copy_props` (libavcodec/packet.c), minus opaque refs (the local
+/// `AVPacket` has none).
+fn av_packet_copy_props(dst: &mut AVPacket, src: &AVPacket) {
+    dst.pts = src.pts;
+    dst.dts = src.dts;
+    dst.pos = src.pos;
+    dst.duration = src.duration;
+    dst.flags = src.flags;
+    dst.stream_index = src.stream_index;
+    dst.time_base = src.time_base;
+    dst.side_data = src.side_data.clone();
+}
+
+/// `av_packet_rescale_ts` (libavcodec/packet.c).
+fn av_packet_rescale_ts(pkt: &mut AVPacket, src_tb: AVRational, dst_tb: AVRational) {
+    if pkt.pts != AV_NOPTS_VALUE {
+        pkt.pts = av_rescale_q(pkt.pts, src_tb, dst_tb);
+    }
+    if pkt.dts != AV_NOPTS_VALUE {
+        pkt.dts = av_rescale_q(pkt.dts, src_tb, dst_tb);
+    }
+    if pkt.duration > 0 {
+        pkt.duration = av_rescale_q(pkt.duration, src_tb, dst_tb);
+    }
+}
+
+/// `PCMContext`: the `pcm_rechunk` bitstream filter state (the `AVBSFContext`
+/// fields plus the filter's `priv_data`).
+///
+/// [`Self::init`] must run before packets are sent (it sets `sample_size`,
+/// without which the filter divides by zero, exactly like the C code).
+#[derive(Debug, Clone)]
+pub struct PcmRechunk {
+    /// `nb_out_samples` / `n` option (default 1024).
+    pub nb_out_samples: i32,
+    /// `pad` / `p` option (default true).
+    pub pad: bool,
+    /// `frame_rate` / `r` option (default 0/1).
+    pub frame_rate: AVRational,
+    sample_size: i32,
+    /// `s->n`: output packets sent so far.
+    n: i64,
+    codec_id: i32,
+    sample_rate: i32,
+    time_base_in: AVRational,
+    time_base_out: AVRational,
+    /// `s->in_pkt` (empty = `None`); its `offset` models the drained prefix.
+    in_pkt: Option<AVPacket>,
+    /// `s->out_pkt->data[0..s->out_pkt->size]`.
+    out_data: Vec<u8>,
+    /// `s->out_pkt` properties copied from the first input packet of the
+    /// chunk (`av_packet_copy_props`).
+    out_props: Option<AVPacket>,
+    /// `AVBSFContext.internal.buffer_pkt`: packets queued by `send_packet`.
+    queue: VecDeque<AVPacket>,
+    /// `AVBSFContext.internal.eof` (`av_bsf_send_packet(ctx, NULL)`).
+    eof: bool,
+}
+
+impl Default for PcmRechunk {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl PcmRechunk {
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            nb_out_samples: 1024,
+            pad: true,
+            frame_rate: AVRational::new(0, 1),
+            sample_size: 0,
+            n: 0,
+            codec_id: AV_CODEC_ID_NONE,
+            sample_rate: 0,
+            time_base_in: AVRational::new(0, 1),
+            time_base_out: AVRational::new(0, 1),
+            in_pkt: None,
+            out_data: Vec::new(),
+            out_props: None,
+            queue: VecDeque::new(),
+            eof: false,
+        }
+    }
+
+    /// `AVBSFContext.time_base_out` after [`Self::init`] (`av_inv_q` of
+    /// `1/sample_rate`, i.e. `1/sample_rate`).
+    #[must_use]
+    pub fn time_base_out(&self) -> AVRational {
+        self.time_base_out
+    }
+
+    /// `s->sample_size`: bytes per sample (channels * bits / 8).
+    #[must_use]
+    pub fn sample_size(&self) -> i32 {
+        self.sample_size
+    }
+
+    /// `init`: sets the output time base and per-sample byte size, validating
+    /// channels/sample rate exactly like C (the codec list check is
+    /// `av_bsf_init`'s).
+    pub fn init(&mut self, par: &AVCodecParameters) -> Result<(), i32> {
+        if !pcm_rechunk_codec_supported(par.codec_id) {
+            return Err(-22); // AVERROR(EINVAL)
+        }
+        let sr = AVRational::new(par.sample_rate, 1);
+        let bits_per_sample = av_get_bits_per_sample(par.codec_id);
+
+        if par.ch_layout.nb_channels <= 0
+            || par.sample_rate <= 0
+            || par.ch_layout.nb_channels > i32::MAX / bits_per_sample
+        {
+            return Err(-22); // AVERROR(EINVAL)
+        }
+        self.time_base_out = AVRational::new(sr.den, sr.num); // av_inv_q(sr)
+        self.sample_size = par.ch_layout.nb_channels * bits_per_sample / 8;
+        self.codec_id = par.codec_id;
+        self.sample_rate = par.sample_rate;
+
+        let min_samples: i64 = if self.frame_rate.num != 0 {
+            av_rescale_q_rnd(1, sr, self.frame_rate, AvRounding::Down)
+        } else {
+            i64::from(self.nb_out_samples)
+        };
+        if min_samples <= 0 || min_samples > i64::from(i32::MAX / self.sample_size - 1) {
+            return Err(-22); // AVERROR(EINVAL)
+        }
+        Ok(())
+    }
+
+    /// `get_next_nb_samples`.
+    fn get_next_nb_samples(&self) -> i32 {
+        if self.frame_rate.num != 0 {
+            let sr = AVRational::new(self.sample_rate, 1);
+            (av_rescale_q(self.n + 1, sr, self.frame_rate)
+                - av_rescale_q(self.n, sr, self.frame_rate)) as i32
+        } else {
+            self.nb_out_samples
+        }
+    }
+
+    /// `set_silence`: the codec's silence byte (0 otherwise).
+    fn silence_byte(&self) -> u8 {
+        match self.codec_id {
+            AV_CODEC_ID_PCM_ALAW => 0xd5,
+            AV_CODEC_ID_PCM_MULAW | AV_CODEC_ID_PCM_VIDC => 0xff,
+            AV_CODEC_ID_PCM_U8 => 0x80,
+            _ => 0,
+        }
+    }
+
+    /// `send_packet`: fills the duration and bumps the packet counter.
+    fn send_output(&mut self, nb_samples: i32, mut pkt: AVPacket) -> AVPacket {
+        pkt.duration = i64::from(nb_samples);
+        pkt.time_base = self.time_base_out;
+        self.n += 1;
+        pkt
+    }
+
+    /// `av_packet_move_ref(pkt, s->out_pkt)`.
+    fn take_out(&mut self) -> AVPacket {
+        let mut out = self.out_props.take().unwrap_or_default();
+        out.buf = Some(rustmpeg_util::AVBuffer::from_bytes(&self.out_data));
+        out.offset = 0;
+        self.out_data.clear();
+        out
+    }
+
+    /// `drain_packet`: drop `drain_data` bytes from the front of `pkt`,
+    /// shifting pts/dts by `drain_samples` when set.
+    fn drain_packet(pkt: &mut AVPacket, drain_data: usize, drain_samples: i64) {
+        pkt.offset += drain_data;
+        if pkt.dts != AV_NOPTS_VALUE {
+            pkt.dts += drain_samples;
+        }
+        if pkt.pts != AV_NOPTS_VALUE {
+            pkt.pts += drain_samples;
+        }
+    }
+
+    /// `av_bsf_send_packet`: queue one input packet. An empty packet (no data
+    /// and no side data) signals EOF like C; a packet after EOF is `EINVAL`.
+    pub fn send_packet(&mut self, pkt: AVPacket) -> Result<(), i32> {
+        if pkt.size() == 0 && pkt.side_data.is_empty() {
+            self.eof = true;
+            return Ok(());
+        }
+        if self.eof {
+            return Err(-22); // AVERROR(EINVAL): "A non-NULL packet sent after an EOF"
+        }
+        self.queue.push_back(pkt);
+        Ok(())
+    }
+
+    /// `av_bsf_send_packet(ctx, NULL)`.
+    pub fn send_eof(&mut self) {
+        self.eof = true;
+    }
+
+    /// `ff_bsf_get_packet_ref`: pop the queued packet, `EAGAIN` if none is
+    /// queued yet, `EOF` once the stream ended.
+    fn get_packet_ref(&mut self) -> Result<AVPacket, i32> {
+        if self.eof {
+            return Err(AVERROR_EOF);
+        }
+        self.queue.pop_front().ok_or(AVERROR_EAGAIN)
+    }
+
+    /// `rechunk_filter` (`av_bsf_receive_packet`'s filter callback).
+    pub fn receive_packet(&mut self) -> Result<AVPacket, i32> {
+        let nb_samples = self.get_next_nb_samples();
+        let data_size = i64::from(nb_samples) * i64::from(self.sample_size);
+        loop {
+            let in_size = self.in_pkt.as_ref().map_or(0, AVPacket::size);
+            if in_size > 0 {
+                let out_size = self.out_data.len();
+                if out_size > 0 || (in_size as i64) < data_size {
+                    let drain = in_size.min((data_size - out_size as i64).max(0) as usize);
+                    if out_size == 0 {
+                        // av_new_packet(out_pkt, data_size) + copy_props
+                        let mut props = AVPacket::default();
+                        av_packet_copy_props(
+                            &mut props,
+                            self.in_pkt.as_ref().expect("in_pkt non-empty"),
+                        );
+                        self.out_props = Some(props);
+                    }
+                    let bytes = self.in_pkt.as_ref().expect("in_pkt non-empty").data()
+                        [..drain]
+                        .to_vec();
+                    self.out_data.extend_from_slice(&bytes);
+                    let sample_size = self.sample_size;
+                    let empty = {
+                        let src = self.in_pkt.as_mut().expect("in_pkt non-empty");
+                        Self::drain_packet(src, drain, drain as i64 / i64::from(sample_size));
+                        src.size() == 0
+                    };
+                    if empty {
+                        self.in_pkt = None;
+                    }
+                    if self.out_data.len() as i64 == data_size {
+                        let out = self.take_out();
+                        return Ok(self.send_output(nb_samples, out));
+                    }
+                    debug_assert_eq!(self.in_pkt.as_ref().map_or(0, AVPacket::size), 0);
+                } else if (in_size as i64) > data_size {
+                    let mut pkt = self.in_pkt.take().expect("in_pkt");
+                    let mut out = AVPacket::new(&pkt.data()[..data_size as usize]);
+                    av_packet_copy_props(&mut out, &pkt);
+                    Self::drain_packet(&mut pkt, data_size as usize, i64::from(nb_samples));
+                    self.in_pkt = Some(pkt);
+                    return Ok(self.send_output(nb_samples, out));
+                } else {
+                    debug_assert_eq!(in_size as i64, data_size);
+                    let pkt = self.in_pkt.take().expect("in_pkt");
+                    return Ok(self.send_output(nb_samples, pkt));
+                }
+            } else {
+                self.in_pkt = None; // av_packet_unref(in_pkt)
+            }
+
+            match self.get_packet_ref() {
+                Ok(pkt) => {
+                    self.time_base_in = pkt.time_base;
+                    let mut pkt = pkt;
+                    av_packet_rescale_ts(&mut pkt, self.time_base_in, self.time_base_out);
+                    self.in_pkt = Some(pkt);
+                }
+                Err(ret) => {
+                    if ret == AVERROR_EOF && !self.out_data.is_empty() {
+                        let mut samples = nb_samples;
+                        if self.pad {
+                            let silence = self.silence_byte();
+                            self.out_data.resize(data_size as usize, silence);
+                        } else {
+                            samples = (self.out_data.len() / self.sample_size as usize) as i32;
+                        }
+                        let out = self.take_out();
+                        return Ok(self.send_output(samples, out));
+                    }
+                    return Err(ret);
+                }
+            }
+        }
+    }
+
+    /// `flush`: `av_bsf_flush` (drops the queued packet and EOF state)
+    /// followed by the filter's `flush` callback (unrefs in/out, `n = 0`).
+    pub fn flush(&mut self) {
+        self.queue.clear();
+        self.eof = false;
+        self.in_pkt = None;
+        self.out_data.clear();
+        self.out_props = None;
+        self.n = 0;
     }
 }
 
@@ -3503,5 +3932,174 @@ mod tests {
     fn av_double2int_is_ieee_bits() {
         assert_eq!(av_double2int(1.0), 0x3ff0_0000_0000_0000);
         assert_eq!(av_double2int(0.0), 0);
+    }
+
+    // ---------------------------------------------------------- pcm_rechunk
+
+    fn mono_s16_par(rate: i32) -> AVCodecParameters {
+        let mut par = AVCodecParameters::new(AVMEDIA_TYPE_AUDIO, AV_CODEC_ID_PCM_S16LE);
+        par.sample_rate = rate;
+        par.ch_layout = ChannelLayout::from_mask(0x4); // mono
+        par
+    }
+
+    fn packet_of(data: &[u8], pts: i64) -> AVPacket {
+        let mut p = AVPacket::new(data);
+        p.pts = pts;
+        p.dts = pts;
+        p.time_base = AVRational::new(1, 48000);
+        p
+    }
+
+    /// Every packet `bsf` outputs right now (`Ok` until EAGAIN/EOF).
+    fn drain_outputs(bsf: &mut PcmRechunk) -> Vec<AVPacket> {
+        let mut out = Vec::new();
+        loop {
+            match bsf.receive_packet() {
+                Ok(p) => out.push(p),
+                Err(_) => break,
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn pcm_rechunk_accumulates_and_pads() {
+        let mut bsf = PcmRechunk::new();
+        bsf.nb_out_samples = 8;
+        bsf.init(&mono_s16_par(48000)).unwrap();
+        assert_eq!(bsf.sample_size(), 2);
+        assert_eq!(bsf.time_base_out(), AVRational::new(1, 48000));
+
+        // 10 samples in packets of 3 (last one 1 sample).
+        let pcm: Vec<u8> = (0..10u16).flat_map(|s| (s * 111).to_le_bytes()).collect();
+        let mut outs = Vec::new();
+        for (i, chunk) in pcm.chunks(6).enumerate() {
+            bsf.send_packet(packet_of(chunk, 100 + 3 * i as i64)).unwrap();
+            outs.extend(drain_outputs(&mut bsf));
+        }
+        bsf.send_eof();
+        outs.extend(drain_outputs(&mut bsf));
+
+        assert_eq!(outs.len(), 2);
+        assert_eq!(outs[0].data(), &pcm[..16]);
+        assert_eq!(outs[0].duration, 8);
+        assert_eq!(outs[0].pts, 100);
+        // The second chunk starts inside the 3rd input packet, whose pts was
+        // shifted by the 2 samples already drained (106 + 2).
+        assert_eq!(outs[1].pts, 108);
+        assert_eq!(outs[1].data()[..4], pcm[16..]);
+        assert!(outs[1].data()[4..].iter().all(|&b| b == 0)); // silence
+        assert_eq!(outs[1].duration, 8); // padded to a full chunk
+        assert_eq!(bsf.receive_packet().unwrap_err(), AVERROR_EOF);
+    }
+
+    #[test]
+    fn pcm_rechunk_no_pad_emits_short_tail() {
+        let mut bsf = PcmRechunk::new();
+        bsf.nb_out_samples = 8;
+        bsf.pad = false;
+        bsf.init(&mono_s16_par(48000)).unwrap();
+        bsf.send_packet(packet_of(&[1u8; 20], 0)).unwrap(); // 10 samples
+        let mut outs = drain_outputs(&mut bsf);
+        bsf.send_eof();
+        outs.extend(drain_outputs(&mut bsf));
+        let sizes: Vec<usize> = outs.iter().map(AVPacket::size).collect();
+        assert_eq!(sizes, [16, 4]);
+        assert_eq!(outs[1].duration, 2);
+    }
+
+    #[test]
+    fn pcm_rechunk_frame_rate_sizes() {
+        // 48000 Hz at 30000/1001 fps gives 1601.6 samples per frame, so the
+        // chunk sizes alternate 1602/1601 exactly like av_rescale_q.
+        let mut bsf = PcmRechunk::new();
+        bsf.frame_rate = AVRational::new(30000, 1001);
+        bsf.init(&mono_s16_par(48000)).unwrap();
+        bsf.send_packet(packet_of(&[0u8; 40000], 0)).unwrap();
+        let outs = drain_outputs(&mut bsf);
+        let sizes: Vec<usize> = outs.iter().take(5).map(AVPacket::size).collect();
+        assert_eq!(sizes, [3204, 3202, 3204, 3202, 3204]);
+        for p in &outs {
+            assert_eq!(p.duration, (p.size() / 2) as i64);
+        }
+    }
+
+    #[test]
+    fn pcm_rechunk_init_errors() {
+        let mut bsf = PcmRechunk::new();
+        // not in the filter's codec list
+        let par = AVCodecParameters::new(AVMEDIA_TYPE_AUDIO, AV_CODEC_ID_MPEG2VIDEO);
+        assert_eq!(bsf.init(&par).unwrap_err(), -22);
+        // sample rate 0
+        assert_eq!(bsf.init(&mono_s16_par(0)).unwrap_err(), -22);
+        // no channels
+        let mut par = mono_s16_par(48000);
+        par.ch_layout = ChannelLayout::default();
+        assert_eq!(bsf.init(&par).unwrap_err(), -22);
+        // min_samples <= 0
+        let mut bsf = PcmRechunk::new();
+        bsf.nb_out_samples = 0;
+        assert_eq!(bsf.init(&mono_s16_par(48000)).unwrap_err(), -22);
+        // frame_rate so high that one tick rescales to 0 samples
+        let mut bsf = PcmRechunk::new();
+        bsf.frame_rate = AVRational::new(1, 100000);
+        assert_eq!(bsf.init(&mono_s16_par(48000)).unwrap_err(), -22);
+    }
+
+    #[test]
+    fn pcm_rechunk_send_after_eof() {
+        let mut bsf = PcmRechunk::new();
+        bsf.nb_out_samples = 4;
+        bsf.init(&mono_s16_par(48000)).unwrap();
+        bsf.send_eof();
+        assert_eq!(bsf.send_packet(packet_of(&[0u8; 8], 0)).unwrap_err(), -22);
+        assert_eq!(bsf.receive_packet().unwrap_err(), AVERROR_EOF);
+        // An empty packet is EOF as well (AVPACKET_IS_EMPTY).
+        let mut bsf = PcmRechunk::new();
+        bsf.init(&mono_s16_par(48000)).unwrap();
+        bsf.send_packet(AVPacket::new(&[])).unwrap();
+        assert_eq!(bsf.receive_packet().unwrap_err(), AVERROR_EOF);
+    }
+
+    #[test]
+    fn pcm_rechunk_flush_resets() {
+        let mut bsf = PcmRechunk::new();
+        bsf.nb_out_samples = 8;
+        bsf.init(&mono_s16_par(48000)).unwrap();
+        bsf.send_packet(packet_of(&[1u8; 10], 0)).unwrap();
+        assert!(drain_outputs(&mut bsf).is_empty()); // 5 samples buffered
+        bsf.flush();
+        bsf.send_packet(packet_of(&[2u8; 16], 0)).unwrap();
+        let outs = drain_outputs(&mut bsf);
+        assert_eq!(outs.len(), 1);
+        assert_eq!(outs[0].data(), &[2u8; 16]);
+        assert_eq!(outs[0].duration, 8);
+    }
+
+    #[test]
+    fn audio_rechunker_matches_gxf_muxer() {
+        let bsf = GxfMuxer::audio_rechunker(&mono_s16_par(48000)).unwrap();
+        assert_eq!(bsf.nb_out_samples, GXF_SAMPLES_PER_FRAME);
+        assert!(bsf.pad);
+        assert_eq!(bsf.sample_size(), 2);
+        assert_eq!(bsf.time_base_out(), AVRational::new(1, 48000));
+    }
+
+    #[test]
+    fn mux_nonseekable_rejected() {
+        let mut ctx = video_ctx("out.gxf", 480, AV_CODEC_ID_MPEG2VIDEO);
+        let mut mux = GxfMuxer::new();
+        assert_eq!(GxfMuxer::default().pb_seekable, AVIO_SEEKABLE_NORMAL);
+        mux.pb_seekable = 0; // a pipe
+        let mut io = MemoryIo::new_writable();
+        assert_eq!(
+            mux.write_header(&mut ctx, &mut io).unwrap_err(),
+            AVERROR_PATCHWELCOME
+        );
+        assert!(io.as_bytes().is_empty());
+        // The same muxer accepts a seekable output.
+        mux.pb_seekable = AVIO_SEEKABLE_NORMAL;
+        mux.write_header(&mut ctx, &mut io).unwrap();
     }
 }
