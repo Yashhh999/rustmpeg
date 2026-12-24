@@ -416,6 +416,87 @@ fn packed_yuv_and_float_gray_output_paths_are_ported() {
 }
 
 #[test]
+fn packed_yuv_inputs_are_ported() {
+    // input.c readers for the 8-bit AYUV/VUYA/VUYX/UYVA family and the
+    // 16-bit packed YUV family (XV30/V30X, XV36, XV48, AYUV64, Y210/Y212/
+    // Y216), with and without an alpha destination, scaled and fast bilinear.
+    for (src_name, dst_name) in [
+        ("ayuv", "yuv420p"),
+        ("ayuv", "yuva420p"),
+        ("ayuv", "rgba"),
+        ("vuya", "yuv420p"),
+        ("vuya", "yuva420p"),
+        ("vuyx", "yuv420p"),
+        ("vuyx", "rgba"),
+        ("uyva", "yuv420p"),
+        ("uyva", "yuva420p"),
+        ("ayuv64le", "yuv420p"),
+        ("ayuv64le", "yuva420p"),
+        ("ayuv64be", "yuv420p"),
+        ("ayuv64be", "yuva420p"),
+        ("ayuv64be", "rgba"),
+        ("xv30le", "yuv420p"),
+        ("v30xle", "yuv420p"),
+        ("xv36le", "yuv420p"),
+        ("xv36be", "yuv420p"),
+        ("xv48le", "yuv420p"),
+        ("xv48be", "yuv420p"),
+        ("y210le", "yuv420p"),
+        ("y210le", "yuv422p"),
+        ("y212le", "yuv420p"),
+        ("y216le", "yuv420p"),
+        ("ayuv64le", "yuv420p16le"),
+    ] {
+        let src_fmt = fmt_by_name(src_name);
+        let dst_fmt = fmt_by_name(dst_name);
+        let src = zero_frame(src_fmt, 16, 12);
+        for (dw, dh, flags) in [(16, 12, 4), (20, 18, 4), (17, 13, 4), (20, 18, 1)] {
+            let ctx = SwsContext::new(16, 12, src_fmt, dw, dh, dst_fmt, flags);
+            let out = sws_scale_frame(&src, &ctx).unwrap_or_else(|e| {
+                panic!("{src_name}->{dst_name} {dw}x{dh} flags {flags}: {}", e.code())
+            });
+            assert_eq!(out.width, dw);
+            assert_eq!(out.height, dh);
+        }
+    }
+}
+
+#[test]
+fn packed_float_rgb_inputs_are_ported() {
+    // input.c readers for RGBF32/RGBF16/RGBAF16 (LE/BE): full and half chroma
+    // readers, alpha reader, 15- and 19-bit hscale paths.
+    for (src_name, dst_name) in [
+        ("rgbf32le", "yuv420p"),
+        ("rgbf32be", "yuv420p"),
+        ("rgbf32le", "yuv444p"),
+        ("rgbf32le", "rgb24"),
+        ("rgbf32le", "yuv420p16le"),
+        ("rgbf16le", "yuv420p"),
+        ("rgbf16be", "yuv420p"),
+        ("rgbf16le", "yuv444p"),
+        ("rgbf16le", "rgba"),
+        ("rgbaf16le", "yuv420p"),
+        ("rgbaf16le", "yuva420p"),
+        ("rgbaf16be", "yuva420p"),
+        ("rgbaf16be", "yuv444p"),
+        ("rgbaf16le", "rgba"),
+        ("rgbaf16le", "yuva420p10le"),
+    ] {
+        let src_fmt = fmt_by_name(src_name);
+        let dst_fmt = fmt_by_name(dst_name);
+        let src = zero_frame(src_fmt, 16, 12);
+        for (dw, dh, flags) in [(16, 12, 4), (20, 18, 4), (17, 13, 4)] {
+            let ctx = SwsContext::new(16, 12, src_fmt, dw, dh, dst_fmt, flags);
+            let out = sws_scale_frame(&src, &ctx).unwrap_or_else(|e| {
+                panic!("{src_name}->{dst_name} {dw}x{dh} flags {flags}: {}", e.code())
+            });
+            assert_eq!(out.width, dw);
+            assert_eq!(out.height, dh);
+        }
+    }
+}
+
+#[test]
 fn half_float_planar_rgb_inputs_are_ported() {
     // GBRPF16/GBRAPF16 (LE and BE) go through the general graph's half-float
     // readers (`planar_rgbf16_to_y/_uv/_a`, `half2float` tables).

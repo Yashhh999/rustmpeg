@@ -241,6 +241,302 @@ fn planar_rgb_in_kind(fmt: i32) -> Option<PlanarRgbIn> {
     }
 }
 
+/// Raw line produced by an input conversion function that writes 8-bit or
+/// 16-bit samples.
+#[derive(Debug, Clone)]
+enum InputLine {
+    U8(Vec<u8>),
+    U16(Vec<u16>),
+}
+
+/// Packed YUV inputs of `input.c` (`read_ayuv_*`, `read_vuyx_*`,
+/// `read_uyva_*`, `read_*v30*`, `read_xv36*`, `ayuv64_*`, `y21xle_wrapper`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PackedYuvIn {
+    Ayuv,
+    Vuya,
+    Vuyx,
+    Uyva,
+    Y210Le,
+    Y212Le,
+    Y216Le,
+    Xv30Le,
+    V30xLe,
+    Xv36Le,
+    Xv36Be,
+    Xv48Le,
+    Xv48Be,
+    Ayuv64Le,
+    Ayuv64Be,
+}
+
+impl PackedYuvIn {
+    pub fn from_fmt(fmt: i32) -> Option<Self> {
+        match fmt {
+            fmt::AV_PIX_FMT_AYUV => Some(Self::Ayuv),
+            fmt::AV_PIX_FMT_VUYA => Some(Self::Vuya),
+            fmt::AV_PIX_FMT_VUYX => Some(Self::Vuyx),
+            fmt::AV_PIX_FMT_UYVA => Some(Self::Uyva),
+            fmt::AV_PIX_FMT_Y210LE => Some(Self::Y210Le),
+            fmt::AV_PIX_FMT_Y212LE => Some(Self::Y212Le),
+            fmt::AV_PIX_FMT_Y216LE => Some(Self::Y216Le),
+            fmt::AV_PIX_FMT_XV30LE => Some(Self::Xv30Le),
+            fmt::AV_PIX_FMT_V30XLE => Some(Self::V30xLe),
+            fmt::AV_PIX_FMT_XV36LE => Some(Self::Xv36Le),
+            fmt::AV_PIX_FMT_XV36BE => Some(Self::Xv36Be),
+            fmt::AV_PIX_FMT_XV48LE => Some(Self::Xv48Le),
+            fmt::AV_PIX_FMT_XV48BE => Some(Self::Xv48Be),
+            fmt::AV_PIX_FMT_AYUV64LE => Some(Self::Ayuv64Le),
+            fmt::AV_PIX_FMT_AYUV64BE => Some(Self::Ayuv64Be),
+            _ => None,
+        }
+    }
+
+    /// Component bit depth (`comp[0].depth` upstream, also `srcBpc` since
+    /// these are not RGB formats).
+    fn depth(self) -> i32 {
+        match self {
+            Self::Ayuv | Self::Vuya | Self::Vuyx | Self::Uyva => 8,
+            Self::Y210Le | Self::Xv30Le | Self::V30xLe => 10,
+            Self::Y212Le | Self::Xv36Le | Self::Xv36Be => 12,
+            Self::Y216Le | Self::Xv48Le | Self::Xv48Be | Self::Ayuv64Le | Self::Ayuv64Be => 16,
+        }
+    }
+
+    /// `lumToYV12` of `ff_sws_init_input_funcs`.
+    fn read_y(self, data: &[u8], width: i32) -> InputLine {
+        let n = width as usize;
+        match self {
+            Self::Ayuv | Self::Uyva => InputLine::U8((0..n).map(|i| data[4 * i + 1]).collect()),
+            Self::Vuya | Self::Vuyx => {
+                InputLine::U8((0..n).map(|i| data[4 * i + 2]).collect())
+            }
+            Self::Ayuv64Le => InputLine::U16(
+                (0..n)
+                    .map(|i| read_u16_at(data, 4 * i + 1, false))
+                    .collect(),
+            ),
+            Self::Ayuv64Be => InputLine::U16(
+                (0..n)
+                    .map(|i| read_u16_at(data, 4 * i + 1, true))
+                    .collect(),
+            ),
+            Self::Xv48Le => InputLine::U16(
+                (0..n)
+                    .map(|i| read_u16_at(data, 4 * i + 1, false))
+                    .collect(),
+            ),
+            Self::Xv48Be => InputLine::U16(
+                (0..n)
+                    .map(|i| read_u16_at(data, 4 * i + 1, true))
+                    .collect(),
+            ),
+            Self::Xv36Le => InputLine::U16(
+                (0..n)
+                    .map(|i| read_u16_at(data, 4 * i + 1, false) >> 4)
+                    .collect(),
+            ),
+            Self::Xv36Be => InputLine::U16(
+                (0..n)
+                    .map(|i| read_u16_at(data, 4 * i + 1, true) >> 4)
+                    .collect(),
+            ),
+            Self::Xv30Le => InputLine::U16(
+                (0..n)
+                    .map(|i| ((read_u32_le_at(data, i) >> 10) & 0x3FF) as u16)
+                    .collect(),
+            ),
+            Self::V30xLe => InputLine::U16(
+                (0..n)
+                    .map(|i| ((read_u32_le_at(data, i) >> 12) & 0x3FF) as u16)
+                    .collect(),
+            ),
+            Self::Y210Le => InputLine::U16(
+                (0..n)
+                    .map(|i| read_u16_at(data, 2 * i, false) >> 6)
+                    .collect(),
+            ),
+            Self::Y212Le => InputLine::U16(
+                (0..n)
+                    .map(|i| read_u16_at(data, 2 * i, false) >> 4)
+                    .collect(),
+            ),
+            Self::Y216Le => InputLine::U16(
+                (0..n)
+                    .map(|i| read_u16_at(data, 2 * i, false))
+                    .collect(),
+            ),
+        }
+    }
+
+    /// `chrToYV12` of `ff_sws_init_input_funcs`.
+    fn read_uv(self, data: &[u8], width: i32) -> (InputLine, InputLine) {
+        let n = width as usize;
+        match self {
+            Self::Ayuv => (
+                InputLine::U8((0..n).map(|i| data[4 * i + 2]).collect()),
+                InputLine::U8((0..n).map(|i| data[4 * i + 3]).collect()),
+            ),
+            Self::Vuya | Self::Vuyx => (
+                InputLine::U8((0..n).map(|i| data[4 * i + 1]).collect()),
+                InputLine::U8((0..n).map(|i| data[4 * i]).collect()),
+            ),
+            Self::Uyva => (
+                InputLine::U8((0..n).map(|i| data[4 * i]).collect()),
+                InputLine::U8((0..n).map(|i| data[4 * i + 2]).collect()),
+            ),
+            Self::Ayuv64Le | Self::Xv48Le => {
+                let (u_off, v_off) = if self == Self::Ayuv64Le {
+                    (2, 3)
+                } else {
+                    (0, 2)
+                };
+                (
+                    InputLine::U16(
+                        (0..n)
+                            .map(|i| read_u16_at(data, 4 * i + u_off, false))
+                            .collect(),
+                    ),
+                    InputLine::U16(
+                        (0..n)
+                            .map(|i| read_u16_at(data, 4 * i + v_off, false))
+                            .collect(),
+                    ),
+                )
+            }
+            Self::Ayuv64Be | Self::Xv48Be => {
+                let (u_off, v_off) = if self == Self::Ayuv64Be {
+                    (2, 3)
+                } else {
+                    (0, 2)
+                };
+                (
+                    InputLine::U16(
+                        (0..n)
+                            .map(|i| read_u16_at(data, 4 * i + u_off, true))
+                            .collect(),
+                    ),
+                    InputLine::U16(
+                        (0..n)
+                            .map(|i| read_u16_at(data, 4 * i + v_off, true))
+                            .collect(),
+                    ),
+                )
+            }
+            Self::Xv36Le => (
+                InputLine::U16(
+                    (0..n)
+                        .map(|i| read_u16_at(data, 4 * i, false) >> 4)
+                        .collect(),
+                ),
+                InputLine::U16(
+                    (0..n)
+                        .map(|i| read_u16_at(data, 4 * i + 2, false) >> 4)
+                        .collect(),
+                ),
+            ),
+            Self::Xv36Be => (
+                InputLine::U16(
+                    (0..n)
+                        .map(|i| read_u16_at(data, 4 * i, true) >> 4)
+                        .collect(),
+                ),
+                InputLine::U16(
+                    (0..n)
+                        .map(|i| read_u16_at(data, 4 * i + 2, true) >> 4)
+                        .collect(),
+                ),
+            ),
+            Self::Xv30Le => {
+                let uv: Vec<u32> = (0..n).map(|i| read_u32_le_at(data, i)).collect();
+                (
+                    InputLine::U16(uv.iter().map(|&v| (v & 0x3FF) as u16).collect()),
+                    InputLine::U16(uv.iter().map(|&v| ((v >> 20) & 0x3FF) as u16).collect()),
+                )
+            }
+            Self::V30xLe => {
+                let uv: Vec<u32> = (0..n).map(|i| read_u32_le_at(data, i)).collect();
+                (
+                    InputLine::U16(uv.iter().map(|&v| ((v >> 2) & 0x3FF) as u16).collect()),
+                    InputLine::U16(uv.iter().map(|&v| ((v >> 22) & 0x3FF) as u16).collect()),
+                )
+            }
+            Self::Y210Le | Self::Y212Le | Self::Y216Le => {
+                let shift = match self {
+                    Self::Y210Le => 6,
+                    Self::Y212Le => 4,
+                    _ => 0,
+                };
+                (
+                    InputLine::U16(
+                        (0..n)
+                            .map(|i| read_u16_at(data, 4 * i + 1, false) >> shift)
+                            .collect(),
+                    ),
+                    InputLine::U16(
+                        (0..n)
+                            .map(|i| read_u16_at(data, 4 * i + 3, false) >> shift)
+                            .collect(),
+                    ),
+                )
+            }
+        }
+    }
+
+    /// `alpToYV12` of `ff_sws_init_input_funcs`, when an alpha reader exists
+    /// and the source carries alpha.
+    fn read_alpha(self, data: &[u8], width: i32) -> Option<InputLine> {
+        let n = width as usize;
+        match self {
+            Self::Ayuv => Some(InputLine::U8((0..n).map(|i| data[4 * i]).collect())),
+            Self::Vuya | Self::Uyva => {
+                Some(InputLine::U8((0..n).map(|i| data[4 * i + 3]).collect()))
+            }
+            Self::Ayuv64Le => Some(InputLine::U16(
+                (0..n)
+                    .map(|i| read_u16_at(data, 4 * i, false))
+                    .collect(),
+            )),
+            Self::Ayuv64Be => Some(InputLine::U16(
+                (0..n)
+                    .map(|i| read_u16_at(data, 4 * i, true))
+                    .collect(),
+            )),
+            _ => None,
+        }
+    }
+}
+
+/// Packed float RGB inputs of `input.c` (`rgbf32*`, `rgbf16*`, `rgbaf16*`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PackedRgbFloatIn {
+    RgbF32 { be: bool },
+    RgbF16 { be: bool },
+    RgbaF16 { be: bool },
+}
+
+impl PackedRgbFloatIn {
+    fn from_fmt(fmt: i32) -> Option<Self> {
+        match fmt {
+            fmt::AV_PIX_FMT_RGBF32BE => Some(Self::RgbF32 { be: true }),
+            fmt::AV_PIX_FMT_RGBF32LE => Some(Self::RgbF32 { be: false }),
+            fmt::AV_PIX_FMT_RGBF16BE => Some(Self::RgbF16 { be: true }),
+            fmt::AV_PIX_FMT_RGBF16LE => Some(Self::RgbF16 { be: false }),
+            fmt::AV_PIX_FMT_RGBAF16BE => Some(Self::RgbaF16 { be: true }),
+            fmt::AV_PIX_FMT_RGBAF16LE => Some(Self::RgbaF16 { be: false }),
+            _ => None,
+        }
+    }
+
+    fn components(self) -> usize {
+        if matches!(self, Self::RgbaF16 { .. }) {
+            4
+        } else {
+            3
+        }
+    }
+}
+
 /// Luma/alpha input conversion functions.
 #[derive(Debug, Clone, Copy)]
 pub enum LumIn {
@@ -262,6 +558,11 @@ pub enum LumIn {
         components: usize,
         be: bool,
     },
+    /// Packed YUV family (`AYUV`/`VUYA`/`VUYX`/`UYVA`, `Y210`/`Y212`/
+    /// `Y216`, `XV30`/`V30X`, `XV36`, `XV48`, `AYUV64`).
+    PackedYuv(PackedYuvIn),
+    /// Packed float RGB (`RGBF32`/`RGBF16`/`RGBAF16`, LE/BE).
+    PackedRgbFloat(PackedRgbFloatIn),
     /// Semi-planar 16-bit luma (P010/P016): `p010LEToY_c` / `p016LEToY_c`.
     P01x { shift: i32, be: bool },
     /// Planar RGB(A) luma: plane 0 is G, plane 1 B, plane 2 R.
@@ -288,6 +589,14 @@ pub enum ChrIn {
     Vyu444,
     /// Packed UYVY422: U at bytes 0,4,..., V at bytes 2,6,...
     Uyvy422,
+    /// Packed YUV family: chroma samples are deinterleaved from plane 0.
+    PackedYuv(PackedYuvIn),
+    /// Packed float RGB chroma (`rgbf32*_to_uv[_half]_c`,
+    /// `rgbf16*ToUV[_half]_c`, `rgbaf16*ToUV[_half]_c`).
+    PackedRgbFloat {
+        target: PackedRgbFloatIn,
+        half: bool,
+    },
     /// Semi-planar NV12: interleaved UV in plane 1.
     Nv12,
     /// Semi-planar NV21: interleaved VU in plane 1.
@@ -362,6 +671,16 @@ fn read_u16_at(data: &[u8], idx: usize, be: bool) -> u16 {
     } else {
         u16::from_le_bytes([data[2 * idx], data[2 * idx + 1]])
     }
+}
+
+/// Read the `idx`-th little-endian 32-bit sample.
+fn read_u32_le_at(data: &[u8], idx: usize) -> u32 {
+    u32::from_le_bytes([
+        data[4 * idx],
+        data[4 * idx + 1],
+        data[4 * idx + 2],
+        data[4 * idx + 3],
+    ])
 }
 
 /// 15/16/12-bit packed RGB input parameters, for both endiannesses. The
@@ -955,7 +1274,13 @@ impl GeneralCtx {
         desc(dst_fmt).ok_or(SwsError(-22))?;
 
         // ---- input functions -------------------------------------------
-        let lum_in = if let Some((bgr, components)) = rgb64_kind(src_fmt) {
+        let packed_yuv = PackedYuvIn::from_fmt(src_fmt);
+        let packed_rgb_float = PackedRgbFloatIn::from_fmt(src_fmt);
+        let lum_in = if let Some(p) = packed_yuv {
+            LumIn::PackedYuv(p)
+        } else if let Some(t) = packed_rgb_float {
+            LumIn::PackedRgbFloat(t)
+        } else if let Some((bgr, components)) = rgb64_kind(src_fmt) {
             LumIn::Rgb64 {
                 bgr,
                 components,
@@ -1012,6 +1337,13 @@ impl GeneralCtx {
         };
         let chr_in = if fmt::is_gray(src_fmt) {
             ChrIn::Ones
+        } else if let Some(p) = packed_yuv {
+            ChrIn::PackedYuv(p)
+        } else if let Some(target) = packed_rgb_float {
+            ChrIn::PackedRgbFloat {
+                target,
+                half: sws.chr_src_h_sub > 0,
+            }
         } else if let Some((bgr, components)) = rgb64_kind(src_fmt) {
             let be = fmt::is_be(src_fmt);
             if sws.chr_src_h_sub > 0 {
@@ -1140,6 +1472,7 @@ impl GeneralCtx {
         // deinterleave are rejected instead of reading missing planes.
         if fmt::is_yuv(src_fmt)
             && !fmt::is_planar(src_fmt)
+            && packed_yuv.is_none()
             && !matches!(
                 src_fmt,
                 AV_PIX_FMT_YUYV422
@@ -2037,6 +2370,126 @@ impl GeneralCtx {
             .collect()
     }
 
+    /// One sample of a packed float RGB input, clamped and rounded to 16 bits
+    /// (`lrintf(av_clipf(65535.0f * x, 0.0f, 65535.0f))`).
+    fn packed_rgb_float_component(
+        &self,
+        data: &[u8],
+        idx: usize,
+        target: PackedRgbFloatIn,
+    ) -> u16 {
+        let value = match target {
+            PackedRgbFloatIn::RgbF32 { be } => self.read_f32_at(data, idx, be),
+            PackedRgbFloatIn::RgbF16 { be } | PackedRgbFloatIn::RgbaF16 { be } => {
+                self.read_f16_at(data, idx, be)
+            }
+        };
+        Self::float_to_u16(value) as u16
+    }
+
+    /// `rgbf32*_to_y_c`, `rgbf16*ToY_c`, `rgbaf16*ToY_c` (input.c).
+    fn packed_rgb_float_to_y(
+        &self,
+        data: &[u8],
+        width: i32,
+        target: PackedRgbFloatIn,
+    ) -> Vec<u16> {
+        let (ry, gy, by) = (
+            self.rgb2yuv[RY_IDX],
+            self.rgb2yuv[GY_IDX],
+            self.rgb2yuv[BY_IDX],
+        );
+        let comps = target.components();
+        let round = 0x2001u32 << (RGB2YUV_SHIFT - 1);
+        (0..width as usize)
+            .map(|i| {
+                let base = comps * i;
+                let r = self.packed_rgb_float_component(data, base, target) as u32;
+                let g = self.packed_rgb_float_component(data, base + 1, target) as u32;
+                let b = self.packed_rgb_float_component(data, base + 2, target) as u32;
+                let acc = (ry as u32)
+                    .wrapping_mul(r)
+                    .wrapping_add((gy as u32).wrapping_mul(g))
+                    .wrapping_add((by as u32).wrapping_mul(b))
+                    .wrapping_add(round);
+                ((acc as i32) >> RGB2YUV_SHIFT) as u16
+            })
+            .collect()
+    }
+
+    /// `rgbf32*_to_uv[_half]_c`, `rgbf16*ToUV[_half]_c`,
+    /// `rgbaf16*ToUV[_half]_c` (input.c).
+    fn packed_rgb_float_to_uv(
+        &self,
+        data: &[u8],
+        width: i32,
+        target: PackedRgbFloatIn,
+        half: bool,
+    ) -> (Vec<u16>, Vec<u16>) {
+        let (ru, gu, bu) = (
+            self.rgb2yuv[RU_IDX],
+            self.rgb2yuv[GU_IDX],
+            self.rgb2yuv[BU_IDX],
+        );
+        let (rv, gv, bv) = (
+            self.rgb2yuv[RV_IDX],
+            self.rgb2yuv[GV_IDX],
+            self.rgb2yuv[BV_IDX],
+        );
+        let comps = target.components();
+        let round = 0x10001u32 << (RGB2YUV_SHIFT - 1);
+        let mut u = vec![0u16; width as usize];
+        let mut v = vec![0u16; width as usize];
+        for i in 0..width as usize {
+            let (r, g, b) = if half {
+                let base0 = 2 * comps * i;
+                let base1 = base0 + comps;
+                let r0 = self.packed_rgb_float_component(data, base0, target) as i32;
+                let r1 = self.packed_rgb_float_component(data, base1, target) as i32;
+                let g0 = self.packed_rgb_float_component(data, base0 + 1, target) as i32;
+                let g1 = self.packed_rgb_float_component(data, base1 + 1, target) as i32;
+                let b0 = self.packed_rgb_float_component(data, base0 + 2, target) as i32;
+                let b1 = self.packed_rgb_float_component(data, base1 + 2, target) as i32;
+                ((r0 + r1) >> 1, (g0 + g1) >> 1, (b0 + b1) >> 1)
+            } else {
+                let base = comps * i;
+                (
+                    self.packed_rgb_float_component(data, base, target) as i32,
+                    self.packed_rgb_float_component(data, base + 1, target) as i32,
+                    self.packed_rgb_float_component(data, base + 2, target) as i32,
+                )
+            };
+            let r = r as u32;
+            let g = g as u32;
+            let b = b as u32;
+            let acc_u = (ru as u32)
+                .wrapping_mul(r)
+                .wrapping_add((gu as u32).wrapping_mul(g))
+                .wrapping_add((bu as u32).wrapping_mul(b))
+                .wrapping_add(round);
+            let acc_v = (rv as u32)
+                .wrapping_mul(r)
+                .wrapping_add((gv as u32).wrapping_mul(g))
+                .wrapping_add((bv as u32).wrapping_mul(b))
+                .wrapping_add(round);
+            u[i] = ((acc_u as i32) >> RGB2YUV_SHIFT) as u16;
+            v[i] = ((acc_v as i32) >> RGB2YUV_SHIFT) as u16;
+        }
+        (u, v)
+    }
+
+    /// `rgbaf16*ToA_c` (input.c).
+    fn packed_rgbaf16_to_alpha(
+        &self,
+        data: &[u8],
+        width: i32,
+        be: bool,
+    ) -> Vec<u16> {
+        (0..width as usize)
+            .map(|i| Self::float_to_u16(self.read_f16_at(data, 4 * i + 3, be)) as u16)
+            .collect()
+    }
+
     /// Convert a native-depth planar row into `u16` samples.
     fn planar_u16_row(&self, src: &AVFrame, plane: usize, row: i32, width: i32) -> Vec<u16> {
         let data = self.src_row(src, plane, row);
@@ -2174,6 +2627,53 @@ impl GeneralCtx {
                     hscale::hscale16to19(&mut out, &conv, &self.h_lum, 16, true);
                 }
             }
+            LumIn::PackedYuv(p) => {
+                let data = self.src_row(src, 0, y);
+                match p.read_y(data, self.src_w) {
+                    InputLine::U8(mut line) => {
+                        if self.dst_bpc <= 14 {
+                            if self.flags & SWS_FAST_BILINEAR != 0 {
+                                line.push(*line.last().unwrap());
+                                hscale::hyscale_fast(
+                                    &mut out,
+                                    &line,
+                                    self.src_w,
+                                    self.h_lum_x_inc,
+                                );
+                            } else {
+                                hscale::hscale8to15(&mut out, &line, &self.h_lum);
+                            }
+                        } else {
+                            hscale::hscale8to19(&mut out, &line, &self.h_lum);
+                        }
+                    }
+                    InputLine::U16(line) => {
+                        let depth = p.depth();
+                        if self.dst_bpc <= 14 {
+                            hscale::hscale16to15(
+                                &mut out,
+                                &line,
+                                &self.h_lum,
+                                depth,
+                                false,
+                            );
+                        } else {
+                            hscale::hscale16to19(
+                                &mut out,
+                                &line,
+                                &self.h_lum,
+                                depth,
+                                false,
+                            );
+                        }
+                    }
+                }
+            }
+            LumIn::PackedRgbFloat(target) => {
+                let data = self.src_row(src, 0, y);
+                let conv = self.packed_rgb_float_to_y(data, self.src_w, target);
+                self.hscale_from_u16(&mut out, &conv, 16);
+            }
             LumIn::P01x { shift, be } => {
                 // `p010LEToY_c` / `p016LEToY_c`: value >> shift, then the
                 // 16-bit hscale with the source depth.
@@ -2275,6 +2775,36 @@ impl GeneralCtx {
                 hscale::hscale16to15(&mut out, &a, &self.h_lum, 16, true);
             } else {
                 hscale::hscale16to19(&mut out, &a, &self.h_lum, 16, true);
+            }
+            return out;
+        }
+        if let LumIn::PackedYuv(p) = self.lum_in {
+            let data = self.src_row(src, 0, y);
+            match p.read_alpha(data, self.src_w) {
+                Some(InputLine::U8(line)) => {
+                    if self.dst_bpc <= 14 {
+                        hscale::hscale8to15(&mut out, &line, &self.h_lum);
+                    } else {
+                        hscale::hscale8to19(&mut out, &line, &self.h_lum);
+                    }
+                }
+                Some(InputLine::U16(line)) => {
+                    let depth = p.depth();
+                    if self.dst_bpc <= 14 {
+                        hscale::hscale16to15(&mut out, &line, &self.h_lum, depth, false);
+                    } else {
+                        hscale::hscale16to19(&mut out, &line, &self.h_lum, depth, false);
+                    }
+                }
+                None => {}
+            }
+            return out;
+        }
+        if let LumIn::PackedRgbFloat(target) = self.lum_in {
+            if let PackedRgbFloatIn::RgbaF16 { be } = target {
+                let data = self.src_row(src, 0, y);
+                let line = self.packed_rgbaf16_to_alpha(data, self.src_w, be);
+                self.hscale_from_u16(&mut out, &line, 16);
             }
             return out;
         }
@@ -2441,6 +2971,80 @@ impl GeneralCtx {
                     } else {
                         hscale::hscale16to19(&mut u, &cu, &self.h_chr, depth, true);
                         hscale::hscale16to19(&mut v, &cv, &self.h_chr, depth, true);
+                    }
+                }
+                ChrIn::PackedYuv(p) => {
+                    let data = self.src_row(src, 0, row);
+                    match p.read_uv(data, self.chr_src_w) {
+                        (InputLine::U8(mut cu), InputLine::U8(mut cv)) => {
+                            if self.dst_bpc <= 14 {
+                                if self.flags & SWS_FAST_BILINEAR != 0 {
+                                    cu.push(*cu.last().unwrap());
+                                    cv.push(*cv.last().unwrap());
+                                    hscale::hcscale_fast(
+                                        &mut u,
+                                        &mut v,
+                                        &cu,
+                                        &cv,
+                                        self.chr_src_w,
+                                        self.h_chr_x_inc,
+                                    );
+                                } else {
+                                    hscale::hscale8to15(&mut u, &cu, &self.h_chr);
+                                    hscale::hscale8to15(&mut v, &cv, &self.h_chr);
+                                }
+                            } else {
+                                hscale::hscale8to19(&mut u, &cu, &self.h_chr);
+                                hscale::hscale8to19(&mut v, &cv, &self.h_chr);
+                            }
+                        }
+                        (InputLine::U16(cu), InputLine::U16(cv)) => {
+                            let depth = p.depth();
+                            if self.dst_bpc <= 14 {
+                                hscale::hscale16to15(
+                                    &mut u,
+                                    &cu,
+                                    &self.h_chr,
+                                    depth,
+                                    false,
+                                );
+                                hscale::hscale16to15(
+                                    &mut v,
+                                    &cv,
+                                    &self.h_chr,
+                                    depth,
+                                    false,
+                                );
+                            } else {
+                                hscale::hscale16to19(
+                                    &mut u,
+                                    &cu,
+                                    &self.h_chr,
+                                    depth,
+                                    false,
+                                );
+                                hscale::hscale16to19(
+                                    &mut v,
+                                    &cv,
+                                    &self.h_chr,
+                                    depth,
+                                    false,
+                                );
+                            }
+                        }
+                        _ => unreachable!("mixed 8-bit/16-bit packed YUV lines"),
+                    }
+                }
+                ChrIn::PackedRgbFloat { target, half } => {
+                    let data = self.src_row(src, 0, row);
+                    let (cu, cv) =
+                        self.packed_rgb_float_to_uv(data, self.chr_src_w, target, half);
+                    if self.dst_bpc <= 14 {
+                        hscale::hscale16to15(&mut u, &cu, &self.h_chr, 16, true);
+                        hscale::hscale16to15(&mut v, &cv, &self.h_chr, 16, true);
+                    } else {
+                        hscale::hscale16to19(&mut u, &cu, &self.h_chr, 16, true);
+                        hscale::hscale16to19(&mut v, &cv, &self.h_chr, 16, true);
                     }
                 }
                 ChrIn::Yuyv422 | ChrIn::Uyvy422 | ChrIn::Yvyu422 | ChrIn::Vyu444 | ChrIn::Nv12 | ChrIn::Nv21 | ChrIn::Nv24 { .. } => {

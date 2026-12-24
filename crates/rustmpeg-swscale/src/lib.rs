@@ -58,14 +58,15 @@
 //! swscale reader or writer for 32-bit integer planar RGB (GBRAP32LE/BE) at
 //! all - `input.c`/`output.c` never list it and the FFmpeg CLI rejects it -
 //! so those formats return `AVERROR(EINVAL)` in both directions. GBRPF16 is
-//! input-only upstream as well. Not ported: direct YUV -> packed RGB
-//! converters for the remaining exotic depths, packed YUV inputs (AYUV/VUYA/
-//! VUYX/UYVA, XV30/V30X, XV36, XV48, AYUV64, Y210/Y212/Y216) and packed
-//! float RGB inputs (RGBF16/RGBAF16/RGBF32), the new-graph-only XYZ12 format
-//! conversion, the YA8 palette cases (unreachable upstream: `usePal` does not
-//! list YA8 - YA8 is handled by the general graph instead), and the
-//! partial-width tails of the 8/4-bit dither converters (see
-//! `tests/convert/README.md`).
+//! input-only upstream as well. Packed YUV inputs (AYUV/VUYA/VUYX/UYVA,
+//! XV30LE/V30XLE, XV36LE/BE, XV48LE/BE, AYUV64LE/BE, Y210LE/Y212LE/Y216LE)
+//! and packed float RGB inputs (RGBF16/RGBAF16/RGBF32 LE/BE) are handled by
+//! the general graph using the `input.c` readers. Not ported: direct
+//! YUV -> packed RGB converters for the remaining exotic depths, the
+//! new-graph-only XYZ12 format conversion, the YA8 palette cases (unreachable
+//! upstream: `usePal` does not list YA8 - YA8 is handled by the general graph
+//! instead), and the partial-width tails of the 8/4-bit dither converters
+//! (see `tests/convert/README.md`).
 //!
 //! See `tests/convert/README.md` for the oracle fixture matrix.
 

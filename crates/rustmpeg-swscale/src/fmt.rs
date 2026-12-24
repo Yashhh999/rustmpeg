@@ -146,6 +146,12 @@ pub const AV_PIX_FMT_XV36LE: i32 = 216;
 pub const AV_PIX_FMT_XV48BE: i32 = 241;
 pub const AV_PIX_FMT_XV48LE: i32 = 242;
 pub const AV_PIX_FMT_V30XLE: i32 = 232;
+pub const AV_PIX_FMT_RGBAF16BE: i32 = 206;
+pub const AV_PIX_FMT_RGBAF16LE: i32 = 207;
+pub const AV_PIX_FMT_RGBF32BE: i32 = 217;
+pub const AV_PIX_FMT_RGBF32LE: i32 = 218;
+pub const AV_PIX_FMT_RGBF16BE: i32 = 233;
+pub const AV_PIX_FMT_RGBF16LE: i32 = 234;
 
 #[inline]
 pub fn desc(fmt: i32) -> Option<&'static PixDesc> {

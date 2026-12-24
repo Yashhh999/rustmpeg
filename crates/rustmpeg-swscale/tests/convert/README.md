@@ -52,6 +52,17 @@ python -c "import numpy as np; np.fromfile('tmp_f32','<f4').astype(np.float16).t
 The reference is then the normal oracle command with `-pix_fmt gbrpf16le` and
 `-i NAME.src`.
 
+Packed float RGB sources (`rgbf32le/be`, `rgbf16le/be`, `rgbaf16le/be`) are
+input-only in FFmpeg 9.1 as well. Their `.src` is built from a `gbrpf32le`
+testsrc2 frame: the G/B/R planes are interleaved to R,G,B for RGBF32, narrowed
+to binary16 for RGBF16, and extended with the `X*4+Y*2` alpha ramp for
+RGBAF16 (written with numpy `<f4`/`>f4`/`<f2`/`>f2`). The reference is the
+normal oracle command with `-pix_fmt` set to the packed float format.
+
+Packed YUV alpha fixtures (`*_alpha_to_*`) use the same `X*4+Y*2` alpha ramp
+converted with `format=ayuv`, `format=vuya`, `format=uyva` or
+`format=ayuv64le/be` before rawvideo output.
+
 Bayer sources have no testsrc2 counterpart; their `.src` is a gray/gray16
 ramp reinterpreted as raw Bayer data, and the reference is generated from
 that exact file:
@@ -278,6 +289,24 @@ high-depth semi-planar input families):
 | `yuv420p_to_0rgb/rgb0/0bgr/bgr0`, `yuv420p_to_0rgb_80x60_bicubic`, `yuv420p_to_0bgr_37x23_bicubic`, `yuva420p_alpha_to_rgb0_80x60_bicubic` | `0rgb`/`rgb0`/`0bgr`/`bgr0` destinations: FFmpeg 9.1's conversion graph treats them as the matching ARGB/RGBA/ABGR/BGRA layout (the X byte carries alpha when the source has alpha, otherwise 255) |
 | `yuva420p_alpha_to_argb`, `yuva420p_alpha_to_abgr` | direct 32-bit `yuva2argb_c` / `yuva2rgba_c` alpha placement for the `_1` layouts (alpha at bit 0) |
 
+Newer additions (the tenth wave - the packed YUV input family and the packed
+float RGB inputs):
+
+| fixture | path exercised |
+| --- | --- |
+| `ayuv/vuya/vuyx/uyva_to_yuv420p`, `ayuv/vuya/uyva_to_rgb24`, `vuyx_to_rgba` | the 8-bit packed AYUV family luma/chroma readers (`read_ayuv_*`, `read_vuyx_*`, `read_uyva_*`) through the 8-bit hscale kernels |
+| `ayuv_alpha_to_yuva420p`, `vuya_alpha_to_yuva420p`, `uyva_alpha_to_yuva420p` | the 8-bit packed alpha readers (`read_ayuv_A_c`, `read_vuya_A_c`) into an alpha destination |
+| `ayuv_to_yuv420p_80x60_bicubic`, `ayuv_to_yuv420p_80x60_fastbilin`, `ayuv_to_yuv420p16le_80x60_bicubic` | 8-bit packed input scaled (X hscale), fast-bilinear (`hyscale_fast`/`hcscale_fast`) and 19-bit destination (`hScale8To19`) |
+| `ayuv64le/be_to_yuv420p`, `ayuv64le_to_rgb24`, `ayuv64le_to_rgba`, `ayuv64le_to_yuv420p_37x23_bicubic`, `ayuv64le_to_yuv420p16le_80x60_bicubic` | AYUV64 LE/BE luma/chroma readers (`read_ayuv64*_Y/_UV`), 16-bit hscale, scaled X path and 19-bit destination |
+| `ayuv64le/be_alpha_to_yuva420p` | AYUV64 alpha reader (`read_ayuv64*_A_c`) |
+| `xv30le_to_yuv420p`, `v30xle_to_yuv420p`, `xv30le_to_yuv420p_80x60_bicubic`, `v30xle_to_rgb24` | XV30LE/V30XLE 10-bit bitfield readers (`read_xv30le_*`, `read_v30xle_*`) |
+| `xv36le/be_to_yuv420p`, `xv36le_to_yuv420p_80x60_bicubic` | XV36LE/BE 12-bit readers (`read_xv36*_*`, 16-bit word `>> 4`) |
+| `xv48le/be_to_yuv420p`, `xv48be_to_rgb24` | XV48LE/BE readers (`read_xv48*_*`, U/V at offsets 0/4) |
+| `y210le_to_yuv420p`, `y212le_to_yuv420p`, `y216le_to_yuv420p`, `y210le_to_yuv422p`, `y210le_to_yuv422p_80x60_bicubic`, `y212le_to_rgb24`, `y216le_to_yuv420p_80x60_bicubic` | Y210/Y212/Y216 4:2:2 packed readers (`y21xle_wrapper`, luma at 4-byte stride, U/V at 8-byte stride) |
+| `rgbf32le/be_to_yuv420p`, `rgbf32le_to_yuv444p`, `rgbf32be_to_yuv444p`, `rgbf32le_to_rgb24`, `rgbf32le_to_yuv420p_80x60_bicubic`, `rgbf32le_to_yuv420p16le_80x60_bicubic` | packed RGBF32 LE/BE luma and full/half chroma readers (`rgbf32*_to_y/_uv[_half]_c`) |
+| `rgbf16le/be_to_yuv420p`, `rgbf16le_to_yuv444p`, `rgbf16be_to_yuv444p`, `rgbf16le_to_rgba`, `rgbf16le_to_yuv420p_37x23_bicubic` | packed RGBF16 LE/BE readers (`rgbf16*ToY/UV[_half]_c`) |
+| `rgbaf16le_to_yuv420p`, `rgbaf16le/be_to_yuva420p`, `rgbaf16be_to_yuv444p`, `rgbaf16le_to_rgba_80x60_bicubic`, `rgbaf16le_to_yuva420p10le_80x60_bicubic` | packed RGBAF16 LE/BE readers including the alpha reader (`rgbaf16*ToA_c`) and 19-bit destination |
+
 ## Limits
 
 * Planar RGB(A) as general-graph *input* is ported for 8-bit GBRP/GBRAP
@@ -307,12 +336,14 @@ high-depth semi-planar input families):
   format-conversion layer (`format.c`/`ops.c`, with the RGB48<->XYZ12
   matrix/gamma tables in `swscale.c`), not in output.c, and are not ported
   here.
-* Packed YUV inputs supported by `input.c` are not ported beyond the
-  general-graph readers for YUYV422/YVYU422/UYVY422/VYU444/YA8 and the
-  semi-planar families listed in the matrix: AYUV/VUYA/VUYX/UYVA,
-  XV30LE/V30XLE, XV36LE/BE, XV48LE/BE, AYUV64LE/BE and
-  Y210LE/Y212LE/Y216LE are still rejected as inputs. Packed float RGB inputs
-  (RGBF16LE/BE, RGBAF16LE/BE, RGBF32LE/BE) are likewise not ported.
+* Packed YUV inputs are now ported for every `input.c` reader: the 8-bit
+  AYUV/VUYA/VUYX/UYVA family, XV30LE/V30XLE, XV36LE/BE, XV48LE/BE,
+  AYUV64LE/BE and Y210LE/Y212LE/Y216LE, alongside the pre-existing
+  YUYV422/YVYU422/UYVY422/VYU444/YA8 and semi-planar families. Packed float
+  RGB inputs are ported for RGBF32LE/BE, RGBF16LE/BE and RGBAF16LE/BE
+  (full/half chroma and alpha readers). RGBAF32 has no reader in
+  `input.c` and is rejected as an input; RGBF16/RGBAF16/RGBF32 remain
+  input-only (no `output.c` writer).
 * The shared `rustmpeg-util` descriptor table has zero component depths for
   RGB565BE/BGR565BE/RGB555BE/BGR555BE/RGB444BE/BGR444BE; `fmt::bits_per_pixel`
   reports the upstream packed sizes (16/15/12) directly so the yuv2rgb tables
