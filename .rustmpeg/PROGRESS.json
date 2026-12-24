@@ -21833,7 +21833,7 @@
    "rust_module": "rustmpeg-formats-aiff/src/demux.rs",
    "status": "DONE",
    "oracle": "PASS",
-   "notes": "Wave-57a: AIFF/AIFF-C demuxer (FORM/AIFF/AIFC, FVER, COMM, SSND, NAME/AUTH/(c) /ANNO, wave, CHAN native/bitmap, APCM, APPL/stoc VADPCMCODES, tag + block_align/block_duration rules, ff_pcm_read_seek). Oracle: 6 ffmpeg 9.1 fixtures packet-size/duration/PTS/metadata/seek parity + byte-identical remux. ID3v2 chunk parse skipped (documented)."
+   "notes": "Wave-57a: AIFF/AIFF-C demuxer (FORM/AIFF/AIFC, FVER, COMM, SSND, NAME/AUTH/(c) /ANNO, wave, CHAN native/bitmap, APCM, APPL/stoc VADPCMCODES, tag + block_align/block_duration rules, ff_pcm_read_seek). Oracle: 6 ffmpeg 9.1 fixtures packet-size/duration/PTS/metadata/seek parity + byte-identical remux. ID3v2 chunk parse skipped (documented). wave-310: AIFF crate: zlib-compressed ID3v2 frames ported (local inflate.rs copy of the mp3 crate's port, DATALEN, COMPRESSION flag, unsync before inflation, dlen/32768 > tlen guard) and NAME/AUTH/(c)/ANNO metadata moved to AVFormatContext::metadata (matching aiffdec/aiffenc get_meta/put_meta; empty chunks set empty strings). Oracle: a real ffmpeg 9.1 AIFF with zlib-compressed ID3v2.4 frames matches ffprobe metadata exactly, metadata.aiff tags land in format metadata, and re-muxes are BYTE-IDENTICAL to ffmpeg's own re-mux oracles (1052/1042/446 bytes). 41 lib + 6 + 4 + 5 tests green. Trap: NAME/ANNO now precede ID3 frames and read_ttag uses AV_DICT_DONT_OVERWRITE, so the older self-remux fixtures were superseded by ffmpeg-remux oracles."
   },
   {
    "c_file": "libavformat/aiffenc.c",
@@ -21842,7 +21842,7 @@
    "rust_module": "rustmpeg-formats-aiff/src/mux.rs",
    "status": "DONE",
    "oracle": "PASS",
-   "notes": "Wave-57a: AIFF/AIFF-C muxer (FORM/FVER/metadata/COMM 80-bit rate/CHAN/SSND, trailer patch_sizes). Oracle: byte-identical output to ffmpeg 9.1 on 6 fixtures (AIFF, AIFC sowt, 24-bit multipacket, 5.1 CHAN, metadata, odd-byte pad). ID3v2/APIC writing documented as not implemented (default off)."
+   "notes": "Wave-57a: AIFF/AIFF-C muxer (FORM/FVER/metadata/COMM 80-bit rate/CHAN/SSND, trailer patch_sizes). Oracle: byte-identical output to ffmpeg 9.1 on 6 fixtures (AIFF, AIFC sowt, 24-bit multipacket, 5.1 CHAN, metadata, odd-byte pad). ID3v2/APIC writing documented as not implemented (default off). wave-310: AIFF crate: zlib-compressed ID3v2 frames ported (local inflate.rs copy of the mp3 crate's port, DATALEN, COMPRESSION flag, unsync before inflation, dlen/32768 > tlen guard) and NAME/AUTH/(c)/ANNO metadata moved to AVFormatContext::metadata (matching aiffdec/aiffenc get_meta/put_meta; empty chunks set empty strings). Oracle: a real ffmpeg 9.1 AIFF with zlib-compressed ID3v2.4 frames matches ffprobe metadata exactly, metadata.aiff tags land in format metadata, and re-muxes are BYTE-IDENTICAL to ffmpeg's own re-mux oracles (1052/1042/446 bytes). 41 lib + 6 + 4 + 5 tests green. Trap: NAME/ANNO now precede ID3 frames and read_ttag uses AV_DICT_DONT_OVERWRITE, so the older self-remux fixtures were superseded by ffmpeg-remux oracles."
   },
   {
    "c_file": "libavformat/aixdec.c",
@@ -27080,7 +27080,7 @@
    "rust_module": "rustmpeg-formats-wav/src/demux.rs",
    "status": "DONE",
    "oracle": "KAT_PASS",
-   "notes": "wave-1 wave-235: LIST/INFO reading wired in (ff_read_riff_info, footer scan after data when seekable, generic metadata conversion) and the RIFX chunk-size read fixed (u32 swap). Oracle: 5 ffmpeg fixtures match ffprobe exactly (UTF-8, odd lengths, RF64+ds64, trailing LIST, native-only tags) and packets match. Traps: read_riff_info's -9 recovery ignores seek failure and eof_reached is sticky; a LIST shorter than 4 is INVALIDDATA; non-INFO LIST types are skipped."
+   "notes": "wave-1 wave-235: LIST/INFO reading wired in (ff_read_riff_info, footer scan after data when seekable, generic metadata conversion) and the RIFX chunk-size read fixed (u32 swap). Oracle: 5 ffmpeg fixtures match ffprobe exactly (UTF-8, odd lengths, RF64+ds64, trailing LIST, native-only tags) and packets match. Traps: read_riff_info's -9 recovery ignores seek failure and eof_reached is sticky; a LIST shorter than 4 is INVALIDDATA; non-INFO LIST types are skipped. wave-309: WAV crate fixes from the audit: peak_output is only allocated after a complete peak block, so no levl chunk is written when fewer samples than peak_block_size arrive (write_peak on with 80 samples produces a plain 204-byte WAV; only produces a 12-byte RIFF/WAVE), peak_write_chunk assigns data_pos to the levl payload when unset, and ALL put_wav_header errors in write_header map to AVERROR(ENOSYS) (patch_trailer still propagates the original error). Oracle: 3 new ffmpeg 9.1 fixtures (peak_on_80 204 B, peak_only_80 12 B, peak_on_256 688 B) remux BYTE-IDENTICALLY; full WAV crate 81 + 7 + 1 + 19 tests, CARGO_EXIT=0. Also confirmed: RF64_AUTO ds64 patching was already implemented, G.729 hack exists, and 9.1 wavenc has NO write_id3v2 option."
   },
   {
    "c_file": "libavformat/wavenc.c",
@@ -27089,7 +27089,7 @@
    "rust_module": "rustmpeg-formats-wav/src/mux.rs (pad fix)",
    "status": "DONE",
    "oracle": "KAT_PASS",
-   "notes": "wave-9 wave-235: LIST/INFO writing wired in (ff_riff_write_info in riff_tags table order, empty values skipped but counted, metadata mutated generic->native) with data_pos/fact_pos following ff_start_tag and patch_sizes fixed (it patched the fourcc, now the size field). Oracle: mux output BYTE-IDENTICAL to ffmpeg 9.1 for a scrambled metadata dictionary. Traps: ff_end_tag sizes before the pad byte; no LIST without metadata. Limit: RF64 muxing remains partial."
+   "notes": "wave-9 wave-235: LIST/INFO writing wired in (ff_riff_write_info in riff_tags table order, empty values skipped but counted, metadata mutated generic->native) with data_pos/fact_pos following ff_start_tag and patch_sizes fixed (it patched the fourcc, now the size field). Oracle: mux output BYTE-IDENTICAL to ffmpeg 9.1 for a scrambled metadata dictionary. Traps: ff_end_tag sizes before the pad byte; no LIST without metadata. Limit: RF64 muxing remains partial. wave-309: WAV crate fixes from the audit: peak_output is only allocated after a complete peak block, so no levl chunk is written when fewer samples than peak_block_size arrive (write_peak on with 80 samples produces a plain 204-byte WAV; only produces a 12-byte RIFF/WAVE), peak_write_chunk assigns data_pos to the levl payload when unset, and ALL put_wav_header errors in write_header map to AVERROR(ENOSYS) (patch_trailer still propagates the original error). Oracle: 3 new ffmpeg 9.1 fixtures (peak_on_80 204 B, peak_only_80 12 B, peak_on_256 688 B) remux BYTE-IDENTICALLY; full WAV crate 81 + 7 + 1 + 19 tests, CARGO_EXIT=0. Also confirmed: RF64_AUTO ds64 patching was already implemented, G.729 hack exists, and 9.1 wavenc has NO write_id3v2 option."
   },
   {
    "c_file": "libavformat/wc3movie.c",

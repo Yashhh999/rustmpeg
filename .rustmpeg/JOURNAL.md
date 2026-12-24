@@ -4193,3 +4193,8 @@
 - [DONE] hcadec.c -> hca.rs, dcaenc.c -> dcaenc.rs, mlpenc.c -> mlpenc.rs (codecs-audio). 11 oracle tests, exit 0: HCA bit-exact (393 frames, 402432 samples/ch, max error 0) plus ATH1/HFR/cipher56 variants; DCA encoder packets byte-identical (default, ADPCM, 5.1); MLP and TrueHD packets byte-identical. Scratch deleted.
 - [DONE] Matroska muxer VFW/ACM/QuickTime CodecPrivate + codec-id selection, flipped_raw_rgb, and the webm_dash_manifest demuxer half (WebmDashManifestDemuxer). Byte-identical CodecPrivate on remux and ffprobe-identical metadata for default/-live/-bandwidth. Full crate 73 lib + all integration tests green; scratch deleted.
 - Traps: HCA vector_fmul_window offset; MLP goto is not an early return and the restart CRC needs a flushed writer copy; DCA negative-offset bitalloc tables; webm_dash initialization_range is first_cluster_pos - 1 and cues_end is inclusive; ff_put_bmp_header compares 9 bytes including NUL.
+
+## wave-309/310 - WAV peak/error fixes; AIFF compressed ID3 + metadata placement (2026-12-24)
+- WAV: levl only written after a complete peak block (80-sample fixture = plain 204-byte WAV; peak_only = 12 bytes), data_pos set when unset, all write_header put_wav_header errors map to ENOSYS. 3 new byte-identical fixtures; full crate green (81+7+1+19). Confirmed 9.1 wavenc has no write_id3v2 option.
+- AIFF: zlib-compressed ID3v2 frames (local inflate.rs) and format-level NAME/AUTH/(c)/ANNO metadata; 4 new oracle tests (compressed-ID3 fixture matches ffprobe, metadata lands on format, re-muxes byte-identical to ffmpeg).
+- Both agents deleted their scratch dirs.
