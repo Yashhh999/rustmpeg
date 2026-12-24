@@ -4188,3 +4188,8 @@
 - Oracle: compiled C harnesses for version/itut35/null, plus live ffmpeg -version, -h decoder=vnull/anull etc., and real encode runs; 46 ITU-T T.35 vectors.
 - Traps: avcodec_license has no prefix (the C prefix trick returns the bare string); empty T.35 buffer returns 0 while [0xFF] is INVALIDDATA and DTG1 consumes one byte after peeking two; null_decode returns avpkt->size and both null callbacks zero got_frame/got_packet.
 - Limits: configuration returns the local build identity; version triple follows the 9.1 oracle (63.24.100) not the registered branch head (63.24.101); T.35 payload conversion helpers skipped.
+
+## wave-308 - Audio batch 22 (HCA dec, DCA enc, MLP/TrueHD enc) + Matroska VFW/ACM mux + webm_dash_manifest demux (2026-12-24)
+- [DONE] hcadec.c -> hca.rs, dcaenc.c -> dcaenc.rs, mlpenc.c -> mlpenc.rs (codecs-audio). 11 oracle tests, exit 0: HCA bit-exact (393 frames, 402432 samples/ch, max error 0) plus ATH1/HFR/cipher56 variants; DCA encoder packets byte-identical (default, ADPCM, 5.1); MLP and TrueHD packets byte-identical. Scratch deleted.
+- [DONE] Matroska muxer VFW/ACM/QuickTime CodecPrivate + codec-id selection, flipped_raw_rgb, and the webm_dash_manifest demuxer half (WebmDashManifestDemuxer). Byte-identical CodecPrivate on remux and ffprobe-identical metadata for default/-live/-bandwidth. Full crate 73 lib + all integration tests green; scratch deleted.
+- Traps: HCA vector_fmul_window offset; MLP goto is not an early return and the restart CRC needs a flushed writer copy; DCA negative-offset bitalloc tables; webm_dash initialization_range is first_cluster_pos - 1 and cues_end is inclusive; ff_put_bmp_header compares 9 bytes including NUL.
