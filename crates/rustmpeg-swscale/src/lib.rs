@@ -34,8 +34,12 @@
 //!   (yuyv422/yvyu422/uyvy422/vyu444/ya8 plus the 8-bit ayuv/vuya/vuyx/uyva
 //!   and monochrome destinations and the 16-bit packed destinations
 //!   y210/y212/y216, xv30/v30x, xv36, xv48, ayuv64 and ya16), semi-planar
-//!   inputs and outputs (nv12/nv21/nv24/nv42/p010le/p016le), 8/15/16/12/30-bit
-//!   packed RGB inputs and outputs (including the ordered-dither writers),
+//!   inputs and outputs (nv12/nv21/nv16/nv24/nv42, p010/p012/p016,
+//!   p210/p212/p216, p410/p412/p416, nv20, both endiannesses for the 16-bit
+//!   families), 8/15/16/12/30-bit packed RGB inputs and outputs (including
+//!   the ordered-dither writers, the BE 15/16/12-bit targets, ARGB/ABGR,
+//!   the 8/4-bit pseudo-RGB writers with error diffusion in full-chroma mode,
+//!   and the 16-bit rgb48/bgr48/rgba64/bgra64 writers, full and 1/2/X taps),
 //!   16-bit packed RGB inputs (rgb48/bgr48/rgba64/bgra64, both endiannesses),
 //!   gray and float-gray outputs (`yuv2plane1/X_float_c`), alpha sources
 //!   (yuva420p -> rgba/bgra, packed RGB(A) -> alpha destinations), 9-16 bit
@@ -43,15 +47,24 @@
 //!   (`yuv2p01xl1/lX/cX`, `yuv2nv12cX_16`), MSB planar YUV destinations
 //!   (`yuv2msbplane1/X`), and planar RGB(A) outputs
 //!   (`yuv2gbrp_full_X_c`, `yuv2gbrpmsb_full_X_c`,
-//!   `yuv2gbrp16_full_X_c`) with bilinear/bicubic/point filters, including
-//!   full-chroma-interpolation outputs and range conversion.
+//!   `yuv2gbrp16_full_X_c`, `yuv2gbrpf32_full_X_c`) with
+//!   bilinear/bicubic/point filters, including full-chroma-interpolation
+//!   outputs and range conversion. The `0rgb`/`rgb0`/`0bgr`/`bgr0`
+//!   destinations are handled as the matching 32-bit packed layouts (the X
+//!   byte carries alpha/max).
 //!
 //! Planar RGB(A) input covers 8-bit, 9-16-bit integer (including the MSB
-//! variants), float32 and half-float GBRP/GBRAP. Not ported: direct YUV ->
-//! packed RGB converters for the remaining exotic depths, 32-bit integer
-//! planar RGB input (GBRAP32), the YA8 palette cases (unreachable upstream:
-//! `usePal` does not list YA8 - YA8 is handled by the general graph instead),
-//! and the partial-width tails of the 8/4-bit dither converters (see
+//! variants), float32 and half-float GBRP/GBRAP. FFmpeg release/9.1 has no
+//! swscale reader or writer for 32-bit integer planar RGB (GBRAP32LE/BE) at
+//! all - `input.c`/`output.c` never list it and the FFmpeg CLI rejects it -
+//! so those formats return `AVERROR(EINVAL)` in both directions. GBRPF16 is
+//! input-only upstream as well. Not ported: direct YUV -> packed RGB
+//! converters for the remaining exotic depths, packed YUV inputs (AYUV/VUYA/
+//! VUYX/UYVA, XV30/V30X, XV36, XV48, AYUV64, Y210/Y212/Y216) and packed
+//! float RGB inputs (RGBF16/RGBAF16/RGBF32), the new-graph-only XYZ12 format
+//! conversion, the YA8 palette cases (unreachable upstream: `usePal` does not
+//! list YA8 - YA8 is handled by the general graph instead), and the
+//! partial-width tails of the 8/4-bit dither converters (see
 //! `tests/convert/README.md`).
 //!
 //! See `tests/convert/README.md` for the oracle fixture matrix.

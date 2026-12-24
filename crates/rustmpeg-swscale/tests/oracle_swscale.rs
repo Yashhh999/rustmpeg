@@ -193,19 +193,134 @@ fn oracle_matrix_byte_exact() {
 
 #[test]
 fn unported_planar_rgb_formats_return_an_error() {
-    // 32-bit integer planar RGB has no ported reader: the general graph must
-    // reject it instead of panicking or reading planes that are not there.
-    // (Half-float GBRP/GBRAP are ported and covered by the oracle matrix.)
+    // 32-bit integer planar RGB has no upstream swscale reader or writer in
+    // release/9.1 (input.c/output.c never list GBRAP32LE/BE), so both
+    // directions must be rejected instead of panicking or reading planes that
+    // are not there. Half-float GBRP/GBRAP output is likewise not provided by
+    // 9.1 (input only).
+    let mut src = AVFrame::new();
+    src.width = 4;
+    src.height = 4;
+    src.format = fmt_by_name("yuv420p");
     for name in ["gbrap32be", "gbrap32le"] {
         let src_fmt = fmt_by_name(name);
-        let mut src = AVFrame::new();
-        src.width = 4;
-        src.height = 4;
-        src.format = src_fmt;
+        let mut in_frame = AVFrame::new();
+        in_frame.width = 4;
+        in_frame.height = 4;
+        in_frame.format = src_fmt;
         let ctx = SwsContext::new(4, 4, src_fmt, 4, 4, fmt_by_name("yuv420p"), 4);
+        match sws_scale_frame(&in_frame, &ctx) {
+            Err(e) => assert_eq!(e.code(), -22, "{name} input"),
+            Ok(_) => panic!("{name} input: expected an error"),
+        }
+        let ctx = SwsContext::new(4, 4, src.format, 4, 4, src_fmt, 4);
         match sws_scale_frame(&src, &ctx) {
-            Err(e) => assert_eq!(e.code(), -22, "{name}"),
-            Ok(_) => panic!("{name}: expected an error"),
+            Err(e) => assert_eq!(e.code(), -22, "{name} output"),
+            Ok(_) => panic!("{name} output: expected an error"),
+        }
+    }
+    for name in ["gbrpf16be", "gbrpf16le", "gbrapf16be", "gbrapf16le"] {
+        let dst_fmt = fmt_by_name(name);
+        let ctx = SwsContext::new(4, 4, src.format, 4, 4, dst_fmt, 4);
+        match sws_scale_frame(&src, &ctx) {
+            Err(e) => assert_eq!(e.code(), -22, "{name} output"),
+            Ok(_) => panic!("{name} output: expected an error"),
+        }
+    }
+}
+
+#[test]
+fn planar_float_rgb_output_paths_are_ported() {
+    // yuv2gbrpf32_full_X_c: GBRPF32/GBRAPF32 destinations (LE/BE), with and
+    // without an alpha source, same size and scaled.
+    for (src_name, dst_name) in [
+        ("yuv420p", "gbrpf32le"),
+        ("yuv420p", "gbrpf32be"),
+        ("yuv420p", "gbrapf32le"),
+        ("yuv420p", "gbrapf32be"),
+        ("yuva420p", "gbrapf32le"),
+        ("yuva420p", "gbrapf32be"),
+    ] {
+        let src_fmt = fmt_by_name(src_name);
+        let dst_fmt = fmt_by_name(dst_name);
+        for (dw, dh) in [(16, 12), (20, 18), (17, 13)] {
+            let src = zero_frame(src_fmt, 16, 12);
+            let ctx = SwsContext::new(16, 12, src_fmt, dw, dh, dst_fmt, 4);
+            let out = sws_scale_frame(&src, &ctx)
+                .unwrap_or_else(|e| panic!("{src_name}->{dst_name} {dw}x{dh}: {}", e.code()));
+            assert_eq!(out.width, dw);
+            assert_eq!(out.height, dh);
+            assert_eq!(out.linesize[0], dw * 4);
+        }
+    }
+}
+
+#[test]
+fn high_depth_semi_planar_inputs_are_ported() {
+    // input.c readers for the P01x family (LE/BE, 4:2:0/4:2:2/4:4:4),
+    // NV16 and 16-bit NV20.
+    let names = [
+        "p010be", "p012le", "p012be", "p016be", "p210le", "p210be", "p212le", "p212be",
+        "p216le", "p216be", "p410le", "p410be", "p412le", "p412be", "p416le", "p416be",
+        "nv16", "nv20le", "nv20be",
+    ];
+    let dst_fmt = fmt_by_name("yuv420p");
+    for name in names {
+        let src_fmt = fmt_by_name(name);
+        let src = zero_frame(src_fmt, 16, 12);
+        for (dw, dh) in [(16, 12), (20, 18)] {
+            let ctx = SwsContext::new(16, 12, src_fmt, dw, dh, dst_fmt, 4);
+            match sws_scale_frame(&src, &ctx) {
+                Ok(_) => {}
+                Err(e) => panic!("{name} {dw}x{dh}: converter error {}", e.code()),
+            }
+        }
+    }
+}
+
+#[test]
+fn packed_rgb_output_writers_are_ported() {
+    // The remaining ff_sws_init_output_funcs packed-RGB writers: ARGB/ABGR,
+    // BE 15/16/12-bit, 8/4-bit pseudo-RGB, and the 16-bit RGB48/RGBA64
+    // family (full and non-full, LE/BE).
+    let names = [
+        "argb",
+        "abgr",
+        "rgb48le",
+        "rgb48be",
+        "bgr48le",
+        "bgr48be",
+        "rgba64le",
+        "rgba64be",
+        "bgra64le",
+        "bgra64be",
+        "rgb565be",
+        "bgr565be",
+        "rgb555be",
+        "bgr555be",
+        "rgb444be",
+        "bgr444be",
+        "rgb8",
+        "bgr8",
+        "rgb4",
+        "bgr4",
+        "rgb4_byte",
+        "bgr4_byte",
+        "0rgb",
+        "rgb0",
+        "0bgr",
+        "bgr0",
+    ];
+    let src_fmt = fmt_by_name("yuv420p");
+    let src = zero_frame(src_fmt, 16, 12);
+    for name in names {
+        let dst_fmt = fmt_by_name(name);
+        for (dw, dh) in [(20, 18), (17, 13)] {
+            let ctx = SwsContext::new(16, 12, src_fmt, dw, dh, dst_fmt, 4);
+            match sws_scale_frame(&src, &ctx) {
+                Ok(_) => {}
+                Err(e) => panic!("{name} {dw}x{dh}: converter error {}", e.code()),
+            }
         }
     }
 }

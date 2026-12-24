@@ -51,6 +51,23 @@ pub const AV_PIX_FMT_GBRAP14BE: i32 = 225;
 pub const AV_PIX_FMT_P016LE: i32 = 169;
 pub const AV_PIX_FMT_P016BE: i32 = 170;
 pub const AV_PIX_FMT_P010BE: i32 = 159;
+pub const AV_PIX_FMT_P012LE: i32 = 209;
+pub const AV_PIX_FMT_P012BE: i32 = 210;
+pub const AV_PIX_FMT_P210LE: i32 = 198;
+pub const AV_PIX_FMT_P210BE: i32 = 197;
+pub const AV_PIX_FMT_P212LE: i32 = 222;
+pub const AV_PIX_FMT_P212BE: i32 = 221;
+pub const AV_PIX_FMT_P216LE: i32 = 202;
+pub const AV_PIX_FMT_P216BE: i32 = 201;
+pub const AV_PIX_FMT_P410LE: i32 = 200;
+pub const AV_PIX_FMT_P410BE: i32 = 199;
+pub const AV_PIX_FMT_P412LE: i32 = 224;
+pub const AV_PIX_FMT_P412BE: i32 = 223;
+pub const AV_PIX_FMT_P416LE: i32 = 204;
+pub const AV_PIX_FMT_P416BE: i32 = 203;
+pub const AV_PIX_FMT_NV16: i32 = 101;
+pub const AV_PIX_FMT_NV20LE: i32 = 102;
+pub const AV_PIX_FMT_NV20BE: i32 = 103;
 pub const AV_PIX_FMT_NV24: i32 = 188;
 pub const AV_PIX_FMT_NV42: i32 = 189;
 pub const AV_PIX_FMT_X2RGB10LE: i32 = 193;
@@ -307,6 +324,45 @@ pub fn is_planar_rgb(fmt: i32) -> bool {
         && desc.comp[2].plane == 1
 }
 
+/// Planar RGB(A) float32 formats (`gbrpf32`/`gbrapf32`, LE/BE). Matched by
+/// id because the shared descriptor table is missing the FLOAT flag on the
+/// big-endian entries.
+#[inline]
+pub fn is_planar_rgb_f32(fmt: i32) -> bool {
+    matches!(
+        fmt,
+        AV_PIX_FMT_GBRPF32LE
+            | AV_PIX_FMT_GBRPF32BE
+            | AV_PIX_FMT_GBRAPF32LE
+            | AV_PIX_FMT_GBRAPF32BE
+    )
+}
+
+/// Planar RGB(A) half-float formats (`gbrpf16`/`gbrapf16`, LE/BE). FFmpeg
+/// 9.1 has no swscale output writer for these (input only).
+#[inline]
+pub fn is_planar_rgb_f16(fmt: i32) -> bool {
+    matches!(
+        fmt,
+        AV_PIX_FMT_GBRPF16LE
+            | AV_PIX_FMT_GBRPF16BE
+            | AV_PIX_FMT_GBRAPF16LE
+            | AV_PIX_FMT_GBRAPF16BE
+    )
+}
+
+/// Formats whose unused ("X") byte carries alpha when converting from an alpha
+/// source: the `0rgb`/`rgb0`/`0bgr`/`bgr0` family behaves like
+/// ARGB/RGBA/ABGR/BGRA in FFmpeg 9.1's conversion graph.
+#[inline]
+pub fn carries_alpha(fmt: i32) -> bool {
+    is_alpha(fmt)
+        || matches!(
+            fmt,
+            AV_PIX_FMT_0RGB | AV_PIX_FMT_RGB0 | AV_PIX_FMT_0BGR | AV_PIX_FMT_BGR0
+        )
+}
+
 /// `isPackedRGB` (swscale_internal.h).
 #[inline]
 pub fn is_packed_rgb(fmt: i32) -> bool {
@@ -486,6 +542,18 @@ pub fn is_endian_swap(pairs: &[(i32, i32)], src: i32, dst: i32) -> bool {
 
 /// `av_get_bits_per_pixel` (pixdesc.c).
 pub fn bits_per_pixel(fmt: i32) -> i32 {
+    // The shared descriptor table has incomplete component entries for the
+    // big-endian 15/16/12-bit packed RGB formats (the last component depth is
+    // 0), while upstream reports the full packed size.
+    match fmt {
+        AV_PIX_FMT_RGB565BE | AV_PIX_FMT_BGR565BE => return 16,
+        AV_PIX_FMT_RGB555BE | AV_PIX_FMT_BGR555BE => return 15,
+        AV_PIX_FMT_RGB444BE | AV_PIX_FMT_BGR444BE => return 12,
+        // Descriptors sum only the three named components, but these formats
+        // store 4 bytes per pixel (the X component is at a 4-byte step).
+        AV_PIX_FMT_0RGB | AV_PIX_FMT_RGB0 | AV_PIX_FMT_0BGR | AV_PIX_FMT_BGR0 => return 32,
+        _ => {}
+    }
     let desc = d(fmt);
     let log2_pixels = desc.log2_chroma_w + desc.log2_chroma_h;
     let mut bits = 0;
@@ -532,4 +600,31 @@ pub fn get_coefficients(colorspace: i32) -> [i32; 4] {
         cs = SWS_CS_DEFAULT;
     }
     YUV2RGB_COEFFS[cs as usize]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn be_packed_rgb_bits_per_pixel() {
+        // The shared descriptors leave the last component's depth at 0 for
+        // these formats; upstream still reports the full packed size.
+        assert_eq!(bits_per_pixel(AV_PIX_FMT_RGB565BE), 16);
+        assert_eq!(bits_per_pixel(AV_PIX_FMT_BGR565BE), 16);
+        assert_eq!(bits_per_pixel(AV_PIX_FMT_RGB555BE), 15);
+        assert_eq!(bits_per_pixel(AV_PIX_FMT_BGR555BE), 15);
+        assert_eq!(bits_per_pixel(AV_PIX_FMT_RGB444BE), 12);
+        assert_eq!(bits_per_pixel(AV_PIX_FMT_BGR444BE), 12);
+        assert_eq!(bits_per_pixel(AV_PIX_FMT_RGB565LE), 16);
+    }
+
+    #[test]
+    fn planar_float_format_predicates() {
+        assert!(is_planar_rgb_f32(AV_PIX_FMT_GBRPF32LE));
+        assert!(is_planar_rgb_f32(AV_PIX_FMT_GBRAPF32BE));
+        assert!(!is_planar_rgb_f32(AV_PIX_FMT_GBRPF16LE));
+        assert!(is_planar_rgb_f16(AV_PIX_FMT_GBRAPF16BE));
+        assert!(!is_planar_rgb_f16(AV_PIX_FMT_GBRAP32LE));
+    }
 }

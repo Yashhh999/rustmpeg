@@ -66,6 +66,15 @@ ffmpeg -f lavfi -i testsrc2=size=64x48 -frames:v 1 \
        -pix_fmt rgba NAME.src
 ```
 
+The `yuva420p_alpha_to_*` fixtures use the same alpha ramp carried into a
+planar YUV+alpha source:
+
+```sh
+ffmpeg -f lavfi -i testsrc2=size=64x48 -frames:v 1 \
+       -vf "format=rgba,geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='X*4+Y*2',format=yuva420p" \
+       -pix_fmt yuva420p NAME.src
+```
+
 ## Matrix
 
 | fixture | path exercised |
@@ -246,6 +255,29 @@ destinations, plus half-float planar RGB(A) input):
 | `gbrpf16le_to_gbrp16le`, `gbrpf16le_to_yuv420p16le` | half-float planar input with a 16-bit destination (19-bit hscale path) |
 | `gbrpf16le_to_rgb24`, `gbrpf16be_to_rgb24`, `gbrapf16le_to_rgba` | half-float planar RGB(A) input to packed RGB(A) output |
 
+Newer additions (the ninth wave - the remaining `output.c` writers and the
+high-depth semi-planar input families):
+
+| fixture | path exercised |
+| --- | --- |
+| `yuv420p_to_gbrpf32le/be`, `yuv420p_to_gbrapf32le/be`, `yuva420p_alpha_to_gbrapf32le`, `yuv420p_to_gbrpf32le_80x60_bicubic`, `yuv420p_to_gbrapf32be_80x60_bicubic`, `yuva420p_alpha_to_gbrapf32be_37x23_bicubic` | `yuv2gbrpf32_full_X_c`: 32-bit float planar RGB(A) output, LE/BE, alpha fill (1.0f) vs alpha source, scaled/odd |
+| `yuv420p_to_rgb48le/be_80x60_bicubic`, `yuv420p_to_bgr48le/be_80x60_bicubic`, `yuv420p_to_rgba64le/be_80x60_bicubic`, `yuv420p_to_bgra64le/be_80x60_bicubic`, `yuva420p_alpha_to_rgba64le_80x60_bicubic` | `yuv2rgba64_X_c_template`: 16-bit packed RGB48/BGR48/RGBA64/BGRA64 output through the general graph, LE/BE, with and without alpha |
+| `yuv420p_to_rgb48le_37x23_bicubic`, `yuv420p_to_rgba64be_37x23_bicubic`, `yuva420p_alpha_to_rgba64le_37x23_bicubic` | `yuv2rgba64_full_X_c_template` (odd width forces `SWS_FULL_CHR_H_INT`) |
+| `yuv420p_to_rgb48le_66x48_bilinear`, `yuva420p_alpha_to_rgba64le_66x48_fastbilin` | `yuv2rgba64_1_c_template` (1-tap luma, 2-tap chroma, non-full) |
+| `yuv420p_to_rgb48le_67x96_bilinear`, `yuva420p_alpha_to_rgba64le_67x96_bilinear` | `yuv2rgba64_full_2_c_template` (odd full output, 2-tap luma+chroma) |
+| `yuv420p_to_rgb48le_67x48_fastbilin`, `yuv420p_to_rgba64le_67x48_bilinear`, `yuva420p_alpha_to_rgba64le_67x48_bilinear` | `yuv2rgba64_full_1_c_template` with `uvalpha != 0` (the unsigned `>> 14` quirk) |
+| `yuv420p_to_argb_80x60_bicubic`, `yuv420p_to_abgr_80x60_bicubic`, `yuva420p_alpha_to_argb/abgr_80x60_bicubic` | `yuv2rgb_X_c_template` for ARGB/ABGR (alpha at bit 0), non-full |
+| `yuv420p_to_argb/abgr_67x48_fastbilin/bilinear`, `yuv420p_to_argb_37x23_bicubic`, `yuv420p_to_abgr_37x23_bicubic`, `yuva420p_alpha_to_argb_37x23_bicubic` | ARGB/ABGR full-chroma writers (`yuv2rgb_full_*`) |
+| `yuv420p_to_rgb565be`, `yuv420p_to_bgr444be` | same-size 15/16/12-bit big-endian destinations; `ff_yuv2rgb_get_func_ptr` only lists native-endian RGB444/BGR444, so 12-bit BE uses the general graph |
+| `yuv420p_to_rgb565be/bgr565be/rgb555be/bgr555be/rgb444be/bgr444be_80x60_bicubic`, `yuv420p_to_rgb565be_80x60_fastbilin`, `yuv420p_to_bgr555be_128x96_bilinear` | big-endian 15/16/12-bit destinations through the general graph (byte-swapped table entries) |
+| `yuv420p_to_rgb8/bgr8/rgb4/bgr4/rgb4_byte/bgr4_byte_80x60_bicubic` | 8/4-bit pseudo-RGB outputs through the general graph (`yuv2rgb8_*`, `yuv2rgb4_*`, `yuv2rgb4b_*`, non-full ordered dithers) |
+| `yuv420p_to_rgb8_67x48_bicubic`, `yuv420p_to_bgr8_67x48_bicubic`, `yuv420p_to_rgb4_byte/bgr4_byte_67x48_bicubic`, `yuva420p_alpha_to_rgb8_67x48_bicubic` | odd width forces full chroma; the full pseudo-RGB writers run the error-diffusion dither (`yuv2rgb_write_full`, `SWS_DITHER_ED`) |
+| `yuv420p_to_rgb8_66x48_bilinear`, `yuv420p_to_bgr8_80x60_bilinear`, `yuv420p_to_rgb4_66x48_fastbilin`, `yuv420p_to_rgb4_byte_66x48_bilinear`, `yuv420p_to_bgr4_byte_80x60_bilinear` | 8/4-bit outputs through the 1/2-tap packed writers |
+| `p010be/p012le/p012be/p016be/p210le/p210be/p212le/p212be/p216le/p216be/p410le/p410be/p412le/p412be/p416le/p416be/nv20le/nv20be/nv16_to_yuv420p` | 16-bit semi-planar inputs: `p010LE/BEToY/UV_c`, `p012LE/BEToY/UV_c`, `p016LE/BEToY/UV_c`; P210/P212/P216/P410/P412/P416 share those readers; NV20 LE/BE (`shift = 0`) and NV16 (`nv12ToUV_c`) |
+| `p010be_to_yuv420p_80x60_bicubic`, `p012be_to_rgb24`, `p210le_to_yuv422p`, `p410le_to_yuv444p`, `nv16_to_rgb24`, `nv20le_to_rgb24`, `p416be_to_yuv444p` | semi-planar inputs scaled or converted to other planar/packed destinations |
+| `yuv420p_to_0rgb/rgb0/0bgr/bgr0`, `yuv420p_to_0rgb_80x60_bicubic`, `yuv420p_to_0bgr_37x23_bicubic`, `yuva420p_alpha_to_rgb0_80x60_bicubic` | `0rgb`/`rgb0`/`0bgr`/`bgr0` destinations: FFmpeg 9.1's conversion graph treats them as the matching ARGB/RGBA/ABGR/BGRA layout (the X byte carries alpha when the source has alpha, otherwise 255) |
+| `yuva420p_alpha_to_argb`, `yuva420p_alpha_to_abgr` | direct 32-bit `yuva2argb_c` / `yuva2rgba_c` alpha placement for the `_1` layouts (alpha at bit 0) |
+
 ## Limits
 
 * Planar RGB(A) as general-graph *input* is ported for 8-bit GBRP/GBRAP
@@ -254,8 +286,46 @@ destinations, plus half-float planar RGB(A) input):
   variants (`planar_rgb16_s16/s10/s12_to_y/_uv`, `planar_rgb16_s16_to_a`),
   for GBRP/GBRAP float32 (`planar_rgbf32_to_y/_uv/_a`) and for GBRP/GBRAP
   half-float (`planar_rgbf16_to_y/_uv/_a` with the `ff_init_half2float_tables`
-  / `half2float` conversion). 32-bit integer planar RGB (GBRAP32LE/BE) still
-  takes the "unsupported" path and returns `AVERROR(EINVAL)`.
+  / `half2float` conversion).
+* 32-bit integer planar RGB (`gbrap32le`/`gbrap32be`) is not supported by
+  FFmpeg release/9.1 itself: `input.c` and `output.c` have no GBRAP32 cases,
+  `ffmpeg -pix_fmts` marks both as neither input nor output, and the system
+  ffmpeg fails with "Function not implemented". This crate therefore rejects
+  GBRAP32LE/BE in both directions with `AVERROR(EINVAL)`; there is no oracle
+  fixture to generate. GBRPF16 is input-only upstream as well (no output
+  writer in output.c), so GBRPF16/GBRAPF16 destinations are rejected too.
+* Every output writer selected by `ff_sws_init_output_funcs` is now ported:
+  planar YUV/gray (8-14, 16, float gray), MSB planar, P01x/NV20 semi-planar,
+  the 8-bit AYUV/VUYA/VUYX/UYVA family, packed YUYV/YVYU/UYVY/VYU444/YA8,
+  the 16-bit packed YUV destinations (Y210/Y212/Y216, XV30/V30X, XV36,
+  XV48, AYUV64, YA16), MONO, the 32-bit/24-bit/15/16/12-bit/8/4-bit packed
+  RGB writers (including ARGB/ABGR and BE 15/16/12-bit), the 16-bit packed
+  RGB48/BGR48/RGBA64/BGRA64 writers (full and 1/2/X taps) and the planar
+  RGB(A) writers (8-16 bit, MSB and float32), plus the `0rgb`/`rgb0`/
+  `0bgr`/`bgr0` aliases of the 32-bit packed RGB layouts. The `xyz12le`/
+  `xyz12be` conversions are implemented by FFmpeg 9.1's new graph/ops
+  format-conversion layer (`format.c`/`ops.c`, with the RGB48<->XYZ12
+  matrix/gamma tables in `swscale.c`), not in output.c, and are not ported
+  here.
+* Packed YUV inputs supported by `input.c` are not ported beyond the
+  general-graph readers for YUYV422/YVYU422/UYVY422/VYU444/YA8 and the
+  semi-planar families listed in the matrix: AYUV/VUYA/VUYX/UYVA,
+  XV30LE/V30XLE, XV36LE/BE, XV48LE/BE, AYUV64LE/BE and
+  Y210LE/Y212LE/Y216LE are still rejected as inputs. Packed float RGB inputs
+  (RGBF16LE/BE, RGBAF16LE/BE, RGBF32LE/BE) are likewise not ported.
+* The shared `rustmpeg-util` descriptor table has zero component depths for
+  RGB565BE/BGR565BE/RGB555BE/BGR555BE/RGB444BE/BGR444BE; `fmt::bits_per_pixel`
+  reports the upstream packed sizes (16/15/12) directly so the yuv2rgb tables
+  and direct-dither routing match upstream.
+* `ff_yuv2rgb_get_func_ptr` lists the native-endian `AV_PIX_FMT_RGB444` /
+  `AV_PIX_FMT_BGR444` aliases, so only RGB444LE/BGR444LE use the direct
+  12-bit dither converter; the BE variants go through the general graph
+  (`yuv2rgb12_*`).
+* `yuv2rgba64_full_1_c_template` computes U/V in unsigned arithmetic before
+  `>> 14` (unlike every other 16-bit template, which casts to `(int)`
+  first), so for U/V below 128 the shift is logical rather than arithmetic.
+  The port reproduces this literally; the odd-width fast-bilinear/bilinear
+  fixtures hit it.
 * The half-float readers use the table-driven `half2float` algorithm of
   `libavutil/half2float.c` folded into equivalent bit operations; denormals,
   signed zero, infinities and NaN payloads match the tables. FFmpeg 9.1 has no
@@ -285,8 +355,10 @@ destinations, plus half-float planar RGB(A) input):
   The unscaled YUV420P/YUV422P/YUVA420P -> MONOBLACK pair goes through
   `ff_yuv2rgb_get_func_ptr` -> `yuv2rgb_c_1_ordered_dither` (upstream lists
   only MONOBLACK there), while MONOWHITE and all scaled mono conversions use
-  the general graph. The error-diffusion dither branch is unreachable through
-  this crate's public API (`Sws::dither` is always `Auto`). Widths that are
+  the general graph. The error-diffusion dither branch of the monochrome
+  writers is unreachable through this crate's public API (`Sws::dither` is
+  always `Auto`; the packed pseudo-RGB full-chroma writers do select
+  `SWS_DITHER_ED` from `Auto`, as upstream's `utils.c` does). Widths that are
   not a multiple of 8 for the monochrome writers read row padding upstream;
   fixtures use multiples of 8.
 * `grayf32` destinations go through the general graph's float writers; the

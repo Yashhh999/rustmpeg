@@ -125,6 +125,15 @@ pub fn yuv2rgb_c_init_tables(
     contrast: i32,
     saturation: i32,
 ) -> Yuv2RgbTables {
+    // `0rgb`/`rgb0`/`0bgr`/`bgr0` use the same packed layouts as
+    // ARGB/RGBA/ABGR/BGRA (the unused byte carries alpha/max when present).
+    let dst_format = match dst_format {
+        fmt::AV_PIX_FMT_0RGB => AV_PIX_FMT_ARGB,
+        fmt::AV_PIX_FMT_RGB0 => AV_PIX_FMT_RGBA,
+        fmt::AV_PIX_FMT_0BGR => AV_PIX_FMT_ABGR,
+        fmt::AV_PIX_FMT_BGR0 => AV_PIX_FMT_BGRA,
+        other => other,
+    };
     let is_rgb = is_rgb(dst_format);
 
     let yoffs = (if full_range { 384 } else { 326 }) + YUVRGB_TABLE_LUMA_HEADROOM;
@@ -1026,11 +1035,23 @@ pub fn yuv2rgb_direct(
                 }
             } else {
                 let base = i as usize * 8;
+                let alpha_shift = if matches!(
+                    target,
+                    AV_PIX_FMT_ARGB
+                        | AV_PIX_FMT_ABGR
+                        | fmt::AV_PIX_FMT_0RGB
+                        | fmt::AV_PIX_FMT_0BGR
+                ) {
+                    0
+                } else {
+                    24
+                };
                 let mut p1 =
                     table_get(t, r_off, y1) + table_get(t, g_off, y1) + table_get(t, b_off, y1);
                 if let Some(a) = &alpha {
-                    // `PUTRGBA`: alpha sits at bit 24 for the 32-bit targets.
-                    p1 += (a.byte(py * a.stride + x1 as i64) as u32) << 24;
+                    // `PUTRGBA`: alpha sits at bit 24 for RGB32/BGR32 and bit 0
+                    // for the `_1` variants (ARGB/ABGR on little endian).
+                    p1 += (a.byte(py * a.stride + x1 as i64) as u32) << alpha_shift;
                 }
                 row[base..base + 4].copy_from_slice(&p1.to_le_bytes());
                 if x2 < dst_w {
@@ -1038,7 +1059,7 @@ pub fn yuv2rgb_direct(
                         + table_get(t, g_off, y2)
                         + table_get(t, b_off, y2);
                     if let Some(a) = &alpha {
-                        p2 += (a.byte(py * a.stride + x2 as i64) as u32) << 24;
+                        p2 += (a.byte(py * a.stride + x2 as i64) as u32) << alpha_shift;
                     }
                     row[base + 4..base + 8].copy_from_slice(&p2.to_le_bytes());
                 }

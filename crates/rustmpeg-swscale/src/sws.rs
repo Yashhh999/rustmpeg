@@ -277,6 +277,10 @@ impl Sws {
                     | crate::fmt::AV_PIX_FMT_RGB8
                     | crate::fmt::AV_PIX_FMT_X2RGB10LE
                     | crate::fmt::AV_PIX_FMT_X2BGR10LE
+                    | crate::fmt::AV_PIX_FMT_0RGB
+                    | crate::fmt::AV_PIX_FMT_RGB0
+                    | crate::fmt::AV_PIX_FMT_0BGR
+                    | crate::fmt::AV_PIX_FMT_BGR0
             )
         {
             flags &= !crate::scale::SWS_FULL_CHR_H_INT;
@@ -285,8 +289,6 @@ impl Sws {
         if fmt::is_any_rgb(dst_fmt) && !full_chr_h_int {
             chr_dst_h_sub = 1;
         }
-        // TEMP probe: force non-full for 15/16-bit RGB
-        if matches!(dst_fmt, 36|37|38|39|40|41|42|43|52|53|54|55) { full_chr_h_int = false; chr_dst_h_sub = 1; }
 
         // Drop every other pixel for chroma calculation unless the user wants
         // full chroma input (utils.c). The formats whose chroma reader already
@@ -319,7 +321,7 @@ impl Sws {
 
         let src_bpc = fmt::depth(src_fmt).max(8);
         let dst_bpc = fmt::depth(dst_fmt).max(8);
-        let need_alpha = fmt::is_alpha(src_fmt) && fmt::is_alpha(dst_fmt);
+        let need_alpha = fmt::is_alpha(src_fmt) && fmt::carries_alpha(dst_fmt);
 
         // `sws_init_context`: sws->src_range |= handle_jpeg(src_format) and
         // the same for the destination (gray formats are JPEG/full range by
@@ -712,11 +714,25 @@ impl Sws {
                         | AV_PIX_FMT_BGRA
                         | AV_PIX_FMT_ARGB
                         | AV_PIX_FMT_ABGR
+                        | crate::fmt::AV_PIX_FMT_0RGB
+                        | crate::fmt::AV_PIX_FMT_RGB0
+                        | crate::fmt::AV_PIX_FMT_0BGR
+                        | crate::fmt::AV_PIX_FMT_BGR0
                 ) =>
             {
                 DirectConv::Byte
             }
-            12 => DirectConv::Dither(yuv2rgb::DitherTarget::Rgb444),
+            // `ff_yuv2rgb_get_func_ptr` lists the native-endian aliases
+            // AV_PIX_FMT_RGB444/BGR444, so only the little-endian 12-bit
+            // formats use the direct dither converter; the BE variants fall
+            // through to the general graph.
+            12 if matches!(
+                self.dst_fmt,
+                crate::fmt::AV_PIX_FMT_RGB444LE | crate::fmt::AV_PIX_FMT_BGR444LE
+            ) =>
+            {
+                DirectConv::Dither(yuv2rgb::DitherTarget::Rgb444)
+            }
             15 => DirectConv::Dither(yuv2rgb::DitherTarget::Rgb555),
             16 => DirectConv::Dither(yuv2rgb::DitherTarget::Rgb565),
             8 if matches!(self.dst_fmt, fmt::AV_PIX_FMT_RGB8 | fmt::AV_PIX_FMT_BGR8) => {

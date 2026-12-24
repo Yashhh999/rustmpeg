@@ -4252,3 +4252,9 @@
 - Oracle: MSS3/4 DSP and ProRes common match compiled C differential fixtures (18+160 and 35 configs); dirac_parser matches compiled C on 67 scenarios over a real VC-2 stream; vc2enc packets are BYTE-IDENTICAL to ffmpeg 9.1 for 9 cases.
 - Traps: DCT_TEMPLATE is unsigned arithmetic; prores vendor must be 4 non-NUL bytes; dirac find_frame_end re-feeds the last prefix byte and invalid parse units return next-9; VC-2 Exp-Golomb is interleaved with an implicit high bit and picture_number counts fields.
 - Limits: quality 0 treated as 1; vc2 time_base via options, default aux ident Lavc63.24.100, sequential jobs.
+
+## wave-321 - swscale continuation 11: 606 byte-exact fixtures (2026-12-24)
+- 106 new fixtures: float planar RGB(A) output, 16-bit packed RGB(A) output (rgb48/bgr48/rgba64/bgra64 LE/BE), ARGB/ABGR general graph, BE 15/16/12-bit packed RGB, 8/4-bit pseudo-RGB incl. error-diffusion, 0RGB family, and high-depth semi-planar inputs (P010BE..P416, NV16, NV20). Crate: 31 unit + 8 oracle tests, EXIT=0.
+- GBRAP32LE/BE confirmed unsupported upstream in 9.1 both directions (rejected with EINVAL); GBRPF16 output rejected (input-only upstream).
+- Traps: yuv2rgba64_full_1 uses an unsigned shift on U/V (SUINT without cast) unlike every other 16-bit template; rustmpeg-util descriptors for BE packed formats have incomplete component depths (fmt.rs overrides 16/15/12 bpp) and GBRPF32BE lacks FLOAT; 12-bit BE RGB444 must use the general graph because the LE alias is native; SWS_DITHER_AUTO switches RGB8/BGR8/RGB4_BYTE/BGR4_BYTE to error diffusion under full-chroma; 0RGB family stores 4 bytes with alpha despite a 24-bpp descriptor; RGB4 writes one byte per pixel pair.
+- Remaining: packed YUV inputs (AYUV family, XV30/36/48, AYUV64, Y210..), packed float RGB inputs, XYZ12, and the pre-existing edge cases.
