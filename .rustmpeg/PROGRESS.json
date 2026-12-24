@@ -4721,10 +4721,10 @@
    "c_file": "libavcodec/dvenc.c",
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-codecs-video/src/dvenc.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-305: dvenc.rs (DvEncoder) - DV25/DVCPRO50/DV100 encoder following release/9.1 dvenc.c (the local upstream-ffmpeg master checkout differs in several byte-affecting places: apt image bit, VISC byte 0xff, SSYB/VAUX placement, DV100 qlevel table and prune pass). Oracle: NTSC 411, PAL 420, NTSC 422 - every packet BYTE-IDENTICAL to ffmpeg 9.1 and decoding through DvDecoder pixel-exact. Trap: luma addressing is (mb_y*linesize + mb_x)*8; profile selection needs time_base for 720p50/60. Limits: interlaced DCT implemented but not in the embedded oracle; frame/slice threading not modelled."
   },
   {
    "c_file": "libavcodec/dxa.c",
@@ -9842,10 +9842,10 @@
    "c_file": "libavcodec/null.c",
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-codecs-video/src/null.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-305: null.rs (NullDecoder/NullEncoder, video vnull half) - emits no packets/frames, EAGAIN until flush then EOF; matches ffmpeg 9.1 behavior recorded in tests/null/oracle.txt. Limit: audio anull codecs are in the audio crate."
   },
   {
    "c_file": "libavcodec/nuv.c",
@@ -12443,10 +12443,10 @@
    "c_file": "libavcodec/speedhqenc.c",
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-codecs-video/src/speedhqenc.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-305: speedhqenc.rs (SpeedHQEncoder) - fixed-qscale intra path only (AV_CODEC_FLAG_QSCALE; rate control not ported). Oracle: yuv420/422/444 cases at q2/q3/q5/q10 - every packet BYTE-IDENTICAL to ffmpeg 9.1 and decoding through SpeedHqDecoder pixel-exact. Traps: width must be a multiple of 16; slice length fields include the 3-byte length itself and a trailing zero-length placeholder slice is written (the decoder rejects zero-length slices, so 444 uses 48x64). Limits: C scalar DCT/quantization only."
   },
   {
    "c_file": "libavcodec/speexdec.c",
@@ -12533,10 +12533,10 @@
    "c_file": "libavcodec/svq1enc.c",
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-codecs-video/src/svq1enc.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-305: svq1enc.rs (codecs-video, Svq1Encoder) - I-frame SVQ1 encoder (gop_size <= 1; P-frame/ME is rejected with PATCHWELCOME). Oracle: 3 cases (32x24 q5/q1, 160x120 q3) - every packet BYTE-IDENTICAL to ffmpeg 9.1 -cpuflags 0 and decoding through the ported Svq1Decoder is pixel-exact. 11 batch tests green. Limit: ident extradata uses the system 9.1 build string Lavc63.24.100."
   },
   {
    "c_file": "libavcodec/svq3.c",
