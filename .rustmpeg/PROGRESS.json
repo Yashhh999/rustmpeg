@@ -22514,10 +22514,10 @@
    "c_file": "libavformat/codecstring.c",
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-format-core/src/codecstring.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-297: codecstring.rs - ff_make_codec_str and av_mime_codec_str with the common WebM codec table, plus the LCEVC config-record parser and LCEVC-only h2645 parse subset it uses. Oracle: CODECS attributes from the system ffmpeg HLS muxer match byte-for-byte plus compiled C harness. Traps: HEVC SPS scan requires offset+19 < extradata_size (a 19-byte buffer with a valid SPS is rejected); HEVC profile compatibility bit-reverses its flags and compares against the -99 sentinel cast to uint32; AAC aot==31 escape; algorithm/name paths. Limits: NALFF and non-LCEVC codecs not in the private h2645 subset; lvcc default-initialized (upstream leaves it uninitialized)."
   },
   {
    "c_file": "libavformat/concat.c",
@@ -23360,10 +23360,10 @@
    "c_file": "libavformat/httpauth.c",
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-format-core/src/httpauth.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-297: httpauth.rs - HTTPAuthState, DigestParams, HTTP_AUTH_NONE/BASIC/DIGEST, ff_http_auth_handle_header, ff_http_auth_create_response, plus ff_parse_key_value and ff_data_to_hex equivalents. Oracle: live Authorization headers from the system ffmpeg HTTP client to a loopback server (Basic and Digest) plus a compiled C harness. Traps: ff_parse_key_value keys include the terminating '='; quoted escapes are unescaped; whitespace right after '=' yields an empty value; digest algorithm names are case-sensitive; qop checks only the first 'auth'; nc increments before algorithm/qop rejection; stale is cleared by create_response; Basic challenges are ignored once Digest progressed. Limits: fixed byte arrays modelled as arrays; av_malloc failures -> None; lossy UTF-8 strings."
   },
   {
    "c_file": "libavformat/httpcookie.c",
@@ -26996,10 +26996,10 @@
    "c_file": "libavformat/vpcc.c",
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-format-core/src/vpcc.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-297: vpcc.rs (format-core) - VPCC, ff_isom_get_vpcc_features, ff_isom_write_vpcc, VP9_SYNCCODE, vpx_chroma_subsampling. Oracle: vpcC payloads from the system ffmpeg mp4 muxer match byte-for-byte plus a compiled C harness (8 oracle tests). Traps: VP9 chrome subsampling is 0 for AVCHROMA_LOC_LEFT and 1 otherwise; level selection depends on picture size and frame rate; parse_bitstream can partially update profile before early return on sync/marker failure and bit-depth inference still runs. Limits: logctx/av_log omitted; init bit-size validation returns INVALIDDATA."
   },
   {
    "c_file": "libavformat/vpk.c",

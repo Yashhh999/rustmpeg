@@ -4134,3 +4134,8 @@
 - [DONE] Matroska V_MS/VFW/FOURCC and A_MS/ACM track parsing via a new riff.rs (full BMP/MOV/WAV tag tables + ff_get_wav_header). 3 real fixtures match ffprobe; 65 unit + 5 oracle tests green.
 - [DONE] libavformat/acedec.c, apac.c, vivo.c -> formats-raw. 44 crafted fixtures across 3 tests match ffprobe 9.1; all scratch dirs deleted.
 - Traps: Matroska copies avg_frame_rate to r_frame_rate only when avg.num > avg.den*5 strictly; VFW sets only dts; WAVEFORMATEXTENSIBLE cbSize 22 gives no extradata (tracks fallback embeds CodecPrivate[18..]); APAC magics are BE but sizes LE; Vivo probe skips 2 bytes before 'Version:Vivo/'.
+
+## wave-297 - format-core batch 8: vpcc, codecstring, httpauth (2026-12-24)
+- [DONE] libavformat/vpcc.c, codecstring.c, httpauth.c -> rustmpeg-format-core. 8 oracle tests (compiled C harnesses + real ffmpeg mp4 vpcC, HLS CODECS and loopback HTTP Basic/Digest Authorization headers). Crate total green.
+- Traps: VP9 chrome subsampling 0 only for AVCHROMA_LOC_LEFT; HEVC SPS scan needs offset+19 < extradata_size and bit-reverses compatibility flags; HTTP auth keys include '=', digest algorithms are case-sensitive, nc increments before rejection, stale clears on response.
+- Limits: logctx/av_log omitted; private h2645 subset is LCEVC-only; auth byte arrays fixed, alloc failures None.

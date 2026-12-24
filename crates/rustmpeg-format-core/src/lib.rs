@@ -10,6 +10,7 @@ pub mod avio;
 pub mod aviobuf;
 pub mod avc;
 pub mod avlanguage;
+pub mod codecstring;
 pub mod context;
 pub mod data_uri;
 pub mod demux;
@@ -17,6 +18,7 @@ pub mod dvbtxt;
 mod bits;
 mod errno;
 pub mod format;
+pub mod httpauth;
 pub mod metadata;
 pub mod mux;
 pub mod nal;
@@ -33,6 +35,7 @@ pub mod seek;
 pub mod urldecode;
 pub mod url;
 pub mod utils;
+pub mod vpcc;
 
 pub use avio::{
     AVIO_FLAG_DIRECT, AVIO_FLAG_NONBLOCK, AVIO_FLAG_READ, AVIO_FLAG_READ_WRITE, AVIO_FLAG_WRITE,
