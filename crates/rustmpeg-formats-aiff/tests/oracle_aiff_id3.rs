@@ -61,6 +61,7 @@
 use rustmpeg_codec_core::codec_id::*;
 use rustmpeg_format_core::avio::MemoryIo;
 use rustmpeg_format_core::context::{disposition, InputFormat, OutputFormat, AVFormatContext};
+use rustmpeg_format_core::replaygain::AVReplayGain;
 use rustmpeg_formats_aiff::{AiffDemuxer, AiffMuxer};
 use rustmpeg_util::{AVERROR_EOF, AVPacket, AVRational};
 
@@ -185,6 +186,30 @@ const FIXTURES: &[Fixture] = &[
         ],
         packet_sizes: &[800],
         picture: None,
+        chapters: &[],
+    },
+    Fixture {
+        // FFmpeg 9.1 with -write_id3v2 1 -id3v2_version 3 and a 96-byte PNG
+        // attached picture:
+        // ffmpeg -y -f lavfi -i sine=frequency=440:sample_rate=8000:duration=0.05 \
+        //   -i pic.png -map 0:a -map 1:v -c:a pcm_s16be -c:v png \
+        //   -write_id3v2 1 -id3v2_version 3 -metadata title=PicTitle \
+        //   -metadata artist=PicArtist -f aiff id3_pic_v3.aiff
+        name: "id3_pic_v3.aiff",
+        path: "tests/fixtures/id3_pic_v3.aiff",
+        remux_oracle: None,
+        id3v2_version: 3,
+        metadata: &[
+            ("title", "PicTitle"),
+            ("artist", "PicArtist"),
+            ("encoder", "Lavf63.16.100"),
+        ],
+        packet_sizes: &[800],
+        picture: Some(Picture {
+            data_len: 96,
+            codec_id: AV_CODEC_ID_PNG,
+            comment: "Other",
+        }),
         chapters: &[],
     },
 ];
@@ -391,4 +416,97 @@ fn oracle_id3_chapters() {
 #[test]
 fn oracle_id3_zlib_compressed_frames() {
     check_fixture(&FIXTURES[4]);
+}
+
+#[test]
+fn oracle_id3_apic_picture_v3() {
+    check_fixture(&FIXTURES[5]);
+}
+
+/// `replaygain.aiff` was produced by FFmpeg 9.1:
+///
+/// ```text
+/// ffmpeg -y -f lavfi -i sine=frequency=440:sample_rate=8000:duration=0.05 \
+///   -c:a pcm_s16be -write_id3v2 1 -metadata title=T \
+///   -metadata "REPLAYGAIN_TRACK_GAIN=-7.23 dB" \
+///   -metadata "REPLAYGAIN_TRACK_PEAK=0.98765" \
+///   -metadata "REPLAYGAIN_ALBUM_GAIN=-3.2 dB" \
+///   -metadata "REPLAYGAIN_ALBUM_PEAK=1.0" -f aiff replaygain.aiff
+/// ```
+///
+/// `ffprobe -show_streams` reports `side_data_type=Replay Gain` for it, and
+/// `ff_replaygain_export(st, s->metadata)` in `aiff_read_header` produces the
+/// four values below. Re-muxing the demuxed metadata/stream must reproduce
+/// the file byte for byte.
+#[test]
+fn oracle_id3_replaygain_side_data_and_remux() {
+    let path = "tests/fixtures/replaygain.aiff";
+    let data = std::fs::read(path).unwrap();
+    assert_eq!(AiffDemuxer::probe_bytes(&data), 100);
+    let mut demux = AiffDemuxer::new();
+    let mut ctx = AVFormatContext::new("replaygain.aiff");
+    let mut io = MemoryIo::from_slice(&data);
+    demux.read_header(&mut ctx, &mut io).unwrap();
+
+    assert_eq!(
+        demux.replaygain,
+        Some(AVReplayGain {
+            track_gain: -723_000,
+            track_peak: 98_765,
+            album_gain: -320_000,
+            album_peak: 100_000,
+        })
+    );
+    let md: Vec<(String, String)> = ctx
+        .metadata
+        .as_ref()
+        .unwrap()
+        .entries()
+        .iter()
+        .map(|e| (e.key.clone(), e.value.clone().unwrap_or_default()))
+        .collect();
+    assert_eq!(
+        md,
+        vec![
+            ("title".to_string(), "T".to_string()),
+            ("REPLAYGAIN_TRACK_GAIN".to_string(), "-7.23 dB".to_string()),
+            ("REPLAYGAIN_TRACK_PEAK".to_string(), "0.98765".to_string()),
+            ("REPLAYGAIN_ALBUM_GAIN".to_string(), "-3.2 dB".to_string()),
+            ("REPLAYGAIN_ALBUM_PEAK".to_string(), "1.0".to_string()),
+            ("encoder".to_string(), "Lavf63.16.100".to_string()),
+        ]
+    );
+
+    // Attached picture absent, audio packets as in ffprobe.
+    assert_eq!(ctx.streams.len(), 1);
+    assert_eq!(ctx.streams[0].nb_frames, 400);
+    assert_eq!(ctx.streams[0].duration, 400);
+    let mut packets = Vec::new();
+    loop {
+        match demux.read_packet(&mut ctx, &mut io) {
+            Ok(p) => packets.push(p),
+            Err(AVERROR_EOF) => break,
+            Err(e) => panic!("packet error {e}"),
+        }
+    }
+    assert_eq!(packets.len(), 1);
+    assert_eq!(packets[0].data().len(), 800);
+
+    // Re-mux byte-identically.
+    let mut mux = AiffMuxer::new();
+    mux.write_id3v2 = true;
+    mux.id3v2_version = 4;
+    let mut mctx = AVFormatContext::new("out.aiff");
+    let st = mctx.new_stream();
+    st.codecpar = ctx.streams[0].codecpar.clone();
+    mctx.metadata = ctx.metadata.clone();
+    let mut out = MemoryIo::new_writable();
+    mux.write_header(&mut mctx, &mut out).unwrap();
+    for p in &packets {
+        mux.write_packet(&mut mctx, &mut out, p).unwrap();
+    }
+    mux.write_trailer(&mut mctx, &mut out).unwrap();
+    let mut bytes = out.into_bytes();
+    mux.patch_sizes(&mut bytes);
+    assert_eq!(bytes, data, "replaygain.aiff remux mismatch");
 }

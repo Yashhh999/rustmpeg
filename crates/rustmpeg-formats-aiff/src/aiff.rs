@@ -3,12 +3,26 @@
 //! `libavformat/mov_chan.c` / `libavformat/isom.c` used by the AIFF
 //! `CHAN` chunk.
 
+use rustmpeg_codec_core::avcodec::{av_get_bits_per_sample, av_get_exact_bits_per_sample};
 use rustmpeg_codec_core::codec_id::*;
 
 /// Pack four fourcc bytes as a little-endian u32 (C `MKTAG`).
 #[must_use]
 pub const fn tag(a: u8, b: u8, c: u8, d: u8) -> u32 {
     (a as u32) | ((b as u32) << 8) | ((c as u32) << 16) | ((d as u32) << 24)
+}
+
+/// `ff_toupper4()` (`libavformat/utils.c`): uppercase each of the four
+/// fourcc bytes.
+#[must_use]
+pub fn ff_toupper4(x: u32) -> u32 {
+    let b = x.to_le_bytes();
+    u32::from_le_bytes([
+        b[0].to_ascii_uppercase(),
+        b[1].to_ascii_uppercase(),
+        b[2].to_ascii_uppercase(),
+        b[3].to_ascii_uppercase(),
+    ])
 }
 
 /// One entry of `ff_codec_aiff_tags` (upstream order matters: lookup
@@ -47,16 +61,26 @@ pub const AIFF_CODEC_TAGS: &[(i32, u32)] = &[
 /// `NONE` fourcc (= AIFF container tag, not an AIFF-C compression type).
 pub const TAG_NONE: u32 = tag(b'N', b'O', b'N', b'E');
 
-/// `ff_codec_get_id(ff_codec_aiff_tags, tag)`: first entry with matching
-/// fourcc; returns `AV_CODEC_ID_NONE` when absent.
+/// `ff_codec_get_id(ff_codec_aiff_tags, tag)`: exact match first, then
+/// case-insensitive via `ff_toupper4`; returns `AV_CODEC_ID_NONE` when
+/// absent.
 #[must_use]
 pub fn aiff_codec_get_id(tag: u32) -> i32 {
     for &(codec_id, t) in AIFF_CODEC_TAGS {
-        if codec_id != AV_CODEC_ID_NONE && t == tag {
-            return codec_id;
-        }
         if codec_id == AV_CODEC_ID_NONE {
             break;
+        }
+        if t == tag {
+            return codec_id;
+        }
+    }
+    let upper = ff_toupper4(tag);
+    for &(codec_id, t) in AIFF_CODEC_TAGS {
+        if codec_id == AV_CODEC_ID_NONE {
+            break;
+        }
+        if ff_toupper4(t) == upper {
+            return codec_id;
         }
     }
     AV_CODEC_ID_NONE
@@ -93,19 +117,13 @@ pub fn aiff_codec_get_id_bps(bps: i32) -> i32 {
     }
 }
 
-/// `av_get_bits_per_sample(codec_id)` for the PCM codecs the AIFF
-/// container can carry. Upstream returns 0 for non-PCM codecs.
+/// `av_get_bits_per_sample(codec_id)` (`libavcodec/utils.c`), full upstream
+/// switch. Besides the PCM family this includes `G728 = 2`,
+/// `ADPCM_IMA_QT = 4` and the exact-bits codecs (e.g. `CBD2_DPCM` /
+/// `SDX2_DPCM` = 8).
 #[must_use]
 pub fn bits_per_sample(codec_id: i32) -> i32 {
-    match codec_id {
-        AV_CODEC_ID_PCM_S8 | AV_CODEC_ID_PCM_U8 | AV_CODEC_ID_PCM_ALAW | AV_CODEC_ID_PCM_MULAW => 8,
-        AV_CODEC_ID_PCM_S16BE | AV_CODEC_ID_PCM_S16LE => 16,
-        AV_CODEC_ID_PCM_S24BE | AV_CODEC_ID_PCM_S24LE => 24,
-        AV_CODEC_ID_PCM_S32BE | AV_CODEC_ID_PCM_S32LE => 32,
-        AV_CODEC_ID_PCM_F32BE | AV_CODEC_ID_PCM_F32LE => 32,
-        AV_CODEC_ID_PCM_F64BE | AV_CODEC_ID_PCM_F64LE => 64,
-        _ => 0,
-    }
+    av_get_bits_per_sample(codec_id)
 }
 
 /// `av_rescale(sample_rate, block_align * 8, block_duration)` helper:
@@ -121,8 +139,13 @@ pub fn aiff_bit_rate(sample_rate: i32, block_align: i32, block_duration: i32) ->
 }
 
 /// `av_get_audio_frame_duration2()` cases reachable from AIFF-C.
-/// `frame_bytes == block_align` at the AIFF caller, `ba` is also the
-/// current `block_align`.
+/// `frame_bytes == block_align` at the AIFF caller (`par->block_align`).
+///
+/// Literal port of the relevant prefix of `get_audio_frame_duration()`
+/// (`libavcodec/utils.c`): the exact-bits-per-sample branch comes first,
+/// before the fixed-duration table, so 4-bit `ADPCM_G722`/`ADPCM_IMA_WS`
+/// and 8-bit `CBD2_DPCM`/`SDX2_DPCM` derive their duration from
+/// `frame_bytes * 8 / (bps * channels)`.
 #[must_use]
 pub fn audio_frame_duration(
     codec_id: i32,
@@ -131,6 +154,14 @@ pub fn audio_frame_duration(
     bits_per_coded_sample: i32,
     frame_bytes: i32,
 ) -> i32 {
+    // av_get_exact_bits_per_sample(): e.g. ADPCM_G722/ADPCM_IMA_WS = 4,
+    // CBD2_DPCM/SDX2_DPCM = 8, PCM codecs = their width.
+    let bps = av_get_exact_bits_per_sample(codec_id);
+    if bps > 0 && channels > 0 && frame_bytes > 0 && channels < 32768 && bps < 32768 {
+        return (i64::from(frame_bytes) * 8 / (i64::from(bps) * i64::from(channels))) as i32;
+    }
+    let bps = bits_per_coded_sample;
+
     // Fixed packet duration table.
     let fixed = match codec_id {
         AV_CODEC_ID_ADPCM_IMA_QT => Some(64),
@@ -156,9 +187,9 @@ pub fn audio_frame_duration(
             _ => {}
         }
     }
-    if frame_bytes > 0 && bits_per_coded_sample > 0 {
+    if frame_bytes > 0 && bps > 0 {
         if codec_id == AV_CODEC_ID_ADPCM_G726LE || codec_id == AV_CODEC_ID_ADPCM_G726 {
-            return frame_bytes * 8 / bits_per_coded_sample;
+            return frame_bytes * 8 / bps;
         }
     }
     0
@@ -176,15 +207,20 @@ const CH_FRC: u64 = 0x80;
 const CH_BC: u64 = 0x100;
 const CH_SL: u64 = 0x200;
 const CH_SR: u64 = 0x400;
+const CH_TFL: u64 = 1 << 12;
+const CH_TFR: u64 = 1 << 14;
+const CH_TBL: u64 = 1 << 15;
+const CH_TBR: u64 = 1 << 17;
 const CH_STEREO_DOWNMIX: u64 = 0x2000_0000 | 0x4000_0000;
 
 /// Named masks used by `mov_channel_layout` in `libavformat/isom.c`.
 pub mod layout_masks {
     use super::{
         CH_BC, CH_BL, CH_BR, CH_FC, CH_FL, CH_FLC, CH_FR, CH_FRC, CH_LFE, CH_SL, CH_SR,
-        CH_STEREO_DOWNMIX,
+        CH_STEREO_DOWNMIX, CH_TBL, CH_TBR, CH_TFL, CH_TFR,
     };
-    pub const MONO: u64 = CH_FL;
+    /// `AV_CH_LAYOUT_MONO` is `AV_CH_FRONT_CENTER` (0x4), not front-left.
+    pub const MONO: u64 = CH_FC;
     pub const STEREO: u64 = CH_FL | CH_FR;
     pub const TWO_POINT_ONE: u64 = STEREO | CH_BC;
     pub const TWO_POINT_TWO: u64 = STEREO | CH_SL | CH_SR;
@@ -203,7 +239,16 @@ pub mod layout_masks {
     pub const TWO_POINT_ONE_RAW: u64 = STEREO | CH_LFE; // AV_CH_LAYOUT_2POINT1
     pub const THREE_POINT_ONE: u64 = SURROUND | CH_LFE;
     pub const FOUR_POINT_ONE: u64 = FOUR_POINT_ZERO | CH_LFE;
+    /// `mov_channel_layout` entry for tag 130 (`SMPTE_DTV`): 5.1 BACK +
+    /// stereo downmix.
     pub const SIX_POINT_ONE_FIVE_BACK: u64 = FIVE_POINT_ONE_BACK | CH_STEREO_DOWNMIX;
+    /// Mask `ff_mov_read_chan` produces for tag 130 (its map lists Ls/Rs,
+    /// not BL/BR): 5.1(side) + stereo downmix.
+    pub const SMPTE_DTV: u64 = FIVE_POINT_ONE | CH_STEREO_DOWNMIX;
+    /// `AV_CH_LAYOUT_CUBE`: QUAD + top front/back left/right.
+    pub const CUBE: u64 = QUAD | CH_TFL | CH_TFR | CH_TBL | CH_TBR;
+    /// `AV_CH_LAYOUT_STEREO_DOWNMIX`: stereo left/right (Lt/Rt).
+    pub const STEREO_DOWNMIX: u64 = CH_STEREO_DOWNMIX;
 }
 
 /// `mov_channel_layout` table from `isom.c` in upstream order:
@@ -257,27 +302,32 @@ pub fn chan_payload(mask: u64) -> [u8; 12] {
 }
 
 /// Reverse mapping from a `CHAN` layout tag (with low 16 bits = channel
-/// count) to an FFmpeg native channel mask, restricted to the tags the
-/// AIFF muxer emits.
+/// count) to the FFmpeg native channel mask that `ff_mov_read_chan()` +
+/// `av_channel_layout_retype(..., CANONICAL)` produces.
+///
+/// Tags whose `mov_chan.c` channel order differs from the native bit order
+/// stay `AV_CHANNEL_ORDER_CUSTOM` upstream and therefore have no mask; the
+/// local `ChannelLayout` (mask + nb_channels only) cannot represent their
+/// ordering, so `None` leaves the mask untouched and keeps the channel count.
 #[must_use]
 pub fn chan_layout_tag_to_mask(layout_tag: u32) -> Option<u64> {
     let tag = layout_tag >> 16;
     let mask = match tag {
         100 => layout_masks::MONO,
-        101 | 102 => layout_masks::STEREO,
+        101 | 102 | 104 | 105 | 106 => layout_masks::STEREO,
+        103 => layout_masks::STEREO_DOWNMIX,
         108 => layout_masks::QUAD,
+        112 => layout_masks::CUBE,
         113 => layout_masks::SURROUND,
         115 => layout_masks::FOUR_POINT_ZERO,
         117 => layout_masks::FIVE_POINT_ZERO,
         121 => layout_masks::FIVE_POINT_ONE,
-        126 => layout_masks::SEVEN_POINT_ONE_WIDE,
-        128 => layout_masks::SEVEN_POINT_ONE,
-        130 => layout_masks::SIX_POINT_ONE_FIVE_BACK,
+        130 => layout_masks::SMPTE_DTV,
         131 => layout_masks::TWO_POINT_ONE,
         132 => layout_masks::TWO_POINT_TWO,
         133 => layout_masks::TWO_POINT_ONE_RAW,
         134 => layout_masks::TWO_POINT_ONE_LFE,
-        135 => layout_masks::QUAD_LFE,
+        135 => layout_masks::TWO_POINT_TWO_LFE,
         136 => layout_masks::THREE_POINT_ONE,
         137 => layout_masks::FOUR_POINT_ONE,
         _ => return None,
@@ -293,6 +343,11 @@ mod tests {
     fn tag_table_roundtrip() {
         assert_eq!(aiff_codec_get_id(tag(b'N', b'O', b'N', b'E')), AV_CODEC_ID_PCM_S16BE);
         assert_eq!(aiff_codec_get_id(tag(b's', b'o', b'w', b't')), AV_CODEC_ID_PCM_S16LE);
+        // ff_codec_get_id() second pass uppercases the fourcc.
+        assert_eq!(aiff_codec_get_id(tag(b'S', b'O', b'W', b'T')), AV_CODEC_ID_PCM_S16LE);
+        assert_eq!(aiff_codec_get_id(tag(b'S', b'o', b'w', b't')), AV_CODEC_ID_PCM_S16LE);
+        assert_eq!(aiff_codec_get_id(tag(b'n', b'o', b'n', b'e')), AV_CODEC_ID_PCM_S16BE);
+        assert_eq!(ff_toupper4(tag(b's', b'o', b'w', b't')), tag(b'S', b'O', b'W', b'T'));
         assert_eq!(aiff_codec_get_tag(AV_CODEC_ID_PCM_S16BE), Some(TAG_NONE));
         assert_eq!(aiff_codec_get_tag(AV_CODEC_ID_PCM_S24BE), Some(TAG_NONE));
         assert_eq!(aiff_codec_get_id(0x1234_5678), AV_CODEC_ID_NONE);
@@ -307,7 +362,31 @@ mod tests {
         assert_eq!(aiff_codec_get_id_bps(32), AV_CODEC_ID_PCM_S32BE);
         assert_eq!(aiff_codec_get_id_bps(33), AV_CODEC_ID_NONE);
         assert_eq!(bits_per_sample(AV_CODEC_ID_PCM_F32BE), 32);
-        assert_eq!(bits_per_sample(AV_CODEC_ID_ADPCM_IMA_QT), 0);
+        assert_eq!(bits_per_sample(AV_CODEC_ID_ADPCM_IMA_QT), 4);
+        assert_eq!(bits_per_sample(AV_CODEC_ID_G728), 2);
+        assert_eq!(bits_per_sample(AV_CODEC_ID_CBD2_DPCM), 8);
+        assert_eq!(bits_per_sample(AV_CODEC_ID_SDX2_DPCM), 8);
+    }
+
+    #[test]
+    fn audio_durations_follow_exact_bps_first() {
+        // ADPCM_IMA_QT/GSM/QCELP fixed durations.
+        assert_eq!(audio_frame_duration(AV_CODEC_ID_ADPCM_IMA_QT, 1, 34, 4, 34), 64);
+        assert_eq!(audio_frame_duration(AV_CODEC_ID_GSM, 1, 33, 16, 33), 160);
+        // MACE3/MACE6 and N64 formulas.
+        assert_eq!(audio_frame_duration(AV_CODEC_ID_MACE3, 2, 4, 8, 4), 6);
+        assert_eq!(audio_frame_duration(AV_CODEC_ID_MACE6, 2, 2, 8, 2), 6);
+        assert_eq!(audio_frame_duration(AV_CODEC_ID_ADPCM_N64, 1, 9, 16, 9), 16);
+        // G726LE reads bits_per_coded_sample (5).
+        assert_eq!(audio_frame_duration(AV_CODEC_ID_ADPCM_G726LE, 1, 1, 5, 1), 1);
+        // Exact-bits codecs: 4-bit ADPCM_G722/ADPCM_IMA_WS, 8-bit CBD2/SDX2.
+        assert_eq!(audio_frame_duration(AV_CODEC_ID_ADPCM_G722, 1, 1, 4, 1), 2);
+        assert_eq!(audio_frame_duration(AV_CODEC_ID_ADPCM_IMA_WS, 1, 1, 4, 1), 2);
+        assert_eq!(audio_frame_duration(AV_CODEC_ID_ADPCM_IMA_WS, 2, 2, 4, 2), 2);
+        assert_eq!(audio_frame_duration(AV_CODEC_ID_CBD2_DPCM, 2, 2, 8, 2), 1);
+        assert_eq!(audio_frame_duration(AV_CODEC_ID_SDX2_DPCM, 1, 1, 8, 1), 1);
+        // No matching rule.
+        assert_eq!(audio_frame_duration(AV_CODEC_ID_G728, 1, 5, 2, 5), 0);
     }
 
     #[test]
@@ -319,6 +398,12 @@ mod tests {
             chan_layout_tag_to_mask((121 << 16) | 6),
             Some(layout_masks::FIVE_POINT_ONE)
         );
+        // MONO is front-center, not front-left.
+        assert_eq!(chan_layout_tag_to_mask((100 << 16) | 1), Some(0x4));
+        // Tags whose mov_chan order is not native have no native mask.
+        assert_eq!(chan_layout_tag_to_mask((128 << 16) | 8), None);
+        assert_eq!(chan_layout_tag_to_mask((135 << 16) | 5), Some(0x60b));
+        assert_eq!(chan_layout_tag_to_mask((112 << 16) | 8), Some(layout_masks::CUBE));
         assert_eq!(
             chan_payload(layout_masks::FIVE_POINT_ONE),
             chan_payload(layout_masks::FIVE_POINT_ONE_BACK)

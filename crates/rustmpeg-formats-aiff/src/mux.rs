@@ -15,9 +15,12 @@
 //! - `metadata_header_padding` (default 0) is likewise a public field.
 //! - Format metadata (`title`, `author`, `copyright`, `comment`) for the
 //!   AIFF text chunks and the `ID3 ` chunk both read
-//!   `AVFormatContext::metadata` (upstream `s->metadata`).
+//!   `AVFormatContext::metadata` (upstream `s->metadata`). The text-chunk
+//!   lookup mirrors `av_dict_get(..., flags = 0)`: first entry matching the
+//!   key case-insensitively, with the value truncated at the first NUL
+//!   (C `strlen`).
 //! - `CHAN` is emitted for >2 channels using the native layout mask,
-//!   matching `ff_mov_write_chan`.
+//!   matching `ff_mov_write_chan` (`libavformat/isom.c`).
 
 use crate::aiff::{aiff_codec_get_tag, bits_per_sample, chan_payload, tag, TAG_NONE};
 use crate::id3v2::ID3V2_DEFAULT_MAGIC;
@@ -103,6 +106,10 @@ impl AiffMuxer {
     }
 
     /// `put_meta`: metadata chunks are zero-padded to an even length.
+    ///
+    /// Upstream `av_dict_get(s->metadata, key, NULL, 0)` is case-insensitive
+    /// and returns the first matching entry in dictionary order; the value is
+    /// a C string so it ends at the first NUL.
     fn put_meta(
         io: &mut dyn AvioWrite,
         metadata: &[(String, String)],
@@ -111,11 +118,11 @@ impl AiffMuxer {
     ) -> Result<(), i32> {
         let value = metadata
             .iter()
-            .find(|(k, _)| k == key)
-            .or_else(|| metadata.iter().find(|(k, _)| k.eq_ignore_ascii_case(key)))
+            .find(|(k, _)| k.eq_ignore_ascii_case(key))
             .map(|(_, v)| v.as_str());
         if let Some(value) = value {
-            let bytes = value.as_bytes();
+            let cstr = value.split('\0').next().unwrap_or("");
+            let bytes = cstr.as_bytes();
             let size = (bytes.len() + 1) & !1; // FFALIGN(strlen, 2)
             Self::fourcc(io, id)?;
             Self::wb32(io, size as u32)?;
@@ -449,6 +456,80 @@ mod tests {
         assert_eq!(p.data(), &payload[..]);
         assert_eq!(p.pts, 0);
         assert_eq!(p.duration, 3);
+    }
+
+    #[test]
+    fn meta_lookup_matches_av_dict_get_first_case_insensitive() {
+        let mut io = MemoryIo::new_writable();
+        let mut mux = AiffMuxer::new();
+        let mut ctx = AVFormatContext::new("out.aiff");
+        {
+            let st = ctx.new_stream();
+            st.codecpar = AVCodecParameters::new(AVMEDIA_TYPE_AUDIO, AV_CODEC_ID_PCM_S16BE);
+            st.codecpar.codec_tag = aiff_codec_get_tag(AV_CODEC_ID_PCM_S16BE).unwrap();
+            st.codecpar.sample_rate = 8000;
+            st.codecpar.ch_layout = ChannelLayout {
+                mask: layout_masks::MONO,
+                nb_channels: 1,
+            };
+            st.codecpar.bits_per_coded_sample = 16;
+        }
+        // Two keys that differ only by case: av_dict_get(..., flags = 0) returns
+        // the first entry in dictionary order ("Title" -> "Upper").
+        av_dict_set(
+            &mut ctx.metadata,
+            Some("Title"),
+            Some("Upper"),
+            rustmpeg_util::opt::AV_DICT_MATCH_CASE,
+        );
+        av_dict_set(
+            &mut ctx.metadata,
+            Some("title"),
+            Some("Lower"),
+            rustmpeg_util::opt::AV_DICT_MATCH_CASE,
+        );
+        av_dict_set(&mut ctx.metadata, Some("AUTHOR"), Some("Me"), 0);
+        mux.write_header(&mut ctx, &mut io).unwrap();
+        mux.write_trailer(&mut ctx, &mut io).unwrap();
+        let mut bytes = io.into_bytes();
+        mux.patch_sizes(&mut bytes);
+        assert_eq!(&bytes[12..16], b"NAME");
+        assert_eq!(u32::from_be_bytes(bytes[16..20].try_into().unwrap()), 6);
+        assert_eq!(&bytes[20..26], b"Upper\0");
+        assert!(!bytes.windows(5).any(|w| w == b"Lower"));
+        let auth = bytes.windows(4).position(|w| w == b"AUTH").unwrap();
+        assert_eq!(u32::from_be_bytes(bytes[auth + 4..auth + 8].try_into().unwrap()), 2);
+        assert_eq!(&bytes[auth + 8..auth + 10], b"Me");
+    }
+
+    #[test]
+    fn aifc_bits_fallback_uses_full_av_get_bits_per_sample() {
+        // ADPCM_IMA_QT has av_get_bits_per_sample() = 4: bits_per_coded_sample
+        // is filled from the codec when the caller leaves it zero.
+        let mut io = MemoryIo::new_writable();
+        let mut mux = AiffMuxer::new();
+        let mut ctx = AVFormatContext::new("out.aifc");
+        {
+            let st = ctx.new_stream();
+            st.codecpar =
+                AVCodecParameters::new(AVMEDIA_TYPE_AUDIO, AV_CODEC_ID_ADPCM_IMA_QT);
+            st.codecpar.codec_tag = tag(b'i', b'm', b'a', b'4');
+            st.codecpar.sample_rate = 8000;
+            st.codecpar.ch_layout = ChannelLayout {
+                mask: layout_masks::MONO,
+                nb_channels: 1,
+            };
+            st.codecpar.block_align = 34;
+            st.codecpar.bits_per_coded_sample = 0;
+        }
+        mux.write_header(&mut ctx, &mut io).unwrap();
+        assert_eq!(ctx.streams[0].codecpar.bits_per_coded_sample, 4);
+        let bytes = io.into_bytes();
+        assert_eq!(&bytes[8..12], b"AIFC");
+        // COMM: channels at 32, frames 34, bits at 38
+        assert_eq!(u16::from_be_bytes(bytes[38..40].try_into().unwrap()), 4);
+        // AIFC compression tag "ima4" is stored little-endian at offset 50.
+        assert_eq!(&bytes[50..54], b"ima4");
     }
 
     #[test]

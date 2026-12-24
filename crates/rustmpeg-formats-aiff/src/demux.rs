@@ -4,7 +4,9 @@
 //!
 //! Scope notes:
 //! - PCM / float PCM / A-law / mu-law / ADPCM / GSM / QDM / QCELP tag
-//!   mapping and block_align/duration rules are ported verbatim.
+//!   mapping and block_align/duration rules are ported verbatim, including
+//!   `ff_codec_get_id`'s case-insensitive fourcc fallback (`ff_toupper4`)
+//!   and `av_get_audio_frame_duration2`'s exact-bits-per-sample branch.
 //! - The `ID3 ` chunk is parsed with the local `id3v2.c` port: tag metadata
 //!   goes into `ctx.metadata` (upstream `s->metadata`), APIC frames create
 //!   attached-picture streams (`AVStream::attached_pic`) and CHAP frames
@@ -12,8 +14,16 @@
 //!   `ff_id3v2_parse_apic` / `ff_id3v2_parse_chapters` calls.
 //! - `NAME`/`AUTH`/`(c) `/`ANNO` metadata goes into `ctx.metadata`
 //!   (upstream `s->metadata`), exactly like the `ID3 ` chunk metadata.
-//! - `CHAN` handling covers native-layout tags the AIFF muxer writes and
-//!   bitmap layouts; custom channel descriptions are skipped.
+//! - `ff_replaygain_export(st, s->metadata)` runs when the chunk loop ends
+//!   normally (upstream's path before `got_sound:`, so an early `goto
+//!   got_sound` from a late `COMM`, `APCM`, zero tag or EOF skips it).
+//!   Upstream attaches the payload as `AV_PKT_DATA_REPLAYGAIN` coded side
+//!   data on the stream; the local `AVCodecParameters` has no coded side
+//!   data, so it is exposed as [`AiffDemuxer::replaygain`].
+//! - `CHAN` handling covers native-layout tags (canonicalized exactly like
+//!   `ff_mov_read_chan`) and bitmap layouts; custom channel descriptions and
+//!   non-native layout orderings are skipped because the local
+//!   `ChannelLayout` only carries a mask + channel count.
 
 use crate::aiff::{
     aiff_bit_rate, aiff_codec_get_id, aiff_codec_get_id_bps, audio_frame_duration, bits_per_sample,
@@ -23,6 +33,7 @@ use rustmpeg_codec_core::codec_id::*;
 use rustmpeg_codec_core::codec_par::ChannelLayout;
 use rustmpeg_format_core::avio::AvioRead;
 use rustmpeg_format_core::context::{InputFormat, AVFormatContext};
+use rustmpeg_format_core::replaygain::{ff_replaygain_export, AVReplayGain};
 use rustmpeg_util::intreadwrite::{av_rb16, av_rb32, av_rb64, av_rl32};
 use rustmpeg_util::{AVRational, AVERROR_EOF, AVERROR_INVALIDDATA, AVPacket, pkt_flag};
 
@@ -64,6 +75,10 @@ pub struct AiffDemuxState {
 #[derive(Debug, Default)]
 pub struct AiffDemuxer {
     state: AiffDemuxState,
+    /// `ff_replaygain_export(st, s->metadata)` result (upstream attaches
+    /// `AV_PKT_DATA_REPLAYGAIN` coded side data to the stream; the local
+    /// `AVCodecParameters` has no coded side data field).
+    pub replaygain: Option<AVReplayGain>,
 }
 
 fn read_exact(io: &mut dyn AvioRead, buf: &mut [u8]) -> Result<(), i32> {
@@ -373,6 +388,11 @@ impl InputFormat for AiffDemuxer {
         self.state.data_start = 0;
         self.state.block_duration = 0;
         self.state.pts_accum = 0;
+        self.replaygain = None;
+        // Set by the `goto got_sound` branches; those skip the upstream
+        // `ff_replaygain_export()` call that sits between the loop and the
+        // `got_sound:` label.
+        let mut early_got_sound = false;
 
         'chunks: while filesize > 0 {
             let size_res = Self::get_tag(io, &mut tag);
@@ -380,6 +400,7 @@ impl InputFormat for AiffDemuxer {
                 Ok(s) => s,
                 Err(_) => {
                     if offset > 0 && ctx.streams[0].codecpar.block_align > 0 {
+                        early_got_sound = true;
                         break 'chunks;
                     }
                     return Err(AVERROR_INVALIDDATA);
@@ -393,6 +414,7 @@ impl InputFormat for AiffDemuxer {
                     let nf = self.get_aiff_header(ctx, io, size, version)?;
                     ctx.streams[0].nb_frames = nf;
                     if offset > 0 {
+                        early_got_sound = true;
                         break 'chunks;
                     }
                 }
@@ -488,6 +510,7 @@ impl InputFormat for AiffDemuxer {
                     offset = io.avio_tell() + 8;
                     let _unknown = read_rb32(io)?;
                     par.block_align = read_rb32(io)? as i32;
+                    early_got_sound = true;
                     break 'chunks;
                 }
                 TAG_APPL => {
@@ -516,6 +539,7 @@ impl InputFormat for AiffDemuxer {
                 }
                 0 => {
                     if offset > 0 && ctx.streams[0].codecpar.block_align > 0 {
+                        early_got_sound = true;
                         break 'chunks;
                     }
                     skip(io, size)?;
@@ -529,6 +553,12 @@ impl InputFormat for AiffDemuxer {
                 filesize -= 1;
                 skip(io, 1)?;
             }
+        }
+
+        // ff_replaygain_export(st, s->metadata); upstream runs this after
+        // the chunk loop normally ends, before the `got_sound:` label.
+        if !early_got_sound {
+            self.replaygain = ff_replaygain_export(ctx.metadata.as_ref());
         }
 
         // got_sound:

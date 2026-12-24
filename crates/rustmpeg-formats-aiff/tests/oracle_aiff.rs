@@ -14,7 +14,7 @@ use rustmpeg_format_core::avio::MemoryIo;
 use rustmpeg_format_core::context::{InputFormat, OutputFormat, AVFormatContext};
 use rustmpeg_formats_aiff::aiff::layout_masks;
 use rustmpeg_formats_aiff::{AiffDemuxer, AiffMuxer};
-use rustmpeg_util::{AVERROR_EOF, AVPacket, AVRational};
+use rustmpeg_util::{AVERROR_EOF, AVPacket, AVRational, pkt_flag};
 
 struct Fixture {
     name: &'static str,
@@ -28,6 +28,8 @@ struct Fixture {
     block_align: i32,
     bit_rate: i64,
     nb_frames: i64,
+    /// `AVStream.duration = nb_frames * block_duration` (ffprobe duration_ts).
+    duration: i64,
     packet_sizes: &'static [usize],
     packet_durations: &'static [i64],
     metadata: &'static [(&'static str, &'static str)],
@@ -46,6 +48,7 @@ const FIXTURES: &[Fixture] = &[
         block_align: 2,
         bit_rate: 128000,
         nb_frames: 400,
+        duration: 400,
         packet_sizes: &[800],
         packet_durations: &[400],
         metadata: &[],
@@ -62,6 +65,7 @@ const FIXTURES: &[Fixture] = &[
         block_align: 4,
         bit_rate: 256000,
         nb_frames: 400,
+        duration: 400,
         packet_sizes: &[1600],
         packet_durations: &[400],
         metadata: &[],
@@ -78,6 +82,7 @@ const FIXTURES: &[Fixture] = &[
         block_align: 6,
         bit_rate: 2_116_800,
         nb_frames: 1764,
+        duration: 1764,
         packet_sizes: &[4092, 4092, 2400],
         packet_durations: &[682, 682, 400],
         metadata: &[],
@@ -94,7 +99,27 @@ const FIXTURES: &[Fixture] = &[
         block_align: 12,
         bit_rate: 768000,
         nb_frames: 160,
+        duration: 160,
         packet_sizes: &[1920],
+        packet_durations: &[160],
+        metadata: &[],
+    },
+    Fixture {
+        // ffmpeg -f lavfi -i anullsrc=r=8000:cl=5.0 -t 0.02 -c:a pcm_s16be -f aiff
+        // CHAN tag 117 (MPEG_5_0_A); mov_chan canonicalizes it to 5.0(side).
+        name: "chan_50.aiff",
+        path: "tests/fixtures/chan_50.aiff",
+        codec_id: AV_CODEC_ID_PCM_S16BE,
+        codec_tag: 0,
+        sample_rate: 8000,
+        channels: 5,
+        mask: layout_masks::FIVE_POINT_ZERO,
+        bits: 16,
+        block_align: 10,
+        bit_rate: 640000,
+        nb_frames: 160,
+        duration: 160,
+        packet_sizes: &[1600],
         packet_durations: &[160],
         metadata: &[],
     },
@@ -110,6 +135,7 @@ const FIXTURES: &[Fixture] = &[
         block_align: 2,
         bit_rate: 128000,
         nb_frames: 160,
+        duration: 160,
         packet_sizes: &[320],
         packet_durations: &[160],
         metadata: &[
@@ -131,8 +157,51 @@ const FIXTURES: &[Fixture] = &[
         block_align: 1,
         bit_rate: 64000,
         nb_frames: 3,
+        duration: 3,
         packet_sizes: &[3],
         packet_durations: &[3],
+        metadata: &[],
+    },
+    Fixture {
+        // ffmpeg -y -f lavfi -i sine=frequency=440:sample_rate=8000:duration=0.05 \
+        //   -ac 2 -c:a pcm_s16le -tag:a SOWT -f aiff aifc_sowt_upper.aifc
+        // ff_codec_get_id()'s ff_toupper4() fallback matches "SOWT" to sowt.
+        name: "aifc_sowt_upper.aifc",
+        path: "tests/fixtures/aifc_sowt_upper.aifc",
+        codec_id: AV_CODEC_ID_PCM_S16LE,
+        codec_tag: 0x5457_4F53, // 'SOWT'
+        sample_rate: 8000,
+        channels: 2,
+        mask: 0,
+        bits: 16,
+        block_align: 4,
+        bit_rate: 256000,
+        nb_frames: 400,
+        duration: 400,
+        packet_sizes: &[1600],
+        packet_durations: &[400],
+        metadata: &[],
+    },
+    Fixture {
+        // ffmpeg -y -f lavfi -i sine=frequency=440:sample_rate=8000:duration=0.05 \
+        //   -ac 1 -c:a adpcm_ima_ws -f aiff tmp.aifc
+        // ffmpeg -y -i tmp.aifc -c:a copy adpcm_ima_ws.aifc
+        // av_get_audio_frame_duration2: exact bps=4 -> frame_bytes*8/(4*ch)=2;
+        // bit_rate = 8000*8/2 = 32000, duration = 200*2 = 400.
+        name: "adpcm_ima_ws.aifc",
+        path: "tests/fixtures/adpcm_ima_ws.aifc",
+        codec_id: AV_CODEC_ID_ADPCM_IMA_WS,
+        codec_tag: 0x3450_4441, // 'ADP4'
+        sample_rate: 8000,
+        channels: 1,
+        mask: 0,
+        bits: 4,
+        block_align: 1,
+        bit_rate: 32000,
+        nb_frames: 200,
+        duration: 400,
+        packet_sizes: &[200],
+        packet_durations: &[400],
         metadata: &[],
     },
 ];
@@ -158,7 +227,7 @@ fn check_fixture(f: &Fixture) {
     assert_eq!(st.codecpar.block_align, f.block_align, "{} block_align", f.name);
     assert_eq!(st.codecpar.bit_rate, f.bit_rate, "{} bit_rate", f.name);
     assert_eq!(st.nb_frames, f.nb_frames, "{} nb_frames", f.name);
-    assert_eq!(st.duration, f.nb_frames, "{} duration", f.name);
+    assert_eq!(st.duration, f.duration, "{} duration", f.name);
     assert_eq!(st.time_base, AVRational::new(1, f.sample_rate), "{} tb", f.name);
     assert_eq!(st.start_time, 0, "{} start", f.name);
     let expected_md: Vec<(String, String)> = f
@@ -199,8 +268,14 @@ fn check_fixture(f: &Fixture) {
     for (i, p) in packets.iter().enumerate() {
         assert_eq!(p.data().len(), f.packet_sizes[i], "{} packet {i} size", f.name);
         assert_eq!(p.duration, f.packet_durations[i], "{} packet {i} dur", f.name);
+        assert_eq!(
+            p.flags & pkt_flag::KEY,
+            pkt_flag::KEY,
+            "{} packet {i} flags (ffprobe K__)",
+            f.name
+        );
     }
-    assert_eq!(pts, f.nb_frames, "{} total samples", f.name);
+    assert_eq!(pts, f.duration, "{} total samples", f.name);
 
     // Seek: land on the last packet's first sample and compare bytes.
     if packets.len() >= 2 {
@@ -285,4 +360,19 @@ fn oracle_metadata_chunks() {
 #[test]
 fn oracle_odd_s8_padding() {
     check_fixture(&FIXTURES[5]);
+}
+
+#[test]
+fn oracle_chan_50_side() {
+    check_fixture(&FIXTURES[6]);
+}
+
+#[test]
+fn oracle_aifc_sowt_uppercase_tag() {
+    check_fixture(&FIXTURES[7]);
+}
+
+#[test]
+fn oracle_adpcm_ima_ws_exact_bps() {
+    check_fixture(&FIXTURES[8]);
 }
