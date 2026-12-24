@@ -4129,3 +4129,8 @@
 - [DONE] rustmpeg-util codec_par.rs (coded side data on AVCodecParameters + full-order channel layout) and metadata.rs (AVDictionary <-> Vec bridge) - batch 21 has 10 oracle tests (FATE dict/channel_layout refs, ffmpeg -layouts, ffmetadata, ffprobe display matrix).
 - [DONE] codec-core ac3.c, audio_frame_queue.c, gain_map.c - batch 5 has 7 oracle tests (compiled C transcripts + ffmpeg AAC debug_ts).
 - All four agents deleted their scratch directories.
+
+## wave-295/296 - Matroska VFW/ACM tracks + ACE/APAC/Vivo demuxers (2026-12-24)
+- [DONE] Matroska V_MS/VFW/FOURCC and A_MS/ACM track parsing via a new riff.rs (full BMP/MOV/WAV tag tables + ff_get_wav_header). 3 real fixtures match ffprobe; 65 unit + 5 oracle tests green.
+- [DONE] libavformat/acedec.c, apac.c, vivo.c -> formats-raw. 44 crafted fixtures across 3 tests match ffprobe 9.1; all scratch dirs deleted.
+- Traps: Matroska copies avg_frame_rate to r_frame_rate only when avg.num > avg.den*5 strictly; VFW sets only dts; WAVEFORMATEXTENSIBLE cbSize 22 gives no extradata (tracks fallback embeds CodecPrivate[18..]); APAC magics are BE but sizes LE; Vivo probe skips 2 bytes before 'Version:Vivo/'.

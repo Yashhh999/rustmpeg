@@ -21731,10 +21731,10 @@
    "c_file": "libavformat/acedec.c",
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-formats-raw/src/ace.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-296: ace.rs (formats-raw) - ACE tri-Ace Audio Container demuxer (ATRAC3). Oracle: 15 crafted fixtures match ffprobe 9.1 (probe, stream fields, block_align, 14-byte extradata, packets, CORRUPT, header errors). Traps: probe requires 'AAC ' at 0 with asc_pos >= 0x44 and 'ASC ' at asc_pos while read_header only rechecks 'ASC '; block_align = (codec==4?0x60:codec==5?0x98:0xC0)*channels; codec 4 sets joint-stereo extradata fields; size/block_align is unsigned; 2048*channels is written as a 16-bit LE word. No muxer upstream."
   },
   {
    "c_file": "libavformat/acm.c",
@@ -21902,10 +21902,10 @@
    "c_file": "libavformat/apac.c",
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-formats-raw/src/apac.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-296: apac.rs - raw APAC demuxer. Oracle: 14 crafted fixtures match ffprobe 9.1 (probe magics, fields, channels/rate/bits, tb, PFMT odd padding, zero-sized/truncated payloads, raw 1024-byte packet split). Traps: magic checks are big-endian ('APAC','PROF','NAD ','PFMT','PAD ') while chunk sizes are little-endian; PAD position is pos + chunk_size + (chunk_size & 1). No muxer upstream."
   },
   {
    "c_file": "libavformat/apc.c",
@@ -24110,7 +24110,7 @@
    "rust_module": "rustmpeg-formats-matroska/src/demux.rs",
    "status": "DONE",
    "oracle": "KAT_PASS",
-   "notes": "wave-5 wave-234: Matroska chapters (demux + mux) - matroska_chapters/chapter/chapter_entry/chapter_display parsing with the read_header filter (start != NOPTS, uid != 0, increasing start) and avpriv_new_chapter semantics, plus mkv_write_chapters (EditionEntry/Default, ChapterAtom UID/TimeStart/TimeEnd ns, Display/ChapString/ChapLanguage und), id regeneration and trailer write-once. Oracle: an ffmpeg 9.1 MKV with 3 chapters demuxes exactly like ffprobe -show_chapters, and our muxed MKV is read back by ffprobe 9.1 and remuxed by ffmpeg without error. Traps: MatroskaChapter start/end are uint64 defaulting to NOPTS (not -1); max_start == 0 lets a second chapter at 0 pass; avpriv_new_chapter always overwrites fields and a NULL title deletes the dict entry; EBML strings truncate at embedded NUL; SeekPosition is segment-relative. Limits: chapter Tags are not ported (titles come only from ChapterDisplay), no attachments; byte-identical mux is not claimed (pre-existing EBML/CRC/UID/MuxingApp differences). wave-278: Matroska TAGS demux (Tag/Targets/SimpleTag model incl. the TagDefaultBogus alias, matroska_convert_tag with language suffixes and recursive prefix/name, targets resolved against chapter/track UIDs, Info Title/MuxingApp->encoder/DateUTC->creation_time, track UID/language/title metadata). tags.mkv matches ffprobe exactly (format/stream/chapter tags, key order included). Traps: the Vec metadata stand-in is round-tripped through the literal AVDictionary port, and only whole keys convert."
+   "notes": "wave-5 wave-234: Matroska chapters (demux + mux) - matroska_chapters/chapter/chapter_entry/chapter_display parsing with the read_header filter (start != NOPTS, uid != 0, increasing start) and avpriv_new_chapter semantics, plus mkv_write_chapters (EditionEntry/Default, ChapterAtom UID/TimeStart/TimeEnd ns, Display/ChapString/ChapLanguage und), id regeneration and trailer write-once. Oracle: an ffmpeg 9.1 MKV with 3 chapters demuxes exactly like ffprobe -show_chapters, and our muxed MKV is read back by ffprobe 9.1 and remuxed by ffmpeg without error. Traps: MatroskaChapter start/end are uint64 defaulting to NOPTS (not -1); max_start == 0 lets a second chapter at 0 pass; avpriv_new_chapter always overwrites fields and a NULL title deletes the dict entry; EBML strings truncate at embedded NUL; SeekPosition is segment-relative. Limits: chapter Tags are not ported (titles come only from ChapterDisplay), no attachments; byte-identical mux is not claimed (pre-existing EBML/CRC/UID/MuxingApp differences). wave-278: Matroska TAGS demux (Tag/Targets/SimpleTag model incl. the TagDefaultBogus alias, matroska_convert_tag with language suffixes and recursive prefix/name, targets resolved against chapter/track UIDs, Info Title/MuxingApp->encoder/DateUTC->creation_time, track UID/language/title metadata). tags.mkv matches ffprobe exactly (format/stream/chapter tags, key order included). Traps: the Vec metadata stand-in is round-tripped through the literal AVDictionary port, and only whole keys convert. wave-295: Matroska V_MS/VFW/FOURCC and A_MS/ACM track parsing (new riff.rs: full ff_codec_bmp_tags 457 / mov 235 / wav 86 / guids tables, ff_get_wav_header, parse_waveformatex, compute_bitrate, ff_wav_codec_get_id, ff_get_pcm_codec_id, ff_toupper4). VFW: odd biSize trim, ms_compat, biBitCount/biCompression from CodecPrivate +14/+16, BMP then MOV tag lookup, extradata_offset 40. ACM: ff_get_wav_header with extradata_offset min(len, 18). Oracle: 3 real ffmpeg 9.1 fixtures match ffprobe 9.1 (msvideo1 MSVC 64x48 5/1; adpcm_ms tag 2 8000 Hz mono 32-byte extradata; wmav2 tag 0x161 44.1k stereo 10-byte extradata 128k, 2048 initial padding). 65 unit + 5 new oracle tests green. Traps: matroska_parse_video copies avg_frame_rate to r_frame_rate only when avg.num > avg.den*5 STRICTLY (so 5 fps stays 0/1 in the demuxer); VFW sets only dts (ms_compat); WAVEFORMATEXTENSIBLE with cbSize 22 allocates no extradata so matroska_parse_tracks embeds CodecPrivate[18..]; A/ACM rate is overwritten by the Matroska field after parsing while compute_bitrate used the WAVEFORMATEX rate. Remaining limits: V_QUICKTIME, A_QUICKTIME, RealAudio reassembly, LZO/BZLIB encodings, muxer-side VFW/ACM, webm_dash_manifest demuxer half."
   },
   {
    "c_file": "libavformat/matroskaenc.c",
@@ -24119,7 +24119,7 @@
    "rust_module": "rustmpeg-formats-matroska/src/mux.rs",
    "status": "DONE",
    "oracle": "KAT_PASS",
-   "notes": "wave-5 wave-234: Matroska chapters (demux + mux) - matroska_chapters/chapter/chapter_entry/chapter_display parsing with the read_header filter (start != NOPTS, uid != 0, increasing start) and avpriv_new_chapter semantics, plus mkv_write_chapters (EditionEntry/Default, ChapterAtom UID/TimeStart/TimeEnd ns, Display/ChapString/ChapLanguage und), id regeneration and trailer write-once. Oracle: an ffmpeg 9.1 MKV with 3 chapters demuxes exactly like ffprobe -show_chapters, and our muxed MKV is read back by ffprobe 9.1 and remuxed by ffmpeg without error. Traps: MatroskaChapter start/end are uint64 defaulting to NOPTS (not -1); max_start == 0 lets a second chapter at 0 pass; avpriv_new_chapter always overwrites fields and a NULL title deletes the dict entry; EBML strings truncate at embedded NUL; SeekPosition is segment-relative. Limits: chapter Tags are not ported (titles come only from ChapterDisplay), no attachments; byte-identical mux is not claimed (pre-existing EBML/CRC/UID/MuxingApp differences). wave-278: Matroska TAGS mux (mkv_write_simpletag/tag_targets/check_tag_name/tags, chapter tags, per-track DURATION reserved as a 36-byte Void patched in finish_buffer, SeekHead entry, Title/WritingApp, TrackName/Language). ffprobe 9.1 reads back our muxed tags exactly. Traps: av_dict_set moves an overwritten entry to the END (that is what makes ffprobe's order come out), ff_metadata_conv rebuilds with MULTIKEY|DEDUP, conversion runs per recursion level, chapter tags are written before format/stream tags, a TagName without TagString REMOVES the key, and mkv_check_tag_name drops reserved names."
+   "notes": "wave-5 wave-234: Matroska chapters (demux + mux) - matroska_chapters/chapter/chapter_entry/chapter_display parsing with the read_header filter (start != NOPTS, uid != 0, increasing start) and avpriv_new_chapter semantics, plus mkv_write_chapters (EditionEntry/Default, ChapterAtom UID/TimeStart/TimeEnd ns, Display/ChapString/ChapLanguage und), id regeneration and trailer write-once. Oracle: an ffmpeg 9.1 MKV with 3 chapters demuxes exactly like ffprobe -show_chapters, and our muxed MKV is read back by ffprobe 9.1 and remuxed by ffmpeg without error. Traps: MatroskaChapter start/end are uint64 defaulting to NOPTS (not -1); max_start == 0 lets a second chapter at 0 pass; avpriv_new_chapter always overwrites fields and a NULL title deletes the dict entry; EBML strings truncate at embedded NUL; SeekPosition is segment-relative. Limits: chapter Tags are not ported (titles come only from ChapterDisplay), no attachments; byte-identical mux is not claimed (pre-existing EBML/CRC/UID/MuxingApp differences). wave-278: Matroska TAGS mux (mkv_write_simpletag/tag_targets/check_tag_name/tags, chapter tags, per-track DURATION reserved as a 36-byte Void patched in finish_buffer, SeekHead entry, Title/WritingApp, TrackName/Language). ffprobe 9.1 reads back our muxed tags exactly. Traps: av_dict_set moves an overwritten entry to the END (that is what makes ffprobe's order come out), ff_metadata_conv rebuilds with MULTIKEY|DEDUP, conversion runs per recursion level, chapter tags are written before format/stream tags, a TagName without TagString REMOVES the key, and mkv_check_tag_name drops reserved names. wave-295: Matroska V_MS/VFW/FOURCC and A_MS/ACM track parsing (new riff.rs: full ff_codec_bmp_tags 457 / mov 235 / wav 86 / guids tables, ff_get_wav_header, parse_waveformatex, compute_bitrate, ff_wav_codec_get_id, ff_get_pcm_codec_id, ff_toupper4). VFW: odd biSize trim, ms_compat, biBitCount/biCompression from CodecPrivate +14/+16, BMP then MOV tag lookup, extradata_offset 40. ACM: ff_get_wav_header with extradata_offset min(len, 18). Oracle: 3 real ffmpeg 9.1 fixtures match ffprobe 9.1 (msvideo1 MSVC 64x48 5/1; adpcm_ms tag 2 8000 Hz mono 32-byte extradata; wmav2 tag 0x161 44.1k stereo 10-byte extradata 128k, 2048 initial padding). 65 unit + 5 new oracle tests green. Traps: matroska_parse_video copies avg_frame_rate to r_frame_rate only when avg.num > avg.den*5 STRICTLY (so 5 fps stays 0/1 in the demuxer); VFW sets only dts (ms_compat); WAVEFORMATEXTENSIBLE with cbSize 22 allocates no extradata so matroska_parse_tracks embeds CodecPrivate[18..]; A/ACM rate is overwritten by the Matroska field after parsing while compute_bitrate used the WAVEFORMATEX rate. Remaining limits: V_QUICKTIME, A_QUICKTIME, RealAudio reassembly, LZO/BZLIB encodings, muxer-side VFW/ACM, webm_dash_manifest demuxer half."
   },
   {
    "c_file": "libavformat/mca.c",
@@ -26933,10 +26933,10 @@
    "c_file": "libavformat/vivo.c",
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-formats-raw/src/vivo.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-296: vivo.rs - Vivo demuxer. Oracle: 15 crafted fixtures match ffprobe 9.1 (one/two-byte coded lengths, 0x82 prefix, H.263/G.723.1 v1 and Siren/unknown v2, FPS double + av_inv_q, TimeUnit fields, fallback 1/25, packet merging across type 1/2 and 3/4, durations, metadata, truncation and header errors). Traps: probe skips 2 bytes before comparing 'Version:Vivo/'; 0x82 forces a length; type 1 is fixed 128 bytes while type 2 has a coded length; FPS starts {0,0}; sticky EOF is modelled with EofTracked; duplicate metadata keys overwrite in place. No muxer upstream."
   },
   {
    "c_file": "libavformat/voc.c",
