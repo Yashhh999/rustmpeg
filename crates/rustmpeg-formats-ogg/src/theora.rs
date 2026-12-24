@@ -1,8 +1,10 @@
 //! Theora-in-Ogg parsing (`libavformat/oggparsetheora.c`).
 
 use rustmpeg_codec_core::codec_id::{AVMEDIA_TYPE_VIDEO, AV_CODEC_ID_THEORA};
-use rustmpeg_format_core::context::AVFormatContext;
-use rustmpeg_util::{av_sat_sub64, pkt_flag, AVERROR_INVALIDDATA, AV_NOPTS_VALUE};
+use rustmpeg_format_core::context::{AVFormatContext, AVStream};
+use rustmpeg_util::{
+    av_reduce, av_sat_sub64, pkt_flag, AVERROR_INVALIDDATA, AV_NOPTS_VALUE,
+};
 
 use crate::codecs::CodecPrivate;
 use crate::demux::{OggDemuxer, OGG_FLAG_EOS};
@@ -43,6 +45,16 @@ impl Bits<'_> {
     fn skip(&mut self, n: u32) {
         self.pos += n as usize;
     }
+}
+
+/// `avpriv_set_pts_info(st, 64, pts_num, pts_den)`: reduce the time base
+/// with `av_reduce(..., INT_MAX)` and ignore invalid (non-positive) values.
+fn set_pts_info(st: &mut AVStream, pts_num: u32, pts_den: u32) {
+    let (num, den, _exact) = av_reduce(i64::from(pts_num), i64::from(pts_den), i64::from(i32::MAX));
+    if num <= 0 || den <= 0 {
+        return;
+    }
+    st.time_base = rustmpeg_util::AVRational::new(num, den);
 }
 
 /// `theora_header` (`ogg_codec.header`).
@@ -101,7 +113,9 @@ pub fn theora_header(
                 tb_num = 1;
                 tb_den = 25;
             }
-            st.time_base = rustmpeg_util::AVRational::new(tb_num, tb_den);
+            // avpriv_set_pts_info(st, 64, timebase.num, timebase.den):
+            // av_reduce() turns e.g. 2/50 into 1/25.
+            set_pts_info(st, tb_num as u32, tb_den as u32);
             st.sample_aspect_ratio.num = gb.bits(24) as i32;
             st.sample_aspect_ratio.den = gb.bits(24) as i32;
             if thp.version >= 0x030200 {
@@ -212,4 +226,25 @@ pub fn theora_packet(
         d.streams[idx].pduration = 1;
     }
     Ok(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn set_pts_info_reduces_and_rejects_invalid() {
+        let mut st = AVStream::new(0);
+        st.time_base = rustmpeg_util::AVRational::new(0, 1);
+        // avpriv_set_pts_info(st, 64, 2, 50) -> av_reduce -> 1/25.
+        set_pts_info(&mut st, 2, 50);
+        assert_eq!(st.time_base, rustmpeg_util::AVRational::new(1, 25));
+        set_pts_info(&mut st, 1001, 30000);
+        assert_eq!(st.time_base, rustmpeg_util::AVRational::new(1001, 30000));
+        // Invalid time bases are ignored (avpriv_set_pts_info logs only).
+        set_pts_info(&mut st, 0, 10);
+        assert_eq!(st.time_base, rustmpeg_util::AVRational::new(1001, 30000));
+        set_pts_info(&mut st, 10, 0);
+        assert_eq!(st.time_base, rustmpeg_util::AVRational::new(1001, 30000));
+    }
 }

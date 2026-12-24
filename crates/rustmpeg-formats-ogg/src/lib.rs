@@ -65,6 +65,31 @@
 //!   `AVFormatContext.chapters` (`src/chapter.rs`), and the VorbisComment
 //!   writer emits the chapter trailer for the Opus mapping
 //!   (`ff_vorbiscomment_write`, exactly where `oggenc.c` passes chapters).
+//! - `AVInputFormat`/`AVOutputFormat` registration metadata (`src/options.rs`):
+//!   `ff_ogg_demuxer` (`extensions = "ogg"`, `AVFMT_GENERIC_INDEX |
+//!   AVFMT_TS_DISCONT | AVFMT_NOBINSEARCH`, literal `ogg_probe` with zero
+//!   padding) and the five muxers of `oggenc.c` (`ff_ogg_muxer`,
+//!   `ff_oga_muxer`, `ff_ogv_muxer`, `ff_spx_muxer`, `ff_opus_muxer`:
+//!   names, long names, MIME types, extensions, `AVFMT_TS_NEGATIVE` /
+//!   `AVFMT_TS_NONSTRICT`, default codecs, `FF_OFMT_FLAG_ALLOW_FLUSH`) as
+//!   [`options::OggMuxerKind`] / [`options::output_format_descs`] and
+//!   [`options::input_format_desc`].
+//! - `ogg_muxer_class` / `options[]` (`oggenc.c`): the `serial_offset` and
+//!   `page_duration` AVOptions are exposed through
+//!   [`options::ogg_muxer_options`] / [`options::ogg_muxer_class`] and wired
+//!   to [`OggMuxer::set_option`] / [`OggMuxer::get_option`]; the muxer can
+//!   be constructed for any of the five output formats with
+//!   [`OggMuxer::with_kind`].
+//! - Literal edge semantics from the same audit: the `ogg_get_length()`
+//!   `AVIO_SEEKABLE_NORMAL` guard ([`OggDemuxer::set_seekable`]), the
+//!   "Headers mismatch" check with `AV_EF_EXPLODE`
+//!   ([`OggDemuxer::set_error_recognition`]), the `io_repositioned` reset at
+//!   the start of `ogg_read_packet` ([`OggDemuxer::set_io_repositioned`]),
+//!   the Theora `avpriv_set_pts_info()` reduction, the Vorbis comment
+//!   dictionary (`av_dict_set` append + `ff_metadata_conv` dedup) on read and
+//!   the writer's `ff_metadata_conv()` normalization of stream metadata, and
+//!   `av_packet_unpack_dictionary()` validation on the mux metadata-restart
+//!   path.
 //!
 //! The muxer does not implement seeking (Ogg output is sequential) and
 //! writes none of the OGM/Skeleton/Dirac mappings.
@@ -79,6 +104,7 @@ pub mod flac;
 pub mod mux;
 pub mod ogm;
 pub mod opus;
+pub mod options;
 pub mod picture;
 pub mod seek;
 pub mod skeleton;
@@ -90,3 +116,4 @@ pub mod vp8;
 
 pub use demux::OggDemuxer;
 pub use mux::OggMuxer;
+pub use options::OggMuxerKind;

@@ -1,0 +1,222 @@
+# Ogg format registration, muxer options and demuxer edge semantics oracle.
+# Generated with Gyan FFmpeg 9.1 (release/9.1) on Windows.
+#
+# Derived fixtures (all start from files produced by FFmpeg 9.1 in this crate's
+# tests/fixtures):
+#   ogm_text_missing_comment.ogg.hex: ogm_text.ogg with the Vorbis-comment header page
+#     removed and the page sequence numbers renumbered - a stream that declares 2
+#     header packets (OGM) but supplies only 1 before data packets.
+#   theora_tb.ogg.hex: theora.ogg with the Theora identification header frame-rate
+#     fields patched from 5/1 to 50/2 (bytes 22..30 of the first packet).
+#   dedup_tags.ogg.hex: opus.ogg with the OpusTags packet replaced by vendor
+#     "test vendor" and the comments
+#     a=1, b=2, A=3, track=3, TRACKNUMBER=3, album_artist=AA, ALBUMARTIST=AA, title=T, TITLE=T2.
+# Page CRCs were recomputed; ffprobe 9.1 / ffmpeg 9.1 were then run on the results.
+#
+# HELP blocks: the output lines of
+#   ffmpeg -hide_banner -h muxer=<name>     and     ffmpeg -hide_banner -h demuxer=ogg
+# (trailing blank lines and the "Exiting with exit code 0" line are omitted).
+#
+# STREAM/FORMAT records: ffprobe -v error -show_entries
+#   stream=index,codec_name,codec_type,sample_rate,channels,width,height,time_base,start_pts,duration_ts,extradata_size:format=format_name,start_time,duration
+#   -of compact <file>   (mode=file), or with `type <file> |` and input `-` (mode=pipe).
+# TAG records: ffprobe -v error -show_entries stream_tags -of compact <file>
+#   (metadata dictionary after ff_vorbis_comment, in dictionary order).
+# EXPLODE records: ffmpeg -hide_banner -v verbose -err_detect explode -i <file> -f null -
+#   exit code, and ffprobe -err_detect explode exit code.
+# REMUX records: ffmpeg -hide_banner -loglevel error -y -i <input> -c copy -fflags +bitexact
+#     -serial_offset <n> -page_duration <d> -f ogg out.ogg      (md5 + size of out.ogg);
+#   for pipe=1 the input is `type <input> | ... -i pipe:0`.
+#   PKT records after a REMUX are ffprobe -v error -show_entries
+#   packet=stream_index,pts,dts,duration,size,flags,pos -of compact <remuxed file>.
+# REMUX_EXPECT: ffmpeg -hide_banner -v error -y -i <input> -map 0 -c copy -fflags +bitexact
+#     -serial_offset 0 -f ogg out.ogg   exit code and error message.
+# MUXMETA: stream metadata on the mux side after OggMuxer::write_header
+#   (ff_metadata_conv writer direction: generic -> native, dedup).
+
+HELP|target=muxer|name=ogg
+Muxer ogg [Ogg]:
+    Common extensions: ogg.
+    Mime type: application/ogg.
+    Default video codec: theora.
+    Default audio codec: vorbis.
+Ogg (audio/video/Speex/Opus) muxer AVOptions:
+  -serial_offset     <int>        E.......... serial number offset, -1 to derive it from the stream headers (from -1 to INT_MAX) (default -1)
+  -page_duration     <int64>      E.......... preferred page duration, in microseconds (from 0 to I64_MAX) (default 1000000)
+HELPEND
+
+HELP|target=muxer|name=oga
+Muxer oga [Ogg Audio]:
+    Common extensions: oga.
+    Mime type: audio/ogg.
+    Default audio codec: flac.
+Ogg (audio/video/Speex/Opus) muxer AVOptions:
+  -serial_offset     <int>        E.......... serial number offset, -1 to derive it from the stream headers (from -1 to INT_MAX) (default -1)
+  -page_duration     <int64>      E.......... preferred page duration, in microseconds (from 0 to I64_MAX) (default 1000000)
+HELPEND
+
+HELP|target=muxer|name=ogv
+Muxer ogv [Ogg Video]:
+    Common extensions: ogv.
+    Mime type: video/ogg.
+    Default video codec: theora.
+    Default audio codec: vorbis.
+Ogg (audio/video/Speex/Opus) muxer AVOptions:
+  -serial_offset     <int>        E.......... serial number offset, -1 to derive it from the stream headers (from -1 to INT_MAX) (default -1)
+  -page_duration     <int64>      E.......... preferred page duration, in microseconds (from 0 to I64_MAX) (default 1000000)
+HELPEND
+
+HELP|target=muxer|name=spx
+Muxer spx [Ogg Speex]:
+    Common extensions: spx.
+    Mime type: audio/ogg.
+    Default audio codec: speex.
+Ogg (audio/video/Speex/Opus) muxer AVOptions:
+  -serial_offset     <int>        E.......... serial number offset, -1 to derive it from the stream headers (from -1 to INT_MAX) (default -1)
+  -page_duration     <int64>      E.......... preferred page duration, in microseconds (from 0 to I64_MAX) (default 1000000)
+HELPEND
+
+HELP|target=muxer|name=opus
+Muxer opus [Ogg Opus]:
+    Common extensions: opus.
+    Mime type: audio/ogg.
+    Default audio codec: opus.
+Ogg (audio/video/Speex/Opus) muxer AVOptions:
+  -serial_offset     <int>        E.......... serial number offset, -1 to derive it from the stream headers (from -1 to INT_MAX) (default -1)
+  -page_duration     <int64>      E.......... preferred page duration, in microseconds (from 0 to I64_MAX) (default 1000000)
+HELPEND
+
+HELP|target=demuxer|name=ogg
+Demuxer ogg [Ogg]:
+    Common extensions: ogg.
+HELPEND
+
+stream|file=vorbis.ogg|mode=file|index=0|codec_name=vorbis|codec_type=audio|sample_rate=44100|channels=1|time_base=1/44100|start_pts=0|duration_ts=17640|extradata_size=3251|exit=0
+format|file=vorbis.ogg|mode=file|format_name=ogg|start_time=0.000000|duration=0.400000|exit=0
+stream|file=vorbis.ogg|mode=pipe|index=0|codec_name=vorbis|codec_type=audio|sample_rate=44100|channels=1|time_base=1/44100|start_pts=0|duration_ts=N/A|extradata_size=3251|exit=0
+format|file=vorbis.ogg|mode=pipe|format_name=ogg|start_time=0.000000|duration=N/A|exit=0
+stream|file=dedup_tags.ogg.hex|mode=file|index=0|codec_name=opus|codec_type=audio|sample_rate=48000|channels=1|time_base=1/48000|start_pts=0|duration_ts=19512|extradata_size=19|exit=0
+format|file=dedup_tags.ogg.hex|mode=file|format_name=ogg|start_time=0.000000|duration=0.406500|exit=0
+stream|file=dedup_tags.ogg.hex|mode=pipe|index=0|codec_name=opus|codec_type=audio|sample_rate=48000|channels=1|time_base=1/48000|start_pts=0|duration_ts=N/A|extradata_size=19|exit=0
+format|file=dedup_tags.ogg.hex|mode=pipe|format_name=ogg|start_time=0.000000|duration=N/A|exit=0
+stream|file=theora_tb.ogg.hex|mode=file|index=0|codec_name=theora|codec_type=video|width=32|height=32|time_base=1/25|start_pts=0|duration_ts=2|extradata_size=3307|exit=0
+format|file=theora_tb.ogg.hex|mode=file|format_name=ogg|start_time=0.000000|duration=0.080000|exit=0
+stream|file=theora_tb.ogg.hex|mode=pipe|index=0|codec_name=theora|codec_type=video|width=32|height=32|time_base=1/25|start_pts=0|duration_ts=N/A|extradata_size=3307|exit=0
+format|file=theora_tb.ogg.hex|mode=pipe|format_name=ogg|start_time=0.000000|duration=N/A|exit=0
+stream|file=ogm_text_missing_comment.ogg.hex|mode=file|index=0|codec_name=text|codec_type=subtitle|width=N/A|height=N/A|time_base=1/1000|start_pts=N/A|duration_ts=1000|exit=0
+format|file=ogm_text_missing_comment.ogg.hex|mode=file|format_name=ogg|start_time=N/A|duration=1.000000|exit=0
+stream|file=ogm_text_missing_comment.ogg.hex|mode=pipe|index=0|codec_name=text|codec_type=subtitle|width=N/A|height=N/A|time_base=1/1000|start_pts=N/A|duration_ts=N/A|exit=0
+format|file=ogm_text_missing_comment.ogg.hex|mode=pipe|format_name=ogg|start_time=N/A|duration=N/A|exit=0
+
+TAG|file=dedup_tags.ogg.hex|stream=0|key=b|value=2
+TAG|file=dedup_tags.ogg.hex|stream=0|key=A|value=1;3
+TAG|file=dedup_tags.ogg.hex|stream=0|key=track|value=3
+TAG|file=dedup_tags.ogg.hex|stream=0|key=album_artist|value=AA
+TAG|file=dedup_tags.ogg.hex|stream=0|key=TITLE|value=T;T2
+MUXMETA|file=dedup_tags.ogg.hex|stream=0|key=b|value=2
+MUXMETA|file=dedup_tags.ogg.hex|stream=0|key=A|value=1;3
+MUXMETA|file=dedup_tags.ogg.hex|stream=0|key=TRACKNUMBER|value=3
+MUXMETA|file=dedup_tags.ogg.hex|stream=0|key=ALBUMARTIST|value=AA
+MUXMETA|file=dedup_tags.ogg.hex|stream=0|key=TITLE|value=T;T2
+
+EXPLODE|file=ogm_text_missing_comment.ogg.hex|err_detect=explode|tool=ffmpeg|exit=-1094995529|message=Headers mismatch for stream 0: expected 2 received 1.
+EXPLODE|file=ogm_text_missing_comment.ogg.hex|err_detect=explode|tool=ffprobe|exit=1|message=Invalid data found when processing input
+EXPLODE|file=ogm_text_missing_comment.ogg.hex|err_detect=default|tool=ffprobe|exit=0|message=Headers mismatch for stream 0: expected 2 received 1.
+
+REMUX|name=pd_default|input=vorbis_long.ogg|pipe=0|serial_offset=3|page_duration=1000000|md5=5b69a7c4382edf29fc03c2e6ac3e6796|size=6094
+REMUX|name=pd500|input=vorbis_long.ogg|pipe=0|serial_offset=3|page_duration=500000|md5=e50bf9426bfbc8f1e8814fddf1426d8d|size=6121
+PKT|name=pd500|stream_index=0|pts=-128|dts=-128|duration=128|size=31|pos=3345|flags=K__
+PKT|name=pd500|stream_index=0|pts=0|dts=0|duration=576|size=60|pos=3345|flags=K__
+PKT|name=pd500|stream_index=0|pts=576|dts=576|duration=1024|size=39|pos=3345|flags=K__
+PKT|name=pd500|stream_index=0|pts=1600|dts=1600|duration=1024|size=37|pos=3345|flags=K__
+PKT|name=pd500|stream_index=0|pts=2624|dts=2624|duration=1024|size=37|pos=3345|flags=K__
+PKT|name=pd500|stream_index=0|pts=3648|dts=3648|duration=1024|size=37|pos=3345|flags=K__
+PKT|name=pd500|stream_index=0|pts=4672|dts=4672|duration=1024|size=37|pos=3345|flags=K__
+PKT|name=pd500|stream_index=0|pts=5696|dts=5696|duration=1024|size=37|pos=3345|flags=K__
+PKT|name=pd500|stream_index=0|pts=6720|dts=6720|duration=1024|size=37|pos=3345|flags=K__
+PKT|name=pd500|stream_index=0|pts=7744|dts=7744|duration=1024|size=37|pos=3345|flags=K__
+PKT|name=pd500|stream_index=0|pts=8768|dts=8768|duration=1024|size=37|pos=3345|flags=K__
+PKT|name=pd500|stream_index=0|pts=9792|dts=9792|duration=1024|size=37|pos=3345|flags=K__
+PKT|name=pd500|stream_index=0|pts=10816|dts=10816|duration=1024|size=37|pos=3345|flags=K__
+PKT|name=pd500|stream_index=0|pts=11840|dts=11840|duration=1024|size=39|pos=3345|flags=K__
+PKT|name=pd500|stream_index=0|pts=12864|dts=12864|duration=1024|size=37|pos=3345|flags=K__
+PKT|name=pd500|stream_index=0|pts=13888|dts=13888|duration=1024|size=37|pos=3345|flags=K__
+PKT|name=pd500|stream_index=0|pts=14912|dts=14912|duration=1024|size=37|pos=3345|flags=K__
+PKT|name=pd500|stream_index=0|pts=15936|dts=15936|duration=1024|size=38|pos=3345|flags=K__
+PKT|name=pd500|stream_index=0|pts=16960|dts=16960|duration=1024|size=37|pos=3345|flags=K__
+PKT|name=pd500|stream_index=0|pts=17984|dts=17984|duration=1024|size=37|pos=3345|flags=K__
+PKT|name=pd500|stream_index=0|pts=19008|dts=19008|duration=1024|size=37|pos=3345|flags=K__
+PKT|name=pd500|stream_index=0|pts=20032|dts=20032|duration=1024|size=37|pos=3345|flags=K__
+PKT|name=pd500|stream_index=0|pts=21056|dts=21056|duration=1024|size=37|pos=3345|flags=K__
+PKT|name=pd500|stream_index=0|pts=22080|dts=22080|duration=1024|size=40|pos=4268|flags=K__
+PKT|name=pd500|stream_index=0|pts=23104|dts=23104|duration=1024|size=38|pos=4268|flags=K__
+PKT|name=pd500|stream_index=0|pts=24128|dts=24128|duration=1024|size=37|pos=4268|flags=K__
+PKT|name=pd500|stream_index=0|pts=25152|dts=25152|duration=1024|size=38|pos=4268|flags=K__
+PKT|name=pd500|stream_index=0|pts=26176|dts=26176|duration=1024|size=37|pos=4268|flags=K__
+PKT|name=pd500|stream_index=0|pts=27200|dts=27200|duration=1024|size=38|pos=4268|flags=K__
+PKT|name=pd500|stream_index=0|pts=28224|dts=28224|duration=1024|size=37|pos=4268|flags=K__
+PKT|name=pd500|stream_index=0|pts=29248|dts=29248|duration=1024|size=37|pos=4268|flags=K__
+PKT|name=pd500|stream_index=0|pts=30272|dts=30272|duration=1024|size=38|pos=4268|flags=K__
+PKT|name=pd500|stream_index=0|pts=31296|dts=31296|duration=1024|size=37|pos=4268|flags=K__
+PKT|name=pd500|stream_index=0|pts=32320|dts=32320|duration=1024|size=37|pos=4268|flags=K__
+PKT|name=pd500|stream_index=0|pts=33344|dts=33344|duration=1024|size=39|pos=4268|flags=K__
+PKT|name=pd500|stream_index=0|pts=34368|dts=34368|duration=1024|size=37|pos=4268|flags=K__
+PKT|name=pd500|stream_index=0|pts=35392|dts=35392|duration=1024|size=40|pos=4268|flags=K__
+PKT|name=pd500|stream_index=0|pts=36416|dts=36416|duration=1024|size=37|pos=4268|flags=K__
+PKT|name=pd500|stream_index=0|pts=37440|dts=37440|duration=1024|size=39|pos=4268|flags=K__
+PKT|name=pd500|stream_index=0|pts=38464|dts=38464|duration=1024|size=37|pos=4268|flags=K__
+PKT|name=pd500|stream_index=0|pts=39488|dts=39488|duration=1024|size=39|pos=4268|flags=K__
+PKT|name=pd500|stream_index=0|pts=40512|dts=40512|duration=1024|size=37|pos=4268|flags=K__
+PKT|name=pd500|stream_index=0|pts=41536|dts=41536|duration=1024|size=37|pos=4268|flags=K__
+PKT|name=pd500|stream_index=0|pts=42560|dts=42560|duration=1024|size=39|pos=4268|flags=K__
+PKT|name=pd500|stream_index=0|pts=43584|dts=43584|duration=1024|size=41|pos=4268|flags=K__
+PKT|name=pd500|stream_index=0|pts=44608|dts=44608|duration=1024|size=37|pos=5153|flags=K__
+PKT|name=pd500|stream_index=0|pts=45632|dts=45632|duration=1024|size=37|pos=5153|flags=K__
+PKT|name=pd500|stream_index=0|pts=46656|dts=46656|duration=1024|size=38|pos=5153|flags=K__
+PKT|name=pd500|stream_index=0|pts=47680|dts=47680|duration=1024|size=37|pos=5153|flags=K__
+PKT|name=pd500|stream_index=0|pts=48704|dts=48704|duration=1024|size=39|pos=5153|flags=K__
+PKT|name=pd500|stream_index=0|pts=49728|dts=49728|duration=1024|size=37|pos=5153|flags=K__
+PKT|name=pd500|stream_index=0|pts=50752|dts=50752|duration=1024|size=37|pos=5153|flags=K__
+PKT|name=pd500|stream_index=0|pts=51776|dts=51776|duration=1024|size=39|pos=5153|flags=K__
+PKT|name=pd500|stream_index=0|pts=52800|dts=52800|duration=1024|size=38|pos=5153|flags=K__
+PKT|name=pd500|stream_index=0|pts=53824|dts=53824|duration=1024|size=38|pos=5153|flags=K__
+PKT|name=pd500|stream_index=0|pts=54848|dts=54848|duration=1024|size=37|pos=5153|flags=K__
+PKT|name=pd500|stream_index=0|pts=55872|dts=55872|duration=1024|size=38|pos=5153|flags=K__
+PKT|name=pd500|stream_index=0|pts=56896|dts=56896|duration=1024|size=36|pos=5153|flags=K__
+PKT|name=pd500|stream_index=0|pts=57920|dts=57920|duration=1024|size=37|pos=5153|flags=K__
+PKT|name=pd500|stream_index=0|pts=58944|dts=58944|duration=1024|size=37|pos=5153|flags=K__
+PKT|name=pd500|stream_index=0|pts=59968|dts=59968|duration=1024|size=39|pos=5153|flags=K__
+PKT|name=pd500|stream_index=0|pts=60992|dts=60992|duration=1024|size=37|pos=5153|flags=K__
+PKT|name=pd500|stream_index=0|pts=62016|dts=62016|duration=1024|size=40|pos=5153|flags=K__
+PKT|name=pd500|stream_index=0|pts=63040|dts=63040|duration=1024|size=37|pos=5153|flags=K__
+PKT|name=pd500|stream_index=0|pts=64064|dts=64064|duration=1024|size=36|pos=5153|flags=K__
+PKT|name=pd500|stream_index=0|pts=65088|dts=65088|duration=1024|size=108|pos=5153|flags=K__
+PKT|name=pd500|stream_index=0|pts=66112|dts=66112|duration=1024|size=60|pos=5153|flags=K__
+REMUX|name=pd200|input=vorbis_long.ogg|pipe=0|serial_offset=3|page_duration=200000|md5=ff397dc4969a965b679c7ddad6f273a9|size=6256
+REMUX|name=pd0|input=vorbis_long.ogg|pipe=0|serial_offset=3|page_duration=0|md5=705275451011811c3cde8b49183b08ea|size=6067
+REMUX|name=dedup_tags|input=dedup_tags.ogg.hex|pipe=0|serial_offset=0|page_duration=1000000|md5=fe7cf07965a22b12357a8b780d396b99|size=4374
+PKT|name=dedup_tags|stream_index=0|pts=-312|dts=-312|duration=960|size=307|pos=162|flags=K__
+PKT|name=dedup_tags|stream_index=0|pts=648|dts=648|duration=960|size=177|pos=162|flags=K__
+PKT|name=dedup_tags|stream_index=0|pts=1608|dts=1608|duration=960|size=183|pos=162|flags=K__
+PKT|name=dedup_tags|stream_index=0|pts=2568|dts=2568|duration=960|size=185|pos=162|flags=K__
+PKT|name=dedup_tags|stream_index=0|pts=3528|dts=3528|duration=960|size=180|pos=162|flags=K__
+PKT|name=dedup_tags|stream_index=0|pts=4488|dts=4488|duration=960|size=185|pos=162|flags=K__
+PKT|name=dedup_tags|stream_index=0|pts=5448|dts=5448|duration=960|size=184|pos=162|flags=K__
+PKT|name=dedup_tags|stream_index=0|pts=6408|dts=6408|duration=960|size=183|pos=162|flags=K__
+PKT|name=dedup_tags|stream_index=0|pts=7368|dts=7368|duration=960|size=187|pos=162|flags=K__
+PKT|name=dedup_tags|stream_index=0|pts=8328|dts=8328|duration=960|size=187|pos=162|flags=K__
+PKT|name=dedup_tags|stream_index=0|pts=9288|dts=9288|duration=960|size=189|pos=162|flags=K__
+PKT|name=dedup_tags|stream_index=0|pts=10248|dts=10248|duration=960|size=189|pos=162|flags=K__
+PKT|name=dedup_tags|stream_index=0|pts=11208|dts=11208|duration=960|size=188|pos=162|flags=K__
+PKT|name=dedup_tags|stream_index=0|pts=12168|dts=12168|duration=960|size=189|pos=162|flags=K__
+PKT|name=dedup_tags|stream_index=0|pts=13128|dts=13128|duration=960|size=188|pos=162|flags=K__
+PKT|name=dedup_tags|stream_index=0|pts=14088|dts=14088|duration=960|size=189|pos=162|flags=K__
+PKT|name=dedup_tags|stream_index=0|pts=15048|dts=15048|duration=960|size=189|pos=162|flags=K__
+PKT|name=dedup_tags|stream_index=0|pts=16008|dts=16008|duration=960|size=188|pos=162|flags=K__
+PKT|name=dedup_tags|stream_index=0|pts=16968|dts=16968|duration=960|size=189|pos=162|flags=K__
+PKT|name=dedup_tags|stream_index=0|pts=17928|dts=17928|duration=960|size=188|pos=162|flags=K__
+PKT|name=dedup_tags|stream_index=0|pts=18888|dts=18888|duration=312|size=318|pos=162|flags=K__
+REMUX|name=theora_tb|input=theora_tb.ogg.hex|pipe=0|serial_offset=0|page_duration=1000000|md5=01040625a920a2d16602bd0bd0384694|size=3887
+REMUX|name=pipe_vorbis|input=vorbis.ogg|pipe=1|serial_offset=0|page_duration=1000000|md5=8ada5990e0083e49b000a7b296ca4089|size=4216
+
+REMUX_EXPECT|input=ogm_text_missing_comment.ogg.hex|expect=-22|message=Unsupported codec id in stream 0

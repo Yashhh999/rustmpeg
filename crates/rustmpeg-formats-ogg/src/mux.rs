@@ -28,6 +28,17 @@
 //!   `ogg_write_packet()`: [`OggMuxer::flush`] turns every stream's current
 //!   page into a queued page and writes the whole queue without setting the
 //!   EOS flag.
+//! - `ogg_muxer_class` / `options[]` (`serial_offset`, `page_duration`) from
+//!   [`crate::options`], wired into [`OggMuxer::set_option`] /
+//!   [`OggMuxer::get_option`] / [`OggMuxer::option_object`]; the five
+//!   `FFOutputFormat` entries of `oggenc.c` ([`OggMuxerKind`]).
+//! - `ogg_write_vorbiscomment()`'s
+//!   `ff_metadata_conv(m, ff_vorbiscomment_metadata_conv, NULL)`:
+//!   [`OggMuxer::init`] normalizes the stream metadata to the native Ogg key
+//!   spelling (with `AV_DICT_MULTIKEY | AV_DICT_DEDUP`) before building the
+//!   headers, like upstream.
+//! - `av_packet_unpack_dictionary()` validation on the metadata-restart path
+//!   of `ogg_check_new_metadata()`.
 //!
 //! Not ported (documented scope): seeking (Ogg output is sequential).
 //! Chapters are written into the comment header only for the Opus mapping,
@@ -39,11 +50,15 @@ use rustmpeg_codec_core::codec_id::{
 use rustmpeg_format_core::avio::AvioWrite;
 use rustmpeg_format_core::context::{flags, OutputFormat, AVFormatContext};
 use rustmpeg_util::crc::{av_crc_with, AvCrcId};
+use rustmpeg_util::opt::{av_opt_get_int, av_opt_set, av_opt_set_int, OptObject};
 use rustmpeg_util::{
     av_rescale_q, pkt_flag, AVPacket, AVRational, AVERROR_INVALIDDATA, AV_NOPTS_VALUE,
 };
 
 use crate::demux::AV_PKT_DATA_STRINGS_METADATA;
+use crate::options::{
+    ogg_muxer_option_object, OggMuxerKind, OGG_PAGE_DURATION_DEFAULT, OGG_SERIAL_OFFSET_DEFAULT,
+};
 use crate::vorbis::split_xiph_headers;
 use crate::vorbiscomment;
 
@@ -346,12 +361,25 @@ fn build_xiph_headers(
     Ok(())
 }
 
-/// Ogg muxer (`ff_ogg_muxer` / `ff_oga_muxer` / `ff_ogv_muxer`).
+/// Ogg muxer (`ff_ogg_muxer` / `ff_oga_muxer` / `ff_ogv_muxer` /
+/// `ff_spx_muxer` / `ff_opus_muxer`).
+///
+/// All five upstream muxers share `ogg_init`/`ogg_write_header`/
+/// `ogg_write_packet`/`ogg_write_trailer`; [`OggMuxerKind`] selects the
+/// descriptor (`name()`/`long_name()` and
+/// [`crate::options::OggMuxerKind::output_format_desc`]); the default is
+/// `ogg`. The `serial_offset` and `page_duration` options are also exposed as
+/// the upstream `AVOption` class through [`Self::set_option`] /
+/// [`Self::get_option`] / [`Self::option_object`].
 pub struct OggMuxer {
+    /// Which of the five `FFOutputFormat` entries this instance models.
+    kind: OggMuxerKind,
     /// `serial_offset` option (default -1: derive).
     serial_offset: i32,
     /// `page_duration` option in microseconds (default 1s, 0 disables).
     pref_duration: i64,
+    /// `OGGContext` as an `AVOptions` object (holds the default values).
+    options: OptObject,
     /// Set when a restarted stream failed; every later packet is rejected.
     failed: bool,
     streams: Vec<OggStreamContext>,
@@ -369,24 +397,99 @@ impl OggMuxer {
     #[must_use]
     pub fn new() -> Self {
         Self {
-            serial_offset: -1,
-            pref_duration: 1_000_000,
+            kind: OggMuxerKind::Ogg,
+            serial_offset: OGG_SERIAL_OFFSET_DEFAULT,
+            pref_duration: OGG_PAGE_DURATION_DEFAULT,
+            options: ogg_muxer_option_object(),
             failed: false,
             streams: Vec::new(),
             page_list: Vec::new(),
         }
     }
 
+    /// A muxer for one of the five Ogg output formats (`ogg`, `oga`, `ogv`,
+    /// `spx`, `opus`). They only differ in their descriptor.
+    #[must_use]
+    pub fn with_kind(kind: OggMuxerKind) -> Self {
+        let mut m = Self::new();
+        m.kind = kind;
+        m
+    }
+
+    /// The modelled output format.
+    #[must_use]
+    pub fn kind(&self) -> OggMuxerKind {
+        self.kind
+    }
+
+    /// Select the modelled output format (`OutputFormat::name` and
+    /// `long_name` follow it).
+    pub fn set_kind(&mut self, kind: OggMuxerKind) {
+        self.kind = kind;
+    }
+
     /// `serial_offset`: -1 derives serial numbers, otherwise
     /// `stream_index + serial_offset` is used for bitexact output.
     pub fn set_serial_offset(&mut self, serial_offset: i32) {
         self.serial_offset = serial_offset;
+        let _ = av_opt_set_int(
+            &mut self.options,
+            "serial_offset",
+            i64::from(serial_offset),
+            0,
+        );
     }
 
     /// `page_duration`: preferred page duration in microseconds
     /// (0 = fill all segments).
     pub fn set_page_duration(&mut self, page_duration: i64) {
         self.pref_duration = page_duration;
+        // An out-of-range value is rejected by the option system (and the
+        // stored field keeps the setter's historical behaviour).
+        let _ = av_opt_set_int(&mut self.options, "page_duration", page_duration, 0);
+    }
+
+    /// `av_opt_set()` on the muxer's private `AVOptions` object: sets
+    /// `serial_offset` or `page_duration` with the upstream table's parsing,
+    /// range checks and error codes (e.g. `AVERROR(ERANGE)` = `-34` for
+    /// out-of-range values, `AVERROR(EINVAL)` = `-22` for non-numeric ones,
+    /// `AVERROR_OPTION_NOT_FOUND` for unknown names). On success the values
+    /// used by the muxer are updated; a failed call leaves them unchanged.
+    pub fn set_option(&mut self, name: &str, value: &str) -> i32 {
+        let ret = av_opt_set(&mut self.options, name, Some(value), 0);
+        if ret >= 0 {
+            // Only the option just set is read back, so an out-of-range value
+            // given to the direct setter on the other field is not clobbered.
+            match name {
+                "serial_offset" => {
+                    if let Ok(v) = av_opt_get_int(&self.options, "serial_offset", 0) {
+                        self.serial_offset = v as i32;
+                    }
+                }
+                "page_duration" => {
+                    if let Ok(v) = av_opt_get_int(&self.options, "page_duration", 0) {
+                        self.pref_duration = v;
+                    }
+                }
+                _ => {}
+            }
+        }
+        ret
+    }
+
+    /// `av_opt_get_int()` on the muxer's private `AVOptions` object.
+    ///
+    /// # Errors
+    ///
+    /// The negative `AVERROR` of the option lookup/read.
+    pub fn get_option(&self, name: &str) -> Result<i64, i32> {
+        av_opt_get_int(&self.options, name, 0)
+    }
+
+    /// The muxer's `AVOptions` object (the `OGGContext` private data).
+    #[must_use]
+    pub fn option_object(&self) -> &OptObject {
+        &self.options
     }
 
     /// The `ogg_write_packet(s, NULL)` path (`AVFMT_ALLOW_FLUSH`): buffer
@@ -482,6 +585,13 @@ impl OggMuxer {
                     st.metadata.push((key.clone(), value.clone()));
                 }
             }
+
+            // ogg_write_vorbiscomment() runs
+            // ff_metadata_conv(&st->metadata, ff_vorbiscomment_metadata_conv,
+            // NULL) before building the comment header: generic keys become
+            // the native Ogg spelling (`track` -> `TRACKNUMBER`, ...), and
+            // identical key+value duplicates collapse (MULTIKEY|DEDUP).
+            vorbiscomment::metadata_conv(&mut st.metadata, true);
 
             let mut oggstream = OggStreamContext::new(i as i32);
 
@@ -809,7 +919,7 @@ impl OggMuxer {
 
         let ret = (|| -> Result<(), i32> {
             self.write_trailer_impl(ctx, io)?;
-            ctx.streams[si].metadata = unpack_dictionary(side);
+            ctx.streams[si].metadata = unpack_dictionary(side)?;
             self.init(ctx)?;
             self.write_header_impl(ctx, io)?;
             Ok(())
@@ -904,30 +1014,59 @@ impl OggMuxer {
     }
 }
 
-/// `av_packet_unpack_dictionary`: `key\0value\0` pairs.
-fn unpack_dictionary(buf: &[u8]) -> Vec<(String, String)> {
-    let mut out = Vec::new();
-    let mut parts = buf.split(|&b| b == 0);
-    while let Some(key) = parts.next() {
-        if key.is_empty() {
-            break;
-        }
-        let value = parts.next().unwrap_or(&[]);
-        out.push((
-            String::from_utf8_lossy(key).into_owned(),
-            String::from_utf8_lossy(value).into_owned(),
-        ));
+/// `av_packet_unpack_dictionary()` (`libavcodec/packet.c`): `key\0value\0`
+/// pairs.
+///
+/// An empty buffer returns an empty dictionary (`if (!dict || !data ||
+/// !size) return 0`). Otherwise the buffer must end with a NUL, every key
+/// must be non-empty and every value must be NUL-terminated inside the
+/// buffer; violations return `AVERROR_INVALIDDATA`. Entries are inserted with
+/// `av_dict_set(dict, key, val, 0)`: keys match case-insensitively, a
+/// duplicate key replaces the old entry (new key spelling, swap-removed and
+/// appended, so last spelling wins and order follows `av_dict_set`).
+fn unpack_dictionary(buf: &[u8]) -> Result<Vec<(String, String)>, i32> {
+    if buf.is_empty() {
+        return Ok(Vec::new());
     }
-    out
+    let end = buf.len();
+    if buf[end - 1] != 0 {
+        return Err(AVERROR_INVALIDDATA);
+    }
+    let mut out: Vec<(String, String)> = Vec::new();
+    let mut data = 0usize;
+    while data < end {
+        // const uint8_t *key = data; strlen(key) stops at the first NUL.
+        let key_end = buf[data..]
+            .iter()
+            .position(|&b| b == 0)
+            .map_or(end, |p| data + p);
+        // const uint8_t *val = data + strlen(key) + 1;
+        let val_start = key_end + 1;
+        if val_start >= end || key_end == data {
+            // if (val >= end || !*key) return AVERROR_INVALIDDATA;
+            return Err(AVERROR_INVALIDDATA);
+        }
+        let key = String::from_utf8_lossy(&buf[data..key_end]).into_owned();
+        let val_end = buf[val_start..]
+            .iter()
+            .position(|&b| b == 0)
+            .map_or(end, |p| val_start + p);
+        let val = String::from_utf8_lossy(&buf[val_start..val_end]).into_owned();
+        // av_dict_set(dict, key, val, 0)
+        crate::chapter::dict_set(&mut out, &key, Some(&val));
+        // data = val + strlen(val) + 1;
+        data = val_end + 1;
+    }
+    Ok(out)
 }
 
 impl OutputFormat for OggMuxer {
     fn name(&self) -> &'static str {
-        "ogg"
+        self.kind.name()
     }
 
     fn long_name(&self) -> &'static str {
-        "Ogg"
+        self.kind.long_name()
     }
 
     fn write_header(
@@ -1034,6 +1173,47 @@ mod tests {
         muxer.write_packet(&mut ctx, &mut out, &pkt).unwrap();
         muxer.write_trailer(&mut ctx, &mut out).unwrap();
         out.into_bytes()
+    }
+
+    #[test]
+    fn unpack_dictionary_matches_av_packet_unpack_dictionary() {
+        // Empty data: `if (!dict || !data || !size) return 0;`
+        assert_eq!(unpack_dictionary(b"").unwrap(), vec![]);
+
+        // key\0value\0 pairs.
+        assert_eq!(
+            unpack_dictionary(b"a\x001\x00b\x002\x00").unwrap(),
+            vec![
+                ("a".to_string(), "1".to_string()),
+                ("b".to_string(), "2".to_string())
+            ]
+        );
+
+        // Missing trailing NUL: end[-1] check -> AVERROR_INVALIDDATA.
+        assert_eq!(
+            unpack_dictionary(b"a\x001").unwrap_err(),
+            AVERROR_INVALIDDATA
+        );
+        // Empty key -> AVERROR_INVALIDDATA.
+        assert_eq!(
+            unpack_dictionary(b"\x001\x00").unwrap_err(),
+            AVERROR_INVALIDDATA
+        );
+        // Key without a value -> val >= end -> AVERROR_INVALIDDATA.
+        assert_eq!(
+            unpack_dictionary(b"key\x00").unwrap_err(),
+            AVERROR_INVALIDDATA
+        );
+
+        // av_dict_set(dict, key, val, 0): case-insensitive key match, new
+        // key spelling, swap-remove + append (order follows av_dict_set).
+        assert_eq!(
+            unpack_dictionary(b"a\x001\x00b\x002\x00A\x003\x00").unwrap(),
+            vec![
+                ("b".to_string(), "2".to_string()),
+                ("A".to_string(), "3".to_string())
+            ]
+        );
     }
 
     #[test]

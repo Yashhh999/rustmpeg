@@ -5,9 +5,23 @@
 //! codec header/data dispatch, granule based PTS calculation and the
 //! save/restore duration probe. Seeking (`ogg_read_seek` /
 //! `ogg_read_timestamp`) lives in [`crate::seek`].
+//!
+//! Three bits of `AVFormatContext`/`AVIOContext` state that the local context
+//! does not carry are modelled on [`OggDemuxer`]:
+//! - [`OggDemuxer::set_seekable`]: `pb->seekable & AVIO_SEEKABLE_NORMAL`
+//!   (default `true`). When false, `ogg_get_length()` returns immediately
+//!   (stream/format durations stay `AV_NOPTS_VALUE`) and `ogg_read_page()`
+//!   does not rewind during sync-word search - exactly like a pipe input.
+//! - [`OggDemuxer::set_error_recognition`]: `AVFormatContext.error_recognition`
+//!   (default `AV_EF_CRCCHECK`). `ogg_read_header()` returns
+//!   `AVERROR_INVALIDDATA` on a header-count mismatch only when it includes
+//!   `AV_EF_EXPLODE`.
+//! - [`OggDemuxer::set_io_repositioned`]: `AVFormatContext.io_repositioned`;
+//!   `ogg_read_packet()` resets the demuxer and clears the flag.
 
 use std::collections::VecDeque;
 
+use rustmpeg_codec_core::avcodec::{AV_EF_CRCCHECK, AV_EF_EXPLODE};
 use rustmpeg_codec_core::codec_id::*;
 use rustmpeg_format_core::avio::AvioRead;
 use rustmpeg_format_core::context::{discard, disposition, flags, InputFormat, AVFormatContext};
@@ -179,6 +193,21 @@ pub struct OggDemuxer {
     /// wrapper), returned by [`Self::read_packet`] before any demuxed
     /// packet - the `raw_packet_buffer` of `av_read_frame`.
     pub(crate) packet_queue: VecDeque<QueuedPacket>,
+    /// The `pb->seekable & AVIO_SEEKABLE_NORMAL` flag of the C callers.
+    /// `AvioRead` (rustmpeg-format-core) has no seekability field, so the
+    /// Ogg demuxer carries it for the two places `oggdec.c` checks it:
+    /// `ogg_get_length()` (no duration probe on a non-seekable IO, so
+    /// stream/format durations stay `AV_NOPTS_VALUE`) and the sync-word
+    /// rewind in `ogg_read_page()`. Defaults to `true` (files, memory).
+    seekable: bool,
+    /// `AVFormatContext.error_recognition` (`AVFormatContext` in the local
+    /// model has no such field). `ogg_read_header()` returns
+    /// `AVERROR_INVALIDDATA` on a "Headers mismatch" only when it contains
+    /// `AV_EF_EXPLODE`; the default is upstream's `AV_EF_CRCCHECK`.
+    error_recognition: i32,
+    /// `AVFormatContext.io_repositioned`: when set, `ogg_read_packet()`
+    /// resets the demuxer before reading the next packet.
+    io_repositioned: bool,
 }
 
 impl Default for OggDemuxer {
@@ -198,6 +227,9 @@ impl OggDemuxer {
             data_offset: 0,
             state: None,
             packet_queue: VecDeque::new(),
+            seekable: true,
+            error_recognition: AV_EF_CRCCHECK as i32,
+            io_repositioned: false,
         }
     }
 
@@ -206,6 +238,48 @@ impl OggDemuxer {
     #[must_use]
     pub fn data_offset(&self) -> i64 {
         self.data_offset
+    }
+
+    /// The modelled `pb->seekable & AVIO_SEEKABLE_NORMAL` flag (default
+    /// `true`, like file/memory IO). Clear it for a pipe/socket input to
+    /// reproduce upstream's `ogg_get_length()` guard and the conditional
+    /// sync-word rewind in `ogg_read_page()`.
+    #[must_use]
+    pub fn seekable(&self) -> bool {
+        self.seekable
+    }
+
+    /// Set the modelled `AVIO_SEEKABLE_NORMAL` flag (see [`Self::seekable`]).
+    pub fn set_seekable(&mut self, seekable: bool) {
+        self.seekable = seekable;
+    }
+
+    /// The modelled `AVFormatContext.error_recognition` value (default
+    /// `AV_EF_CRCCHECK`, the `avformat_alloc_context()` default).
+    #[must_use]
+    pub fn error_recognition(&self) -> i32 {
+        self.error_recognition
+    }
+
+    /// Set `AVFormatContext.error_recognition`; `ogg_read_header()` fails with
+    /// `AVERROR_INVALIDDATA` on a header count mismatch when it includes
+    /// `AV_EF_EXPLODE`.
+    pub fn set_error_recognition(&mut self, error_recognition: i32) {
+        self.error_recognition = error_recognition;
+    }
+
+    /// The local stand-in for `AVFormatContext.io_repositioned`.
+    #[must_use]
+    pub fn io_repositioned(&self) -> bool {
+        self.io_repositioned
+    }
+
+    /// Mark the IO as repositioned (our analogue of setting
+    /// `AVFormatContext.io_repositioned = 1` after seeking the IO behind the
+    /// demuxer's back): the next [`Self::read_packet`] runs `ogg_reset()` and
+    /// clears the flag, exactly like `ogg_read_packet()`.
+    pub fn set_io_repositioned(&mut self, io_repositioned: bool) {
+        self.io_repositioned = io_repositioned;
     }
 
     /// `avformat_queue_attached_pictures()` (`libavformat/demux_utils.c`),
@@ -254,12 +328,14 @@ impl OggDemuxer {
     pub fn probe_bytes(data: &[u8]) -> i32 {
         // !memcmp("OggS", p->buf, 5) -- the C string literal is 5 bytes
         // including its NUL, so byte 4 (the version) must be 0 -- and
-        // p->buf[5] (header flags) <= 0x7.
-        if data.len() >= 6 && &data[0..4] == b"OggS" && data[4] == 0 && data[5] <= 0x7 {
-            100 // AVPROBE_SCORE_MAX
-        } else {
-            0
-        }
+        // p->buf[5] (header flags) <= 0x7. The probe buffer of C carries
+        // AVPROBE_PADDING_SIZE zero bytes after buf_size, so missing bytes
+        // read as 0 (a 4-byte "OggS" probes 100).
+        crate::options::ogg_probe(&rustmpeg_format_core::format::ProbeData {
+            filename: "",
+            buf: data,
+            mime_type: None,
+        })
     }
 
     fn find_stream_by_serial(&self, serial: u32) -> i32 {
@@ -427,7 +503,7 @@ impl OggDemuxer {
             {
                 break;
             }
-            if i == 0 && self.page_pos > 0 {
+            if i == 0 && self.page_pos > 0 && self.seekable {
                 let _ = io.avio_seek(self.page_pos + 4, 0);
                 self.page_pos = -1;
                 sync = [0u8; 4];
@@ -814,6 +890,11 @@ impl OggDemuxer {
 
     /// `ogg_get_length`: duration probe at the end of the file.
     fn get_length(&mut self, ctx: &mut AVFormatContext, io: &mut dyn AvioRead) -> Result<(), i32> {
+        // `if (!(s->pb->seekable & AVIO_SEEKABLE_NORMAL)) return 0;`
+        // (also before the `s->duration != AV_NOPTS_VALUE` check upstream).
+        if !self.seekable {
+            return Ok(());
+        }
         if ctx.duration != AV_NOPTS_VALUE {
             return Ok(());
         }
@@ -932,6 +1013,13 @@ impl InputFormat for OggDemuxer {
             if self.streams[i].header < 0 {
                 self.streams[i].codec = None;
                 self.streams[i].private = None;
+            } else if let Some(kind) = self.streams[i].codec {
+                if self.streams[i].nb_header < kind.nb_header() {
+                    // "Headers mismatch for stream %d: expected %d received %d."
+                    if self.error_recognition & (AV_EF_EXPLODE as i32) != 0 {
+                        return Err(AVERROR_INVALIDDATA);
+                    }
+                }
             }
             if self.streams[i].start_granule != OGG_NOGRANULE_VALUE {
                 let gp = self.streams[i].start_granule;
@@ -957,6 +1045,11 @@ impl InputFormat for OggDemuxer {
         // a seek) is drained before the demuxer's read_packet is called.
         if let Some(pkt) = self.read_queued_packet(ctx) {
             return Ok(pkt);
+        }
+        // `if (s->io_repositioned) { ogg_reset(s); s->io_repositioned = 0; }`
+        if self.io_repositioned {
+            self.reset(io);
+            self.io_repositioned = false;
         }
         loop {
             let mut idx = -1i32;
@@ -1215,5 +1308,19 @@ mod tests {
         assert_eq!(ctx.streams[0].codecpar.extradata.len(), 260);
         assert_eq!(d.streams[0].bufpos, 260);
         assert_eq!(d.streams[0].pstart, 260);
+    }
+
+    #[test]
+    fn default_model_flags_match_avformat_context() {
+        let mut d = OggDemuxer::new();
+        assert!(d.seekable());
+        assert_eq!(d.error_recognition(), AV_EF_CRCCHECK as i32);
+        assert!(!d.io_repositioned());
+        d.set_seekable(false);
+        assert!(!d.seekable());
+        d.set_error_recognition((AV_EF_CRCCHECK | AV_EF_EXPLODE) as i32);
+        assert_eq!(d.error_recognition(), (AV_EF_CRCCHECK | AV_EF_EXPLODE) as i32);
+        d.set_io_repositioned(true);
+        assert!(d.io_repositioned());
     }
 }

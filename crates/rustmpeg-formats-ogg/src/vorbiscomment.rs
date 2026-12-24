@@ -1,6 +1,16 @@
 //! Vorbis comment parsing (`libavformat/vorbiscomment.c` read path +
 //! `ff_vorbis_comment` in `oggparsevorbis.c`) and writing
 //! (`ff_vorbiscomment_write`).
+//!
+//! The read path reproduces the exact `AVDictionary` semantics of
+//! `ff_vorbis_comment()`: every `key=value` comment goes through
+//! `av_dict_get()` / `av_dict_set(..., AV_DICT_APPEND)` (case-insensitive key
+//! lookup, values joined with `";"`, the stored key replaced by the latest
+//! spelling and the entry moved to the end), followed by
+//! `ff_metadata_conv(m, NULL, ff_vorbiscomment_metadata_conv)` (native ->
+//! generic keys, `AV_DICT_MULTIKEY | AV_DICT_DEDUP`). [`metadata_conv`] is
+//! that conversion in both directions; the muxer runs the writer direction
+//! (`generic -> native`) on the stream metadata like `ogg_write_vorbiscomment()`.
 
 use rustmpeg_format_core::avformat::AVChapter;
 use rustmpeg_format_core::context::AVFormatContext;
@@ -35,6 +45,41 @@ fn convert_key_to_native(key: &str) -> &str {
         .iter()
         .find(|(_, generic)| generic.eq_ignore_ascii_case(key))
         .map_or(key, |(native, _)| *native)
+}
+
+/// `ff_metadata_conv()` (`libavformat/metadata.c`) with
+/// `ff_vorbiscomment_metadata_conv` (`vorbiscomment.c`).
+///
+/// * `to_native = true` is the writer call
+///   `ff_metadata_conv(m, ff_vorbiscomment_metadata_conv, NULL)` inside
+///   `ogg_write_vorbiscomment()`: generic keys become their native spelling
+///   (`album_artist` -> `ALBUMARTIST`, `track` -> `TRACKNUMBER`, ...).
+/// * `to_native = false` is the reader call
+///   `ff_metadata_conv(m, NULL, ff_vorbiscomment_metadata_conv)` at the end
+///   of `ff_vorbis_comment()`: native keys become their generic spelling.
+///
+/// The C function builds a new dictionary with
+/// `av_dict_set(&dst, key, value, AV_DICT_MULTIKEY | AV_DICT_DEDUP)` and
+/// replaces `*pm` with it, so identical key+value entries produced by the
+/// conversion collapse into the first one, order is otherwise preserved.
+/// This is a literal port of that dictionary rebuild over the crate's
+/// `Vec<(String, String)>` metadata representation.
+pub fn metadata_conv(meta: &mut Vec<(String, String)>, to_native: bool) {
+    let mut out: Vec<(String, String)> = Vec::with_capacity(meta.len());
+    for (key, value) in meta.iter() {
+        let key = if to_native {
+            convert_key_to_native(key).to_string()
+        } else {
+            convert_key(key)
+        };
+        let duplicate = out
+            .iter()
+            .any(|(k, v)| k.eq_ignore_ascii_case(&key) && v == value);
+        if !duplicate {
+            out.push((key, value.clone()));
+        }
+    }
+    *meta = out;
 }
 
 /// `ff_vorbiscomment_write`'s chapter timestamp line:
@@ -231,20 +276,40 @@ fn parse_comment_inner(
                     }
                 }
                 if !ogm_chapter(ctx, &key, &value) {
-                    let key = convert_key(&key);
-                    if let Some(existing) = meta.iter_mut().find(|(k, _)| *k == key) {
-                        existing.1.push(';');
-                        existing.1.push_str(&value);
+                    updates += 1;
+                    // vorbis_parse_single_comment:
+                    //   if (av_dict_get(*m, t, NULL, 0))
+                    //       av_dict_set(m, t, ";", AV_DICT_APPEND);
+                    //   av_dict_set(m, t, v, AV_DICT_APPEND);
+                    // av_dict_get() matches case-insensitively (flags 0) and
+                    // av_dict_set(..., AV_DICT_APPEND) concatenates to the
+                    // existing value, replaces the stored key with the new
+                    // spelling and moves the entry to the end (swap-remove of
+                    // the old entry, then append of the new one). Doing the
+                    // two appends in one step is equivalent: old value +
+                    // ";" + new value, key = the new spelling, at the end.
+                    if let Some(idx) = meta
+                        .iter()
+                        .position(|(k, _)| k.eq_ignore_ascii_case(&key))
+                    {
+                        let mut combined = std::mem::take(&mut meta[idx].1);
+                        combined.push(';');
+                        combined.push_str(&value);
+                        meta.swap_remove(idx);
+                        meta.push((key, combined));
                     } else {
                         meta.push((key, value));
                     }
-                    updates += 1;
                 }
             }
         }
         p += s as usize;
         n -= 1;
     }
+    // ff_metadata_conv(m, NULL, ff_vorbiscomment_metadata_conv) at the end of
+    // ff_vorbis_comment(): native keys -> generic keys, with dedup of
+    // identical key+value entries.
+    metadata_conv(meta, false);
     Ok(updates)
 }
 
@@ -279,6 +344,91 @@ mod tests {
             vec![
                 ("album_artist".to_string(), "Artist".to_string()),
                 ("title".to_string(), "T".to_string())
+            ]
+        );
+    }
+
+    fn raw_comment(vendor: &str, entries: &[(&str, &str)]) -> Vec<u8> {
+        let mut out = Vec::new();
+        out.extend_from_slice(&(vendor.len() as u32).to_le_bytes());
+        out.extend_from_slice(vendor.as_bytes());
+        out.extend_from_slice(&(entries.len() as u32).to_le_bytes());
+        for (k, v) in entries {
+            let e = format!("{k}={v}");
+            out.extend_from_slice(&(e.len() as u32).to_le_bytes());
+            out.extend_from_slice(e.as_bytes());
+        }
+        out
+    }
+
+    #[test]
+    fn duplicate_comment_keys_use_av_dict_set_append_semantics() {
+        // av_dict_get() matches case-insensitively and av_dict_set(...,
+        // AV_DICT_APPEND) replaces the key with the new spelling and moves
+        // the entry to the end (swap-remove + append): a=1, b=2, A=3 gives
+        // b=2 then A=1;3.
+        let buf = raw_comment("vendor", &[("a", "1"), ("b", "2"), ("A", "3"), ("title", "hello")]);
+        let mut ctx = AVFormatContext::new("t.ogg");
+        let mut meta = Vec::new();
+        assert_eq!(parse_comment(&mut ctx, &buf, &mut meta).unwrap(), 4);
+        assert_eq!(
+            meta,
+            vec![
+                ("b".to_string(), "2".to_string()),
+                ("A".to_string(), "1;3".to_string()),
+                ("title".to_string(), "hello".to_string()),
+            ]
+        );
+
+        // Native -> generic conversion runs at the end, with
+        // MULTIKEY|DEDUP: "TRACKNUMBER" and "track" are different raw keys
+        // (they stay separate entries, both converted to "track"), the two
+        // "track" comments merge into "3;4", and a converted duplicate with
+        // identical key+value would have been dropped.
+        let buf = raw_comment(
+            "vendor",
+            &[("ALBUMARTIST", "x"), ("TRACKNUMBER", "3"), ("track", "3"), ("track", "4")],
+        );
+        let mut ctx = AVFormatContext::new("t.ogg");
+        let mut meta = Vec::new();
+        assert_eq!(parse_comment(&mut ctx, &buf, &mut meta).unwrap(), 4);
+        assert_eq!(
+            meta,
+            vec![
+                ("album_artist".to_string(), "x".to_string()),
+                ("track".to_string(), "3".to_string()),
+                ("track".to_string(), "3;4".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn metadata_conv_both_directions_dedups() {
+        let mut meta = vec![
+            ("track".to_string(), "3".to_string()),
+            ("TRACKNUMBER".to_string(), "3".to_string()),
+            ("track".to_string(), "4".to_string()),
+            ("album_artist".to_string(), "A".to_string()),
+            ("TITLE".to_string(), "t".to_string()),
+        ];
+        metadata_conv(&mut meta, true);
+        assert_eq!(
+            meta,
+            vec![
+                ("TRACKNUMBER".to_string(), "3".to_string()),
+                ("TRACKNUMBER".to_string(), "4".to_string()),
+                ("ALBUMARTIST".to_string(), "A".to_string()),
+                ("TITLE".to_string(), "t".to_string()),
+            ]
+        );
+        metadata_conv(&mut meta, false);
+        assert_eq!(
+            meta,
+            vec![
+                ("track".to_string(), "3".to_string()),
+                ("track".to_string(), "4".to_string()),
+                ("album_artist".to_string(), "A".to_string()),
+                ("TITLE".to_string(), "t".to_string()),
             ]
         );
     }
