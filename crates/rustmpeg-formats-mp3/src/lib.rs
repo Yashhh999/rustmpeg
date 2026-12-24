@@ -17,14 +17,23 @@
 //! demuxer as [`Mp3Demuxer::replaygain`] / [`Mp3Demuxer::replaygain_entries`]
 //! (the local `AVCodecParameters` has no `coded_side_data`).
 //!
-//! Documented limits (all from `mp3dec.c`): `MP3DecContext.usetoc` has no
-//! AVOption plumbing through the local `InputFormat` trait (it is a public
-//! field, default off like upstream); the TOC index lives on the demuxer
-//! because the local `AVStream` has no `index_entries`; `mp3_read_packet`'s
-//! 1024-byte chunking and its filesize clamp are modelled by whole-frame
-//! packets; when `mp3_seek` returns `-1` (no TOC option and no fast seek)
-//! `demux.c`'s `seek_frame_generic` fallback is outside the local
-//! `InputFormat` trait, so `read_seek` returns the error.
+//! The `mp3dec.c` `demuxer_class` AVOption table is exposed by
+//! [`mp3_demuxer_options`] / [`mp3_demuxer_class`] and bridged into the
+//! demuxer through [`Mp3Demuxer::option_object`], [`Mp3Demuxer::set_option`]
+//! and [`Mp3Demuxer::get_option`] (the `usetoc` option updates
+//! [`Mp3Demuxer::usetoc`]). `ff_itunes_parse_smpb`'s four `%16llx` fields
+//! follow libc `sscanf` semantics: optional sign and `0x`/`0X` prefix inside
+//! the 16-character field width, negative values wrapping as `u64`.
+//!
+//! Documented limits (all from `mp3dec.c`): the TOC index lives on the
+//! demuxer because the local `AVStream` has no `index_entries`;
+//! `mp3_read_packet`'s 1024-byte chunking and its filesize clamp are
+//! modelled by whole-frame packets; when `mp3_seek` returns `-1` (no TOC
+//! option and no fast seek) `demux.c`'s `seek_frame_generic` fallback is
+//! outside the local `InputFormat` trait, so `read_seek` returns the error;
+//! the `InputFormat` trait has no open-time AVOption hook, so options are set
+//! through [`Mp3Demuxer::set_option`] (or the public field) before
+//! `read_header`.
 //!
 //! The muxer ([`Mp3Muxer`], `libavformat/mp3enc.c`) is in [`mp3enc`]. The
 //! full line-by-line audit of `mp3dec.c`, `mp3enc.c`, `id3v2.c` and
@@ -34,6 +43,8 @@
 #![doc = include_str!("../AUDIT.md")]
 
 #![forbid(unsafe_code)]
+
+use std::sync::{Arc, LazyLock};
 
 use rustmpeg_codec_core::avcodec::AV_PKT_DATA_SKIP_SAMPLES;
 use rustmpeg_codec_core::codec_id::*;
@@ -45,6 +56,11 @@ use rustmpeg_format_core::replaygain::{
 use rustmpeg_format_core::seek::{
     AVINDEX_KEYFRAME, AVIndexEntry, ff_add_index_entry, ff_index_search_timestamp,
 };
+use rustmpeg_util::opt::{
+    AV_OPT_FLAG_DECODING_PARAM, AVClass, AVOption, AVOptionType, OptDefaultValue, OptObject,
+    av_opt_get, av_opt_get_int, av_opt_set, av_opt_set_defaults, av_opt_set_int, class_category,
+};
+use rustmpeg_util::version::LIBAVUTIL_VERSION_INT;
 use rustmpeg_util::{
     AVERROR_EOF, AVERROR_INVALIDDATA, AVPacket, AVRational, av_rescale, av_rescale_q, pkt_flag,
 };
@@ -610,16 +626,43 @@ fn find_itunes_smpb(metadata: &[(String, String)]) -> Option<&str> {
         .map(|(_, v)| v.as_str())
 }
 
-/// One `%16llx` conversion of C `sscanf` in its plain form (no sign or `0x`
-/// prefix, which the tag format never uses): skip whitespace, at most 16 hex
-/// digits. Returns (value, position after the field).
-fn scan_hex16(b: &[u8], mut i: usize) -> Option<(u64, usize)> {
+/// One `%16llx` conversion of C `sscanf` (`ff_itunes_parse_smpb` in
+/// `libavformat/demux_utils.c` calls libc `sscanf`):
+///
+/// * leading whitespace is skipped and does not count towards the width;
+/// * the 16-character field width includes the optional sign and the
+///   optional `0x`/`0X` prefix, exactly like C;
+/// * an optional `+`/`-` sign is accepted; negative values wrap to `u64`
+///   (two's complement), matching `strtoul`/`scanf` of `%llx`;
+/// * `0x`/`0X` is only accepted as a prefix at the start of the field and
+///   only when a hexadecimal digit follows it (`sscanf("0x", "%llx", ...)`
+///   fails to match).
+///
+/// Returns (value, position after the field).
+fn scan_hex16(b: &[u8], start: usize) -> Option<(u64, usize)> {
+    let mut i = start;
     while i < b.len() && b[i].is_ascii_whitespace() {
         i += 1;
     }
+    let field_start = i;
+    // Width 16 counts every character of the conversion's input field after
+    // the skipped whitespace: sign, 0x prefix and digits.
+    let limit = field_start.saturating_add(16).min(b.len());
+    let mut neg = false;
+    if i < limit && (b[i] == b'+' || b[i] == b'-') {
+        neg = b[i] == b'-';
+        i += 1;
+    }
+    if i + 1 < limit && b[i] == b'0' && (b[i + 1] == b'x' || b[i + 1] == b'X') {
+        // A prefix without a following hexadecimal digit is a matching failure.
+        if i + 2 >= limit || !b[i + 2].is_ascii_hexdigit() {
+            return None;
+        }
+        i += 2;
+    }
     let mut v: u64 = 0;
     let mut n = 0usize;
-    while i < b.len() && n < 16 && b[i].is_ascii_hexdigit() {
+    while i < limit && b[i].is_ascii_hexdigit() {
         v = v
             .wrapping_mul(16)
             .wrapping_add(u64::from((b[i] as char).to_digit(16).unwrap()));
@@ -628,6 +671,9 @@ fn scan_hex16(b: &[u8], mut i: usize) -> Option<(u64, usize)> {
     }
     if n == 0 {
         return None;
+    }
+    if neg {
+        v = v.wrapping_neg();
     }
     Some((v, i))
 }
@@ -714,6 +760,74 @@ fn xing_encoder_tag(data: &[u8], frame_off: usize, h: &Hdr) -> Option<String> {
     Some(String::from_utf8_lossy(&version[..end]).into_owned())
 }
 
+/// The `MP3DecContext` fields referenced by `options[]` (`mp3dec.c`), laid
+/// out like the C struct so `offset_of!(..., usetoc)` is 28 on the 64-bit
+/// targets of this workspace. Only the offsets are observable through
+/// AVOptions (same modelling as `rustmpeg-format-core`'s
+/// `AVFormatContextOptFields`).
+#[repr(C)]
+#[allow(dead_code)]
+struct Mp3DecContextOptFields {
+    class: usize,
+    filesize: i64,
+    xing_toc: i32,
+    start_pad: i32,
+    end_pad: i32,
+    usetoc: i32,
+    frames: u32,
+    header_filesize: u32,
+    frame_duration: u32,
+    is_cbr: i32,
+}
+
+/// `options[]` of `mp3dec.c` (release/9.1):
+///
+/// ```c
+/// { "usetoc", "use table of contents", offsetof(MP3DecContext, usetoc),
+///   AV_OPT_TYPE_BOOL, {.i64 = 0}, 0, 1, AV_OPT_FLAG_DECODING_PARAM },
+/// ```
+static MP3_DEMUXER_OPTIONS: LazyLock<Vec<AVOption>> = LazyLock::new(|| {
+    vec![
+        AVOption::new(
+            "usetoc",
+            "use table of contents",
+            std::mem::offset_of!(Mp3DecContextOptFields, usetoc),
+            AVOptionType::BOOL,
+            OptDefaultValue::Int(0),
+        )
+        .range(0.0, 1.0)
+        .flags_bits(AV_OPT_FLAG_DECODING_PARAM),
+    ]
+});
+
+/// The MP3 demuxer's `AVOption` table (`options[]` of `mp3dec.c`), in table
+/// order.
+#[must_use]
+pub fn mp3_demuxer_options() -> &'static [AVOption] {
+    &MP3_DEMUXER_OPTIONS
+}
+
+/// `av_default_item_name` (`libavutil/log.c`): the class name.
+fn mp3_default_item_name(obj: &OptObject) -> String {
+    obj.class().default_item_name().to_string()
+}
+
+/// `demuxer_class` of `mp3dec.c`: class name `mp3`, the `usetoc` option,
+/// `LIBAVUTIL_VERSION_INT` and the demuxer category.
+static MP3_DEMUXER_CLASS: LazyLock<Arc<AVClass>> = LazyLock::new(|| {
+    let mut class = AVClass::with_options("mp3", mp3_demuxer_options().to_vec());
+    class.item_name = Some(mp3_default_item_name);
+    class.version = LIBAVUTIL_VERSION_INT;
+    class.category = class_category::DEMUXER;
+    Arc::new(class)
+});
+
+/// `demuxer_class` of `mp3dec.c` (`AVClass` of the demuxer private context).
+#[must_use]
+pub fn mp3_demuxer_class() -> &'static Arc<AVClass> {
+    &MP3_DEMUXER_CLASS
+}
+
 #[derive(Debug, Default)]
 pub struct Mp3Demuxer {
     data: Vec<u8>,
@@ -723,8 +837,9 @@ pub struct Mp3Demuxer {
     sample_rate: i32,
 
     // ---- MP3DecContext (mp3dec.c) ----
-    /// `usetoc` demuxer option (public: the local `InputFormat` trait has no
-    /// AVOption plumbing; read at header time like upstream).
+    /// `usetoc` demuxer option (default off, read at header time like
+    /// upstream). Settable through [`Mp3Demuxer::set_option`] using the
+    /// `demuxer_class` AVOption table, or directly.
     pub usetoc: bool,
     /// `mp3->xing_toc`: the TOC index was filled.
     xing_toc: bool,
@@ -761,6 +876,49 @@ impl Mp3Demuxer {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// The demuxer's `AVOptions` object (`MP3DecContext`), with `options[]`
+    /// defaults applied and the current [`Mp3Demuxer::usetoc`] value.
+    #[must_use]
+    pub fn option_object(&self) -> OptObject {
+        let mut obj = OptObject::new(Arc::clone(mp3_demuxer_class()));
+        av_opt_set_defaults(&mut obj);
+        let ret = av_opt_set_int(&mut obj, "usetoc", if self.usetoc { 1 } else { 0 }, 0);
+        debug_assert!(ret >= 0, "av_opt_set_int(usetoc) failed: {ret}");
+        obj
+    }
+
+    /// `av_opt_set()` on a demuxer option. Applies the option table's type and
+    /// range checks and copies the result back into the demuxer fields.
+    ///
+    /// # Errors
+    ///
+    /// Returns the exact `av_opt_set()` error (`AVERROR_OPTION_NOT_FOUND`,
+    /// `AVERROR(EINVAL)`, `AVERROR(ERANGE)` = -34, ...).
+    pub fn set_option(&mut self, name: &str, value: Option<&str>) -> Result<(), i32> {
+        let mut obj = self.option_object();
+        let ret = av_opt_set(&mut obj, name, value, 0);
+        if ret < 0 {
+            return Err(ret);
+        }
+        self.usetoc = av_opt_get_int(&obj, "usetoc", 0)? != 0;
+        Ok(())
+    }
+
+    /// `av_opt_get()` on a demuxer option as text.
+    ///
+    /// # Errors
+    ///
+    /// Returns the exact `av_opt_get()` error (e.g. `AVERROR_OPTION_NOT_FOUND`).
+    pub fn get_option(&self, name: &str) -> Result<String, i32> {
+        let obj = self.option_object();
+        let mut out = None;
+        let ret = av_opt_get(&obj, name, 0, &mut out);
+        if ret < 0 {
+            return Err(ret);
+        }
+        Ok(out.unwrap_or_default())
     }
 
     /// `sti->index_entries` filled by [`read_xing_toc`] (positions are
@@ -1510,6 +1668,98 @@ mod tests {
         // a 17th digit would shift every following field
         assert_eq!(itunes_parse_smpb("00000000000000001 0 0 0"), None);
         assert_eq!(itunes_parse_smpb("garbage"), None);
+    }
+
+    #[test]
+    fn itunes_smpb_sscanf_sign_and_0x_forms() {
+        // Optional + / - signs and 0x / 0X prefixes, as C libc sscanf
+        // "%16" SCNx64 "%n ..." accepts them.
+        assert_eq!(
+            itunes_parse_smpb(" -0x0 +0x840 0X1C0 0x1F40"),
+            Some((0x840, 0x1C0, 0x1F40))
+        );
+        assert_eq!(
+            itunes_parse_smpb("0x0 +0x0 -0x0 0X0"),
+            Some((0, 0, 0))
+        );
+        // A negative field wraps to u64 (two's complement) and then trips
+        // the 2^40 cap.
+        assert_eq!(scan_hex16(b"-1", 0), Some((u64::MAX, 2)));
+        assert_eq!(itunes_parse_smpb("0 -1 0 0"), None);
+        assert_eq!(itunes_parse_smpb("0 0 -0x1 0"), None);
+        // The 16-character width includes the sign and the 0x prefix.
+        assert_eq!(scan_hex16(b"0x1234567890abcd", 0), Some((0x1234_5678_90ab_cd, 16)));
+        assert_eq!(
+            scan_hex16(b"0x1234567890abcdef", 0),
+            Some((0x1234_5678_90ab_cd, 16))
+        );
+        assert_eq!(
+            scan_hex16(b"+0000000000000010", 0),
+            Some((1, 16))
+        );
+        assert_eq!(
+            scan_hex16(b"-0000000000000010", 0),
+            Some((u64::MAX, 16))
+        );
+        // Leading whitespace is skipped and does not count towards the width.
+        assert_eq!(scan_hex16(b"   0x10", 0), Some((16, 7)));
+        // A 0x prefix without a following digit is a matching failure.
+        assert_eq!(scan_hex16(b"0x", 0), None);
+        assert_eq!(scan_hex16(b"0x 1", 0), None);
+        assert_eq!(scan_hex16(b"-0x", 0), None);
+        assert_eq!(scan_hex16(b"0xg", 0), None);
+        assert_eq!(itunes_parse_smpb("0x 1 2 3"), None);
+    }
+
+    #[test]
+    fn demuxer_options_and_class() {
+        let opts = mp3_demuxer_options();
+        assert_eq!(opts.len(), 1);
+        let o = &opts[0];
+        assert_eq!(o.name, "usetoc");
+        assert_eq!(o.help, "use table of contents");
+        assert_eq!(o.offset, 28);
+        assert_eq!(o.type_, AVOptionType::BOOL);
+        assert_eq!(o.default_val, OptDefaultValue::Int(0));
+        assert_eq!((o.min, o.max), (0.0, 1.0));
+        assert_eq!(o.flags, AV_OPT_FLAG_DECODING_PARAM);
+        assert!(o.unit.is_none());
+
+        let class = mp3_demuxer_class();
+        assert_eq!(class.class_name, "mp3");
+        assert_eq!(class.category, class_category::DEMUXER);
+        assert_eq!(class.version, LIBAVUTIL_VERSION_INT);
+        assert_eq!(class.default_item_name(), "mp3");
+        assert_eq!(class.option.len(), 1);
+
+        let mut out = String::new();
+        rustmpeg_util::opt::av_opt_show2(&Mp3Demuxer::new().option_object(), &mut out, 3, 0);
+        assert_eq!(
+            out,
+            "mp3 AVOptions:\n  -usetoc            <boolean>    .D......... use table of contents (default false)\n"
+        );
+    }
+
+    #[test]
+    fn demuxer_option_bridge_set_get() {
+        let mut d = Mp3Demuxer::new();
+        assert!(!d.usetoc);
+        assert_eq!(d.get_option("usetoc"), Ok("false".to_string()));
+        d.set_option("usetoc", Some("1")).unwrap();
+        assert!(d.usetoc);
+        assert_eq!(d.get_option("usetoc"), Ok("true".to_string()));
+        d.set_option("usetoc", Some("false")).unwrap();
+        assert!(!d.usetoc);
+        assert_eq!(d.get_option("usetoc"), Ok("false".to_string()));
+        assert_eq!(d.set_option("usetoc", Some("2")), Err(-22));
+        assert_eq!(
+            d.set_option("missing", Some("1")),
+            Err(rustmpeg_util::error::AVERROR_OPTION_NOT_FOUND)
+        );
+        assert_eq!(
+            d.get_option("missing"),
+            Err(rustmpeg_util::error::AVERROR_OPTION_NOT_FOUND)
+        );
     }
 
     #[test]

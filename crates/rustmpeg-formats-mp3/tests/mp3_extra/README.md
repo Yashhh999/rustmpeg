@@ -34,6 +34,36 @@ ffmpeg -f lavfi -i "sine=frequency=440:sample_rate=44100:duration=0.1" -ac 2 \
 The TXXX comment carries priming 0x840 (2112), remainder 0x1C0 (448) and
 sample count 0x1F40 (8000).
 
+## itunes_hex.mp3
+
+Same command as `itunes.mp3` with the hexadecimal fields written in the
+forms libc `sscanf("%16llx%n ...")` accepts:
+
+```
+ffmpeg -f lavfi -i "sine=frequency=440:sample_rate=44100:duration=0.1" -ac 2 \
+       -c:a libmp3lame -b:a 128k -write_xing 0 -id3v2_version 4 \
+       -write_id3v1 0 -metadata "iTunSMPB= -0x0 +0x840 0X1C0 0x1F40" \
+       itunes_hex.mp3
+```
+
+Signs (`-0x0`, `+0x840`), lower/upper `0x` prefixes and the 16-character
+field width all go through the C `sscanf` conversion. ffprobe 9.1 reports
+`start_pts=675840` (0x840 * 320), `duration_ts=2560000` (0x1F40 * 320) in
+`itunes_hex.mp3.ffprobe.txt`.
+
+## ffmpeg_h_demuxer_mp3.txt
+
+Verbatim output of the reference build:
+
+```
+ffmpeg -hide_banner -h demuxer=mp3
+```
+
+The `mp3 AVOptions:` section is the `mp3dec.c` `demuxer_class` option table
+(`usetoc`), compared against `av_opt_show2()` in
+`oracle_mp3_extra.rs::usetoc_avoption_table_and_bridge_oracle`; the test also
+re-runs the system `ffmpeg` when it is on PATH.
+
 ## xing_info.mp3
 
 Same base encoded with the default Xing header (`-write_xing 1`), which the

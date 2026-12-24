@@ -15,17 +15,23 @@
 //! - `xing_info.mp3`: a CBR "Info" tag (`is_cbr` keeps the header bitrate);
 //! - `xing_bad_size.mp3`: the Xing size is smaller than the file, so the
 //!   frame count is dropped (concatenated-file detection) and the duration is
-//!   estimated from the bitrate.
+//!   estimated from the bitrate;
+//! - `itunes_hex.mp3`: iTunSMPB fields with signs and `0x`/`0X` prefixes
+//!   (` -0x0 +0x840 0X1C0 0x1F40`), exercising libc `sscanf` `%16llx`
+//!   semantics;
+//! - `ffmpeg_h_demuxer_mp3.txt`: verbatim `ffmpeg -h demuxer=mp3` output for
+//!   the `mp3dec.c` `demuxer_class` AVOption table (`usetoc`).
 //!
 //! The ID3v2 tests at the end port `libavformat/tests/id3v2enc.c` and
 //! `libavformat/tests/id3v2chap.c` (chapter size ambiguity and subframe
 //! mutations); `libavformat/tests/id3v2.c`'s read-and-print harness is
 //! already covered by `oracle_id3v2.rs`.
 
+use std::process::Command;
+
 use rustmpeg_format_core::InputFormat;
 use rustmpeg_format_core::avio::{AVSEEK_FLAG_BACKWARD, MemoryIo};
 use rustmpeg_format_core::context::{AV_TIME_BASE_Q, AVFormatContext, flags as fmt_flags};
-use rustmpeg_formats_mp3::Mp3Demuxer;
 use rustmpeg_formats_mp3::id3v2::{
     ID3V2_DEFAULT_MAGIC, ID3V2_HEADER_SIZE, Id3v2Chapter, Metadata, id3v2_parse_chapters,
     id3v2_read_dict, id3v2_tag_len,
@@ -33,6 +39,11 @@ use rustmpeg_formats_mp3::id3v2::{
 use rustmpeg_formats_mp3::id3v2enc::{
     Id3v2ChapterInput, Id3v2EncContext, Id3v2Writer, id3v2_finish, id3v2_start,
 };
+use rustmpeg_formats_mp3::{
+    Mp3Demuxer, mp3_demuxer_class, mp3_demuxer_options,
+};
+use rustmpeg_util::error::AVERROR_OPTION_NOT_FOUND;
+use rustmpeg_util::opt::av_opt_show2;
 use rustmpeg_util::{AVERROR_EOF, AVRational};
 use rustmpeg_util::{av_rescale, av_rescale_q};
 
@@ -892,6 +903,154 @@ fn id3v2chap_roundtrip_v4() {
 #[test]
 fn id3v2chap_ambiguous_v4() {
     chap_roundtrip(4, true);
+}
+
+/// `iTunSMPB` values go through libc `sscanf("%16" SCNx64"%n ...")`:
+/// optional sign (`+`/`-`, negatives wrap as unsigned 64-bit) and optional
+/// `0x`/`0X` prefixes are accepted, with the 16-character width covering
+/// sign, prefix and digits. `itunes_hex.mp3` was produced by the reference
+/// build with
+/// `-metadata "iTunSMPB= -0x0 +0x840 0X1C0 0x1F40"`; ffprobe 9.1 reports
+/// start_pts=675840 (0x840*320), duration_ts=2560000 (0x1F40*320), stored in
+/// `itunes_hex.mp3.ffprobe.txt`.
+#[test]
+fn itunes_smpb_sscanf_sign_and_0x_forms_oracle() {
+    check_fixture("itunes_hex.mp3", true);
+    let (ctx, pkts) = demux("itunes_hex.mp3");
+    assert!(!pkts.is_empty(), "itunes_hex.mp3: no packets");
+    let st = &ctx.streams[0];
+    assert_eq!(st.codecpar.initial_padding, 0x840);
+    assert_eq!(st.codecpar.trailing_padding, 0x1C0);
+    assert_eq!(st.start_time, 0x840 * 320);
+    assert_eq!(st.duration, 0x1F40 * 320);
+}
+
+/// Locate a system tool. Cargo prepends the workspace `target/debug`
+/// directory (which may contain this project's own `ffmpeg`/`ffprobe`
+/// shims) to PATH, so scan PATH and keep the first candidate whose
+/// `-version` output is not the rustmpeg build.
+fn system_tool(name: &str) -> Option<std::path::PathBuf> {
+    let exe = if cfg!(windows) {
+        format!("{name}.exe")
+    } else {
+        name.to_string()
+    };
+    let path = std::env::var_os("PATH")?;
+    for dir in std::env::split_paths(&path) {
+        let cand = dir.join(&exe);
+        if !cand.is_file() {
+            continue;
+        }
+        let Ok(out) = Command::new(&cand).arg("-version").output() else {
+            continue;
+        };
+        let text = String::from_utf8_lossy(&out.stdout);
+        if text.contains(&format!("{name} version")) && !text.contains("rustmpeg") {
+            return Some(cand);
+        }
+    }
+    None
+}
+
+fn system_ffmpeg_demuxer_mp3_help() -> Option<String> {
+    let ffmpeg = system_tool("ffmpeg")?;
+    let out = Command::new(ffmpeg)
+        .args(["-hide_banner", "-h", "demuxer=mp3"])
+        .output()
+        .ok()?;
+    // ffmpeg -h writes to stdout; accept stderr as well for odd builds.
+    let text = String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n");
+    if text.trim().is_empty() {
+        Some(String::from_utf8_lossy(&out.stderr).replace("\r\n", "\n"))
+    } else {
+        Some(text)
+    }
+}
+
+/// The `mp3dec.c` AVOption table/class against the reference
+/// `ffmpeg -h demuxer=mp3` output (stored verbatim in
+/// `ffmpeg_h_demuxer_mp3.txt`), plus the `av_opt_set` bridge into the
+/// demuxer's `usetoc` field and the observable TOC seek it enables.
+#[test]
+fn usetoc_avoption_table_and_bridge_oracle() {
+    // Table shape: one AV_OPT_TYPE_BOOL option at offsetof(MP3DecContext,
+    // usetoc) == 28, default 0, range 0..1, AV_OPT_FLAG_DECODING_PARAM.
+    let opts = mp3_demuxer_options();
+    assert_eq!(opts.len(), 1);
+    let o = &opts[0];
+    assert_eq!(o.name, "usetoc");
+    assert_eq!(o.help, "use table of contents");
+    assert_eq!(o.offset, 28);
+    assert_eq!(o.type_, rustmpeg_util::opt::AVOptionType::BOOL);
+    assert_eq!(o.default_val, rustmpeg_util::opt::OptDefaultValue::Int(0));
+    assert_eq!((o.min, o.max), (0.0, 1.0));
+    assert_eq!(o.flags, rustmpeg_util::opt::AV_OPT_FLAG_DECODING_PARAM);
+    assert!(o.unit.is_none());
+
+    let class = mp3_demuxer_class();
+    assert_eq!(class.class_name, "mp3");
+    assert_eq!(class.category, rustmpeg_util::opt::class_category::DEMUXER);
+    assert_eq!(class.version, rustmpeg_util::LIBAVUTIL_VERSION_INT);
+    assert_eq!(class.default_item_name(), "mp3");
+
+    // ffmpeg -h demuxer=mp3 (reference 9.1 build):
+    //   mp3 AVOptions:
+    //     -usetoc            <boolean>    .D......... use table of contents (default false)
+    let expected_help = String::from_utf8(load("ffmpeg_h_demuxer_mp3.txt"))
+        .unwrap()
+        .replace("\r\n", "\n");
+    if let Some(live) = system_ffmpeg_demuxer_mp3_help() {
+        assert_eq!(live, expected_help, "live ffmpeg -h demuxer=mp3");
+    }
+    let option_lines: Vec<&str> = expected_help
+        .lines()
+        .skip_while(|l| *l != "mp3 AVOptions:")
+        .skip(1)
+        .take_while(|l| l.starts_with(' '))
+        .collect();
+    assert_eq!(
+        option_lines,
+        ["  -usetoc            <boolean>    .D......... use table of contents (default false)"]
+    );
+    let mut ours = String::new();
+    av_opt_show2(&Mp3Demuxer::new().option_object(), &mut ours, 3, 0);
+    assert_eq!(
+        ours,
+        format!("mp3 AVOptions:\n{}\n", option_lines.join("\n"))
+    );
+
+    let data = load("seek_cbr.mp3");
+    let mut d = Mp3Demuxer::new();
+    assert!(!d.usetoc);
+    assert_eq!(d.get_option("usetoc").unwrap(), "false");
+    d.set_option("usetoc", Some("1")).unwrap();
+    assert!(d.usetoc);
+    assert_eq!(d.get_option("usetoc").unwrap(), "true");
+
+    let mut io = MemoryIo::from_slice(&data);
+    let mut ctx = AVFormatContext::new("seek_cbr.mp3");
+    d.read_header(&mut ctx, &mut io).unwrap();
+    // Same TOC index as setting the public field directly.
+    assert!(d.xing_toc());
+    assert_eq!(d.index_entries().len(), 100);
+    let tb = ctx.streams[0].time_base;
+    let ts = av_rescale_q(50_000 + ctx.start_time, AV_TIME_BASE_Q, tb);
+    d.mp3_seek(ts, AVSEEK_FLAG_BACKWARD, false).unwrap();
+    let pkt = d.read_packet(&mut ctx, &mut io).unwrap();
+    assert_eq!(pkt.pts, 1_006_387);
+
+    // Invalid value: BOOL range 0..1 -> AVERROR(EINVAL) = -22, unchanged.
+    assert_eq!(d.set_option("usetoc", Some("2")), Err(-22));
+    assert!(d.usetoc);
+    assert_eq!(
+        d.set_option("unknown", Some("1")),
+        Err(AVERROR_OPTION_NOT_FOUND)
+    );
+    assert!(d.usetoc);
+    // The option object also accepts the textual spelling and reads it back.
+    d.set_option("usetoc", Some("false")).unwrap();
+    assert!(!d.usetoc);
+    assert_eq!(d.get_option("usetoc").unwrap(), "false");
 }
 
 // ---------------------------------------------------------------------------

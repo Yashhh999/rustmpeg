@@ -32,14 +32,14 @@ Statuses:
 | 4 | `mp3_parse_info_tag` | `parse_info_tag`, `xing_encoder_tag` | ported (adapted) | Xing/Info magic, flags, frames, size, concatenated-file detection, TOC, LAME delays and CRC-gated `encoder` metadata. Peak/radio/audiophile ReplayGain are parsed (bit fields and `av_rescale(v, 100000, 1 << 23)` exactly as upstream) and, when the Info Tag CRC matches, passed to `ff_replaygain_export_raw`; the resulting `AVReplayGain` is exposed on the demuxer (`Mp3Demuxer::replaygain()` / `replaygain_entries()`) because the local `AVCodecParameters` has no `coded_side_data`. `ffio_get_checksum` is recomputed as an A001 CRC over the bytes the C code had read (`xing_encoder_tag` and the ReplayGain gate). |
 | 5 | `mp3_parse_vbri_tag` | `parse_vbri_tag` | ported | VBRI header at `base + 36`, version 1, stream bytes and frame count; reads past EOF see zeros like `avio_r*`. |
 | 6 | `find_itunes_smpb` | `find_itunes_smpb` | ported | `AV_DICT_IGNORE_SUFFIX` prefix walk with the `und`/`xxx` suffix rules and the case-insensitive bare-key fallback. |
-| 7 | `mp3_parse_itunes_smpb` | inline in `read_header` | ported (adapted) | Priming/remainder/samples checks (`priming > 16384`, `!samples`, sum against `frames * spf`), skip-sample fields and `st->duration`. The `sti->start_skip_samples` guard is the LAME-wins check. |
+| 7 | `mp3_parse_itunes_smpb` | inline in `read_header` | ported (adapted) | Priming/remainder/samples checks (`priming > 16384`, `!samples`, sum against `frames * spf`), skip-sample fields and `st->duration`. The `sti->start_skip_samples` guard is the LAME-wins check. `ff_itunes_parse_smpb`'s four `%16llx` conversions follow libc `sscanf` semantics (whitespace, optional sign with two's-complement wrap, optional `0x`/`0X` prefix, 16-character width including sign/prefix, and the trailing-isxdigit check). |
 | 8 | `mp3_parse_vbr_tags` | inline in `read_header` | ported (adapted) | Header decode, layer-3 gate, `spf`, `frame_duration`, Info/VBRI/iTunSMPB order, VBR tag frame skip, duration and bitrate update. |
 | 9 | `mp3_read_header` | `Mp3Demuxer::read_header` | ported (adapted) | Metadata from the leading ID3v2 tag(s) (all consecutive tags, like `ff_id3v2_read`), ID3v1 fallback when empty, Xing/VBRI/iTunSMPB, `ff_replaygain_export(st, s->metadata)` after `mp3_parse_vbr_tags` (the result is appended after any Xing/LAME ReplayGain, in upstream attach order), resync over 64 KiB of junk, TOC index shift by the audio start, `avpriv_set_pts_info(64, 1, 14112000)` (`time_base` and `pts_wrap_bits`). `AVSTREAM_PARSE_FULL_RAW` is outside the local `InputFormat` trait (packets are split into whole frames instead). |
 | 10 | `mp3_read_packet` | `Mp3Demuxer::read_packet` | ported (adapted) | Upstream hands the bitstream parser 1024-byte chunks; the local demuxer emits whole MPEG frames (the parser's output), clears the corrupt flag and sets `stream_index = 0`. The `ID3v1_TAG_SIZE` filesize clamp has no observable effect in this model. |
 | 11 | `mp3_sync` | `Mp3Demuxer::mp3_sync` | ported | `SEEK_WINDOW`/`MIN_VALID` search, backward direction, score, `CHECK_SEEK_FAILED` → `AVERROR(EINVAL)`. |
 | 12 | `mp3_seek` | `Mp3Demuxer::mp3_seek` | ported (adapted) | TOC path (`av_index_search_timestamp` over the demuxer index), fast-seek scaling path with `av_clip64`, CBR timestamp correction, `avpriv_update_cur_dts`. When it returns `-1`, `demux.c`'s `seek_frame_generic` fallback is outside the local trait; `read_seek` returns the error. |
 | 13 | `MP3DecContext` | `Mp3Demuxer` fields | ported (adapted) | `filesize`/`xing_toc`/`start_pad`/`end_pad`/`frames`/`header_filesize`/`frame_duration`/`is_cbr`; `start_skip_samples`, `first_discard_sample`, `last_discard_sample` and `skip_samples` are kept for the packet-skip model; `replaygain_entries` holds the `AV_PKT_DATA_REPLAYGAIN` coded side data stand-in (`replaygain()` returns the first entry like `av_packet_side_data_get()`). |
-| 14 | `usetoc` AVOption / `demuxer_class` | `Mp3Demuxer::usetoc` | ported (adapted) | Public field, default off; the local `InputFormat` trait has no AVOption plumbing. |
+| 14 | `usetoc` AVOption / `demuxer_class` | `mp3_demuxer_options`, `mp3_demuxer_class`, `Mp3Demuxer::{option_object,set_option,get_option,usetoc}` | ported (adapted) | Full `AVOption` table (`usetoc`, help `"use table of contents"`, `AV_OPT_TYPE_BOOL`, default 0, range 0..1, `AV_OPT_FLAG_DECODING_PARAM`, offset 28 = `offsetof(MP3DecContext, usetoc)`), `AVClass` named `mp3` with `LIBAVUTIL_VERSION_INT` and `AV_CLASS_CATEGORY_DEMUXER`; `set_option`/`get_option` bridge through `OptObject`/`av_opt_set`/`av_opt_get` into the public `usetoc` field read by `read_header`. The local `InputFormat` trait has no open-time AVOption hook, so options are set before `read_header` (direct field assignment still works). Rendered help matches `ffmpeg -h demuxer=mp3` line by line. |
 | 15 | `ff_mp3_demuxer` | `impl InputFormat for Mp3Demuxer` | ported (adapted) | name/long name/probe/read_header/read_packet/read_seek. `AVFMT_GENERIC_INDEX`, extensions and mime type are registry data outside the trait. |
 
 Header parsing helpers from `libavcodec/mpegaudiodecheader.c` used by mp3dec.c:
@@ -169,9 +169,11 @@ implemented; absolute timestamps without a zone are treated as UTC.
    `Mp3Demuxer::replaygain()` (first entry, like `av_packet_side_data_get`)
    and `Mp3Demuxer::replaygain_entries()` (all entries in attach order). The
    muxer still accepts them through `Mp3Muxer::replaygain`.
-3. `mp3dec.c` `usetoc` is a public field instead of an AVOption, and the TOC
-   index lives on `Mp3Demuxer` because the local `AVStream` has no
-   `index_entries`.
+3. `mp3dec.c` `usetoc` is exposed through `mp3_demuxer_options()` /
+   `mp3_demuxer_class()` and `Mp3Demuxer::{option_object,set_option,get_option}`
+   (bridging into the public `usetoc` field) because the local `InputFormat`
+   trait has no open-time option hook; the TOC index lives on `Mp3Demuxer`
+   because the local `AVStream` has no `index_entries`.
 4. `mp3_read_packet` is modelled with whole-frame packets (the parser output)
    instead of 1024-byte chunks.
 5. `mp3_seek`'s `-1` return is propagated; the `seek_frame_generic` fallback
@@ -190,8 +192,8 @@ implemented; absolute timestamps without a zone are treated as UTC.
 
 ```text
 Running unittests src\lib.rs
-running 34 tests
-test result: ok. 34 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+running 37 tests
+test result: ok. 37 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
 
 Running tests\oracle_id3v2.rs
 running 19 tests
@@ -202,8 +204,8 @@ running 4 tests
 test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
 
 Running tests\oracle_mp3_extra.rs
-running 20 tests
-test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+running 22 tests
+test result: ok. 22 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
 
 Running tests\oracle_mp3_mux.rs
 running 8 tests
@@ -214,17 +216,18 @@ running 6 tests
 test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
 ```
 
-(91 tests. Doctests are not run: the workspace's generated rlib paths make
+(96 tests. Doctests are not run: the workspace's generated rlib paths make
 `rustdoc --test` fail to find `rustmpeg_codec_core`, unrelated to this crate's
 code.)
 
 ## Oracle coverage
 
-* `tests/oracle_mp3_extra.rs` - demuxer extensions (VBRI, iTunSMPB, Xing Info,
-  concatenated file, Xing TOC, `mp3_sync`/`mp3_seek`, ID3v1 tail, ID3v2
-  writer/chapter test programs, `REPLAYGAIN_*` metadata export against
-  ffprobe 9.1's Replay Gain side data) against stored ffprobe output and
-  reference seek timestamps.
+* `tests/oracle_mp3_extra.rs` - demuxer extensions (VBRI, iTunSMPB including
+  the `sscanf` sign/`0x` forms fixture, Xing Info, concatenated file, Xing
+  TOC, `mp3_sync`/`mp3_seek`, `mp3dec` AVOption table/class against
+  `ffmpeg -h demuxer=mp3`, ID3v1 tail, ID3v2 writer/chapter test programs,
+  `REPLAYGAIN_*` metadata export against ffprobe 9.1's Replay Gain side data)
+  against stored ffprobe output and reference seek timestamps.
 * `tests/oracle_id3v2.rs` - 40 ID3v2 fixtures (reader), including the
   zlib-compressed frame (`c_v24_compressed.mp3`) compared against stored
   ffprobe 9.1 tags, and byte-identical writer comparisons against reference
