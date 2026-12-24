@@ -4283,3 +4283,9 @@
 ## wave-326 - Format-core batch 11: rtp.c, srtp.c, dvdclut.c (2026-12-24)
 - [DONE] 3 entries -> rustmpeg-format-core. 16 oracle tests (compiled C harnesses, upstream SRTP vectors + independent Python reference, live ffprobe SDP demux). Full crate EXIT=0; scratch deleted.
 - Traps: RTP duplicate payload types (14 -> MP2, 32 -> MPEG1VIDEO) and enc_name ignoring codec_id; SRTP *lenptr quirks (RTP keeps headers, RTCP includes its header, hmac subtracted before the <12 check), the v = roc-1 branch authenticates with the current roc, free clears only aes/hmac, set_crypto updates sizes before base64 validation; DVD CLUT word order (y<<16|cr<<8|cb) -> (r<<16|g<<8|b), FIX truncates, too-wide hex -> ENOMEM.
+
+## wave-327 - subtitles: registration descriptors/AVOption classes + UTF-16/scanf fixes (2026-12-24)
+- formats-subs/src/registration.rs: ProbeInputFormat descriptors for all 23 subtitle demuxers and OutputFormatDesc for all 8 muxers with the exact upstream AVOption classes/constants (webvtt kind, microdvd/aqtitle subfps, ass ignore_readorder, sbg, mcc, bintext family, raw_packet_size).
+- Fixes: shared TextReader r8 PUT_UTF8 byte count (av_log2, not bit length) affecting UTF-16 SRT/ASS/RealText/MCC, 32-bit int saturation for %d scanning and EventInfo.duration, WebVTT %u through int, MCC probe BOM sniffing and CR/LF line semantics, SAMI/SCC GET_UTF16 surrogate consumption, same-timestamp lookback in custom queue seek (SAMI/SCC/MicroDVD/JACOsub), SBG legacy read_seek ignores flags, ASS strtol clamps to 32-bit long.
+- Oracle: all 31 `ffmpeg -h demuxer/muxer` help blocks match byte-for-byte; UTF-16 SRT/ASS/RealText/MCC packets match ffprobe and SRT/ASS remuxes are byte-identical; %u/%d overflow cases match ffprobe. 126 lib + full suite green, exit 0.
+- Note: rustmpeg-util::av_opt_show2 omits the space before empty help strings (C prints " %s" whenever help != NULL); the test restores that one space in a documented helper.

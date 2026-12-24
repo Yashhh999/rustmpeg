@@ -436,6 +436,10 @@ impl SubQueue {
                 break;
             }
         }
+        // stream_index == -1: focus on the first entry for a same timestamp.
+        while idx > 0 && self.subs[idx - 1].pts == self.subs[idx].pts {
+            idx -= 1;
+        }
         self.current = idx;
         Ok(())
     }
@@ -814,6 +818,17 @@ mod tests {
             mux.write_packet(&mut mctx, &mut out, p).unwrap();
         }
         assert_eq!(out.into_bytes(), input);
+    }
+
+    #[test]
+    fn seek_to_duplicate_pts_lands_on_first_entry() {
+        let mut d = MicroDvdDemuxer::new();
+        let mut ctx = AVFormatContext::new("t.sub");
+        let mut io = MemoryIo::from_slice(b"{100}{200}A\n{100}{200}B\n{100}{200}C\n");
+        d.read_header(&mut ctx, &mut io).unwrap();
+        d.read_seek(&mut ctx, &mut io, 100, false).unwrap();
+        let p = d.read_packet(&mut ctx, &mut io).unwrap();
+        assert_eq!(p.data(), b"A");
     }
 
     #[test]

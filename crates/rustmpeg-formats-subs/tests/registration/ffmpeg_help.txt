@@ -1,0 +1,207 @@
+# ffmpeg -hide_banner -h demuxer=<name> / -h muxer=<name> output, captured from
+# Gyan FFmpeg 9.1 (release/9.1) on Windows. Trailing blank lines and the
+# 'Exiting with exit code 0' line are omitted, line endings normalized to LF.
+
+HELP|target=demuxer|name=aqtitle
+Demuxer aqtitle [AQTitle subtitles]:
+    Common extensions: aqt.
+aqtdec AVOptions:
+  -subfps            <rational>   .D...S..... set the movie frame rate (from 0 to INT_MAX) (default 25/1)
+HELPEND
+
+HELP|target=demuxer|name=ass
+Demuxer ass [SSA (SubStation Alpha) subtitle]:
+HELPEND
+
+HELP|target=demuxer|name=bin
+Demuxer bin [Binary text]:
+Binary text demuxer AVOptions:
+  -linespeed         <int>        .D......... set simulated line speed (bytes per second) (from 1 to INT_MAX) (default 6000)
+  -video_size        <image_size> .D......... set video size, such as 640x480 or hd720.
+  -framerate         <video_rate> .D......... set framerate (frames per second) (default "25")
+HELPEND
+
+HELP|target=demuxer|name=dvbsub
+Demuxer dvbsub [raw dvbsub]:
+generic raw demuxer AVOptions:
+  -raw_packet_size   <int>        .D.........  (from 1 to INT_MAX) (default 1024)
+HELPEND
+
+HELP|target=demuxer|name=idf
+Demuxer idf [iCE Draw File]:
+    Common extensions: idf.
+iCE Draw File demuxer AVOptions:
+  -linespeed         <int>        .D......... set simulated line speed (bytes per second) (from 1 to INT_MAX) (default 6000)
+  -video_size        <image_size> .D......... set video size, such as 640x480 or hd720.
+  -framerate         <video_rate> .D......... set framerate (frames per second) (default "25")
+HELPEND
+
+HELP|target=demuxer|name=jacosub
+Demuxer jacosub [JACOsub subtitle format]:
+HELPEND
+
+HELP|target=demuxer|name=mcc
+Demuxer mcc [MacCaption]:
+    Common extensions: mcc.
+mcc demuxer AVOptions:
+  -eia608_extract    <boolean>    .D...S..... extract EIA-608/708 captions from VANC packets (default true)
+HELPEND
+
+HELP|target=demuxer|name=microdvd
+Demuxer microdvd [MicroDVD subtitle format]:
+microdvddec AVOptions:
+  -subfps            <rational>   .D...S..... set the movie frame rate fallback (from 0 to INT_MAX) (default 0/1)
+HELPEND
+
+HELP|target=demuxer|name=mpl2
+Demuxer mpl2 [MPL2 subtitles]:
+    Common extensions: txt,mpl2.
+HELPEND
+
+HELP|target=demuxer|name=mpsub
+Demuxer mpsub [MPlayer subtitles]:
+    Common extensions: sub.
+HELPEND
+
+HELP|target=demuxer|name=pjs
+Demuxer pjs [PJS (Phoenix Japanimation Society) subtitles]:
+    Common extensions: pjs.
+HELPEND
+
+HELP|target=demuxer|name=realtext
+Demuxer realtext [RealText subtitle format]:
+    Common extensions: rt.
+HELPEND
+
+HELP|target=demuxer|name=sami
+Demuxer sami [SAMI subtitle format]:
+    Common extensions: smi,sami.
+HELPEND
+
+HELP|target=demuxer|name=sbg
+Demuxer sbg [SBaGen binaural beats script]:
+    Common extensions: sbg.
+sbg_demuxer AVOptions:
+  -sample_rate       <int>        .D.........  (from 0 to INT_MAX) (default 0)
+  -frame_size        <int>        .D.........  (from 0 to INT_MAX) (default 0)
+  -max_file_size     <int>        .D.........  (from 0 to INT_MAX) (default 5000000)
+HELPEND
+
+HELP|target=demuxer|name=scc
+Demuxer scc [Scenarist Closed Captions]:
+    Common extensions: scc.
+HELPEND
+
+HELP|target=demuxer|name=srt
+Demuxer srt [SubRip subtitle]:
+HELPEND
+
+HELP|target=demuxer|name=stl
+Demuxer stl [Spruce subtitle format]:
+    Common extensions: stl.
+HELPEND
+
+HELP|target=demuxer|name=subviewer
+Demuxer subviewer [SubViewer subtitle format]:
+    Common extensions: sub.
+HELPEND
+
+HELP|target=demuxer|name=subviewer1
+Demuxer subviewer1 [SubViewer v1 subtitle format]:
+    Common extensions: sub.
+HELPEND
+
+HELP|target=demuxer|name=vplayer
+Demuxer vplayer [VPlayer subtitles]:
+    Common extensions: txt.
+HELPEND
+
+HELP|target=demuxer|name=webvtt
+Demuxer webvtt [WebVTT subtitle]:
+    Common extensions: vtt,webvtt.
+WebVTT demuxer AVOptions:
+  -kind              <int>        .D...S..... Set kind of WebVTT track (from 0 to INT_MAX) (default subtitles)
+     subtitles       0            .D...S..... WebVTT subtitles kind
+     captions        65536        .D...S..... WebVTT captions kind
+     descriptions    131072       .D...S..... WebVTT descriptions kind
+     metadata        262144       .D...S..... WebVTT metadata kind
+HELPEND
+
+HELP|target=demuxer|name=xbin
+Demuxer xbin [eXtended BINary text (XBIN)]:
+eXtended BINary text (XBIN) demuxer AVOptions:
+  -linespeed         <int>        .D......... set simulated line speed (bytes per second) (from 1 to INT_MAX) (default 6000)
+  -video_size        <image_size> .D......... set video size, such as 640x480 or hd720.
+  -framerate         <video_rate> .D......... set framerate (frames per second) (default "25")
+HELPEND
+
+HELP|target=demuxer|name=adf
+Demuxer adf [Artworx Data Format]:
+    Common extensions: adf.
+Artworx Data Format demuxer AVOptions:
+  -linespeed         <int>        .D......... set simulated line speed (bytes per second) (from 1 to INT_MAX) (default 6000)
+  -video_size        <image_size> .D......... set video size, such as 640x480 or hd720.
+  -framerate         <video_rate> .D......... set framerate (frames per second) (default "25")
+HELPEND
+
+HELP|target=muxer|name=ass
+Muxer ass [SSA (SubStation Alpha) subtitle]:
+    Common extensions: ass,ssa.
+    Mime type: text/x-ass.
+    Default subtitle codec: ass.
+ass muxer AVOptions:
+  -ignore_readorder  <boolean>    E.......... write events immediately, even if they're out-of-order (default false)
+HELPEND
+
+HELP|target=muxer|name=jacosub
+Muxer jacosub [JACOsub subtitle format]:
+    Common extensions: jss,js.
+    Mime type: text/x-jacosub.
+    Default subtitle codec: jacosub.
+HELPEND
+
+HELP|target=muxer|name=mcc
+Muxer mcc [MacCaption]:
+    Common extensions: mcc.
+    Default subtitle codec: eia_608.
+mcc muxer AVOptions:
+  -override_time_code_rate <string>     E.......... override the `Time Code Rate` value in the output
+  -use_u_alias       <boolean>    E.......... use the U alias for E1h 00h 00h 00h, disabled by default because some .mcc files disagree on whether it has 2 or 3 zero bytes (default false)
+  -mcc_version       <unsigned>   E.......... the mcc file format version (from 1 to 2) (default 2)
+  -creation_program  <string>     E.......... the creation program
+  -creation_time     <string>     E.......... the creation time (default "now")
+HELPEND
+
+HELP|target=muxer|name=microdvd
+Muxer microdvd [MicroDVD subtitle format]:
+    Common extensions: sub.
+    Mime type: text/x-microdvd.
+    Default subtitle codec: microdvd.
+HELPEND
+
+HELP|target=muxer|name=scc
+Muxer scc [Scenarist Closed Captions]:
+    Common extensions: scc.
+    Default subtitle codec: eia_608.
+HELPEND
+
+HELP|target=muxer|name=srt
+Muxer srt [SubRip subtitle]:
+    Common extensions: srt.
+    Mime type: application/x-subrip.
+    Default subtitle codec: subrip.
+HELPEND
+
+HELP|target=muxer|name=ttml
+Muxer ttml [TTML subtitle]:
+    Common extensions: ttml.
+    Mime type: text/ttml.
+    Default subtitle codec: ttml.
+HELPEND
+
+HELP|target=muxer|name=webvtt
+Muxer webvtt [WebVTT subtitle]:
+    Common extensions: vtt.
+    Mime type: text/vtt.
+    Default subtitle codec: webvtt.
+HELPEND

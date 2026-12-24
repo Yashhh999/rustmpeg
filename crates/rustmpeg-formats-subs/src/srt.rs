@@ -174,13 +174,18 @@ pub(crate) mod subtitles {
             if val == 0 {
                 return 0;
             }
-            // PUT_UTF8
+            // PUT_UTF8 (libavutil/common.h):
+            //   bytes = (av_log2(in) + 4) / 5;
+            // av_log2(v) is `31 - leading_zeros()`; using the bit length
+            // (`32 - leading_zeros()`) here would pick one extra byte for
+            // U+0400..U+07FF, U+8000..U+FFFF and U+100000..U+10FFFF.
             let mut tmp = [0u8; 4];
             let mut n = 1usize;
             if val < 0x80 {
                 tmp[0] = val as u8;
             } else {
-                let bytes = ((32 - val.leading_zeros()) as usize + 4) / 5;
+                let log2 = 31 - val.leading_zeros();
+                let bytes = (log2 as usize + 4) / 5;
                 let mut shift = (bytes - 1) * 6;
                 tmp[0] = (256 - (256u32 >> bytes)) as u8 | (val >> shift) as u8;
                 while shift >= 6 {
@@ -566,28 +571,33 @@ impl<'a> Scan<'a> {
         true
     }
 
-    /// `%d`: optional whitespace, sign, decimal digits.
-    fn int(&mut self) -> Option<i64> {
+    /// `%d`: optional whitespace, sign, decimal digits. The C conversion
+    /// goes through a 32-bit `long` on the oracle platform and stores an
+    /// `int`, so overflow saturates to `INT_MAX`/`INT_MIN`.
+    fn int(&mut self) -> Option<i32> {
         self.ws();
-        let mut sign = 1i64;
+        let mut neg = false;
         if self.at() == b'+' {
             self.i += 1;
         } else if self.at() == b'-' {
-            sign = -1;
+            neg = true;
             self.i += 1;
         }
         let start = self.i;
-        let mut v: i64 = 0;
+        let mut v: i32 = 0;
         while self.i < self.s.len() && self.s[self.i].is_ascii_digit() {
-            v = v
-                .saturating_mul(10)
-                .saturating_add(i64::from(self.s[self.i] - b'0'));
+            let d = i32::from(self.s[self.i] - b'0');
+            v = if neg {
+                v.saturating_mul(10).saturating_sub(d)
+            } else {
+                v.saturating_mul(10).saturating_add(d)
+            };
             self.i += 1;
         }
         if self.i == start {
             return None;
         }
-        Some(sign * v)
+        Some(v)
     }
 
     /// `%*1[,.]`: exactly one comma or dot.
@@ -627,7 +637,12 @@ fn scan_ts(sc: &mut Scan<'_>) -> Option<[i64; 4]> {
         return None;
     }
     let ms = sc.int()?;
-    Some([hh, mm, ss, ms])
+    Some([
+        i64::from(hh),
+        i64::from(mm),
+        i64::from(ss),
+        i64::from(ms),
+    ])
 }
 
 /// `" --> "` in a scanf format: spaces match any amount of whitespace.
@@ -651,24 +666,28 @@ fn parse_event_info(line: &[u8]) -> Option<EventInfo> {
     let start = (t1[0] * 3600 + t1[1] * 60 + t1[2]) * 1000 + t1[3];
     let end = (t2[0] * 3600 + t2[1] * 60 + t2[2]) * 1000 + t2[3];
     let mut ei = EventInfo::new();
-    ei.duration = end - start;
+    // C: ei->duration = end - start; with `int duration` (32-bit), the
+    // 64-bit difference is truncated exactly like the cast below.
+    #[allow(clippy::cast_possible_truncation)]
+    let duration = (end - start) as i32;
+    ei.duration = i64::from(duration);
     ei.pts = start;
     // %*[ ]X1:%d X2:%d Y1:%d Y2:%d - assignments happen strictly in order.
     if sc.space_run() && sc.lit(b"X1:") {
         if let Some(v) = sc.int() {
-            ei.x1 = v as i32;
+            ei.x1 = v;
             sc.ws();
             if sc.lit(b"X2:") {
                 if let Some(v) = sc.int() {
-                    ei.x2 = v as i32;
+                    ei.x2 = v;
                     sc.ws();
                     if sc.lit(b"Y1:") {
                         if let Some(v) = sc.int() {
-                            ei.y1 = v as i32;
+                            ei.y1 = v;
                             sc.ws();
                             if sc.lit(b"Y2:") {
                                 if let Some(v) = sc.int() {
-                                    ei.y2 = v as i32;
+                                    ei.y2 = v;
                                 }
                             }
                         }
@@ -1005,5 +1024,54 @@ impl OutputFormat for SrtMuxer {
         _io: &mut dyn AvioWrite,
     ) -> Result<(), i32> {
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rustmpeg_format_core::avio::MemoryIo;
+
+    fn utf16(big_endian: bool, s: &str) -> Vec<u8> {
+        let mut v = if big_endian {
+            vec![0xFE, 0xFF]
+        } else {
+            vec![0xFF, 0xFE]
+        };
+        for u in s.encode_utf16() {
+            if big_endian {
+                v.extend_from_slice(&u.to_be_bytes());
+            } else {
+                v.extend_from_slice(&u.to_le_bytes());
+            }
+        }
+        v
+    }
+
+    #[test]
+    fn utf16_text_reader_encodes_put_utf8_like_c() {
+        // U+0400..U+07FF, U+8000..U+FFFF and U+100000..U+10FFFF are the
+        // ranges where a bit-length instead of av_log2 picks a wrong byte
+        // count in PUT_UTF8.
+        let sample = "A\u{0080}\u{07ff}\u{0800}\u{8000}\u{ffff}\u{10000}\u{10ffff}";
+        let expected = sample.as_bytes();
+        for big_endian in [false, true] {
+            let data = utf16(big_endian, sample);
+            let mut io = MemoryIo::from_slice(&data);
+            let mut tr = subtitles::TextReader::new(&mut io);
+            let mut got = vec![0u8; expected.len()];
+            tr.read_into(&mut got);
+            assert_eq!(got, expected, "big_endian={big_endian}");
+        }
+    }
+
+    #[test]
+    fn event_info_uses_int32_like_c() {
+        // `%d` saturates to INT_MAX, and duration is stored in an `int`.
+        let ei = parse_event_info(b"00:00:00,99999999999 --> 00:00:01,0").unwrap();
+        assert_eq!(ei.pts, i64::from(i32::MAX));
+        let ei = parse_event_info(b"99999999999:00:00,000 --> 00:00:01,000").unwrap();
+        assert_eq!(ei.pts, 7_730_941_129_200_000);
+        assert_eq!(ei.duration, 3_601_000); // (1000 - pts) truncated to int32
     }
 }

@@ -836,6 +836,10 @@ fn parse_time_code(line: &[u8], line_left: &mut usize, tc: &mut MccTimecode) -> 
 }
 
 /// `ff_subtitles_read_line` (subtitles.c) on the shared [`TextReader`].
+///
+/// C returns early only on NUL (EOF keeps `cur`, an embedded NUL is
+/// `AVERROR_INVALIDDATA`; mcc ignores the return value), and after a line
+/// break consumes *all* following CRs and one LF.
 fn read_line_c(tr: &mut TextReader<'_>, size: usize) -> Vec<u8> {
     let mut buf = Vec::new();
     if size == 0 {
@@ -847,13 +851,15 @@ fn read_line_c(tr: &mut TextReader<'_>, size: usize) -> Vec<u8> {
             return buf;
         }
         if c == b'\r' || c == b'\n' {
-            let c2 = tr.peek_r8();
-            if c2 == b'\n' {
-                tr.r8();
-            }
             break;
         }
         buf.push(c);
+    }
+    while tr.peek_r8() == b'\r' {
+        tr.r8();
+    }
+    if tr.peek_r8() == b'\n' {
+        tr.r8();
     }
     buf
 }
@@ -880,7 +886,9 @@ impl MccDemuxer {
     #[must_use]
     pub fn probe_bytes(data: &[u8]) -> i32 {
         let mut io = rustmpeg_format_core::avio::MemoryIo::from_slice(data);
-        let mut tr = TextReader::raw(&mut io);
+        // mcc_probe uses ff_text_init_buf(), which sniffs the UTF-8/UTF-16
+        // BOM (UTF-16 is converted to UTF-8 before the 28-byte compare).
+        let mut tr = TextReader::new(&mut io);
         while tr.peek_r8() == b'\r' || tr.peek_r8() == b'\n' {
             tr.r8();
         }
@@ -1723,6 +1731,30 @@ mod tests {
         // Exactly the first 28 bytes are compared: a truncated prefix fails.
         assert_eq!(MccDemuxer::probe_bytes(b"File Format=MacCaption_MCC "), 0);
         assert_eq!(MccDemuxer::probe_bytes(b""), 0);
+    }
+
+    #[test]
+    fn probe_sniffs_bom_and_read_line_consumes_cr_runs() {
+        assert_eq!(
+            MccDemuxer::probe_bytes(b"\xEF\xBB\xBFFile Format=MacCaption_MCC V2.0\n"),
+            100
+        );
+        // UTF-16LE BOM + "File Format=MacCaption_MCC V2.0\n" converted by
+        // ff_text_init_buf.
+        let text = "File Format=MacCaption_MCC V2.0\n";
+        let mut data = vec![0xFF, 0xFE];
+        for u in text.encode_utf16() {
+            data.extend_from_slice(&u.to_le_bytes());
+        }
+        assert_eq!(MccDemuxer::probe_bytes(&data), 100);
+
+        // ff_subtitles_read_line consumes every CR after a break and one LF.
+        let mut io =
+            rustmpeg_format_core::avio::MemoryIo::from_slice(b"a\r\r\nb\r\nc\n");
+        let mut tr = TextReader::new(&mut io);
+        assert_eq!(read_line_c(&mut tr, 4096), b"a");
+        assert_eq!(read_line_c(&mut tr, 4096), b"b");
+        assert_eq!(read_line_c(&mut tr, 4096), b"c");
     }
 
     #[test]

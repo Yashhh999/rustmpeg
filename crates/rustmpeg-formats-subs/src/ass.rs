@@ -70,32 +70,38 @@ impl<'a> Scan<'a> {
         }
     }
 
-    /// `%d`.
-    fn int(&mut self) -> Option<i64> {
+    /// `%d`: the C conversion stores an `int` (32-bit `long` on the oracle
+    /// platform), so overflow saturates to `INT_MAX`/`INT_MIN`.
+    fn int(&mut self) -> Option<i32> {
         self.ws();
-        let mut sign = 1i64;
+        let mut neg = false;
         if self.at() == b'+' {
             self.i += 1;
         } else if self.at() == b'-' {
-            sign = -1;
+            neg = true;
             self.i += 1;
         }
         let start = self.i;
-        let mut v: i64 = 0;
+        let mut v: i32 = 0;
         while self.i < self.s.len() && self.s[self.i].is_ascii_digit() {
-            v = v
-                .saturating_mul(10)
-                .saturating_add(i64::from(self.s[self.i] - b'0'));
+            let d = i32::from(self.s[self.i] - b'0');
+            v = if neg {
+                v.saturating_mul(10).saturating_sub(d)
+            } else {
+                v.saturating_mul(10).saturating_add(d)
+            };
             self.i += 1;
         }
         if self.i == start {
             return None;
         }
-        Some(sign * v)
+        Some(v)
     }
 }
 
-/// C `strtol(s + from, &end, 10)`; `end == from` when no conversion happened.
+/// C `strtol(s + from, &end, 10)` on a 32-bit-`long` platform (the Windows
+/// oracle): overflow saturates to `LONG_MAX`/`LONG_MIN`; `end == from` when
+/// no conversion happened.
 fn strtol_long(s: &[u8], from: usize) -> (i64, usize) {
     let mut i = from;
     while i < s.len() && is_space(s[i]) {
@@ -119,7 +125,11 @@ fn strtol_long(s: &[u8], from: usize) -> (i64, usize) {
         };
         i += 1;
     }
-    if i == start { (0, from) } else { (v, i) }
+    if i == start {
+        (0, from)
+    } else {
+        (v.clamp(i64::from(i32::MIN), i64::from(i32::MAX)), i)
+    }
 }
 
 fn atoi(s: &[u8]) -> i64 {
@@ -221,8 +231,10 @@ impl AssDemuxer {
         // "Marked=N" SSA field (atoi -> 0).
         let layer = atoi(line.get(10..).unwrap_or(&[]));
 
-        let end = (hh2 * 3600 + mm2 * 60 + ss2) * 100 + ms2;
-        let start_ts = (hh1 * 3600 + mm1 * 60 + ss1) * 100 + ms1;
+        let end =
+            (i64::from(hh2) * 3600 + i64::from(mm2) * 60 + i64::from(ss2)) * 100 + i64::from(ms2);
+        let start_ts =
+            (i64::from(hh1) * 3600 + i64::from(mm1) * 60 + i64::from(ss1)) * 100 + i64::from(ms1);
         // C stores into an `int`.
         let duration = (end - start_ts) as i32;
         // Non-positive events are treated as header lines.

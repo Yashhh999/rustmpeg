@@ -143,16 +143,16 @@ impl<'a> TextReader<'a> {
     fn read_utf16(&mut self) -> u32 {
         let be = self.utf == UtfType::Utf16Be;
         let next = |pb: &mut dyn AvioRead| if be { read_r16be(pb) } else { read_r16le(pb) };
+        // GET_UTF16 macros from libavutil/common.h: any value in
+        // 0xD800..=0xDFFF consumes the next 16-bit unit before checking.
         let mut val = next(self.pb);
-        if (0xD800..=0xDBFF).contains(&val) {
-            let hi = val - 0xD800;
-            val = next(self.pb);
-            if !(0xDC00..=0xDFFF).contains(&val) {
+        let hi = val.wrapping_sub(0xD800);
+        if hi < 0x800 {
+            let lo = next(self.pb).wrapping_sub(0xDC00);
+            if lo > 0x3FF || hi > 0x3FF {
                 return 0;
             }
-            val = ((hi << 10) | (val - 0xDC00)) + 0x10000;
-        } else if (0xDC00..=0xDFFF).contains(&val) {
-            return 0;
+            val = (hi << 10) + lo + 0x10000;
         }
         val
     }
@@ -421,6 +421,10 @@ impl SubQueue {
                 break;
             }
         }
+        // stream_index == -1: focus on the first entry for a same timestamp.
+        while idx > 0 && self.subs[idx - 1].pts == self.subs[idx].pts {
+            idx -= 1;
+        }
         self.current = idx;
         Ok(())
     }
@@ -616,6 +620,19 @@ mod tests {
         assert_eq!(p.pos, 104);
         assert_eq!(p.duration, -1);
         assert_eq!(p.data(), b"<sync start=2500><P>Second\n");
+    }
+
+    #[test]
+    fn seek_to_duplicate_pts_lands_on_first_entry() {
+        let input = b"<SAMI><BODY>\n<SYNC Start=100><P>A\n<SYNC Start=100><P>B\n<SYNC Start=100><P>C\n</BODY>";
+        let mut d = SamiDemuxer::new();
+        let mut ctx = AVFormatContext::new("t.smi");
+        let mut io = MemoryIo::from_slice(input);
+        d.read_header(&mut ctx, &mut io).unwrap();
+        d.read_seek(&mut ctx, &mut io, 100, false).unwrap();
+        let p = d.read_packet(&mut ctx, &mut io).unwrap();
+        assert_eq!(p.pts, 100);
+        assert!(p.data().starts_with(b"<SYNC Start=100><P>A"));
     }
 
     #[test]

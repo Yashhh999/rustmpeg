@@ -577,6 +577,10 @@ impl SubQueue {
                 break;
             }
         }
+        // stream_index == -1: focus on the first entry for a same timestamp.
+        while idx > 0 && self.subs[idx - 1].pts == self.subs[idx].pts {
+            idx -= 1;
+        }
         self.current = idx;
         Ok(())
     }
@@ -900,6 +904,18 @@ mod tests {
         }
         mux.write_trailer(&mut mctx, &mut out).unwrap();
         assert_eq!(out.into_bytes(), b"0:00:01.00 0:00:02.00 Hello\n@45 @90 Ts\n");
+    }
+
+    #[test]
+    fn seek_to_duplicate_pts_lands_on_first_entry() {
+        let input = b"@0 @30 A\n@0 @30 B\n@0 @30 C\n";
+        let mut d = JacoSubDemuxer::new();
+        let mut ctx = AVFormatContext::new("t.jss");
+        let mut io = MemoryIo::from_slice(input);
+        d.read_header(&mut ctx, &mut io).unwrap();
+        d.read_seek(&mut ctx, &mut io, 0, false).unwrap();
+        let p = d.read_packet(&mut ctx, &mut io).unwrap();
+        assert_eq!(p.data(), b"@0 @30 A\n");
     }
 
     #[test]

@@ -1,7 +1,11 @@
 //! Text subtitle formats - ports of the `libavformat` subtitle
-//! demuxers/muxers.
+//! demuxers/muxers (FFmpeg release/9.1).
 //!
-//! Scaffold only; implementations by Agent-Subs-A / Agent-Subs-B (wave-58).
+//! SubRip, WebVTT, ASS/SSA, MicroDVD, JACOsub, SAMI, SCC, MPL2, PJS,
+//! RealText, SBG, STL, AQTitle, SubViewer, SubViewer v1, VPlayer, MPSUB,
+//! MCC, raw DVB subtitles and the bin/xbin/adf/idf family, plus the TTML
+//! muxer and the `subfile` protocol. Format registration descriptors and the
+//! upstream `AVOption` classes live in [`registration`].
 #![forbid(unsafe_code)]
 
 pub mod aqtitle;
@@ -15,6 +19,7 @@ pub mod mpl2;
 pub mod mpsub;
 pub mod pjs;
 pub mod realtext;
+pub mod registration;
 pub mod sami;
 pub mod sbg;
 pub mod scc;

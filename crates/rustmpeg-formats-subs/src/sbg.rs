@@ -1858,10 +1858,11 @@ impl InputFormat for SbgDemuxer {
         ctx: &mut AVFormatContext,
         _io: &mut dyn AvioRead,
         ts: i64,
-        by_bytes: bool,
+        _by_bytes: bool,
     ) -> Result<(), i32> {
-        let flags = if by_bytes { 2 } else { 0 };
-        self.read_seek2(ctx, 0, ts, ts, ts, flags)
+        // C: return sbg_read_seek2(avf, stream_index, ts, ts, ts, 0);
+        // the legacy read_seek callback ignores its `flags` argument.
+        self.read_seek2(ctx, 0, ts, ts, ts, 0)
     }
 }
 
@@ -2038,10 +2039,11 @@ mod tests {
         d.read_seek(&mut ctx, &mut io, 12_000, false).unwrap();
         let p = d.read_packet(&mut ctx, &mut io).unwrap();
         assert_eq!(p.pts, 12_000);
-        assert_eq!(
-            d.read_seek(&mut ctx, &mut io, 0, true).unwrap_err(),
-            AVERROR_EINVAL
-        );
+        // sbg_read_seek() calls sbg_read_seek2(..., 0) and ignores its own
+        // `flags` argument, so a byte-flagged seek still succeeds upstream.
+        d.read_seek(&mut ctx, &mut io, 0, true).unwrap();
+        let p = d.read_packet(&mut ctx, &mut io).unwrap();
+        assert_eq!(p.pts, 0);
 
         // stream_index < 0 rescales from AV_TIME_BASE_Q: 0.5 s -> 4000.
         d.read_seek2(&mut ctx, -1, 0, 500_000, 0, 0).unwrap();

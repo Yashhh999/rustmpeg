@@ -124,14 +124,30 @@ fn try_ms(sc: &mut Scan<'_>) -> Option<(u32, u32, u32)> {
 }
 
 /// `read_ts`: `HH:MM:SS.mmm` or `MM:SS.mmm`, in milliseconds.
+///
+/// C stores each `%u` conversion into an `int` local before the 64-bit
+/// arithmetic, so values above `INT_MAX` wrap to a negative `int`. The
+/// intermediate `as i32` reproduces that exactly (e.g. hour `4294967295`
+/// becomes `-1` and yields pts `-3600000`).
 fn read_ts(s: &[u8]) -> i64 {
     let mut sc = Scan::new(s);
     if let Some((hh, mm, ss, ms)) = try_hms(&mut sc) {
-        return (i64::from(hh) * 3600 + i64::from(mm) * 60 + i64::from(ss)) * 1000 + i64::from(ms);
+        let (hh, mm, ss, ms) = (
+            i64::from(hh as i32),
+            i64::from(mm as i32),
+            i64::from(ss as i32),
+            i64::from(ms as i32),
+        );
+        return (hh * 3600 + mm * 60 + ss) * 1000 + ms;
     }
     let mut sc = Scan::new(s);
     if let Some((mm, ss, ms)) = try_ms(&mut sc) {
-        return (i64::from(mm) * 60 + i64::from(ss)) * 1000 + i64::from(ms);
+        let (mm, ss, ms) = (
+            i64::from(mm as i32),
+            i64::from(ss as i32),
+            i64::from(ms as i32),
+        );
+        return (mm * 60 + ss) * 1000 + ms;
     }
     AV_NOPTS_VALUE
 }
@@ -158,8 +174,11 @@ impl WebVttDemuxer {
             ptr += 3;
         }
         let rest = &data[ptr..];
+        // C: !strncmp(ptr, "WEBVTT", 6) && (!ptr[6] ||
+        // strchr("\n\r\t ", ptr[6])).
+        let next = rest.get(6).copied().unwrap_or(0);
         if rest.starts_with(b"WEBVTT")
-            && matches!(rest.get(6), None | Some(b'\n' | b'\r' | b'\t' | b' '))
+            && (next == 0 || matches!(next, b'\n' | b'\r' | b'\t' | b' '))
         {
             100
         } else {
@@ -431,5 +450,29 @@ impl OutputFormat for WebVttMuxer {
         _io: &mut dyn AvioWrite,
     ) -> Result<(), i32> {
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn read_ts_stores_percent_u_into_int_like_c() {
+        assert_eq!(read_ts(b"00:00:01.500 -->"), 1500);
+        assert_eq!(read_ts(b"01:02.000 -->"), 62_000);
+        // %u wraps into int: 4294967295 == 0xffffffff -> -1.
+        assert_eq!(read_ts(b"4294967295:00:00.000 -->"), -3_600_000);
+        // The parse stops before " --> " either way.
+        assert_eq!(read_ts(b"4294967295:00:00.000"), -3_600_000);
+        assert_eq!(read_ts(b"garbage"), AV_NOPTS_VALUE);
+    }
+
+    #[test]
+    fn probe_accepts_nul_after_webvtt_magic() {
+        assert_eq!(WebVttDemuxer::probe_bytes(b"WEBVTT\n"), 100);
+        assert_eq!(WebVttDemuxer::probe_bytes(b"WEBVTT\0"), 100);
+        assert_eq!(WebVttDemuxer::probe_bytes(b"WEBVTT"), 100);
+        assert_eq!(WebVttDemuxer::probe_bytes(b"WEBVTTX"), 0);
     }
 }
