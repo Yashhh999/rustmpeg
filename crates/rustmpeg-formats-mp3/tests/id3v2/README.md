@@ -56,7 +56,7 @@ from ID3v2, and are ignored by the test.
 | `c_v24_ext.mp3` / `c_v23_ext.mp3` | extended headers (v2.4 size includes itself, v2.3 excludes itself) |
 | `c_v24_ext_bad.mp3` | v2.4 extended header size 0 -> negative after `-4`, tag skipped |
 | `c_v23_ext_long.mp3` | v2.3 extended header longer than the tag, tag skipped |
-| `c_v24_compressed.mp3` | zlib-compressed frame with data-length indicator + following frame (see limits) |
+| `c_v24_compressed.mp3` | zlib-compressed `TIT2` frame with data-length indicator + following `TPE1` frame; the local `inflate` port must reproduce the ffprobe tags (`title=Compressed Title`, `artist=After Comp`) |
 | `c_v24_encrypted.mp3` | encrypted frame (flag `0x0004`) skipped, following frame parsed |
 | `c_v24_datalen.mp3` | data-length indicator without compression |
 | `c_v24_geob.mp3` | `GEOB` binary payload |

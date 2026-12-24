@@ -86,6 +86,15 @@ fn demux(name: &str) -> (Vec<AVPacket>, i32, i32, i64) {
     (pkts, par.0, par.1, par.2)
 }
 
+fn demux_replaygain(name: &str) -> Option<rustmpeg_format_core::replaygain::AVReplayGain> {
+    let data = load(name);
+    let mut io = MemoryIo::from_slice(&data);
+    let mut ctx = AVFormatContext::new(name);
+    let mut d = Mp3Demuxer::new();
+    d.read_header(&mut ctx, &mut io).unwrap();
+    d.replaygain()
+}
+
 fn new_audio_ctx(rate: i32, channels: i32, bit_rate: i64) -> AVFormatContext {
     let mut ctx = AVFormatContext::new("out.mp3");
     let st = ctx.new_stream();
@@ -205,7 +214,6 @@ fn mux_matches_reference_bytes() {
         mux.write_xing = c.write_xing;
         mux.id3v2_padding = c.padding;
         let mut io = MemoryIo::new_writable();
-        let mut io = MemoryIo::new_writable();
         mux.write_header(&mut ctx, &mut io).unwrap();
         for p in &pkts {
             mux.write_packet(&mut ctx, &mut io, p).unwrap();
@@ -258,9 +266,9 @@ fn mux_attached_picture_matches_reference() {
 /// with the LAME ReplayGain fields patched (peak 0x00100000, track gain
 /// -35 dB, album gain +20 dB) and the tag CRC fixed; `l_rg_out.mp3` is the
 /// reference muxer's remux of it. The C demuxer exports those fields as
-/// `AV_PKT_DATA_REPLAYGAIN` coded side data; the local demuxer has no
-/// `coded_side_data` field, so the test passes the exported values to the
-/// muxer directly (`Mp3Muxer::replaygain`).
+/// `AV_PKT_DATA_REPLAYGAIN` coded side data; the local demuxer exposes them
+/// through `Mp3Demuxer::replaygain()` (the local `AVCodecParameters` has no
+/// `coded_side_data`), and the test feeds that value straight to the muxer.
 #[test]
 fn mux_replaygain_matches_reference() {
     use rustmpeg_format_core::replaygain::AVReplayGain;
@@ -274,12 +282,15 @@ fn mux_replaygain_matches_reference() {
     // What ff_replaygain_export_raw() stored for the patched tag:
     // peak = av_rescale(0x00100000, 100000, 1 << 23) = 12500,
     // track gain = -(0x23) * 10000, album gain = 0x14 * 10000.
-    mux.replaygain = Some(AVReplayGain {
+    let expected = AVReplayGain {
         track_gain: -350_000,
         track_peak: 12_500,
         album_gain: 200_000,
         album_peak: 0,
-    });
+    };
+    let demuxed = demux_replaygain("k_rg_in.mp3");
+    assert_eq!(demuxed, Some(expected));
+    mux.replaygain = demuxed;
     let mut io = MemoryIo::new_writable();
     mux.write_header(&mut ctx, &mut io).unwrap();
     for p in &pkts {

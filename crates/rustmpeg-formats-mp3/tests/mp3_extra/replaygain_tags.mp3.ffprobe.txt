@@ -1,0 +1,26 @@
+[STREAM]
+codec_name=mp3
+sample_rate=44100
+channels=2
+time_base=1/14112000
+start_pts=353600
+start_time=0.025057
+duration_ts=7056000
+duration=0.500000
+bit_rate=128000
+[SIDE_DATA]
+side_data_type=Replay Gain
+[/SIDE_DATA]
+[/STREAM]
+[FORMAT]
+format_name=mp3
+start_time=0.025057
+duration=0.500000
+size=9399
+bit_rate=150384
+probe_score=52
+TAG:REPLAYGAIN_TRACK_GAIN=-7.23 dB
+TAG:REPLAYGAIN_TRACK_PEAK=0.986
+TAG:REPLAYGAIN_ALBUM_GAIN=+3.4 dB
+TAG:REPLAYGAIN_ALBUM_PEAK=1.15
+[/FORMAT]

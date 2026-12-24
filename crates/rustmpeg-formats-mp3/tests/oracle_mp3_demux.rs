@@ -1,7 +1,7 @@
 //! Extra oracle coverage for the MP3 demuxer paths added while auditing
 //! `mp3dec.c` against release/9.1: consecutive leading ID3v2 tags, the
-//! case-insensitive iTunSMPB dictionary lookups and the probe score of real
-//! files.
+//! case-insensitive iTunSMPB dictionary lookups, ReplayGain export ordering
+//! and the probe score of real files.
 
 use rustmpeg_format_core::InputFormat;
 use rustmpeg_format_core::avio::MemoryIo;
@@ -84,6 +84,42 @@ fn itunes_smpb_key_is_case_insensitive() {
     assert_eq!(st.codecpar.trailing_padding, 0x1C0);
     assert_eq!(st.start_time, 0x840 * 320);
     assert_eq!(st.duration, 0x1F40 * 320);
+}
+
+/// ReplayGain export order: `mp3_parse_info_tag` attaches the CRC-validated
+/// Xing/LAME ReplayGain first, then `mp3_read_header` calls
+/// `ff_replaygain_export(st, s->metadata)` for `REPLAYGAIN_*` tags.
+#[test]
+fn replaygain_export_order_xing_then_metadata() {
+    use rustmpeg_format_core::replaygain::AVReplayGain;
+
+    let audio = read("mp3enc_mux", "k_rg_in.mp3");
+    let mut md: Metadata = vec![
+        ("REPLAYGAIN_TRACK_GAIN".to_string(), "-1.5 dB".to_string()),
+        ("REPLAYGAIN_TRACK_PEAK".to_string(), "0.5".to_string()),
+    ];
+    let tag = id3v2_write_simple(&mut md, 4, ID3V2_DEFAULT_MAGIC, 0).unwrap();
+    let mut data = tag;
+    data.extend_from_slice(&audio);
+
+    let mut io = MemoryIo::from_slice(&data);
+    let mut ctx = AVFormatContext::new("in.mp3");
+    let mut d = Mp3Demuxer::new();
+    d.read_header(&mut ctx, &mut io).unwrap();
+    let xing = AVReplayGain {
+        track_gain: -350_000,
+        track_peak: 12_500,
+        album_gain: 200_000,
+        album_peak: 0,
+    };
+    let meta = AVReplayGain {
+        track_gain: -150_000,
+        track_peak: 50_000,
+        album_gain: i32::MIN,
+        album_peak: 0,
+    };
+    assert_eq!(d.replaygain_entries(), &[xing, meta]);
+    assert_eq!(d.replaygain(), Some(xing));
 }
 
 /// `mp3_read_probe` scores for real files, matching the `probe_score` field

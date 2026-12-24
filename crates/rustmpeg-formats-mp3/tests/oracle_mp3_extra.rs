@@ -185,6 +185,36 @@ fn itunes_smpb_oracle() {
     assert_eq!(pkts[0].pos, i64::from(tag_len));
 }
 
+/// `replaygain_tags.mp3` is `seek_cbr.mp3` remuxed by the reference build
+/// with four `REPLAYGAIN_*` metadata entries written as `TXXX` frames.
+/// ffprobe 9.1 reports a Replay Gain side-data entry; our demuxer must run
+/// `ff_replaygain_export(st, s->metadata)` and expose the parsed values.
+#[test]
+fn replaygain_metadata_export_oracle() {
+    use rustmpeg_format_core::replaygain::AVReplayGain;
+
+    check_fixture("replaygain_tags.mp3", true);
+    let text = String::from_utf8(load("replaygain_tags.mp3.ffprobe.txt")).unwrap();
+    assert!(text.contains("side_data_type=Replay Gain"));
+
+    let data = load("replaygain_tags.mp3");
+    let mut io = MemoryIo::from_slice(&data);
+    let mut ctx = AVFormatContext::new("replaygain_tags.mp3");
+    let mut d = Mp3Demuxer::new();
+    d.read_header(&mut ctx, &mut io).unwrap();
+    // ff_replaygain_export(): parse_value("-7.23 dB", INT32_MIN),
+    // parse_value("0.986", 0), parse_value("+3.4 dB", INT32_MIN),
+    // parse_value("1.15", 0) with 100000 = 1 dB / full scale.
+    let expected = AVReplayGain {
+        track_gain: -723_000,
+        track_peak: 98_600,
+        album_gain: 340_000,
+        album_peak: 115_000,
+    };
+    assert_eq!(d.replaygain(), Some(expected));
+    assert_eq!(d.replaygain_entries(), &[expected]);
+}
+
 #[test]
 fn xing_info_cbr_keeps_header_bitrate() {
     check_fixture("xing_info.mp3", true);

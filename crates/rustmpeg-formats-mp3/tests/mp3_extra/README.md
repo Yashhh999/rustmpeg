@@ -46,6 +46,26 @@ the real file size, exercising the concatenated-file detection in
 `mp3_parse_info_tag` (frame count dropped, duration estimated from the
 bitrate).
 
+## replaygain_tags.mp3
+
+`seek_cbr.mp3` remuxed with the reference build and four `REPLAYGAIN_*`
+metadata entries (written as `TXXX` frames):
+
+```
+ffmpeg -i seek_cbr.mp3 -c copy -map_metadata -1 \
+       -metadata "REPLAYGAIN_TRACK_GAIN=-7.23 dB" \
+       -metadata "REPLAYGAIN_TRACK_PEAK=0.986" \
+       -metadata "REPLAYGAIN_ALBUM_GAIN=+3.4 dB" \
+       -metadata "REPLAYGAIN_ALBUM_PEAK=1.15" \
+       -id3v2_version 4 -write_id3v1 0 replaygain_tags.mp3
+```
+
+ffprobe 9.1 shows the `[SIDE_DATA] side_data_type=Replay Gain` entry; the
+demuxer's `ff_replaygain_export(st, s->metadata)` call exports the parsed
+values (`track_gain=-723000`, `track_peak=98600`, `album_gain=340000`,
+`album_peak=115000`) via `Mp3Demuxer::replaygain()` (no `coded_side_data`
+field in the local `AVCodecParameters`).
+
 ## seek_cbr.mp3 / seek_vbr.mp3
 
 0.5 s stereo sine, used for the `mp3_seek`/`mp3_sync` oracle:

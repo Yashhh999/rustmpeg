@@ -12,15 +12,19 @@
 //! (`ff_id3v1_read` when no ID3v2 metadata exists, filling
 //! `AVFormatContext::metadata`).
 //!
+//! ReplayGain from the CRC-validated Xing/LAME extension and from
+//! `REPLAYGAIN_*` metadata tags (`ff_replaygain_export`) is exported on the
+//! demuxer as [`Mp3Demuxer::replaygain`] / [`Mp3Demuxer::replaygain_entries`]
+//! (the local `AVCodecParameters` has no `coded_side_data`).
+//!
 //! Documented limits (all from `mp3dec.c`): `MP3DecContext.usetoc` has no
 //! AVOption plumbing through the local `InputFormat` trait (it is a public
 //! field, default off like upstream); the TOC index lives on the demuxer
-//! because the local `AVStream` has no `index_entries`; ReplayGain from the
-//! LAME extension is not exported (the local `AVCodecParameters` has no
-//! `coded_side_data`); `mp3_read_packet`'s 1024-byte chunking and its filesize
-//! clamp are modelled by whole-frame packets; when `mp3_seek` returns `-1`
-//! (no TOC option and no fast seek) `demux.c`'s `seek_frame_generic` fallback
-//! is outside the local `InputFormat` trait, so `read_seek` returns the error.
+//! because the local `AVStream` has no `index_entries`; `mp3_read_packet`'s
+//! 1024-byte chunking and its filesize clamp are modelled by whole-frame
+//! packets; when `mp3_seek` returns `-1` (no TOC option and no fast seek)
+//! `demux.c`'s `seek_frame_generic` fallback is outside the local
+//! `InputFormat` trait, so `read_seek` returns the error.
 //!
 //! The muxer ([`Mp3Muxer`], `libavformat/mp3enc.c`) is in [`mp3enc`]. The
 //! full line-by-line audit of `mp3dec.c`, `mp3enc.c`, `id3v2.c` and
@@ -35,6 +39,9 @@ use rustmpeg_codec_core::avcodec::AV_PKT_DATA_SKIP_SAMPLES;
 use rustmpeg_codec_core::codec_id::*;
 use rustmpeg_format_core::avio::{AVSEEK_FLAG_BACKWARD, AvioRead};
 use rustmpeg_format_core::context::{AVFormatContext, InputFormat, flags as fmt_flags};
+use rustmpeg_format_core::replaygain::{
+    AVReplayGain, ff_replaygain_export, ff_replaygain_export_raw,
+};
 use rustmpeg_format_core::seek::{
     AVINDEX_KEYFRAME, AVIndexEntry, ff_add_index_entry, ff_index_search_timestamp,
 };
@@ -44,6 +51,7 @@ use rustmpeg_util::{
 
 pub mod id3v2;
 pub mod id3v2enc;
+pub mod inflate;
 pub mod mp3enc;
 
 pub use mp3enc::Mp3Muxer;
@@ -353,6 +361,10 @@ struct VbrTag {
     lame: bool,
     /// `mp3->xing_toc`: [`read_xing_toc`] filled index entries.
     xing_toc: bool,
+    /// `AV_PKT_DATA_REPLAYGAIN` coded side data attached by
+    /// `mp3_parse_info_tag` (CRC-validated LAME ReplayGain fields) and/or
+    /// `ff_replaygain_export(st, s->metadata)` (`REPLAYGAIN_*` tags).
+    replaygain: Option<AVReplayGain>,
 }
 
 /// `read_xing_toc`: turn the 100-byte Xing TOC into index entries.
@@ -496,6 +508,48 @@ fn parse_info_tag(
             | u32::from(r8(dpos + 2));
         t.start_pad = (v >> 12) as i64;
         t.end_pad = (v & 4095) as i64;
+    }
+
+    // ReplayGain fields + Info Tag CRC (mp3_parse_info_tag):
+    //   peak = av_rescale(avio_rb32(pb), 100000, 1 << 23);
+    //   radio ReplayGain / audiophile ReplayGain, type in bits 13..15;
+    //   if (v == crc) ff_replaygain_export_raw(st, r_gain, peak, a_gain, 0);
+    let rb32z = |o: usize| -> u32 {
+        u32::from(r8(o)) << 24
+            | u32::from(r8(o + 1)) << 16
+            | u32::from(r8(o + 2)) << 8
+            | u32::from(r8(o + 3))
+    };
+    let crc_pos = q + 34;
+    if crc_pos + 2 <= data.len() {
+        let stored = u16::from_be_bytes([data[crc_pos], data[crc_pos + 1]]) as u32;
+        if let Some(tab) = rustmpeg_util::av_crc_get_table(rustmpeg_util::AvCrcId::Crc16AnsiLe)
+            && rustmpeg_util::av_crc(tab, 0, &data[frame_off..crc_pos]) == stored
+        {
+            let peak_v = rb32z(q + 11);
+            let peak = av_rescale(i64::from(peak_v), 100_000, 1 << 23) as u32;
+
+            let mut r_gain = i32::MIN;
+            let v = (u32::from(r8(q + 15)) << 8) | u32::from(r8(q + 16));
+            let middle_bits = |k: u32, m: u32, n: u32| (k >> m) & ((1 << (n - m + 1)) - 1);
+            if middle_bits(v, 13, 15) == 1 {
+                r_gain = (middle_bits(v, 0, 8) * 10_000) as i32;
+                if v & (1 << 9) != 0 {
+                    r_gain *= -1;
+                }
+            }
+
+            let mut a_gain = i32::MIN;
+            let v = (u32::from(r8(q + 17)) << 8) | u32::from(r8(q + 18));
+            if middle_bits(v, 13, 15) == 2 {
+                a_gain = (middle_bits(v, 0, 8) * 10_000) as i32;
+                if v & (1 << 9) != 0 {
+                    a_gain *= -1;
+                }
+            }
+
+            t.replaygain = ff_replaygain_export_raw(r_gain, peak, a_gain, 0);
+        }
     }
     (t, toc_entries)
 }
@@ -696,6 +750,11 @@ pub struct Mp3Demuxer {
     last_discard_sample: i64,
     /// `sti->skip_samples`, consumed by the first packet.
     skip_samples: i64,
+    /// `AV_PKT_DATA_REPLAYGAIN` entries exported during header parsing, in
+    /// upstream order (Xing/LAME tag first, then `ff_replaygain_export` from
+    /// `REPLAYGAIN_*` metadata). The local `AVCodecParameters` has no
+    /// `coded_side_data`, so they live on the demuxer.
+    replaygain_entries: Vec<AVReplayGain>,
 }
 
 impl Mp3Demuxer {
@@ -715,6 +774,20 @@ impl Mp3Demuxer {
     #[must_use]
     pub fn xing_toc(&self) -> bool {
         self.xing_toc
+    }
+
+    /// First `AV_PKT_DATA_REPLAYGAIN` entry, as `av_packet_side_data_get()`
+    /// returns it (coded side data stand-in: the local `AVCodecParameters`
+    /// has no `coded_side_data`).
+    #[must_use]
+    pub fn replaygain(&self) -> Option<AVReplayGain> {
+        self.replaygain_entries.first().copied()
+    }
+
+    /// All `AV_PKT_DATA_REPLAYGAIN` entries, in upstream attach order.
+    #[must_use]
+    pub fn replaygain_entries(&self) -> &[AVReplayGain] {
+        &self.replaygain_entries
     }
 
     fn load_all(&mut self, io: &mut dyn AvioRead) -> Result<(), i32> {
@@ -998,6 +1071,7 @@ impl InputFormat for Mp3Demuxer {
         let mut xing_enc = None;
         let mut itunes: Option<(i64, i64, i64)> = None;
         let mut vbr_header: Option<Hdr> = None;
+        let mut replaygain_entries: Vec<AVReplayGain> = Vec::new();
         self.frame_duration = 0;
 
         if let Some(c) = self.frame_at(start0) {
@@ -1022,6 +1096,9 @@ impl InputFormat for Mp3Demuxer {
                 toc_entries = entries;
                 if vbr.found {
                     xing_enc = xing_encoder_tag(&self.data, start0, &c);
+                }
+                if let Some(rg) = vbr.replaygain {
+                    replaygain_entries.push(rg);
                 }
                 if let Some((filesize, frames)) = parse_vbri_tag(&self.data, start0) {
                     vbr.header_filesize = filesize;
@@ -1049,6 +1126,13 @@ impl InputFormat for Mp3Demuxer {
                 }
             }
         }
+
+        // mp3_read_header: after mp3_parse_vbr_tags,
+        //   ret = ff_replaygain_export(st, s->metadata);
+        if let Some(rg) = ff_replaygain_export(ctx.metadata.as_ref()) {
+            replaygain_entries.push(rg);
+        }
+        self.replaygain_entries = replaygain_entries;
 
         // mp3_read_header: resync from the current position over up to
         // 64 KiB of junk; the seek index is relative to the end of the xing

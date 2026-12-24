@@ -44,5 +44,7 @@ recomputed:
 * tag CRC at 154 = CRC-16/ARC over the 190 bytes starting at the Xing frame.
 
 The C demuxer exports those as `AV_PKT_DATA_REPLAYGAIN` coded side data; the
-test passes the equivalent `AVReplayGain` values to `Mp3Muxer::replaygain`
-because the local `AVCodecParameters` has no coded side data.
+local demuxer exposes the same payload via `Mp3Demuxer::replaygain()` (the
+local `AVCodecParameters` has no `coded_side_data`), and the test passes that
+value to `Mp3Muxer::replaygain` before comparing the remuxed file byte for
+byte with `l_rg_out.mp3`.

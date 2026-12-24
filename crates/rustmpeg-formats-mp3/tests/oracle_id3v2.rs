@@ -332,24 +332,22 @@ fn id3v1_only_tag() {
     assert_eq!(md[6], ("genre".to_string(), "Rock".to_string()));
 }
 
-/// zlib-compressed frames are skipped by this port (the reference build has
-/// zlib enabled and decodes them) - see the documented limit in id3v2.rs.
+/// `c_v24_compressed.mp3` holds a zlib-compressed `TIT2` frame with a data
+/// length indicator, followed by a plain `TPE1` frame. The reference build has
+/// zlib enabled and inflates the frame; our local inflate port must produce
+/// the same metadata as ffprobe 9.1 (including the decompressed title).
 #[test]
-fn compressed_frame_is_skipped_without_zlib() {
+fn compressed_frame_is_decompressed_like_zlib() {
     let exp = parse_expect("c_v24_compressed.mp3");
     let res = read_id3v2("c_v24_compressed.mp3");
     assert_eq!(
         res.metadata,
-        vec![("artist".to_string(), "After Comp".to_string())]
+        vec![
+            ("title".to_string(), "Compressed Title".to_string()),
+            ("artist".to_string(), "After Comp".to_string()),
+        ]
     );
-    // The oracle (zlib enabled) additionally sees the decompressed title.
-    assert!(
-        exp.format_tags
-            .contains(&("title".to_string(), "Compressed Title".to_string()))
-    );
-    // The following frame is still reachable: the compressed frame is skipped
-    // by its on-disk length.
-    assert_eq!(exp.format_tags[1], res.metadata[0]);
+    assert_eq!(res.metadata, exp.format_tags);
 }
 
 #[test]
