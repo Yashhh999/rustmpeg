@@ -2471,10 +2471,10 @@
    "c_file": "libavcodec/audiodsp.c",
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-codec-core/src/audiodsp.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-325: audiodsp.rs (codec-core) - AudioDSPContext, ff_audiodsp_init, scalarproduct_int16_c, vector_clip_int32_c, vector_clipf_c. Oracle: compiled C harness transcript (function-pointer selection, float bit patterns, edge cases). Traps: scalarproduct accumulates in u32 and returns i32 (8*32767*32767 = -524280); vector_clipf processes groups of 8 and maps NaN value to min while NaN max leaves the value unchanged; vector_clip_int32 is a do-while over unsigned len. Limit: C reference callbacks only (no arch overrides)."
   },
   {
    "c_file": "libavcodec/audiotoolboxdec.c",
@@ -3362,10 +3362,10 @@
    "c_file": "libavcodec/cabac.c",
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-codec-core/src/cabac.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-325: cabac.rs (codec-core) - FF_H264_CABAC_TABLES (1343 bytes) and the four header views, ff_init_cabac_decoder (both alignment branches), refill/refill2/renorm_cabac_decoder_once, get_cabac(_inline/_noinline), get_cabac_bypass(_sign), get_cabac_terminate and skip_bytes. Oracle: gcc-compiled verbatim C harness transcript (table digest, all init branches, 200-bin decode on both alignments, all 128 states, terminate, skip_bytes). Traps: an even buf+2 adds 1<<9 and consumes 2 bytes while odd consumes 3; INVALIDDATA on bad init still mutated low/range/bytestream; terminate returns bytes consumed; skip_bytes can move the pointer backwards and mutates the context even when re-init fails. Limit: generic C path only (no x86 inline asm overrides); reads past the slice return 0."
   },
   {
    "c_file": "libavcodec/canopus.c",
@@ -10364,10 +10364,10 @@
    "c_file": "libavcodec/pixblockdsp.c",
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-codec-core/src/pixblockdsp.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-325: pixblockdsp.rs (codec-core) - PixblockDSPContext, PIXBLOCKDSP_8BPP_GET_PIXELS_SUPPORTS_UNALIGNED, ff_pixblockdsp_init, get_pixels_8_c/16_c/unaligned_16_c and diff_pixels_c. Oracle: compiled C harness transcript incl. 8x8 outputs. Traps: the 16-bit path is selected for bits_per_raw_sample in 9..=16 (outside that range incl. -1/0/8/17/32 selects 8-bit); negative strides panic because safe slices cannot address before their start. Limit: no arch init overrides."
   },
   {
    "c_file": "libavcodec/pixlet.c",

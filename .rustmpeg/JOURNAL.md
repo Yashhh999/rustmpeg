@@ -4273,3 +4273,9 @@
 - [DONE] af_biquads.c (5 more filter classes) -> filters67.rs with a shared BiquadsEngine. 38 oracle tests byte-exact + 5 unit tests; scratch deleted.
 - Coverage: all upstream options/aliases/defaults/ranges/units/positional order, all 7 transforms (di, dii, tdi, tdii, latt, svf, zdf), 4-precision format lists (s16p/s32p/fltp/dblp), channel selection, blocksize buffering (with drain()/take_pending()), bypass, clipping logs. Also implemented the missing highpass/lowpass? (they already existed in filters3.rs) - other biquad filters (bandpass, lowshelf, highshelf, tiltshelf, biquad) remain for a later batch.
 - Traps: s16/flt use float state while s32/dbl use double; dry = 1. - wet is computed in double then converted; ff_exp10 is exp2(M_LOG2_10*x); -0.0 signed-zero handling; clipping applies per pass including intermediate blocksize buffers.
+
+## wave-325 - Codec-core batch 7: cabac.c, audiodsp.c, pixblockdsp.c (2026-12-24)
+- [DONE] 3 entries -> rustmpeg-codec-core (oracle_core7, 7 tests; whole crate exit 0). Scratch deleted.
+- Oracle: gcc-compiled verbatim release/9.1 C harnesses for CABAC (table digest, both alignment branches, 128 states, terminate, skip_bytes), AudioDSP (callbacks + float patterns) and PixblockDSP (8x8 blocks, init selection).
+- Traps: CABAC even/odd init pointer alignment consumes 2 vs 3 bytes; INVALIDDATA on init still mutates low/range/bytestream; skip_bytes can move backwards; scalarproduct wraps u32 -> i32; clipf maps NaN value to min but ignores NaN max; pixblockdsp 16-bit path only for bits_per_raw_sample 9..=16 and negative strides panic safely.
+- Limits: generic C paths only (no arch SIMD init overrides).

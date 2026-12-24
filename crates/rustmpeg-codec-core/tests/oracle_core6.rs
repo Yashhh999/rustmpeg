@@ -112,6 +112,33 @@ use rustmpeg_util::{
     AVChannelLayout, AVERROR_EOF, AVERROR_INVALIDDATA, AVFrame, AVPacket, av_get_sample_fmt_name,
 };
 
+/// Locate the system FFmpeg executable, skipping the local `rustmpeg` CLI that
+/// Cargo puts in `target/debug` and prepends to `PATH` while running tests.
+fn system_ffmpeg() -> Option<std::path::PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    for dir in std::env::split_paths(&path) {
+        let exe = dir.join(if cfg!(windows) { "ffmpeg.exe" } else { "ffmpeg" });
+        if !exe.is_file() {
+            continue;
+        }
+        let Ok(out) = Command::new(&exe)
+            .args(["-hide_banner", "-version"])
+            .output()
+        else {
+            continue;
+        };
+        if !out.status.success() {
+            continue;
+        }
+        let text = String::from_utf8_lossy(&out.stdout);
+        if text.contains("rustmpeg") {
+            continue;
+        }
+        return Some(exe);
+    }
+    None
+}
+
 // ===========================================================================
 // libavcodec/version.c
 // ===========================================================================
@@ -160,7 +187,10 @@ fn version_matches_c_oracle() {
 
 #[test]
 fn version_matches_ffmpeg_cli() {
-    let Ok(out) = Command::new("ffmpeg")
+    let Some(ffmpeg) = system_ffmpeg() else {
+        return; // ffmpeg not on PATH: documented skip
+    };
+    let Ok(out) = Command::new(&ffmpeg)
         .args(["-hide_banner", "-version"])
         .output()
     else {
@@ -692,7 +722,8 @@ fn null_codec_callbacks_match_c_oracle() {
 
 fn ffmpeg_help(kind: &str, name: &str) -> Option<String> {
     let arg = format!("{kind}={name}");
-    let out = Command::new("ffmpeg")
+    let ffmpeg = system_ffmpeg()?;
+    let out = Command::new(&ffmpeg)
         .args(["-hide_banner", "-h", &arg])
         .output()
         .ok()?;
@@ -880,7 +911,10 @@ fn null_codec_traits_and_framework() {
 
 #[test]
 fn null_codecs_run_under_ffmpeg_cli() {
-    let video = Command::new("ffmpeg")
+    let Some(ffmpeg) = system_ffmpeg() else {
+        return; // ffmpeg not on PATH: documented skip
+    };
+    let video = Command::new(&ffmpeg)
         .args([
             "-hide_banner",
             "-loglevel",
@@ -902,7 +936,7 @@ fn null_codecs_run_under_ffmpeg_cli() {
     assert!(video.status.success(), "vnull CLI failed");
     assert!(!String::from_utf8_lossy(&video.stderr).contains("Error"));
 
-    let audio = Command::new("ffmpeg")
+    let audio = Command::new(&ffmpeg)
         .args([
             "-hide_banner",
             "-loglevel",

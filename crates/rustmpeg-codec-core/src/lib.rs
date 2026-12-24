@@ -8,8 +8,10 @@
 
 pub mod ac3;
 pub mod audio_frame_queue;
+pub mod audiodsp;
 pub mod avcodec;
 pub mod bsf;
+pub mod cabac;
 pub mod canopus;
 pub mod codec_desc;
 pub mod codec_id;
@@ -24,6 +26,7 @@ pub mod null;
 pub mod options;
 pub mod packet;
 pub mod parser;
+pub mod pixblockdsp;
 pub mod profiles;
 pub mod raw;
 pub mod rl;
