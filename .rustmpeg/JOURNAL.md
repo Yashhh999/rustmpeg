@@ -4279,3 +4279,7 @@
 - Oracle: gcc-compiled verbatim release/9.1 C harnesses for CABAC (table digest, both alignment branches, 128 states, terminate, skip_bytes), AudioDSP (callbacks + float patterns) and PixblockDSP (8x8 blocks, init selection).
 - Traps: CABAC even/odd init pointer alignment consumes 2 vs 3 bytes; INVALIDDATA on init still mutates low/range/bytestream; skip_bytes can move backwards; scalarproduct wraps u32 -> i32; clipf maps NaN value to min but ignores NaN max; pixblockdsp 16-bit path only for bits_per_raw_sample 9..=16 and negative strides panic safely.
 - Limits: generic C paths only (no arch SIMD init overrides).
+
+## wave-326 - Format-core batch 11: rtp.c, srtp.c, dvdclut.c (2026-12-24)
+- [DONE] 3 entries -> rustmpeg-format-core. 16 oracle tests (compiled C harnesses, upstream SRTP vectors + independent Python reference, live ffprobe SDP demux). Full crate EXIT=0; scratch deleted.
+- Traps: RTP duplicate payload types (14 -> MP2, 32 -> MPEG1VIDEO) and enc_name ignoring codec_id; SRTP *lenptr quirks (RTP keeps headers, RTCP includes its header, hmac subtracted before the <12 check), the v = roc-1 branch authenticates with the current roc, free clears only aes/hmac, set_crypto updates sizes before base64 validation; DVD CLUT word order (y<<16|cr<<8|cb) -> (r<<16|g<<8|b), FIX truncates, too-wide hex -> ENOMEM.

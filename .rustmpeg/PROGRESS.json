@@ -22793,10 +22793,10 @@
    "c_file": "libavformat/dvdclut.c",
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-format-core/src/dvdclut.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-326: dvdclut.rs (format-core) - FF_DVDCLUT_* constants, ff_dvdclut_palette_extradata_cat and ff_dvdclut_yuv_to_rgb with a local ff_bprint_to_codecpar_extradata and colorspace macros. Oracle: gcc-compiled verbatim C harness. Traps: input word is (y<<16)|(cr<<8)|cb and output (r<<16)|(g<<8)|b; FIX(x) truncates x*1024+0.5; a CLUT value wider than 6 hex digits makes the 137-byte AVBPrint incomplete -> ENOMEM with the original extradata preserved."
   },
   {
    "c_file": "libavformat/dvdvideodec.c",
@@ -25412,10 +25412,10 @@
    "c_file": "libavformat/rtp.c",
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-format-core/src/rtp.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-326: rtp.rs (format-core) - rtp_payload_types table (27 entries), RTP/RTCP constants, ff_rtp_get_codec_info/payload_type/enc_name/codec_id. Oracle: gcc-compiled verbatim C harness + live ffprobe 9.1 SDP demuxer (a=rtpmap parsing through ff_rtp_codec_id) on a local SDP file with port 0. Traps: duplicate payload types (14 -> MP2 not MP3, 32 -> MPEG1VIDEO not MPEG2VIDEO); ff_rtp_enc_name ignores codec_id (PT 3 -> GSM even for NONE); codec_id NONE matches PT 3 for video/data; negative idx falls back by codec type (97 audio, 96 other); G722 16 kHz mono hits PT 9 before rate checks; get_codec_info returns -1 on failure without touching fields. Limit: RTP muxer options modelled by RtpMuxerOptions."
   },
   {
    "c_file": "libavformat/rtpdec.c",
@@ -26249,10 +26249,10 @@
    "c_file": "libavformat/srtp.c",
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-format-core/src/srtp.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-326: srtp.rs (format-core) - SRTPContext, ff_srtp_free/set_crypto/decrypt/encrypt with counter/derive_key/create_iv. Oracle: upstream tests/srtp.c exact RTP/RTCP vectors for all three suites + an independent Python cryptography reference for encrypt, derived keys, ROC rollover, CSRC/extension and RTCP behavior. Traps: *lenptr quirks (RTP keeps headers in the length, RTCP includes the 8-byte header, hmac_size and 4 for RTCP subtracted before the <12 check; RTCP with encryption flag clear returns 0 after updating lenptr); the v = roc-1 branch still authenticates with the current roc; free clears only aes/hmac while set_crypto updates HMAC sizes before base64 validation; too-small output returns 0 without writing; RTP lengths 8..11 copy input then return INVALIDDATA; RTCP index uses 0x80000000 | low32. Limit: no replay protection / network IO."
   },
   {
    "c_file": "libavformat/srtpproto.c",
