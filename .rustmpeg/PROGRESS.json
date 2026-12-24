@@ -16412,10 +16412,10 @@
    "c_file": "libavfilter/af_afftfilt.c",
    "library": "libavfilter",
    "target_crate": "rustmpeg-filter",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-filter/src/filters65.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-298: filter batch 65 (filters65.rs, audio) - 23 oracle tests byte-exact with -cpuflags 0 -filter_threads 1. Scalar C paths only (no templates/arch DSP exist); single-job output is byte-identical. afftfilt: real/imag/win_size/win_func/overlap; FLTP. Traps: real/imag tokenized per channel with last_expr fallback (initial '1'); real(x,ch)/imag(x,ch) read live fft_out including the C overwrite of an already-processed channel by its inverse FFT."
   },
   {
    "c_file": "libavfilter/af_afir.c",
@@ -16511,10 +16511,10 @@
    "c_file": "libavfilter/af_anequalizer.c",
    "library": "libavfilter",
    "target_crate": "rustmpeg-filter",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-filter/src/filters65.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-298: filter batch 65 (filters65.rs, audio) - 23 oracle tests byte-exact with -cpuflags 0 -filter_threads 1. Scalar C paths only (no templates/arch DSP exist); single-job output is byte-identical. anequalizer: params/curves/size/mgain/fscale/colors; DBLP. Traps: params parsed at configure time (not parse), type clipped 0..2, out-of-range freq/ch filters kept but ignored, section_process in exact C order, ff_exp10 = exp2(M_LOG2_10*x). The curves RGBA video output (upstream 9.1 query_formats quirk) is exposed via ANEqualizerFilter::curves_frame() and not part of the oracle stream."
   },
   {
    "c_file": "libavfilter/af_anlmdn.c",
@@ -16655,10 +16655,10 @@
    "c_file": "libavfilter/af_aspectralstats.c",
    "library": "libavfilter",
    "target_crate": "rustmpeg-filter",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-filter/src/filters65.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-298: filter batch 65 (filters65.rs, audio) - 23 oracle tests byte-exact with -cpuflags 0 -filter_threads 1. Scalar C paths only (no templates/arch DSP exist); single-job output is byte-identical. aspectralstats: win_size/win_func/overlap/measure flags; FLTP. Traps: hop_size uses C float arithmetic but %g metadata uses single-precision float values; the EOF partial block is zero-padded and passed through; prev_magnitude is copied over win_size. Metadata attached to AVFrame.metadata with C %g formatting."
   },
   {
    "c_file": "libavfilter/af_asr.c",
@@ -16961,10 +16961,10 @@
    "c_file": "libavfilter/af_pan.c",
    "library": "libavfilter",
    "target_crate": "rustmpeg-filter",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-filter/src/filters65.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-298: filter batch 65 (filters65.rs, audio) - 23 oracle tests byte-exact with -cpuflags 0 -filter_threads 1. Scalar C paths only (no templates/arch DSP exist); single-job output is byte-identical. pan: args positional; av_strtok('|') empty-token skipping; named vs numeric input channel mixing check; duplicate out/in references; gain* multiplier with implicit gain 1, signs, '<' renormalization; pure-gain path via channel_map (incl. -1 unmapped and layout change) vs matrix path via swr_set_matrix. Same in/out format; any Swr-supported format. Summaries stored on PanFilter instead of logged. Formats: any Swr-supported."
   },
   {
    "c_file": "libavfilter/af_replaygain.c",
@@ -17321,10 +17321,10 @@
    "c_file": "libavfilter/avf_showfreqs.c",
    "library": "libavfilter",
    "target_crate": "rustmpeg-filter",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-filter/src/filters65.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-298: filter batch 65 (filters65.rs, audio) - 23 oracle tests byte-exact with -cpuflags 0 -filter_threads 1. Scalar C paths only (no templates/arch DSP exist); single-job output is byte-identical. showfreqs: all options (size/rate/mode/ascale/fscale/win_size/win_func/overlap/averaging/colors/cmode/minamp/data/channels); FLTP -> RGBA. Traps: magnitude/delay products stay f32; data=delay reads fft_data[ch][-1] at f=0 upstream (out-of-bounds) - the port treats it as zero and matches; averaging modes 0/1/>1 reproduce the C expression; invalid channel layouts become empty (all bypassed)."
   },
   {
    "c_file": "libavfilter/avf_showspatial.c",

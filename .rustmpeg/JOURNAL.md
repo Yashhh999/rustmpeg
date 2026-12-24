@@ -4139,3 +4139,7 @@
 - [DONE] libavformat/vpcc.c, codecstring.c, httpauth.c -> rustmpeg-format-core. 8 oracle tests (compiled C harnesses + real ffmpeg mp4 vpcC, HLS CODECS and loopback HTTP Basic/Digest Authorization headers). Crate total green.
 - Traps: VP9 chrome subsampling 0 only for AVCHROMA_LOC_LEFT; HEVC SPS scan needs offset+19 < extradata_size and bit-reverses compatibility flags; HTTP auth keys include '=', digest algorithms are case-sensitive, nc increments before rejection, stale clears on response.
 - Limits: logctx/av_log omitted; private h2645 subset is LCEVC-only; auth byte arrays fixed, alloc failures None.
+
+## wave-298 - filter batch 65: pan/anequalizer/afftfilt/aspectralstats/showfreqs (2026-12-24)
+- [DONE] af_pan.c, af_anequalizer.c, af_afftfilt.c, af_aspectralstats.c, avf_showfreqs.c -> filters65.rs. 14 unit + 23 oracle tests byte-exact (320 lib tests green); output scratch deleted.
+- Traps: pan pure-gain vs matrix paths and '<' normalization; anequalizer parses params at configure time and keeps ignored filters in place; afftfilt reads live fft_out (including the overwrite of processed channels); aspectralstats metadata uses single-precision floats; showfreqs delay reads fft_data[ch][-1] upstream (out-of-bounds; zero here).
