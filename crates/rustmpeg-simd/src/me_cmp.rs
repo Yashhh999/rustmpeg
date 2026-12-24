@@ -14,6 +14,25 @@
 //! `u64` like the C caller's `unsigned` accumulator (`psadbw` produces the
 //! per-8-byte sums; the asm adds them with 16-bit `paddw`, this port keeps
 //! the exact 64-bit sum the C function returns for all block heights).
+//!
+//! Also ported from the same file (SSSE3 upstream, AVX2 here):
+//! - `median_sad8` / `median_sad16` ← `MEDIAN_SAD8` / `MEDIAN_SAD16`
+//!   (`ff_median_sad{8,16}_ssse3`), C references `pix_median_abs8_c` /
+//!   `pix_median_abs16_c`: gradient-predicted residual SAD.
+//! - `hf_noise8` / `hf_noise16` ← `HF_NOISE 8` / `HF_NOISE 16`
+//!   (`ff_hf_noise{8,16}_ssse3`), the per-plane high-frequency noise term
+//!   of `nsse8_c` / `nsse16_c`: `sum |(r[x]-r[x+1]) - (r2[x]-r2[x+1])|`.
+//! - `sum_abs_dctelem` ← `SUM_ABS_DCTELEM` (`ff_sum_abs_dctelem_{sse2,ssse3}`),
+//!   C reference `sum_abs_dctelem_c`: `sum_{i<64} |block[i]|`.
+//!
+//! Accumulator note: the upstream asm uses 16-bit `paddw`/`paddusw`
+//! accumulators (the `HADAMARD8_DIFF` and `SUM_ABS_DCTELEM` macros even have
+//! a FIXME noting saturation at 64k where the C `int` reference can reach
+//! ~100k or ~2M). To stay bit-exact with the C `int` accumulators for *every*
+//! input, the new kernels accumulate widened values in 32-bit lanes (`u32`
+//! per lane, then a `u64` horizontal sum), exactly like the existing
+//! `vsad_intra`/`block_sad` ports keep exact sums instead of the asm's
+//! 16-bit lanes.
 
 use crate::dispatch::has_avx2;
 
@@ -130,6 +149,91 @@ pub fn block_sse_scalar(src1: &[u8], src2: &[u8], stride: usize, w: usize, h: us
         }
     }
     acc
+}
+
+/// FFmpeg's `mid_pred(a, b, c)` = median of the three values =
+/// `max(min(a, b), min(max(a, b), c))`, matching the asm's
+/// `pminsw`/`pmaxsw` sequence.
+#[inline]
+fn mid_pred_i32(a: i32, b: i32, c: i32) -> i32 {
+    let mn = a.min(b);
+    let mx = a.max(b);
+    mn.max(mx.min(c))
+}
+
+/// Shared scalar body of `pix_median_abs{8,16}_c`.
+fn median_sad_scalar(src1: &[u8], src2: &[u8], stride: usize, w: usize, h: usize) -> u64 {
+    if h == 0 {
+        return 0;
+    }
+    let mut acc = 0u64;
+    let mut prev = [0i32; 16];
+    let mut cur = [0i32; 16];
+    for y in 0..h {
+        let base = y * stride;
+        for x in 0..w {
+            cur[x] = src1[base + x] as i32 - src2[base + x] as i32;
+        }
+        for x in 0..w {
+            // The first row has no top/top-left predictors (zeroed `prev`);
+            // the median formula then degenerates to left (or zero at x=0),
+            // exactly the asm's zero-prefixed left vectors.
+            let left = if x == 0 { 0 } else { cur[x - 1] };
+            let topleft = if x == 0 { 0 } else { prev[x - 1] };
+            let pred = mid_pred_i32(prev[x], left, prev[x] + left - topleft);
+            acc = acc.wrapping_add((cur[x] - pred).unsigned_abs() as u64);
+        }
+        prev[..w].copy_from_slice(&cur[..w]);
+    }
+    acc
+}
+
+/// `pix_median_abs8_c`: 8-wide gradient-predicted residual SAD.
+pub fn median_sad8_scalar(src1: &[u8], src2: &[u8], stride: usize, h: usize) -> u64 {
+    median_sad_scalar(src1, src2, stride, 8, h)
+}
+
+/// `pix_median_abs16_c`: 16-wide gradient-predicted residual SAD.
+pub fn median_sad16_scalar(src1: &[u8], src2: &[u8], stride: usize, h: usize) -> u64 {
+    median_sad_scalar(src1, src2, stride, 16, h)
+}
+
+/// Shared scalar body of the `nsse{8,16}_c` high-frequency noise term
+/// (`ff_hf_noise{8,16}_ssse3`).
+fn hf_noise_scalar(src: &[u8], stride: usize, w: usize, h: usize) -> u64 {
+    if h < 2 {
+        return 0;
+    }
+    let mut acc = 0u64;
+    for y in 0..h - 1 {
+        let r0 = y * stride;
+        let r1 = r0 + stride;
+        for x in 0..w - 1 {
+            let d0 = src[r0 + x] as i32 - src[r0 + x + 1] as i32;
+            let d1 = src[r1 + x] as i32 - src[r1 + x + 1] as i32;
+            acc = acc.wrapping_add((d0 - d1).unsigned_abs() as u64);
+        }
+    }
+    acc
+}
+
+/// `ff_hf_noise8_ssse3`: high-frequency noise over an 8-wide plane.
+pub fn hf_noise8_scalar(src: &[u8], stride: usize, h: usize) -> u64 {
+    hf_noise_scalar(src, stride, 8, h)
+}
+
+/// `ff_hf_noise16_ssse3`: high-frequency noise over a 16-wide plane.
+pub fn hf_noise16_scalar(src: &[u8], stride: usize, h: usize) -> u64 {
+    hf_noise_scalar(src, stride, 16, h)
+}
+
+/// `sum_abs_dctelem_c`: sum of absolute values of 64 `i16` coefficients.
+pub fn sum_abs_dctelem_scalar(block: &[i16]) -> u64 {
+    debug_assert_eq!(block.len(), 64);
+    block[..64]
+        .iter()
+        .map(|&v| (v as i32).unsigned_abs() as u64)
+        .sum()
 }
 
 // ---------------------------------------------------------------- public dispatch
@@ -262,7 +366,302 @@ pub fn block_sse(src1: &[u8], src2: &[u8], stride: usize, w: usize, h: usize) ->
     block_sse_scalar(src1, src2, stride, w, h)
 }
 
+/// 8-wide median-predicted residual SAD: AVX2 when available, else scalar.
+///
+/// Both slices must cover `(h - 1) * stride + 8` bytes (`0` when `h == 0`).
+pub fn median_sad8(src1: &[u8], src2: &[u8], stride: usize, h: usize) -> u64 {
+    debug_assert!(covers_block(src1.len(), stride, 8, h));
+    debug_assert!(covers_block(src2.len(), stride, 8, h));
+    #[cfg(target_arch = "x86_64")]
+    {
+        if has_avx2()
+            && std::is_x86_feature_detected!("avx2")
+            && covers_block(src1.len(), stride, 8, h)
+            && covers_block(src2.len(), stride, 8, h)
+        {
+            // SAFETY: has_avx2() honors the util force/mask overrides and
+            // is_x86_feature_detected!("avx2") confirms the CPUID bit;
+            // covers_block() guarantees every 8-byte row load is in bounds.
+            return unsafe { median_sad8_avx2(src1, src2, stride, h) };
+        }
+    }
+    median_sad8_scalar(src1, src2, stride, h)
+}
+
+/// 16-wide median-predicted residual SAD: AVX2 when available, else
+/// scalar.
+///
+/// Both slices must cover `(h - 1) * stride + 16` bytes (`0` when `h == 0`).
+pub fn median_sad16(src1: &[u8], src2: &[u8], stride: usize, h: usize) -> u64 {
+    debug_assert!(covers_block(src1.len(), stride, 16, h));
+    debug_assert!(covers_block(src2.len(), stride, 16, h));
+    #[cfg(target_arch = "x86_64")]
+    {
+        if has_avx2()
+            && std::is_x86_feature_detected!("avx2")
+            && covers_block(src1.len(), stride, 16, h)
+            && covers_block(src2.len(), stride, 16, h)
+        {
+            // SAFETY: feature checks as in `median_sad8`; covers_block()
+            // guarantees every 16-byte row load is in bounds.
+            return unsafe { median_sad16_avx2(src1, src2, stride, h) };
+        }
+    }
+    median_sad16_scalar(src1, src2, stride, h)
+}
+
+/// 8-wide high-frequency noise: AVX2 when available, else scalar.
+///
+/// `src` must cover `(h - 1) * stride + 8` bytes (`0` when `h == 0`).
+pub fn hf_noise8(src: &[u8], stride: usize, h: usize) -> u64 {
+    debug_assert!(covers_block(src.len(), stride, 8, h));
+    #[cfg(target_arch = "x86_64")]
+    {
+        if has_avx2()
+            && std::is_x86_feature_detected!("avx2")
+            && covers_block(src.len(), stride, 8, h)
+        {
+            // SAFETY: has_avx2() honors the util force/mask overrides and
+            // is_x86_feature_detected!("avx2") confirms the CPUID bit;
+            // covers_block() guarantees every 8-byte row load is in bounds.
+            return unsafe { hf_noise8_avx2(src, stride, h) };
+        }
+    }
+    hf_noise8_scalar(src, stride, h)
+}
+
+/// 16-wide high-frequency noise: AVX2 when available, else scalar.
+///
+/// `src` must cover `(h - 1) * stride + 16` bytes (`0` when `h == 0`).
+pub fn hf_noise16(src: &[u8], stride: usize, h: usize) -> u64 {
+    debug_assert!(covers_block(src.len(), stride, 16, h));
+    #[cfg(target_arch = "x86_64")]
+    {
+        if has_avx2()
+            && std::is_x86_feature_detected!("avx2")
+            && covers_block(src.len(), stride, 16, h)
+        {
+            // SAFETY: feature checks as in `hf_noise8`; covers_block()
+            // guarantees every 16-byte row load is in bounds.
+            return unsafe { hf_noise16_avx2(src, stride, h) };
+        }
+    }
+    hf_noise16_scalar(src, stride, h)
+}
+
+/// Sum of absolute 64-coeff coefficients: AVX2 when available, else scalar.
+pub fn sum_abs_dctelem(block: &[i16]) -> u64 {
+    debug_assert_eq!(block.len(), 64);
+    #[cfg(target_arch = "x86_64")]
+    {
+        if has_avx2() && std::is_x86_feature_detected!("avx2") && block.len() == 64 {
+            // SAFETY: feature checks as above; block.len() == 64 guarantees
+            // the four 32-byte loads read exactly block[0..64].
+            return unsafe { sum_abs_dctelem_avx2(block) };
+        }
+    }
+    sum_abs_dctelem_scalar(block)
+}
+
 // ---------------------------------------------------------------- AVX2
+
+/// Horizontal sum of four `i32` lanes to `u64`.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn hsum_i32_128(v: core::arch::x86_64::__m128i) -> u64 {
+    use core::arch::x86_64::*;
+    let s = _mm_add_epi32(v, _mm_shuffle_epi32::<0x4E>(v));
+    let s = _mm_add_epi32(s, _mm_shuffle_epi32::<0xB1>(s));
+    _mm_cvtsi128_si32(s) as u32 as u64
+}
+
+/// Horizontal sum of eight `i32` lanes to `u64`.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn hsum_i32_256(v: core::arch::x86_64::__m256i) -> u64 {
+    use core::arch::x86_64::*;
+    let lo = _mm256_castsi256_si128(v);
+    let hi = _mm256_extracti128_si256::<1>(v);
+    let s = _mm_add_epi32(lo, hi);
+    // SAFETY: AVX2 is enabled on this function; `s` is a plain value.
+    unsafe { hsum_i32_128(s) }
+}
+
+/// Shift 16 `i16` lanes toward higher indices by one lane, inserting zero
+/// at lane 0 (the asm's zero-prefixed left predictors).
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn shift_left_1_word_256(v: core::arch::x86_64::__m256i) -> core::arch::x86_64::__m256i {
+    use core::arch::x86_64::*;
+    let lo = _mm256_castsi256_si128(v);
+    let hi = _mm256_extracti128_si256::<1>(v);
+    let top = _mm_extract_epi16::<7>(lo);
+    let slo = _mm_slli_si128::<2>(lo);
+    let shi = _mm_insert_epi16::<0>(_mm_slli_si128::<2>(hi), top);
+    _mm256_inserti128_si256::<1>(_mm256_castsi128_si256(slo), shi)
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn median_sad8_avx2(src1: &[u8], src2: &[u8], stride: usize, h: usize) -> u64 {
+    use core::arch::x86_64::*;
+    // SAFETY: caller guarantees AVX2 and that both slices cover
+    // (h - 1) * stride + 8 bytes. Every row load reads exactly 8 bytes.
+    unsafe {
+        if h == 0 {
+            return 0;
+        }
+        let mut prev = _mm_setzero_si128();
+        let mut acc = _mm_setzero_si128();
+        let ones = _mm_set1_epi16(1);
+        for y in 0..h {
+            let p1 = src1.as_ptr().add(y * stride);
+            let p2 = src2.as_ptr().add(y * stride);
+            let v = _mm_sub_epi16(
+                _mm_cvtepu8_epi16(_mm_loadl_epi64(p1 as *const __m128i)),
+                _mm_cvtepu8_epi16(_mm_loadl_epi64(p2 as *const __m128i)),
+            );
+            let left = _mm_slli_si128::<2>(v);
+            let topleft = _mm_slli_si128::<2>(prev);
+            // MEDIAN_ABS_ACC: mid_pred(top, left, top + left - topleft).
+            let mn = _mm_min_epi16(prev, left);
+            let mx = _mm_max_epi16(prev, left);
+            let c = _mm_sub_epi16(_mm_add_epi16(prev, left), topleft);
+            let pred = _mm_max_epi16(mn, _mm_min_epi16(mx, c));
+            let diff = _mm_abs_epi16(_mm_sub_epi16(v, pred));
+            acc = _mm_add_epi32(acc, _mm_madd_epi16(diff, ones));
+            prev = v;
+        }
+        hsum_i32_128(acc)
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn median_sad16_avx2(src1: &[u8], src2: &[u8], stride: usize, h: usize) -> u64 {
+    use core::arch::x86_64::*;
+    // SAFETY: caller guarantees AVX2 and that both slices cover
+    // (h - 1) * stride + 16 bytes. Every row load reads exactly 16 bytes.
+    unsafe {
+        if h == 0 {
+            return 0;
+        }
+        let mut prev = _mm256_setzero_si256();
+        let mut acc = _mm256_setzero_si256();
+        let ones = _mm256_set1_epi16(1);
+        for y in 0..h {
+            let p1 = src1.as_ptr().add(y * stride);
+            let p2 = src2.as_ptr().add(y * stride);
+            let v = _mm256_sub_epi16(
+                _mm256_cvtepu8_epi16(_mm_loadu_si128(p1 as *const __m128i)),
+                _mm256_cvtepu8_epi16(_mm_loadu_si128(p2 as *const __m128i)),
+            );
+            let left = shift_left_1_word_256(v);
+            let topleft = shift_left_1_word_256(prev);
+            let mn = _mm256_min_epi16(prev, left);
+            let mx = _mm256_max_epi16(prev, left);
+            let c = _mm256_sub_epi16(_mm256_add_epi16(prev, left), topleft);
+            let pred = _mm256_max_epi16(mn, _mm256_min_epi16(mx, c));
+            let diff = _mm256_abs_epi16(_mm256_sub_epi16(v, pred));
+            acc = _mm256_add_epi32(acc, _mm256_madd_epi16(diff, ones));
+            prev = v;
+        }
+        hsum_i32_256(acc)
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn hf_noise8_avx2(src: &[u8], stride: usize, h: usize) -> u64 {
+    use core::arch::x86_64::*;
+    // SAFETY: caller guarantees AVX2 and that `src` covers
+    // (h - 1) * stride + 8 bytes. Every row load reads exactly 8 bytes.
+    unsafe {
+        if h < 2 {
+            return 0;
+        }
+        // The last 16-bit lane has no horizontal neighbour and is zeroed,
+        // matching the asm's zero-filled pshufb lane.
+        let mask = _mm_setr_epi16(-1, -1, -1, -1, -1, -1, -1, 0);
+        let ones = _mm_set1_epi16(1);
+        let mut prev = _mm_setzero_si128();
+        let mut acc = _mm_setzero_si128();
+        for y in 0..h {
+            let p = src.as_ptr().add(y * stride);
+            let row = _mm_loadl_epi64(p as *const __m128i);
+            let next = _mm_srli_si128::<1>(row);
+            let diff = _mm_and_si128(
+                _mm_sub_epi16(_mm_cvtepu8_epi16(row), _mm_cvtepu8_epi16(next)),
+                mask,
+            );
+            if y > 0 {
+                let d = _mm_abs_epi16(_mm_sub_epi16(prev, diff));
+                acc = _mm_add_epi32(acc, _mm_madd_epi16(d, ones));
+            }
+            prev = diff;
+        }
+        hsum_i32_128(acc)
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn hf_noise16_avx2(src: &[u8], stride: usize, h: usize) -> u64 {
+    use core::arch::x86_64::*;
+    // SAFETY: caller guarantees AVX2 and that `src` covers
+    // (h - 1) * stride + 16 bytes. Every row load reads exactly 16 bytes.
+    unsafe {
+        if h < 2 {
+            return 0;
+        }
+        let mask = _mm256_setr_epi16(
+            -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, 0,
+        );
+        let ones = _mm256_set1_epi16(1);
+        let mut prev = _mm256_setzero_si256();
+        let mut acc = _mm256_setzero_si256();
+        for y in 0..h {
+            let p = src.as_ptr().add(y * stride);
+            let row = _mm_loadu_si128(p as *const __m128i);
+            let next = _mm_srli_si128::<1>(row);
+            let diff = _mm256_and_si256(
+                _mm256_sub_epi16(_mm256_cvtepu8_epi16(row), _mm256_cvtepu8_epi16(next)),
+                mask,
+            );
+            if y > 0 {
+                let d = _mm256_abs_epi16(_mm256_sub_epi16(prev, diff));
+                acc = _mm256_add_epi32(acc, _mm256_madd_epi16(d, ones));
+            }
+            prev = diff;
+        }
+        hsum_i32_256(acc)
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn sum_abs_dctelem_avx2(block: &[i16]) -> u64 {
+    use core::arch::x86_64::*;
+    // SAFETY: caller guarantees AVX2 and block.len() == 64. Four 32-byte
+    // loads read exactly block[0..64].
+    unsafe {
+        let p = block.as_ptr();
+        let mut acc = _mm256_setzero_si256();
+        let mut k = 0usize;
+        while k < 4 {
+            let v = _mm256_loadu_si256(p.add(k * 16) as *const __m256i);
+            // pabsw maps -32768 to 0x8000 (= 32768 unsigned); zero-extend
+            // to 32-bit lanes so it sums as 32768 like C's FFABS.
+            let a = _mm256_abs_epi16(v);
+            let lo = _mm256_cvtepu16_epi32(_mm256_castsi256_si128(a));
+            let hi = _mm256_cvtepu16_epi32(_mm256_extracti128_si256::<1>(a));
+            acc = _mm256_add_epi32(acc, lo);
+            acc = _mm256_add_epi32(acc, hi);
+            k += 1;
+        }
+        hsum_i32_256(acc)
+    }
+}
 
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2")]

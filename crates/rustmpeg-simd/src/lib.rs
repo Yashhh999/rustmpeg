@@ -24,16 +24,19 @@ pub mod videodsp;
 pub use dispatch::{cpu_flags, has_avx2, has_sse41, supports};
 pub use hpeldsp::{
     avg_no_rnd_pixels_x2, avg_no_rnd_pixels_x2_scalar, avg_no_rnd_pixels_xy2,
-    avg_no_rnd_pixels_xy2_scalar, avg_no_rnd_pixels_y2, avg_no_rnd_pixels_y2_scalar, avg_pixels_x2,
-    avg_pixels_x2_scalar, avg_pixels_xy2, avg_pixels_xy2_scalar, avg_pixels_y2,
-    avg_pixels_y2_scalar, put_no_rnd_pixels_x2, put_no_rnd_pixels_x2_scalar, put_no_rnd_pixels_xy2,
-    put_no_rnd_pixels_xy2_scalar, put_no_rnd_pixels_y2, put_no_rnd_pixels_y2_scalar, put_pixels_x2,
-    put_pixels_x2_scalar, put_pixels_xy2, put_pixels_xy2_scalar, put_pixels_y2,
+    avg_no_rnd_pixels_xy2_scalar, avg_no_rnd_pixels_y2, avg_no_rnd_pixels_y2_scalar, avg_pixels,
+    avg_pixels_scalar, avg_pixels_x2, avg_pixels_x2_scalar, avg_pixels_xy2,
+    avg_pixels_xy2_scalar, avg_pixels_y2, avg_pixels_y2_scalar, put_no_rnd_pixels_x2,
+    put_no_rnd_pixels_x2_scalar, put_no_rnd_pixels_xy2, put_no_rnd_pixels_xy2_scalar,
+    put_no_rnd_pixels_y2, put_no_rnd_pixels_y2_scalar, put_pixels, put_pixels_scalar,
+    put_pixels_x2, put_pixels_x2_scalar, put_pixels_xy2, put_pixels_xy2_scalar, put_pixels_y2,
     put_pixels_y2_scalar,
 };
 pub use me_cmp::{
-    block_sad, block_sad_scalar, block_sse, block_sse_scalar, sad_x2, sad_x2_scalar, sad_xy2,
-    sad_xy2_scalar, sad_y2, sad_y2_scalar, vsad_intra, vsad_intra_scalar,
+    block_sad, block_sad_scalar, block_sse, block_sse_scalar, hf_noise16, hf_noise16_scalar,
+    hf_noise8, hf_noise8_scalar, median_sad16, median_sad16_scalar, median_sad8,
+    median_sad8_scalar, sad_x2, sad_x2_scalar, sad_xy2, sad_xy2_scalar, sad_y2, sad_y2_scalar,
+    sum_abs_dctelem, sum_abs_dctelem_scalar, vsad_intra, vsad_intra_scalar,
 };
 pub use pixblockdsp::{diff_pixels, diff_pixels_scalar, get_pixels, get_pixels_scalar};
 pub use pixelops::{sad_u16, sad_u16_scalar, ssd_u8, ssd_u8_scalar, sum_u8, sum_u8_scalar};

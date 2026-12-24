@@ -3,6 +3,10 @@
 //! Translated from the `PIXELS_X2` and `SET_PIXELS_XY2` macros (SSE2/SSSE3
 //! upstream; the AVX2 paths here process 32 bytes per iteration with the
 //! same per-lane semantics):
+//! - `put_pixels` / `avg_pixels` ← `ff_{put,avg}_pixels{8,16}_{sse2,x2}`
+//!   in `libavcodec/x86/fpel.asm` (the `[0][0]` entries of the hpel
+//!   tables): full-pel copy and rounded `pavgb` average into the
+//!   destination.
 //! - `put_pixels_x2` / `avg_pixels_x2` ← `ff_{put,avg}_pixels{8,16}_x2`:
 //!   horizontal half-pel, `pavgb` of neighbouring samples, optionally
 //!   averaged into the destination (`pavgb` again).
@@ -41,6 +45,22 @@ fn pavgb(a: u8, b: u8) -> u8 {
 }
 
 // ---------------------------------------------------------------- scalar
+
+/// `ff_put_pixels{8,16}_sse2` (C `put_pixels{8,16}_8_c`): full-pel copy
+/// `dst[i] = src[i]`.
+pub fn put_pixels_scalar(src: &[u8], dst: &mut [u8]) {
+    debug_assert_eq!(src.len(), dst.len());
+    dst.copy_from_slice(src);
+}
+
+/// `ff_avg_pixels{8,16}_sse2` (C `avg_pixels{8,16}_8_c`): full-pel rounded
+/// average `dst[i] = pavgb(src[i], dst[i])` (`rnd_avg_pixel4` upstream).
+pub fn avg_pixels_scalar(src: &[u8], dst: &mut [u8]) {
+    debug_assert_eq!(src.len(), dst.len());
+    for (d, &s) in dst.iter_mut().zip(src.iter()) {
+        *d = pavgb(s, *d);
+    }
+}
 
 /// `ff_put_pixels{8,16}_x2`: `dst[i] = pavgb(src[i], src[i+1])`.
 pub fn put_pixels_x2_scalar(src: &[u8], dst: &mut [u8]) {
@@ -165,6 +185,41 @@ pub fn avg_no_rnd_pixels_y2_scalar(row0: &[u8], row1: &[u8], dst: &mut [u8]) {
 }
 
 // ---------------------------------------------------------------- public dispatch
+
+/// Full-pel copy (`ff_put_pixels{8,16}_sse2`): AVX2 when available, else
+/// scalar.
+pub fn put_pixels(src: &[u8], dst: &mut [u8]) {
+    debug_assert_eq!(src.len(), dst.len());
+    #[cfg(target_arch = "x86_64")]
+    {
+        if has_avx2() && std::is_x86_feature_detected!("avx2") && dst.len() >= 32 {
+            // SAFETY: has_avx2() honors the util force/mask overrides and
+            // is_x86_feature_detected!("avx2") confirms the CPUID bit, so a
+            // forced-on flag cannot dispatch AVX2 on a CPU lacking it;
+            // src.len() == dst.len() and both slices are valid for their
+            // lengths.
+            unsafe { put_pixels_avx2(src, dst) };
+            return;
+        }
+    }
+    put_pixels_scalar(src, dst);
+}
+
+/// Full-pel rounded average (`ff_avg_pixels{8,16}_sse2`): AVX2 when
+/// available, else scalar.
+pub fn avg_pixels(src: &[u8], dst: &mut [u8]) {
+    debug_assert_eq!(src.len(), dst.len());
+    #[cfg(target_arch = "x86_64")]
+    {
+        if has_avx2() && std::is_x86_feature_detected!("avx2") && dst.len() >= 32 {
+            // SAFETY: feature checks as in `put_pixels`; src.len() ==
+            // dst.len() and both slices are valid for their lengths.
+            unsafe { avg_pixels_avx2(src, dst) };
+            return;
+        }
+    }
+    avg_pixels_scalar(src, dst);
+}
 
 /// Horizontal half-pel put: AVX2 when available, else scalar.
 pub fn put_pixels_x2(src: &[u8], dst: &mut [u8]) {
@@ -369,6 +424,54 @@ pub fn avg_no_rnd_pixels_xy2(row0: &[u8], row1: &[u8], dst: &mut [u8]) {
 }
 
 // ---------------------------------------------------------------- AVX2
+
+/// `OP_PIXELS put, {8,16}`: full-pel row copy.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn put_pixels_avx2(src: &[u8], dst: &mut [u8]) {
+    use core::arch::x86_64::*;
+    // SAFETY: caller guarantees AVX2 and src.len() == dst.len() == n.
+    // A 32-byte load/store at `i` needs i + 32 <= n, which the loop
+    // condition enforces; the tail indexes i < n only.
+    unsafe {
+        let n = dst.len();
+        let mut i = 0usize;
+        while i + 32 <= n {
+            let v = _mm256_loadu_si256(src.as_ptr().add(i) as *const __m256i);
+            _mm256_storeu_si256(dst.as_mut_ptr().add(i) as *mut __m256i, v);
+            i += 32;
+        }
+        while i < n {
+            *dst.get_unchecked_mut(i) = *src.get_unchecked(i);
+            i += 1;
+        }
+    }
+}
+
+/// `OP_PIXELS avg, {8,16}`: full-pel rounded average (`pavgb`).
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn avg_pixels_avx2(src: &[u8], dst: &mut [u8]) {
+    use core::arch::x86_64::*;
+    // SAFETY: as in `put_pixels_avx2`; the destination load/store at `i`
+    // stays within dst.len().
+    unsafe {
+        let n = dst.len();
+        let mut i = 0usize;
+        while i + 32 <= n {
+            let s = _mm256_loadu_si256(src.as_ptr().add(i) as *const __m256i);
+            let d = _mm256_loadu_si256(dst.as_ptr().add(i) as *const __m256i);
+            // OP_PIXELS avg: `pavgb m0, [r0]`.
+            let r = _mm256_avg_epu8(s, d);
+            _mm256_storeu_si256(dst.as_mut_ptr().add(i) as *mut __m256i, r);
+            i += 32;
+        }
+        while i < n {
+            *dst.get_unchecked_mut(i) = pavgb(*src.get_unchecked(i), *dst.get_unchecked(i));
+            i += 1;
+        }
+    }
+}
 
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2")]
