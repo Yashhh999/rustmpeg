@@ -38,6 +38,20 @@ ffmpeg -cpuflags 0 -filter_threads 1 -f rawvideo -pix_fmt SRC -s WxH -i NAME.src
 wrappers are slice-dependent (they set `dst_slice_align`), so multi-threaded
 references would depend on the machine's CPU count.
 
+Half-float planar RGB(A) sources (`gbrpf16le/be`, `gbrapf16le/be`) cannot
+be written by the FFmpeg 9.1 CLI (they are input-only formats). Their `.src`
+is produced from a `gbrpf32le/be`/`gbrapf32le/be` frame generated the same
+way, then narrowed to binary16 with numpy (`>f2`/`<f2`):
+
+```sh
+ffmpeg -f lavfi -i testsrc2=size=64x48 -frames:v 1 -vf format=gbrpf32le \
+       -pix_fmt gbrpf32le -f rawvideo tmp_f32
+python -c "import numpy as np; np.fromfile('tmp_f32','<f4').astype(np.float16).tofile('NAME.src')"
+```
+
+The reference is then the normal oracle command with `-pix_fmt gbrpf16le` and
+`-i NAME.src`.
+
 Bayer sources have no testsrc2 counterpart; their `.src` is a gray/gray16
 ramp reinterpreted as raw Bayer data, and the reference is generated from
 that exact file:
@@ -214,15 +228,39 @@ YUV destinations):
 | `yuv420p_to_xv30le`, `yuv420p_to_v30xle`, `yuv420p_to_xv36le/be`, `yuv420p_to_xv36le_80x60_bicubic` | `yuv2v30_X_c_template` (shift 0 and 2) and `yuv2xv36_X_c` (LE/BE) |
 | `yuv420p_to_xv48le/be`, `yuva420p_to_xv48le`, `yuv420p_to_ayuv64le/be`, `yuva420p_to_ayuv64le`, `yuv420p_to_ayuv64le_80x60_bicubic` | `yuv2ayuv64_X_c` (AYUV64 and XV48, LE/BE, alpha source) |
 
+Newer additions (the eighth wave - the 8-bit AYUV family and monochrome
+destinations, plus half-float planar RGB(A) input):
+
+| fixture | path exercised |
+| --- | --- |
+| `yuv420p_to_ayuv`, `yuv420p_to_vuya`, `yuv420p_to_vuyx`, `yuv420p_to_uyva` | the 8-bit AYUV family destinations with the 1-tap `yuv2ayuv_1_c_template` (`A = 255` when the source has no alpha; VUYX drops alpha) |
+| `yuva420p_to_ayuv`, `yuva420p_to_vuya`, `yuva420p_to_vuyx`, `yuva420p_to_uyva` | the same writers with an alpha source (VUYX still writes 255 because its descriptor has no alpha flag) |
+| `yuv444p_to_ayuv`, `yuv420p_to_ayuv_80x60_bicubic`, `yuva420p_to_ayuv_80x60_bicubic`, `yuv420p_to_ayuv_128x96_bilinear` | AYUV through the full-chroma and X writers, and the 2-tap `yuv2ayuv_2_c_template` |
+| `yuv420p_to_ayuv_128x96_fastbilin` | AYUV with `SWS_FAST_BILINEAR` (also hits the 1/2-tap chroma branch of the writers) |
+| `yuv420p_to_vuya_37x23_bicubic`, `yuv420p_to_uyva_80x60_bicubic`, `yuv420p_to_vuyx_80x60_bicubic` | odd-width and scaled AYUV-family outputs |
+| `yuv420p_to_monow`, `yuv420p_to_monob`, `yuv444p_to_monow`, `rgb24_to_monow` | general-graph monochrome output (`yuv2mono_{1,X}_c_template`, `ff_dither_8x8_220`, threshold 234; MONOWHITE inverts the bits) |
+| `yuv420p_to_monow_80x60_bicubic`, `yuv420p_to_monob_80x60_bilinear`, `yuv420p_to_monow_128x96_fastbilin` | scaled monochrome: the X writer and the 2-tap `yuv2mono_2_c_template` |
+| `yuv420p_to_monob`, `yuv422p_to_monob`, `yuva420p_to_monob` (direct) | MONOBLACK through `ff_yuv2rgb_get_func_ptr` -> `yuv2rgb_c_1_ordered_dither` (the only mono format the direct RGB table path lists; MONOWHITE falls to the general graph) |
+| `gbrpf16le_to_yuv420p`, `gbrpf16be_to_yuv420p`, `gbrapf16le_to_yuva420p`, `gbrapf16be_to_yuva420p`, `gbrapf16le_to_yuv420p`, `gbrpf16le_to_yuv444p` | half-float planar RGB(A) input (`planar_rgbf16_to_y/_uv/_a`, `half2float` tables), LE/BE, alpha and non-alpha, 4:2:0/4:4:4 |
+| `gbrpf16be_to_yuv420p_37x23_bicubic`, `gbrpf16le_to_yuv420p_80x60_bicubic`, `gbrapf16be_to_yuva420p_80x60_bicubic` | scaled half-float planar input through the 15-bit hscale path |
+| `gbrpf16le_to_gbrp16le`, `gbrpf16le_to_yuv420p16le` | half-float planar input with a 16-bit destination (19-bit hscale path) |
+| `gbrpf16le_to_rgb24`, `gbrpf16be_to_rgb24`, `gbrapf16le_to_rgba` | half-float planar RGB(A) input to packed RGB(A) output |
+
 ## Limits
 
 * Planar RGB(A) as general-graph *input* is ported for 8-bit GBRP/GBRAP
   (`planar_rgb_to_y/_uv/_a` and, with `chrSrcHSubSample = 1`,
   `gbr24pToUV_half_c`), for 9-16-bit integer GBRP/GBRAP including the MSB
-  variants (`planar_rgb16_s16/s10/s12_to_y/_uv`, `planar_rgb16_s16_to_a`)
-  and for GBRP/GBRAP float32 (`planar_rgbf32_to_y/_uv/_a`). Half-float
-  (GBRPF16/GBRAPF16) and 32-bit integer (GBRAP32) planar RGB still take the
-  "unsupported" path.
+  variants (`planar_rgb16_s16/s10/s12_to_y/_uv`, `planar_rgb16_s16_to_a`),
+  for GBRP/GBRAP float32 (`planar_rgbf32_to_y/_uv/_a`) and for GBRP/GBRAP
+  half-float (`planar_rgbf16_to_y/_uv/_a` with the `ff_init_half2float_tables`
+  / `half2float` conversion). 32-bit integer planar RGB (GBRAP32LE/BE) still
+  takes the "unsupported" path and returns `AVERROR(EINVAL)`.
+* The half-float readers use the table-driven `half2float` algorithm of
+  `libavutil/half2float.c` folded into equivalent bit operations; denormals,
+  signed zero, infinities and NaN payloads match the tables. FFmpeg 9.1 has no
+  `gbrpf16` output, so the fixture sources were narrowed from `gbrpf32` with
+  numpy.
 * The partial-width tails of the 8/4-bit ordered-dither direct converters
   (`yuv2rgb_c_{8,4,4b}_ordered_dither`) are not oracle-comparable when
   `dst_w % 8` is 4 or 6 (8/4b converters) or any odd remainder (packed 4-bit,
@@ -238,9 +276,19 @@ YUV destinations):
   `yuv2nv12cX_16` for P016/P216/P416) and the MSB-style planar YUV writers
   (`yuv2msbplane1/X` for yuv444p10msb/12msb). Float gray output
   (`yuv2plane1/X_float_c` for grayf32le/be) is ported as well, together with
-  the 16-bit packed-YUV destinations (Y210/Y212/Y216, XV30/V30X,
-  XV36/XV48, AYUV64, YA16). The packed-YUV destinations without a ported
-  writer are the 8-bit AYUV/VUYA/VUYX/UYVA family and MONOWHITE/MONOBLACK.
+  every packed-YUV destination selected by `ff_sws_init_output_funcs`: the
+  8-bit AYUV/VUYA/VUYX/UYVA family (`yuv2ayuv_*/yuv2vuyX_*/yuv2uyva_*`)
+  and the 16-bit destinations (Y210/Y212/Y216, XV30/V30X, XV36/XV48,
+  AYUV64, YA16).
+* MONOWHITE/MONOBLACK destinations are ported for the ordered-dither path
+  (`yuv2mono_{1,2,X}_c_template` with `ff_dither_8x8_220`, threshold 234).
+  The unscaled YUV420P/YUV422P/YUVA420P -> MONOBLACK pair goes through
+  `ff_yuv2rgb_get_func_ptr` -> `yuv2rgb_c_1_ordered_dither` (upstream lists
+  only MONOBLACK there), while MONOWHITE and all scaled mono conversions use
+  the general graph. The error-diffusion dither branch is unreachable through
+  this crate's public API (`Sws::dither` is always `Auto`). Widths that are
+  not a multiple of 8 for the monochrome writers read row padding upstream;
+  fixtures use multiples of 8.
 * `grayf32` destinations go through the general graph's float writers; the
   32-bit destination also disables range conversion (`dstBpc < 32` guard).
   `gray8 <-> grayf32` same-size conversions are the unscaled

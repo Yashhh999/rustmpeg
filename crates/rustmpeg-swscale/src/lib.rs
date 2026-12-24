@@ -31,7 +31,8 @@
 //! - The general scaler graph (`slice.c` `initFilter`, `hscale.c` and
 //!   `vscale.c` scalar kernels, `output.c`/`input.c` conversion plumbing) for
 //!   8-bit planar YUV <-> packed RGB, packed YUV inputs and outputs
-//!   (yuyv422/yvyu422/uyvy422/vyu444/ya8 plus the 16-bit packed destinations
+//!   (yuyv422/yvyu422/uyvy422/vyu444/ya8 plus the 8-bit ayuv/vuya/vuyx/uyva
+//!   and monochrome destinations and the 16-bit packed destinations
 //!   y210/y212/y216, xv30/v30x, xv36, xv48, ayuv64 and ya16), semi-planar
 //!   inputs and outputs (nv12/nv21/nv24/nv42/p010le/p016le), 8/15/16/12/30-bit
 //!   packed RGB inputs and outputs (including the ordered-dither writers),
@@ -45,11 +46,13 @@
 //!   `yuv2gbrp16_full_X_c`) with bilinear/bicubic/point filters, including
 //!   full-chroma-interpolation outputs and range conversion.
 //!
-//! Not ported: direct YUV -> packed RGB converters for the remaining exotic
-//! depths, planar RGB(A) as a general-graph *input*, the YA8 palette cases
-//! (unreachable upstream: `usePal` does not list YA8 - YA8 is handled by the
-//! general graph instead), and the partial-width tails of the 8/4-bit dither
-//! converters (see `tests/convert/README.md`).
+//! Planar RGB(A) input covers 8-bit, 9-16-bit integer (including the MSB
+//! variants), float32 and half-float GBRP/GBRAP. Not ported: direct YUV ->
+//! packed RGB converters for the remaining exotic depths, 32-bit integer
+//! planar RGB input (GBRAP32), the YA8 palette cases (unreachable upstream:
+//! `usePal` does not list YA8 - YA8 is handled by the general graph instead),
+//! and the partial-width tails of the 8/4-bit dither converters (see
+//! `tests/convert/README.md`).
 //!
 //! See `tests/convert/README.md` for the oracle fixture matrix.
 

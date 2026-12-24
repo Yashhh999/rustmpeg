@@ -83,6 +83,7 @@ fn is_rgb(dst_format: i32) -> bool {
         || dst_format == fmt::AV_PIX_FMT_RGB8
         || dst_format == fmt::AV_PIX_FMT_RGB4
         || dst_format == fmt::AV_PIX_FMT_RGB4_BYTE
+        || dst_format == AV_PIX_FMT_MONOBLACK
 }
 
 /// `AV_PIX_FMT_NE(be, le)` on this little-endian host resolves to the second
@@ -178,6 +179,22 @@ pub fn yuv2rgb_c_init_tables(
     let yoffs = yoffs as usize;
 
     match fmt::bits_per_pixel(dst_format) {
+        1 => {
+            // `yuv2rgb_c_1_ordered_dither` (MONOBLACK): 1-bit luma table.
+            let mut y_table = vec![0u32; plane];
+            let mut yb = -(384 << 16) - YUVRGB_TABLE_LUMA_HEADROOM as i64 * cy - oy;
+            for i in 0..plane - 110 {
+                y_table[i + 110] =
+                    (av_clip_uint8(((yb + 0x8000) >> 16) as i32) as u32) >> 7;
+                yb += cy;
+            }
+            fill_table(&mut out.table_gu, cgu);
+            fill_gv_table(&mut out.table_gv, cgv);
+            for i in 0..TABLE_SIZE {
+                out.table_gu[i] += yoffs as i32;
+            }
+            out.y_table = y_table;
+        }
         24 | 48 => {
             let mut y_table = vec![0u32; plane];
             let mut yb = -(384 << 16) - YUVRGB_TABLE_LUMA_HEADROOM as i64 * cy - oy;
@@ -464,6 +481,8 @@ pub enum DitherTarget {
     Rgb4,
     /// 4 bits expanded to one byte per pixel (`yuv2rgb_c_4b_ordered_dither`).
     Rgb4Byte,
+    /// 1-bit ordered dither (`yuv2rgb_c_1_ordered_dither`, MONOBLACK).
+    Mono,
 }
 
 /// Write one pixel pair of the ordered-dither converters at `pair`-th pair of
@@ -489,6 +508,8 @@ fn put_dither_pair(
     let y2 = lum[lum_off + 1] as i32;
     let get = |off: i32, yy: i32, d: usize| -> u8 { t.y_table[(off + yy + d as i32) as usize] as u8 };
     match target {
+        // Handled by yuv2rgb_direct_mono.
+        DitherTarget::Mono => {}
         DitherTarget::Rgb565 | DitherTarget::Rgb555 | DitherTarget::Rgb444 => {
             let (p1, p2) = match target {
                 DitherTarget::Rgb565 => {
@@ -616,6 +637,10 @@ pub fn yuv2rgb_direct_dither(
     yuv420: bool,
     target: DitherTarget,
 ) {
+    if target == DitherTarget::Mono {
+        yuv2rgb_direct_mono(t, src, dst, dst_stride, dst_w, dst_h);
+        return;
+    }
     let w = dst_w as usize;
     let h = dst_h as usize;
     let s0 = src[0].stride as usize;
@@ -713,6 +738,98 @@ pub fn yuv2rgb_direct_dither(
     }
 }
 
+/// `yuv2rgb_c_1_ordered_dither` (`YUV2RGBFUNC` with dst_type `uint8_t`): one
+/// output byte per 8 pixels, two luma rows per iteration, neutral chroma
+/// offset. MONOBLACK's direct converter selected by `ff_yuv2rgb_get_func_ptr`.
+#[allow(clippy::too_many_arguments)]
+fn yuv2rgb_direct_mono(
+    t: &Yuv2RgbTables,
+    src: [PlaneRow<'_>; 3],
+    dst: &mut [u8],
+    dst_stride: usize,
+    dst_w: i32,
+    dst_h: i32,
+) {
+    let w = dst_w as usize;
+    let h = dst_h as usize;
+    let s0 = src[0].stride as usize;
+    let g_off = t.table_gu[(128 + YUVRGB_TABLE_HEADROOM) as usize]
+        + t.table_gv[(128 + YUVRGB_TABLE_HEADROOM) as usize];
+    let bit_at = |yy: u8, d: u8| -> u8 {
+        t.y_table[(g_off + yy as i32 + d as i32) as usize] as u8 & 1
+    };
+    let mut y = 0usize;
+    while y < h {
+        let y2 = (y + 1).min(h - 1);
+        let d1 = &DITHER_8X8_220[y & 7];
+        let d2 = &DITHER_8X8_220[y2 & 7];
+        let py1 = y * s0;
+        let py2 = y2 * s0;
+        let groups = w >> 3;
+        let out1_base = y * dst_stride;
+        let out2_base = y2 * dst_stride;
+        for g in 0..groups {
+            let mut out1 = 0u8;
+            let mut out2 = 0u8;
+            for k in 0..8 {
+                let yy = src[0].data[py1 + 8 * g + k];
+                out1 = (out1 << 1) | bit_at(yy, d1[k]);
+                let yy2 = src[0].data[py2 + 8 * g + k];
+                out2 = (out2 << 1) | bit_at(yy2, d2[k]);
+            }
+            if out1_base + g < dst.len() {
+                dst[out1_base + g] = out1;
+            }
+            if out2_base + g < dst.len() {
+                dst[out2_base + g] = out2;
+            }
+        }
+        if w & 7 != 0 {
+            // The tail of yuv2rgb_c_1_ordered_dither: PUTRGB1_OR00 pairs
+            // interleaved between the two rows. Reads beyond the visible row
+            // are clamped (upstream reads padded lines).
+            let mut pixels_left = w & 7;
+            let mut out1 = 0u8;
+            let mut out2 = 0u8;
+            for (row, i, o) in [
+                (0usize, 0usize, 0usize),
+                (1, 0, 8),
+                (1, 1, 10),
+                (0, 1, 2),
+                (0, 2, 4),
+                (1, 2, 12),
+                (1, 3, 14),
+                (0, 3, 6),
+            ] {
+                if pixels_left > 0 {
+                    let base = if row == 0 { py1 } else { py2 };
+                    let drow = if row == 0 { d1 } else { d2 };
+                    let idx0 = (base + 2 * i).min(base + w.saturating_sub(1));
+                    let idx1 = (base + 2 * i + 1).min(base + w.saturating_sub(1));
+                    let yy0 = src[0].data[idx0];
+                    let yy1 = src[0].data[idx1];
+                    let out = if row == 0 { &mut out1 } else { &mut out2 };
+                    *out = (*out << 1) | bit_at(yy0, drow[o]);
+                    *out = (*out << 1) | bit_at(yy1, drow[o + 1]);
+                    pixels_left -= 1;
+                } else if row == 0 {
+                    out1 <<= 2;
+                } else {
+                    out2 <<= 2;
+                }
+            }
+            let col = groups;
+            if out1_base + col < dst.len() {
+                dst[out1_base + col] = out1;
+            }
+            if out2_base + col < dst.len() {
+                dst[out2_base + col] = out2;
+            }
+        }
+        y += 2;
+    }
+}
+
 /// `PUTFUNC##_ODD`: one pixel of the ordered-dither converters.
 #[allow(clippy::too_many_arguments)]
 fn put_dither_single(
@@ -734,6 +851,8 @@ fn put_dither_single(
     let yy = lum[lum_off] as i32;
     let get = |off: i32, d: usize| -> u8 { t.y_table[(off + yy + d as i32) as usize] as u8 };
     match target {
+        // Handled by yuv2rgb_direct_mono.
+        DitherTarget::Mono => {}
         DitherTarget::Rgb565 | DitherTarget::Rgb555 | DitherTarget::Rgb444 => {
             let p = match target {
                 DitherTarget::Rgb565 => {

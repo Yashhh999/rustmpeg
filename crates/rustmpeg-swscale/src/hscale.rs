@@ -88,7 +88,10 @@ pub fn hyscale_fast(dst: &mut [i32], src: &[u8], src_w: i32, x_inc: i32) {
         let xx = (xpos >> 16) as usize;
         let xalpha = ((xpos & 0xFFFF) >> 9) as i32;
         let a = src[xx] as i32;
-        let b = src[xx + 1] as i32;
+        // Upstream reads src[xx + 1] from the padded slice buffer; the final
+        // indices are overwritten by the clamp loop below, so clamping the
+        // read to the visible line is equivalent and keeps us in bounds.
+        let b = src[(xx + 1).min(src.len() - 1)] as i32;
         dst[i] = (a << 7) + (b - a) * xalpha;
         xpos = xpos.wrapping_add(x_inc as u32);
     }
@@ -106,8 +109,10 @@ pub fn hcscale_fast(dst1: &mut [i32], dst2: &mut [i32], src1: &[u8], src2: &[u8]
     for i in 0..dst_width {
         let xx = (xpos >> 16) as usize;
         let xalpha = ((xpos & 0xFFFF) >> 9) as i32;
-        dst1[i] = src1[xx] as i32 * (xalpha ^ 127) + src1[xx + 1] as i32 * xalpha;
-        dst2[i] = src2[xx] as i32 * (xalpha ^ 127) + src2[xx + 1] as i32 * xalpha;
+        dst1[i] = src1[xx] as i32 * (xalpha ^ 127)
+            + src1[(xx + 1).min(src1.len() - 1)] as i32 * xalpha;
+        dst2[i] = src2[xx] as i32 * (xalpha ^ 127)
+            + src2[(xx + 1).min(src2.len() - 1)] as i32 * xalpha;
         xpos = xpos.wrapping_add(x_inc as u32);
     }
     let mut i = dst_width as i64 - 1;

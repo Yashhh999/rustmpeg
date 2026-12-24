@@ -193,10 +193,10 @@ fn oracle_matrix_byte_exact() {
 
 #[test]
 fn unported_planar_rgb_formats_return_an_error() {
-    // Half-float and 32-bit integer planar RGB have no ported reader: the
-    // general graph must reject them instead of panicking or reading planes
-    // that are not there.
-    for name in ["gbrpf16be", "gbrapf16le", "gbrap32be"] {
+    // 32-bit integer planar RGB has no ported reader: the general graph must
+    // reject it instead of panicking or reading planes that are not there.
+    // (Half-float GBRP/GBRAP are ported and covered by the oracle matrix.)
+    for name in ["gbrap32be", "gbrap32le"] {
         let src_fmt = fmt_by_name(name);
         let mut src = AVFrame::new();
         src.width = 4;
@@ -282,10 +282,41 @@ fn packed_yuv_and_float_gray_output_paths_are_ported() {
         "xv48be",
         "ayuv64le",
         "ayuv64be",
+        "ayuv",
+        "vuya",
+        "vuyx",
+        "uyva",
+        "monow",
+        "monob",
         "grayf32le",
         "grayf32be",
     ] {
         let dst_fmt = fmt_by_name(name);
+        let ctx = SwsContext::new(16, 12, src_fmt, 20, 18, dst_fmt, 4);
+        match sws_scale_frame(&src, &ctx) {
+            Ok(_) => {}
+            Err(e) => panic!("{name}: converter error {}", e.code()),
+        }
+    }
+}
+
+#[test]
+fn half_float_planar_rgb_inputs_are_ported() {
+    // GBRPF16/GBRAPF16 (LE and BE) go through the general graph's half-float
+    // readers (`planar_rgbf16_to_y/_uv/_a`, `half2float` tables).
+    for (name, alpha) in [
+        ("gbrpf16le", false),
+        ("gbrpf16be", false),
+        ("gbrapf16le", true),
+        ("gbrapf16be", true),
+    ] {
+        let src_fmt = fmt_by_name(name);
+        let src = zero_frame(src_fmt, 16, 12);
+        let dst_fmt = if alpha {
+            fmt_by_name("yuva420p")
+        } else {
+            fmt_by_name("yuv420p")
+        };
         let ctx = SwsContext::new(16, 12, src_fmt, 20, 18, dst_fmt, 4);
         match sws_scale_frame(&src, &ctx) {
             Ok(_) => {}

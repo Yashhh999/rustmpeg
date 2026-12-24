@@ -39,6 +39,20 @@ pub const DITHER_8X8_128: [[u8; 8]; 9] = [
 /// `sws_pb_64` (neutral dither for 8-bit sources).
 pub const PB_64: [u8; 8] = [64; 8];
 
+/// `ff_dither_8x8_220` (output.c): ordered dither used by the `yuv2mono_*`
+/// writers.
+pub const DITHER_8X8_220: [[u8; 8]; 9] = [
+    [117, 62, 158, 103, 113, 58, 155, 100],
+    [34, 199, 21, 186, 31, 196, 17, 182],
+    [144, 89, 131, 76, 141, 86, 127, 72],
+    [0, 165, 41, 206, 10, 175, 52, 217],
+    [110, 55, 151, 96, 120, 65, 162, 107],
+    [28, 193, 14, 179, 38, 203, 24, 189],
+    [138, 83, 124, 69, 148, 93, 134, 79],
+    [7, 172, 48, 213, 3, 168, 45, 210],
+    [117, 62, 158, 103, 113, 58, 155, 100],
+];
+
 /// Read the `i`-th pair of a line, clamping the second sample for odd widths
 /// (upstream reads uninitialized padding there).
 fn pair_at(line: &[i32], i: usize) -> (i32, i32) {
@@ -109,6 +123,9 @@ pub enum PlanarRgbIn {
     U16 { bpc: i32, rdpx_shift: i32 },
     /// 32-bit float samples (`planar_rgbf32_to_*`).
     F32,
+    /// Half-float samples (`planar_rgbf16_to_*`, converted with
+    /// `half2float` before the same float rounding as F32).
+    F16,
 }
 
 impl PlanarRgbIn {
@@ -119,15 +136,52 @@ impl PlanarRgbIn {
         match self {
             Self::U8 => 8,
             Self::U16 { bpc, .. } => bpc,
-            Self::F32 => 16,
+            Self::F32 | Self::F16 => 16,
         }
     }
 }
 
+/// `half2float` (libavutil/half2float.h) with the tables built by
+/// `ff_init_half2float_tables` (libavutil/half2float.c), folded into the
+/// equivalent bit operations. The tables encode IEEE 754 binary16 -> binary32
+/// exactly, including subnormals and NaN payloads.
+fn half_to_float(h: u16) -> f32 {
+    let sign = ((h as u32) & 0x8000) << 16;
+    let exp = ((h >> 10) & 0x1f) as u32;
+    let mant = (h & 0x3ff) as u32;
+    let bits = if exp == 0 {
+        if mant == 0 {
+            sign
+        } else {
+            // convertmantissa(): normalize the subnormal.
+            let mut m = mant << 13;
+            let mut e: i32 = 0;
+            while m & 0x0080_0000 == 0 {
+                e -= 0x0080_0000;
+                m <<= 1;
+            }
+            m &= !0x0080_0000;
+            e += 0x3880_0000;
+            sign | (m | e as u32)
+        }
+    } else if exp == 31 {
+        if mant == 0 {
+            // mantissatable[2048] + exponenttable[31] = +inf.
+            sign | 0x7f80_0000
+        } else {
+            // NaN: quiet bit set, payload in the high mantissa bits.
+            sign | 0x7fc0_0000 | (mant << 13)
+        }
+    } else {
+        sign | ((exp + 112) << 23) | (mant << 13)
+    };
+    f32::from_bits(bits)
+}
+
 /// Classify a planar RGB(A) source format, or `None` when there is no ported
-/// reader for it (half-float and 32-bit integer GBRP).
+/// reader for it (32-bit integer GBRP).
 fn planar_rgb_in_kind(fmt: i32) -> Option<PlanarRgbIn> {
-    // The shared descriptor table is missing the FLOAT flag on some F32
+    // The shared descriptor table is missing the FLOAT flag on some F32/F16
     // entries, so the float formats are matched by id (upstream's
     // `readLumPlanar` switch).
     if matches!(
@@ -138,6 +192,15 @@ fn planar_rgb_in_kind(fmt: i32) -> Option<PlanarRgbIn> {
             | fmt::AV_PIX_FMT_GBRAPF32BE
     ) {
         return Some(PlanarRgbIn::F32);
+    }
+    if matches!(
+        fmt,
+        fmt::AV_PIX_FMT_GBRPF16LE
+            | fmt::AV_PIX_FMT_GBRPF16BE
+            | fmt::AV_PIX_FMT_GBRAPF16LE
+            | fmt::AV_PIX_FMT_GBRAPF16BE
+    ) {
+        return Some(PlanarRgbIn::F16);
     }
     if fmt::depth(fmt) == 8 {
         return Some(PlanarRgbIn::U8);
@@ -595,6 +658,14 @@ pub enum PackedYuv {
     Xv48 { be: bool },
     /// `yuv2ayuv64_X_c` for AYUV64LE/BE, 8 bytes/pixel.
     Ayuv64 { be: bool },
+    /// `yuv2ayuv_{1,2,X}_c` for AYUV.
+    Ayuv,
+    /// `yuv2vuyX_{1,2,X}_c` for VUYA.
+    Vuya,
+    /// `yuv2vuyX_{1,2,X}_c` for VUYX.
+    Vuyx,
+    /// `yuv2uyva_{1,2,X}_c` for UYVA.
+    Uyva,
 }
 
 impl PackedYuv {
@@ -615,6 +686,10 @@ impl PackedYuv {
             crate::fmt::AV_PIX_FMT_XV48BE => Some(Self::Xv48 { be: true }),
             crate::fmt::AV_PIX_FMT_AYUV64LE => Some(Self::Ayuv64 { be: false }),
             crate::fmt::AV_PIX_FMT_AYUV64BE => Some(Self::Ayuv64 { be: true }),
+            crate::fmt::AV_PIX_FMT_AYUV => Some(Self::Ayuv),
+            crate::fmt::AV_PIX_FMT_VUYA => Some(Self::Vuya),
+            crate::fmt::AV_PIX_FMT_VUYX => Some(Self::Vuyx),
+            crate::fmt::AV_PIX_FMT_UYVA => Some(Self::Uyva),
             _ => None,
         }
     }
@@ -624,9 +699,21 @@ impl PackedYuv {
         match self {
             Self::Vyu444 => 3,
             Self::Yuyv422 | Self::Yvyu422 | Self::Uyvy422 => 2,
-            Self::Y2xx { .. } | Self::Y216 | Self::Xv30 { .. } => 4,
+            Self::Y2xx { .. }
+            | Self::Y216
+            | Self::Xv30 { .. }
+            | Self::Ayuv
+            | Self::Vuya
+            | Self::Vuyx
+            | Self::Uyva => 4,
             Self::Xv36 { .. } | Self::Xv48 { .. } | Self::Ayuv64 { .. } => 8,
         }
+    }
+
+    /// The 8-bit packed AYUV family (`yuv2ayuv_*` / `yuv2vuyX_*` /
+    /// `yuv2uyva_*`).
+    fn is_ayuv(self) -> bool {
+        matches!(self, Self::Ayuv | Self::Vuya | Self::Vuyx | Self::Uyva)
     }
 
     /// Targets whose only upstream writer is `yuv2packedX` (no 1/2-tap
@@ -634,7 +721,14 @@ impl PackedYuv {
     fn x_only(self) -> bool {
         !matches!(
             self,
-            Self::Yuyv422 | Self::Yvyu422 | Self::Uyvy422 | Self::Vyu444
+            Self::Yuyv422
+                | Self::Yvyu422
+                | Self::Uyvy422
+                | Self::Vyu444
+                | Self::Ayuv
+                | Self::Vuya
+                | Self::Vuyx
+                | Self::Uyva
         )
     }
 }
@@ -663,6 +757,8 @@ pub enum Out {
     PackedYuv { target: PackedYuv },
     /// Packed gray+alpha destination (`yuv2ya8` / `yuv2ya16` writers).
     Ya { target: YaTarget },
+    /// 1-bit monochrome destination (`yuv2mono{white,black}_{1,2,X}_c`).
+    Mono { black: bool },
 }
 
 /// Output writer family for planar YUV destinations, as selected by
@@ -916,6 +1012,10 @@ impl GeneralCtx {
             Out::Ya {
                 target: YaTarget::Ya16 { be: true },
             }
+        } else if dst_fmt == AV_PIX_FMT_MONOWHITE || dst_fmt == AV_PIX_FMT_MONOBLACK {
+            Out::Mono {
+                black: dst_fmt == AV_PIX_FMT_MONOBLACK,
+            }
         } else if fmt::is_planar_rgb(dst_fmt) && !fmt::is_float(dst_fmt) {
             Out::PlanarRgb {
                 depth: fmt::depth(dst_fmt),
@@ -949,6 +1049,7 @@ impl GeneralCtx {
             Out::Planar { .. } => None,
             Out::PackedYuv { .. } => None,
             Out::Ya { .. } => None,
+            Out::Mono { .. } => None,
         };
         let rgb2yuv =
             crate::unscaled::fill_rgb2yuv_table(fmt::get_coefficients(fmt::SWS_CS_DEFAULT));
@@ -1649,6 +1750,84 @@ impl GeneralCtx {
             .collect()
     }
 
+    /// Read one half-float sample from a planar row (`rdpx2` of input.c's
+    /// half-float readers).
+    fn read_f16_at(&self, data: &[u8], idx: usize, be: bool) -> f32 {
+        half_to_float(read_u16_at(data, idx, be))
+    }
+
+    /// `planar_rgbf16_to_y` (input.c).
+    fn planar_rgbf16_to_y(&self, g: &[u8], b: &[u8], r: &[u8], width: i32, be: bool) -> Vec<u16> {
+        let (ry, gy, by) = (
+            self.rgb2yuv[RY_IDX],
+            self.rgb2yuv[GY_IDX],
+            self.rgb2yuv[BY_IDX],
+        );
+        let round = 0x2001u32 << (RGB2YUV_SHIFT - 1);
+        (0..width as usize)
+            .map(|i| {
+                let g = Self::float_to_u16(self.read_f16_at(g, i, be)) as u32;
+                let b = Self::float_to_u16(self.read_f16_at(b, i, be)) as u32;
+                let r = Self::float_to_u16(self.read_f16_at(r, i, be)) as u32;
+                let acc = (ry as u32)
+                    .wrapping_mul(r)
+                    .wrapping_add((gy as u32).wrapping_mul(g))
+                    .wrapping_add((by as u32).wrapping_mul(b))
+                    .wrapping_add(round);
+                ((acc as i32) >> RGB2YUV_SHIFT) as u16
+            })
+            .collect()
+    }
+
+    /// `planar_rgbf16_to_uv` (input.c).
+    fn planar_rgbf16_to_uv(
+        &self,
+        g: &[u8],
+        b: &[u8],
+        r: &[u8],
+        width: i32,
+        be: bool,
+    ) -> (Vec<u16>, Vec<u16>) {
+        let (ru, gu, bu) = (
+            self.rgb2yuv[RU_IDX],
+            self.rgb2yuv[GU_IDX],
+            self.rgb2yuv[BU_IDX],
+        );
+        let (rv, gv, bv) = (
+            self.rgb2yuv[RV_IDX],
+            self.rgb2yuv[GV_IDX],
+            self.rgb2yuv[BV_IDX],
+        );
+        let round = 0x10001u32 << (RGB2YUV_SHIFT - 1);
+        let mut u = vec![0u16; width as usize];
+        let mut v = vec![0u16; width as usize];
+        for i in 0..width as usize {
+            let g = Self::float_to_u16(self.read_f16_at(g, i, be)) as u32;
+            let b = Self::float_to_u16(self.read_f16_at(b, i, be)) as u32;
+            let r = Self::float_to_u16(self.read_f16_at(r, i, be)) as u32;
+            let acc_u = (ru as u32)
+                .wrapping_mul(r)
+                .wrapping_add((gu as u32).wrapping_mul(g))
+                .wrapping_add((bu as u32).wrapping_mul(b))
+                .wrapping_add(round);
+            let acc_v = (rv as u32)
+                .wrapping_mul(r)
+                .wrapping_add((gv as u32).wrapping_mul(g))
+                .wrapping_add((bv as u32).wrapping_mul(b))
+                .wrapping_add(round);
+            u[i] = ((acc_u as i32) >> RGB2YUV_SHIFT) as u16;
+            v[i] = ((acc_v as i32) >> RGB2YUV_SHIFT) as u16;
+        }
+        (u, v)
+    }
+
+    /// `planar_rgbf16_to_a` (input.c).
+    fn planar_rgbf16_to_a(&self, a: &[u8], width: i32, be: bool) -> Vec<u16> {
+        (0..width as usize)
+            .map(|i| Self::float_to_u16(self.read_f16_at(a, i, be)) as u16)
+            .collect()
+    }
+
     /// Convert a native-depth planar row into `u16` samples.
     fn planar_u16_row(&self, src: &AVFrame, plane: usize, row: i32, width: i32) -> Vec<u16> {
         let data = self.src_row(src, plane, row);
@@ -1810,6 +1989,7 @@ impl GeneralCtx {
                         self.planar_rgb16_to_y(g, b, r, self.src_w, bpc, rdpx_shift, be)
                     }
                     PlanarRgbIn::F32 => self.planar_rgbf32_to_y(g, b, r, self.src_w, be),
+                    PlanarRgbIn::F16 => self.planar_rgbf16_to_y(g, b, r, self.src_w, be),
                 };
                 self.hscale_from_u16(&mut out, &conv, kind.hscale_depth());
             }
@@ -1901,6 +2081,7 @@ impl GeneralCtx {
                     .collect(),
                 PlanarRgbIn::U16 { bpc, .. } => self.planar_rgb16_to_a(data, self.src_w, bpc, be),
                 PlanarRgbIn::F32 => self.planar_rgbf32_to_a(data, self.src_w, be),
+                PlanarRgbIn::F16 => self.planar_rgbf16_to_a(data, self.src_w, be),
             };
             let depth = kind.hscale_depth();
             if self.dst_bpc <= 14 {
@@ -2042,6 +2223,7 @@ impl GeneralCtx {
                         PlanarRgbIn::U16 { bpc, rdpx_shift } => self
                             .planar_rgb16_to_uv(g, b, r, self.chr_src_w, bpc, rdpx_shift, be),
                         PlanarRgbIn::F32 => self.planar_rgbf32_to_uv(g, b, r, self.chr_src_w, be),
+                        PlanarRgbIn::F16 => self.planar_rgbf16_to_uv(g, b, r, self.chr_src_w, be),
                     };
                     let depth = kind.hscale_depth();
                     if self.dst_bpc <= 14 {
@@ -2247,6 +2429,7 @@ impl GeneralCtx {
                 self.run_packed_yuv(&lum_lines, &chr_u, &chr_v, &alpha_lines, dst, target)
             }
             Out::Ya { target } => self.run_ya(&lum_lines, &alpha_lines, dst, target),
+            Out::Mono { black } => self.run_mono(&lum_lines, dst, black),
         }
     }
 
@@ -3192,6 +3375,141 @@ impl GeneralCtx {
         }
     }
 
+    // ---- 1-bit monochrome output (yuv2mono white/black) ----------------
+
+    /// `yuv2mono_*_c_template` for the 1-tap case. The default dither
+    /// (`SWS_DITHER_AUTO`) selects the ordered-dither branch; the
+    /// error-diffusion branch is unreachable because the public context has
+    /// no dither option (`Sws::dither` is always `Auto`).
+    fn mono_1(&self, dest: &mut [u8], buf0: &[i32], y: usize, black: bool) {
+        let d128 = &DITHER_8X8_220[y & 7];
+        let width = self.dst_w as usize;
+        let mut i = 0usize;
+        while i < width {
+            let mut acc = 0u32;
+            for k in 0..8 {
+                let v = ((mono_sample_at(buf0, i + k) + 64) >> 7) + d128[k] as i32;
+                acc = accumulate_mono_bit(acc, v);
+            }
+            if i / 8 < dest.len() {
+                dest[i / 8] = mono_output_byte(acc, black);
+            }
+            i += 8;
+        }
+    }
+
+    /// `yuv2mono_2_c_template` for the two-tap bilinear case.
+    fn mono_2(
+        &self,
+        dest: &mut [u8],
+        buf0: &[i32],
+        buf1: &[i32],
+        yalpha: i32,
+        y: usize,
+        black: bool,
+    ) {
+        let d128 = &DITHER_8X8_220[y & 7];
+        let width = self.dst_w as usize;
+        let yalpha1 = 4096 - yalpha;
+        let mut i = 0usize;
+        while i < width {
+            let mut acc = 0u32;
+            for k in 0..8 {
+                let v = (mono_sample_at(buf0, i + k)
+                    .wrapping_mul(yalpha1)
+                    .wrapping_add(mono_sample_at(buf1, i + k).wrapping_mul(yalpha)))
+                    >> 19;
+                acc = accumulate_mono_bit(acc, v + d128[k] as i32);
+            }
+            if i / 8 < dest.len() {
+                dest[i / 8] = mono_output_byte(acc, black);
+            }
+            i += 8;
+        }
+    }
+
+    /// `yuv2mono_X_c_template`: arbitrary filters, two pixels per iteration.
+    fn mono_x(
+        &self,
+        dest: &mut [u8],
+        lum: &[&[i32]],
+        lum_filter: &[i16],
+        y: usize,
+        black: bool,
+    ) {
+        let d128 = &DITHER_8X8_220[y & 7];
+        let width = self.dst_w as usize;
+        let mut acc = 0u32;
+        let mut out_idx = 0usize;
+        let mut i = 0usize;
+        while i < width {
+            let mut y1: i32 = 1 << 18;
+            let mut y2: i32 = 1 << 18;
+            for j in 0..lum.len() {
+                let (l1, l2) = pair_at(lum[j], i / 2);
+                y1 = y1.wrapping_add(l1.wrapping_mul(lum_filter[j] as i32));
+                y2 = y2.wrapping_add(l2.wrapping_mul(lum_filter[j] as i32));
+            }
+            y1 >>= 19;
+            y2 >>= 19;
+            if (y1 | y2) & 0x100 != 0 {
+                y1 = av_clip_uint8(y1) as i32;
+                y2 = av_clip_uint8(y2) as i32;
+            }
+            acc = accumulate_mono_bit(acc, y1 + d128[i & 7] as i32);
+            acc = accumulate_mono_bit(acc, y2 + d128[(i + 1) & 7] as i32);
+            if i & 7 == 6 {
+                if out_idx < dest.len() {
+                    dest[out_idx] = mono_output_byte(acc, black);
+                }
+                out_idx += 1;
+            }
+            i += 2;
+        }
+        if i & 6 != 0 && out_idx < dest.len() {
+            dest[out_idx] = mono_output_byte(acc, black);
+        }
+    }
+
+    fn run_mono(
+        &self,
+        lum_lines: &[Vec<i32>],
+        dst: &mut PlaneBufs,
+        black: bool,
+    ) -> Result<(), SwsError> {
+        let row_len = ((self.dst_w + 7) >> 3) as usize;
+        for y in 0..self.dst_h {
+            let ly = y as usize;
+            let lfsize = self.v_lum.size as usize;
+            let lfirst = self.v_lum.pos[ly] as usize;
+            let lfilter = &self.v_lum.coeff[ly * lfsize..(ly + 1) * lfsize];
+            let cy = (y >> self.chr_dst_v_sub) as usize;
+            let cfsize = self.v_chr.size as usize;
+            let cfilter = &self.v_chr.coeff[cy * cfsize..(cy + 1) * cfsize];
+            let row_stride = dst.stride[0] as usize;
+            let dest = &mut dst.data[0][y as usize * row_stride..][..row_len];
+            let lum_src: Vec<&[i32]> =
+                (0..lfsize).map(|j| lum_lines[lfirst + j].as_slice()).collect();
+            if lfsize == 1
+                && (cfsize == 1
+                    || (cfsize == 2 && cfilter[1] + cfilter[0] == 4096 && cfilter[1] <= 4096))
+            {
+                self.mono_1(dest, lum_src[0], ly, black);
+            } else if lfsize == 2
+                && cfsize == 2
+                && lfilter[1] + lfilter[0] == 4096
+                && lfilter[1] <= 4096
+                && cfilter[1] + cfilter[0] == 4096
+                && cfilter[1] <= 4096
+            {
+                self.mono_2(dest, lum_src[0], lum_src[1], lfilter[1] as i32, ly, black);
+            } else {
+                self.mono_x(dest, &lum_src, lfilter, ly, black);
+            }
+        }
+        Ok(())
+    }
+
     /// `packed_vscale` for the `yuv2422` writers: the same 1/2/X dispatch as
     /// RGB packed output, but with no "full" variant (upstream has none for
     /// packed YUV).
@@ -3234,6 +3552,55 @@ impl GeneralCtx {
                 self.packed_yuv_x_only(
                     dest, target, &lum_src, lfilter, &u_src, &v_src, cfilter, &a_src,
                 );
+                continue;
+            }
+
+            if target.is_ayuv() {
+                // `yuv2ayuv_{1,2,X}_c` / `yuv2vuyX_{1,2,X}_c` /
+                // `yuv2uyva_{1,2,X}_c`: one 4-byte pixel per output pixel.
+                let alpha0 = a_src.first().copied();
+                if lfsize == 1 && cfsize == 1 {
+                    self.ayuv1(dest, target, lum_src[0], u_src[0], v_src[0], None, None, 0, alpha0);
+                } else if lfsize == 1
+                    && cfsize == 2
+                    && cfilter[1] + cfilter[0] == 4096
+                    && cfilter[1] <= 4096
+                {
+                    self.ayuv1(
+                        dest,
+                        target,
+                        lum_src[0],
+                        u_src[0],
+                        v_src[0],
+                        Some(u_src[1]),
+                        Some(v_src[1]),
+                        cfilter[1] as i32,
+                        alpha0,
+                    );
+                } else if lfsize == 2
+                    && cfsize == 2
+                    && lfilter[1] + lfilter[0] == 4096
+                    && lfilter[1] <= 4096
+                    && cfilter[1] + cfilter[0] == 4096
+                    && cfilter[1] <= 4096
+                {
+                    self.ayuv2(
+                        dest,
+                        target,
+                        lum_src[0],
+                        lum_src[1],
+                        u_src[0],
+                        u_src[1],
+                        v_src[0],
+                        v_src[1],
+                        lfilter[1] as i32,
+                        cfilter[1] as i32,
+                        alpha0,
+                        a_src.get(1).copied(),
+                    );
+                } else {
+                    self.ayuv_x(dest, target, &lum_src, lfilter, &u_src, &v_src, cfilter, &a_src);
+                }
                 continue;
             }
 
@@ -3351,11 +3718,16 @@ impl GeneralCtx {
             PackedYuv::Xv48 { be } => self.ayuv64_x(
                 dest, lum, lum_filter, u, v, chr_filter, alpha, 6, 2, 0, 4, be,
             ),
-            // The 8-bit 422 targets have their own 1/2/X dispatch.
+            // The 8-bit 422 targets and the AYUV family have their own 1/2/X
+            // dispatch.
             PackedYuv::Yuyv422
             | PackedYuv::Yvyu422
             | PackedYuv::Uyvy422
-            | PackedYuv::Vyu444 => {}
+            | PackedYuv::Vyu444
+            | PackedYuv::Ayuv
+            | PackedYuv::Vuya
+            | PackedYuv::Vuyx
+            | PackedYuv::Uyva => {}
         }
     }
 
@@ -3546,6 +3918,161 @@ impl GeneralCtx {
             write_u16_at(dest, pos + y_off, y, be);
             write_u16_at(dest, pos + u_off, uu, be);
             write_u16_at(dest, pos + v_off, vv, be);
+        }
+    }
+
+    /// `yuv2ayuv_1_c_template`: one luma line, up to two chroma lines.
+    #[allow(clippy::too_many_arguments)]
+    fn ayuv1(
+        &self,
+        dest: &mut [u8],
+        target: PackedYuv,
+        lum0: &[i32],
+        u0: &[i32],
+        v0: &[i32],
+        u1: Option<&[i32]>,
+        v1: Option<&[i32]>,
+        uvalpha: i32,
+        alpha0: Option<&[i32]>,
+    ) {
+        for i in 0..self.dst_w as usize {
+            let mut y = (lum0[i] + 64) >> 7;
+            let (mut u, mut v) = if uvalpha < 2048 {
+                ((u0[i] + 64) >> 7, (v0[i] + 64) >> 7)
+            } else {
+                let uu1 = u1.expect("second chroma line");
+                let vv1 = v1.expect("second chroma line");
+                ((u0[i] + uu1[i] + 128) >> 8, (v0[i] + vv1[i] + 128) >> 8)
+            };
+            if y & 0x100 != 0 {
+                y = av_clip_uint8(y) as i32;
+            }
+            if u & 0x100 != 0 {
+                u = av_clip_uint8(u) as i32;
+            }
+            if v & 0x100 != 0 {
+                v = av_clip_uint8(v) as i32;
+            }
+            let mut a = 255;
+            if let Some(al) = alpha0 {
+                a = (al[i] + 64) >> 7;
+                if a & 0x100 != 0 {
+                    a = av_clip_uint8(a) as i32;
+                }
+            }
+            write_ayuv(dest, 4 * i, target, a, y, u, v);
+        }
+    }
+
+    /// `yuv2ayuv_2_c_template`: two luma and two chroma lines.
+    #[allow(clippy::too_many_arguments)]
+    fn ayuv2(
+        &self,
+        dest: &mut [u8],
+        target: PackedYuv,
+        lum0: &[i32],
+        lum1: &[i32],
+        u0: &[i32],
+        u1: &[i32],
+        v0: &[i32],
+        v1: &[i32],
+        yalpha: i32,
+        uvalpha: i32,
+        alpha0: Option<&[i32]>,
+        alpha1: Option<&[i32]>,
+    ) {
+        let yalpha1 = 4096 - yalpha;
+        let uvalpha1 = 4096 - uvalpha;
+        let alpha = match (alpha0, alpha1) {
+            (Some(a0), Some(a1)) => Some((a0, a1)),
+            _ => None,
+        };
+        for i in 0..self.dst_w as usize {
+            let mut y = (lum0[i]
+                .wrapping_mul(yalpha1)
+                .wrapping_add(lum1[i].wrapping_mul(yalpha)))
+                >> 19;
+            let mut u = (u0[i]
+                .wrapping_mul(uvalpha1)
+                .wrapping_add(u1[i].wrapping_mul(uvalpha)))
+                >> 19;
+            let mut v = (v0[i]
+                .wrapping_mul(uvalpha1)
+                .wrapping_add(v1[i].wrapping_mul(uvalpha)))
+                >> 19;
+            if y & 0x100 != 0 {
+                y = av_clip_uint8(y) as i32;
+            }
+            if u & 0x100 != 0 {
+                u = av_clip_uint8(u) as i32;
+            }
+            if v & 0x100 != 0 {
+                v = av_clip_uint8(v) as i32;
+            }
+            let a = match alpha {
+                Some((a0, a1)) => {
+                    let a = (a0[i]
+                        .wrapping_mul(yalpha1)
+                        .wrapping_add(a1[i].wrapping_mul(yalpha)))
+                        >> 19;
+                    av_clip_uint8(a) as i32
+                }
+                None => 255,
+            };
+            write_ayuv(dest, 4 * i, target, a, y, u, v);
+        }
+    }
+
+    /// `yuv2ayuv_X_c_template`: arbitrary filters.
+    #[allow(clippy::too_many_arguments)]
+    fn ayuv_x(
+        &self,
+        dest: &mut [u8],
+        target: PackedYuv,
+        lum: &[&[i32]],
+        lum_filter: &[i16],
+        u: &[&[i32]],
+        v: &[&[i32]],
+        chr_filter: &[i16],
+        alpha: &[&[i32]],
+    ) {
+        for i in 0..self.dst_w as usize {
+            let mut y: i32 = 1 << 18;
+            let mut uu: i32 = 1 << 18;
+            let mut vv: i32 = 1 << 18;
+            for j in 0..lum.len() {
+                y = y.wrapping_add(lum[j][i].wrapping_mul(lum_filter[j] as i32));
+            }
+            for j in 0..u.len() {
+                uu = uu.wrapping_add(u[j][i].wrapping_mul(chr_filter[j] as i32));
+                vv = vv.wrapping_add(v[j][i].wrapping_mul(chr_filter[j] as i32));
+            }
+            let mut y = y >> 19;
+            let mut uu = uu >> 19;
+            let mut vv = vv >> 19;
+            if y & 0x100 != 0 {
+                y = av_clip_uint8(y) as i32;
+            }
+            if uu & 0x100 != 0 {
+                uu = av_clip_uint8(uu) as i32;
+            }
+            if vv & 0x100 != 0 {
+                vv = av_clip_uint8(vv) as i32;
+            }
+            let a = if alpha.is_empty() {
+                255
+            } else {
+                let mut a: i32 = 1 << 18;
+                for j in 0..alpha.len() {
+                    a = a.wrapping_add(alpha[j][i].wrapping_mul(lum_filter[j] as i32));
+                }
+                let mut a = a >> 19;
+                if a & 0x100 != 0 {
+                    a = av_clip_uint8(a) as i32;
+                }
+                a
+            };
+            write_ayuv(dest, 4 * i, target, a, y, uu, vv);
         }
     }
 
@@ -4057,6 +4584,30 @@ fn clip_yuv4(y1: i32, y2: i32, u: i32, v: i32) -> (i32, i32, i32, i32) {
     }
 }
 
+/// `accumulate_bit` of `yuv2mono_*_c_template`.
+fn accumulate_mono_bit(acc: u32, val: i32) -> u32 {
+    (acc << 1) | u32::from(val >= 234)
+}
+
+/// `output_pixel` of `yuv2mono_*_c_template`: MONOBLACK stores the bit mask
+/// directly, MONOWHITE inverts it.
+fn mono_output_byte(acc: u32, black: bool) -> u8 {
+    if black {
+        acc as u8
+    } else {
+        (!acc) as u8
+    }
+}
+
+/// Clamped read of a mono sample (upstream's padded lines make the out-of-row
+/// reads of widths that are not a multiple of 8 deterministic only in FFmpeg's
+/// buffer; clamping keeps our reader in bounds).
+fn mono_sample_at(line: &[i32], idx: usize) -> i32 {
+    line.get(idx)
+        .copied()
+        .unwrap_or_else(|| line.last().copied().unwrap_or(0))
+}
+
 /// `output_pixels` of `yuv2422_*_c_template`. Writes past the row end (odd
 /// width) are dropped: upstream's last pair reads padding that is not part
 /// of the visible frame.
@@ -4065,8 +4616,25 @@ fn write_yuv422(dest: &mut [u8], pos: usize, target: PackedYuv, y1: i32, u: i32,
         PackedYuv::Yuyv422 => [y1, u, y2, v],
         PackedYuv::Yvyu422 => [y1, v, y2, u],
         PackedYuv::Uyvy422 => [u, y1, v, y2],
-        // VYU444 and the X-only packed targets have their own writers.
+        // VYU444, the AYUV family and the X-only packed targets have their
+        // own writers.
         _ => return,
+    };
+    for (k, val) in vals.into_iter().enumerate() {
+        if pos + k < dest.len() {
+            dest[pos + k] = val as u8;
+        }
+    }
+}
+
+/// `output_pixels` of the 8-bit AYUV family (`yuv2ayuv_*` / `yuv2vuyX_*` /
+/// `yuv2uyva_*`).
+fn write_ayuv(dest: &mut [u8], pos: usize, target: PackedYuv, a: i32, y: i32, u: i32, v: i32) {
+    let vals = match target {
+        PackedYuv::Ayuv => [a, y, u, v],
+        PackedYuv::Uyva => [u, y, v, a],
+        // AV_PIX_FMT_VUYA || AV_PIX_FMT_VUYX
+        _ => [v, u, y, a],
     };
     for (k, val) in vals.into_iter().enumerate() {
         if pos + k < dest.len() {
@@ -4349,7 +4917,31 @@ mod tests {
             planar_rgb_in_kind(fmt::AV_PIX_FMT_GBRPF32LE),
             Some(PlanarRgbIn::F32)
         );
-        assert_eq!(planar_rgb_in_kind(243), None); // gbrpf16be: not ported
+        for fmt in [
+            fmt::AV_PIX_FMT_GBRPF16BE,
+            fmt::AV_PIX_FMT_GBRPF16LE,
+            fmt::AV_PIX_FMT_GBRAPF16BE,
+            fmt::AV_PIX_FMT_GBRAPF16LE,
+        ] {
+            assert_eq!(planar_rgb_in_kind(fmt), Some(PlanarRgbIn::F16));
+        }
+        assert_eq!(planar_rgb_in_kind(fmt::AV_PIX_FMT_GBRAP32BE), None);
+    }
+
+    #[test]
+    fn half_to_float_bit_exact() {
+        assert_eq!(half_to_float(0x0000).to_bits(), 0x0000_0000);
+        assert_eq!(half_to_float(0x8000).to_bits(), 0x8000_0000);
+        assert_eq!(half_to_float(0x3c00).to_bits(), 0x3f80_0000); // 1.0
+        assert_eq!(half_to_float(0xbc00).to_bits(), 0xbf80_0000); // -1.0
+        assert_eq!(half_to_float(0x0001).to_bits(), 0x3380_0000); // min subnormal
+        assert_eq!(half_to_float(0x03ff).to_bits(), 0x387f_c000); // max subnormal
+        assert_eq!(half_to_float(0x7bff).to_bits(), 0x477f_e000); // max finite
+        assert_eq!(half_to_float(0x7c00).to_bits(), 0x7f80_0000); // +inf
+        assert_eq!(half_to_float(0xfc00).to_bits(), 0xff80_0000); // -inf
+        assert_eq!(half_to_float(0x7c01).to_bits(), 0x7fc0_2000); // NaN
+        assert_eq!(half_to_float(0xffff).to_bits(), 0xffff_e000); // -NaN
+        assert_eq!(half_to_float(0x3555).to_bits(), 0x3eaa_a000); // ~0.333
     }
 
     #[test]

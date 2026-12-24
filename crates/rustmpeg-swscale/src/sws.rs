@@ -700,6 +700,9 @@ impl Sws {
         }
         let bpp = fmt::bits_per_pixel(self.dst_fmt);
         let conv = match bpp {
+            1 if self.dst_fmt == AV_PIX_FMT_MONOBLACK => {
+                DirectConv::Dither(yuv2rgb::DitherTarget::Mono)
+            }
             24 | 32
                 if matches!(
                     self.dst_fmt,
