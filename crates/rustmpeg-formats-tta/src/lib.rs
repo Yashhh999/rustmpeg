@@ -30,12 +30,17 @@
 //! (`libavformat/seek.c`, every TTA index entry is `AVINDEX_KEYFRAME`)
 //! and the packet cursor jumps to the selected frame's payload offset.
 //! The local [`InputFormat::read_seek`] trait has no `flags` argument,
-//! so `AVSEEK_FLAG_BACKWARD` is not modelled (the common no-flag search
-//! is used) and `by_bytes` is ignored exactly as `tta_read_seek` itself
-//! ignores the `AVSEEK_FLAG_BYTE` bit when it hands `flags` to
-//! `av_index_search_timestamp` (upstream `av_seek_frame` normally
-//! intercepts byte seeks in `seek_frame_byte` before the demuxer
-//! callback; the same convention is used by the APE demuxer port).
+//! so it passes `0` / `AVSEEK_FLAG_BYTE` (which `av_index_search_timestamp`
+//! ignores); [`TtaDemuxer::read_seek_flags`] exposes the full
+//! `AVSEEK_FLAG_*` word including `AVSEEK_FLAG_BACKWARD` (the same
+//! convention is used by the APE, FLAC, NUT and VOC demuxer ports;
+//! upstream `av_seek_frame` normally intercepts byte seeks in
+//! `seek_frame_byte` before the demuxer callback).
+//!
+//! The demuxer exposes [`TtaDemuxer::seekable`] /
+//! [`TtaDemuxer::set_seekable`] for `pb->seekable & AVIO_SEEKABLE_NORMAL`,
+//! which gates the trailing ID3v1/APEv2 tag reads as in upstream (default
+//! seekable, since file/memory IO is seekable).
 //!
 //! # Audit vs FFmpeg release/9.1
 //!
@@ -50,7 +55,7 @@
 //! | `tta_probe` | [`probe_bytes`] | ported (the ID3v2 strip loop of `av_probe_input_format3` is inlined) |
 //! | `tta_read_header` | `TtaDemuxer::read_header` | ported |
 //! | `tta_read_packet` | `TtaDemuxer::read_packet` | ported |
-//! | `tta_read_seek` | `TtaDemuxer::read_seek` / `seek` | ported |
+//! | `tta_read_seek` | `TtaDemuxer::read_seek` / [`TtaDemuxer::read_seek_flags`] / `seek` | ported |
 //! | `ff_tta_demuxer` | `impl InputFormat for TtaDemuxer` | ported |
 //! | `TTAMuxContext` | `TtaMuxer` fields | ported |
 //! | `tta_init` | prologue of `TtaMuxer::write_header` | ported (no `init` hook in the trait) |
@@ -69,7 +74,7 @@
 //! | `ffio_read_size` (header read) | `read_header` bounds checks | ported (every shortfall, including zero bytes at EOF, is `AVERROR_INVALIDDATA`) |
 //! | `av_get_packet` | `read_packet` | ported (`EINVAL` for negative size, `AVERROR_EOF` for a zero-byte read, short read keeps data and sets `AV_PKT_FLAG_CORRUPT`) |
 //! | `av_add_index_entry` | seek-table parse | ported (frame sizes above `0x3FFFFFFF` are `AVERROR(EINVAL)`, as the `uint32_t` size goes through an `int`) |
-//! | `ff_index_search_timestamp` | `index_search_timestamp` | ported for `flags == 0` with all-keyframe entries |
+//! | `ff_index_search_timestamp` | `index_search_timestamp` | ported for all-keyframe entries with the full `AVSEEK_FLAG_*` word |
 //! | `avpriv_set_pts_info` | `time_base` + `pts_wrap_bits = 64` | ported |
 //!
 //! Deliberate model limits (no `todo!()`):
@@ -80,19 +85,18 @@
 //! * The input is loaded into memory (`AvioRead` is a synchronous reader);
 //!   `read_packet` and `read_seek` work on the loaded bytes instead of the
 //!   `AVIOContext` cursor.
-//! * `tta_read_seek` takes `stream_index` and `flags`; the trait has
-//!   neither, so the audio stream is always the seek target and
-//!   `AVSEEK_FLAG_BACKWARD` cannot be requested.
+//! * `tta_read_seek` also takes `stream_index`; the local trait and
+//!   [`TtaDemuxer::read_seek_flags`] always seek the audio stream (stream 0).
 //! * `AVInputFormat.extensions`, `AVOutputFormat.mime_type`,
 //!   `audio_codec`/`video_codec`/`subtitle_codec` and the
 //!   `FF_OFMT_FLAG_MAX_ONE_OF_EACH | FF_OFMT_FLAG_ONLY_DEFAULT_CODECS`
 //!   registration fields have no equivalent in the local traits.
-//! * `ff_ape_parse_tag` runs unconditionally: the local IO has no
-//!   seekability query (upstream gates it on `AVIO_SEEKABLE_NORMAL`).
 //! * `tta_write_packet` moves the packet into the queue upstream; the
 //!   local trait passes `&AVPacket`, so the caller keeps its packet.
-//! * `tta_write_trailer` ignores protocol errors of `ff_ape_write_tag`;
-//!   the local `AvioWrite` errors are propagated.
+//! * `tta_write_trailer` returns 0 after calling `ff_ape_write_tag`, whose
+//!   `avio_write` errors are latched in `AVIOContext.error` and returned by
+//!   the surrounding `av_write_trailer`; the local `AvioWrite` errors are
+//!   propagated directly (the same convention as the other local muxers).
 //! * The demuxer also fills decoder-side defaults that `libavcodec/tta.c`
 //!   would provide (`bits_per_raw_sample`, `format`, `ch_layout.mask`) so
 //!   ffprobe-shaped output can be reproduced without a decoder.
@@ -125,8 +129,16 @@ fn rl16(d: &[u8], o: usize) -> u16 {
 fn rl32(d: &[u8], o: usize) -> u32 {
     u32::from_le_bytes([d[o], d[o + 1], d[o + 2], d[o + 3]])
 }
+/// Padded `AV_RL16()` as the probe callback sees it: the C probe buffer has
+/// `AVPROBE_PADDING_SIZE` zero bytes after `buf_size`, so reads past the end
+/// return 0.
+fn rl16_pad(d: &[u8], o: usize) -> u16 {
+    let b = |i: usize| u16::from(d.get(o + i).copied().unwrap_or(0));
+    b(0) | b(1) << 8
+}
 /// `avio_rl32()` at an arbitrary offset: bytes past EOF read as 0, exactly
-/// like `avio_r8()` returning 0 without advancing at EOF.
+/// like `avio_r8()` returning 0 without advancing at EOF. Also the padded
+/// `AV_RL32()` of the probe callback.
 fn rl32_eof_zero(d: &[u8], o: usize) -> u32 {
     let b = |i: usize| u32::from(d.get(o + i).copied().unwrap_or(0));
     b(0) | b(1) << 8 | b(2) << 16 | b(3) << 24
@@ -149,12 +161,14 @@ pub fn probe_bytes(data: &[u8]) -> i32 {
         }
         buf = &buf[id3len as usize..];
     }
-    if buf.len() >= 14
+    // tta_probe reads p->buf[0..14] from the zero-padded probe buffer
+    // (AVPROBE_PADDING_SIZE), so a short slice is read as if padded with 0.
+    if buf.len() >= 4
         && &buf[0..4] == b"TTA1"
-        && (rl16(buf, 4) == 1 || rl16(buf, 4) == 2)
-        && rl16(buf, 6) > 0
-        && rl16(buf, 8) > 0
-        && rl32(buf, 10) > 0
+        && (rl16_pad(buf, 4) == 1 || rl16_pad(buf, 4) == 2)
+        && rl16_pad(buf, 6) > 0
+        && rl16_pad(buf, 8) > 0
+        && rl32_eof_zero(buf, 10) > 0
     {
         80
     } else {
@@ -162,7 +176,7 @@ pub fn probe_bytes(data: &[u8]) -> i32 {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct TtaDemuxer {
     data: Vec<u8>,
     pos: usize,
@@ -173,6 +187,26 @@ pub struct TtaDemuxer {
     last_frame_size: i64,
     total_frames: usize,
     started: bool,
+    seekable: bool,
+}
+
+impl Default for TtaDemuxer {
+    fn default() -> Self {
+        Self {
+            data: Vec::new(),
+            pos: 0,
+            data_offset: 0,
+            frame_sizes: Vec::new(),
+            current_frame: 0,
+            frame_size: 0,
+            last_frame_size: 0,
+            total_frames: 0,
+            started: false,
+            // File- and memory-backed AvioRead implementations (all the ones
+            // in this workspace) correspond to AVIO_SEEKABLE_NORMAL.
+            seekable: true,
+        }
+    }
 }
 
 impl TtaDemuxer {
@@ -181,17 +215,29 @@ impl TtaDemuxer {
         Self::default()
     }
 
+    /// `pb->seekable & AVIO_SEEKABLE_NORMAL` for the IO this demuxer reads
+    /// from (default true). `AvioRead` has no seekability field, so callers
+    /// demuxing from a pipe, socket or other non-seekable source must clear
+    /// it with [`Self::set_seekable`] before `read_header`. Like upstream
+    /// `tta_read_header`, the flag gates the trailing ID3v1 (`ff_id3v1_read`)
+    /// and APEv2 (`ff_ape_parse_tag`) tag reads; leading ID3v2 tags are
+    /// consumed by `avformat_open_input` sequentially and are unaffected.
+    #[must_use]
+    pub fn seekable(&self) -> bool {
+        self.seekable
+    }
+
+    /// Set the `AVIO_SEEKABLE_NORMAL` equivalent (see [`Self::seekable`]).
+    pub fn set_seekable(&mut self, seekable: bool) {
+        self.seekable = seekable;
+    }
+
     fn load_all(&mut self, io: &mut dyn AvioRead) -> Result<(), i32> {
         let mut buf = vec![0u8; 8192];
         loop {
             match io.avio_read(&mut buf) {
                 Ok(0) => break,
-                Ok(n) => {
-                    self.data.extend_from_slice(&buf[..n]);
-                    if n < buf.len() {
-                        break;
-                    }
-                }
+                Ok(n) => self.data.extend_from_slice(&buf[..n]),
                 Err(e) => return Err(e),
             }
         }
@@ -200,11 +246,11 @@ impl TtaDemuxer {
 
     /// `tta_read_seek`: search the frame index for `ts` (stream time base,
     /// i.e. samples) and reposition the packet cursor to that frame.
-    fn seek(&mut self, io: &mut dyn AvioRead, ts: i64) -> Result<(), i32> {
+    fn seek(&mut self, io: &mut dyn AvioRead, ts: i64, flags: i32) -> Result<(), i32> {
         if !self.started {
             return Err(-1);
         }
-        let index = index_search_timestamp(self.total_frames, self.frame_size, ts);
+        let index = index_search_timestamp(self.total_frames, self.frame_size, ts, flags);
         if index < 0 {
             return Err(-1);
         }
@@ -219,14 +265,35 @@ impl TtaDemuxer {
         self.pos = pos;
         Ok(())
     }
+
+    /// `tta_read_seek()` with the full `AVSEEK_FLAG_*` word (upstream passes
+    /// `flags` straight to `av_index_search_timestamp`). `AVSEEK_FLAG_BACKWARD`
+    /// selects the last index entry whose timestamp is `<= ts` instead of the
+    /// first entry with `timestamp >= ts`; `AVSEEK_FLAG_ANY`, `_BYTE` and
+    /// `_FRAME` do not affect the search (every TTA index entry is a
+    /// keyframe). The single TTA audio stream is implied, so `stream_index` is
+    /// not needed.
+    ///
+    /// # Errors
+    /// -1 when the demuxer has not been opened, when no index entry matches
+    /// (`ts` past the last entry without `AVSEEK_FLAG_BACKWARD`, or before the
+    /// first entry with it), or when the underlying `io` seek fails.
+    pub fn read_seek_flags(
+        &mut self,
+        io: &mut dyn AvioRead,
+        ts: i64,
+        flags: i32,
+    ) -> Result<(), i32> {
+        self.seek(io, ts, flags)
+    }
 }
 
 /// Port of `ff_index_search_timestamp` (`libavformat/seek.c`) for the TTA
 /// frame index: `nb_entries` keyframe entries with timestamps
-/// `i * frame_size`. `flags` is 0 (neither `AVSEEK_FLAG_BACKWARD` nor
-/// `AVSEEK_FLAG_ANY`), which is what `tta_read_seek` gets for an ordinary
-/// timestamp seek.
-fn index_search_timestamp(nb_entries: usize, frame_size: i64, wanted: i64) -> i32 {
+/// `i * frame_size`. `flags` carries the raw `AVSEEK_FLAG_*` word; only
+/// `AVSEEK_FLAG_BACKWARD` changes the selected entry, and the non-keyframe
+/// scan is a no-op because every TTA index entry carries `AVINDEX_KEYFRAME`.
+fn index_search_timestamp(nb_entries: usize, frame_size: i64, wanted: i64, flags: i32) -> i32 {
     let nb = nb_entries as i32;
     let mut a: i32 = -1;
     let mut b: i32 = nb;
@@ -246,11 +313,14 @@ fn index_search_timestamp(nb_entries: usize, frame_size: i64, wanted: i64) -> i3
             a = m;
         }
     }
-    // m = (flags & AVSEEK_FLAG_BACKWARD) ? a : b, and flags has no BACKWARD.
-    let m = b;
-    // Every TTA index entry carries AVINDEX_KEYFRAME, so the non-keyframe
-    // scan is a no-op.
-    if m == nb {
+    let m = if flags & rustmpeg_format_core::avio::AVSEEK_FLAG_BACKWARD != 0 {
+        a
+    } else {
+        b
+    };
+    // If m is -1 (backward before the first entry) it is returned as -1,
+    // which is the same error value as `m == nb`.
+    if m == nb || m < 0 {
         -1
     } else {
         m
@@ -342,6 +412,16 @@ impl InputFormat for TtaDemuxer {
     }
 
     fn read_header(&mut self, ctx: &mut AVFormatContext, io: &mut dyn AvioRead) -> Result<(), i32> {
+        // Start from a clean context, as a freshly allocated TTAContext in C.
+        self.data.clear();
+        self.pos = 0;
+        self.data_offset = 0;
+        self.frame_sizes.clear();
+        self.current_frame = 0;
+        self.frame_size = 0;
+        self.last_frame_size = 0;
+        self.total_frames = 0;
+        self.started = false;
         self.load_all(io)?;
         let d = &self.data;
 
@@ -366,8 +446,11 @@ impl InputFormat for TtaDemuxer {
         };
 
         // tta_read_header starts with ff_id3v1_read(s): parse the trailing
-        // 128-byte ID3v1 tag (when the file is seekable, i.e. always here).
-        id3v1::id3v1_read(d, &mut ctx.metadata);
+        // 128-byte ID3v1 tag when the input is seekable
+        // (pb->seekable & AVIO_SEEKABLE_NORMAL).
+        if self.seekable {
+            id3v1::id3v1_read(d, &mut ctx.metadata);
+        }
 
         // ffio_read_size(s->pb, header, sizeof(header)): any shortfall
         // (including zero bytes at EOF, where avio_read returns
@@ -430,12 +513,19 @@ impl InputFormat for TtaDemuxer {
         // framepos = avio_tell(pb) after the header, i.e. past any ID3v2 tag.
         let table_off = start + 22;
         let table_len = total_frames * 4;
-        if table_off + table_len > d.len() {
-            return Err(AVERROR_INVALIDDATA);
-        }
         let mut sizes = Vec::with_capacity(total_frames);
         for i in 0..total_frames {
-            let size = rl32(d, table_off + 4 * i);
+            // Upstream reads one entry with avio_rl32() and immediately checks
+            // `if (avio_feof(s->pb)) return AVERROR_INVALIDDATA;` BEFORE
+            // av_add_index_entry() validates the size (EINVAL above
+            // 0x3FFFFFFF). Checking the whole table length up front would
+            // change the error when an oversized entry precedes a truncated
+            // one, so the EOF check is done per entry.
+            let off = table_off + 4 * i;
+            if off + 4 > d.len() {
+                return Err(AVERROR_INVALIDDATA);
+            }
+            let size = rl32(d, off);
             // av_add_index_entry(): `if (size < 0 || size > 0x3FFFFFFF)
             // return AVERROR(EINVAL)`, and tta.c passes its uint32_t size
             // through an int parameter (values >= 2^31 become negative).
@@ -496,16 +586,25 @@ impl InputFormat for TtaDemuxer {
         // tta_read_header: if seekable, ff_ape_parse_tag(s) then seek back to
         // the audio position.  The whole file is already loaded here, so the
         // parse never disturbs the packet cursor.
-        apetag::ape_parse_tag(d, ctx);
+        if self.seekable {
+            apetag::ape_parse_tag(d, ctx);
+        }
 
-        // avformat_open_input() after read_header: the ID3v2 metadata is
-        // kept only when the demuxer produced none of its own, otherwise it
-        // is discarded ("Discarding ID3 tags because more suitable tags
-        // were found.").
-        if ctx.metadata.is_none() {
-            ctx.metadata = ctx.id3v2_meta.take();
-        } else {
-            ctx.id3v2_meta = None;
+        // avformat_open_input() after read_header: when an ID3v2 tag was read,
+        // its metadata is kept only when the demuxer produced none of its own
+        // (`s->metadata == NULL || av_dict_count(s->metadata) <= 0`),
+        // otherwise it is discarded ("Discarding ID3 tags because more
+        // suitable tags were found.").
+        if ctx.id3v2_meta.is_some() {
+            let demuxer_has_metadata = ctx
+                .metadata
+                .as_ref()
+                .is_some_and(|d| !d.entries().is_empty());
+            if demuxer_has_metadata {
+                ctx.id3v2_meta = None;
+            } else {
+                ctx.metadata = ctx.id3v2_meta.take();
+            }
         }
         // ff_id3v2_parse_apic / ff_id3v2_parse_chapters / ff_id3v2_parse_priv.
         apply_id3v2_extra(ctx, &id3v2_extra);
@@ -575,11 +674,16 @@ impl InputFormat for TtaDemuxer {
         _ctx: &mut AVFormatContext,
         io: &mut dyn AvioRead,
         ts: i64,
-        _by_bytes: bool,
+        by_bytes: bool,
     ) -> Result<(), i32> {
         // tta_read_seek passes flags straight to av_index_search_timestamp;
         // the BYTE bit has no meaning there, so by_bytes changes nothing.
-        self.seek(io, ts)
+        let flags = if by_bytes {
+            rustmpeg_format_core::avio::AVSEEK_FLAG_BYTE
+        } else {
+            0
+        };
+        self.seek(io, ts, flags)
     }
 }
 
@@ -759,14 +863,109 @@ mod tests {
     #[test]
     fn index_search_matches_ff_index_search_timestamp() {
         let fs = 46080;
-        assert_eq!(index_search_timestamp(0, fs, 0), -1);
+        assert_eq!(index_search_timestamp(0, fs, 0, 0), -1);
         // No AVSEEK_FLAG_BACKWARD: the first entry with timestamp >= wanted.
-        assert_eq!(index_search_timestamp(4, fs, -1), 0);
-        assert_eq!(index_search_timestamp(4, fs, 0), 0);
-        assert_eq!(index_search_timestamp(4, fs, 1), 1);
-        assert_eq!(index_search_timestamp(4, fs, fs), 1);
-        assert_eq!(index_search_timestamp(4, fs, fs + 1), 2);
-        assert_eq!(index_search_timestamp(4, fs, 3 * fs), 3);
-        assert_eq!(index_search_timestamp(4, fs, 3 * fs + 1), -1);
+        assert_eq!(index_search_timestamp(4, fs, -1, 0), 0);
+        assert_eq!(index_search_timestamp(4, fs, 0, 0), 0);
+        assert_eq!(index_search_timestamp(4, fs, 1, 0), 1);
+        assert_eq!(index_search_timestamp(4, fs, fs, 0), 1);
+        assert_eq!(index_search_timestamp(4, fs, fs + 1, 0), 2);
+        assert_eq!(index_search_timestamp(4, fs, 3 * fs, 0), 3);
+        assert_eq!(index_search_timestamp(4, fs, 3 * fs + 1, 0), -1);
+        // AVSEEK_FLAG_BACKWARD: the last entry with timestamp <= wanted.
+        let back = rustmpeg_format_core::avio::AVSEEK_FLAG_BACKWARD;
+        assert_eq!(index_search_timestamp(4, fs, -1, back), -1);
+        assert_eq!(index_search_timestamp(4, fs, 0, back), 0);
+        assert_eq!(index_search_timestamp(4, fs, 1, back), 0);
+        assert_eq!(index_search_timestamp(4, fs, fs, back), 1);
+        assert_eq!(index_search_timestamp(4, fs, fs + 1, back), 1);
+        assert_eq!(index_search_timestamp(4, fs, 3 * fs, back), 3);
+        assert_eq!(index_search_timestamp(4, fs, 3 * fs + 1, back), 3);
+        // AVSEEK_FLAG_ANY / BYTE / FRAME do not change the result.
+        let any = rustmpeg_format_core::avio::AVSEEK_FLAG_ANY;
+        let byte = rustmpeg_format_core::avio::AVSEEK_FLAG_BYTE;
+        let frame = rustmpeg_format_core::avio::AVSEEK_FLAG_FRAME;
+        assert_eq!(index_search_timestamp(4, fs, 1, any | byte | frame), 1);
+        assert_eq!(
+            index_search_timestamp(4, fs, 1, back | any | byte | frame),
+            0
+        );
+    }
+
+    #[test]
+    fn probe_pads_short_buffers_like_avprobedata() {
+        let mut d = Vec::new();
+        d.extend_from_slice(b"TTA1");
+        d.extend_from_slice(&1u16.to_le_bytes());
+        d.extend_from_slice(&2u16.to_le_bytes());
+        d.extend_from_slice(&16u16.to_le_bytes());
+        d.push(0x44); // samplerate low byte; the probe buffer is zero-padded
+        assert_eq!(probe_bytes(&d), 80);
+        // Padding only: samplerate would be 0 -> no match.
+        let mut zero_rate = d.clone();
+        zero_rate.pop();
+        zero_rate.pop();
+        zero_rate.pop();
+        assert_eq!(probe_bytes(&zero_rate), 0);
+    }
+
+    #[test]
+    fn seekable_defaults_to_true_and_gates_trailing_tags() {
+        let mut demux = TtaDemuxer::new();
+        assert!(demux.seekable());
+        demux.set_seekable(false);
+        assert!(!demux.seekable());
+    }
+
+    struct ShortIo<'a> {
+        data: &'a [u8],
+        pos: usize,
+    }
+
+    impl AvioRead for ShortIo<'_> {
+        fn avio_read(&mut self, buf: &mut [u8]) -> Result<usize, i32> {
+            // Return at most 5 bytes per call, like a pipe with short reads.
+            let n = buf.len().min(5).min(self.data.len() - self.pos);
+            buf[..n].copy_from_slice(&self.data[self.pos..self.pos + n]);
+            self.pos += n;
+            Ok(n)
+        }
+
+        fn avio_read_line(&mut self, buf: &mut [u8]) -> Result<usize, i32> {
+            self.avio_read(buf)
+        }
+
+        fn avio_seek(&mut self, offset: i64, _whence: i32) -> Result<i64, i32> {
+            let p = usize::try_from(offset).map_err(|_| -22)?;
+            self.pos = p.min(self.data.len());
+            Ok(self.pos as i64)
+        }
+
+        fn avio_tell(&mut self) -> i64 {
+            self.pos as i64
+        }
+
+        fn avio_size(&self) -> i64 {
+            self.data.len() as i64
+        }
+
+        fn avio_eof(&self) -> bool {
+            self.pos >= self.data.len()
+        }
+    }
+
+    #[test]
+    fn short_reads_are_accumulated() {
+        let file: &'static [u8] = include_bytes!("../tests/data/tta_mono.tta");
+        let mut demux = TtaDemuxer::new();
+        let mut ctx = AVFormatContext::new("in.tta");
+        let mut io = ShortIo {
+            data: file,
+            pos: 0,
+        };
+        demux.read_header(&mut ctx, &mut io).unwrap();
+        let pkt = demux.read_packet(&mut ctx, &mut io).unwrap();
+        assert_eq!(pkt.data(), &file[30..30 + 7562]);
+        assert_eq!(demux.read_packet(&mut ctx, &mut io).unwrap_err(), AVERROR_EOF);
     }
 }

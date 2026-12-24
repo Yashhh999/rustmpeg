@@ -11,8 +11,9 @@
 //! Limit: C stores the raw ID3v1 bytes in the dictionary; Rust strings are
 //! UTF-8, so bytes are mapped 1:1 as Latin-1 (`u8 as char`) and invalid
 //! sequences are therefore not byte-preserved.  The C reader requires a
-//! seekable `AVIOContext`; this port always has the whole file in memory, so
-//! it is applied unconditionally (same convention as the APEv2 parser).
+//! seekable `AVIOContext`; `TtaDemuxer::seekable` carries that flag
+//! (`TtaDemuxer::set_seekable`) and gates the call in
+//! `TtaDemuxer::read_header` (same convention as the APEv2 parser).
 
 use rustmpeg_util::opt::{av_dict_set, av_dict_set_int, AVDictionary};
 

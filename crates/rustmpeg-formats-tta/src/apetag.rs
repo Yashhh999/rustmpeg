@@ -17,9 +17,10 @@
 //! Documented limits (no `todo!()`):
 //! * `AVDictionary` values are Rust `String`s; the C code keeps raw bytes in
 //!   the dictionary (`av_dict_set` stops at the first NUL either way).
-//! * The local `AvioRead` trait has no seekability query, so the demuxer
-//!   parses a tag whenever the loaded file ends with a valid APE footer
-//!   (upstream gates the call on `pb->seekable & AVIO_SEEKABLE_NORMAL`).
+//! * `ape_parse_tag` itself parses a tag whenever the given bytes end with a
+//!   valid APE footer; `TtaDemuxer::read_header` gates the call on
+//!   `TtaDemuxer::seekable` (upstream gates it on
+//!   `pb->seekable & AVIO_SEEKABLE_NORMAL`).
 
 use std::fmt::Write as _;
 

@@ -122,6 +122,36 @@ fn tta_oversized_frame_size_is_einval() {
 }
 
 #[test]
+fn tta_seek_table_error_order_eof_vs_einval() {
+    // Two-frame header (2 * 46080 samples) with a truncated seek table.
+    // Upstream checks `avio_feof(pb)` inside the loop right after reading
+    // each entry and only then calls av_add_index_entry (which validates the
+    // size), so an oversized entry followed by a missing one yields EINVAL,
+    // while a valid entry followed by a missing one yields INVALIDDATA.
+    let mut header = MONO[..22].to_vec();
+    header[14..18].copy_from_slice(&(2u32 * 46_080).to_le_bytes());
+    fix_header_crc(&mut header);
+
+    // Entry 0 = 0x40000000 (oversized), entry 1 missing -> EINVAL wins.
+    let mut data = header.clone();
+    data.extend_from_slice(&0x4000_0000u32.to_le_bytes());
+    assert_eq!(open(&data).unwrap_err(), -22);
+
+    // Entry 0 valid, entry 1 missing -> INVALIDDATA from the EOF check.
+    let mut data = header.clone();
+    data.extend_from_slice(&7_562u32.to_le_bytes());
+    assert_eq!(open(&data).unwrap_err(), AVERROR_INVALIDDATA);
+
+    // Complete table with an oversized entry still yields EINVAL before the
+    // CRC is even read.
+    let mut data = header;
+    data.extend_from_slice(&0x4000_0000u32.to_le_bytes());
+    data.extend_from_slice(&0u32.to_le_bytes());
+    data.extend_from_slice(&0u32.to_le_bytes()); // stored table CRC
+    assert_eq!(open(&data).unwrap_err(), -22);
+}
+
+#[test]
 fn tta_header_crc_error_is_invalid() {
     // ffprobe 9.1: "Header CRC error".
     let mut data = MONO.to_vec();

@@ -15,7 +15,7 @@
 //! `timestamp >= ts` wins, and `by_bytes` is ignored just like
 //! `tta_read_seek` ignores the `AVSEEK_FLAG_BYTE` bit.
 
-use rustmpeg_format_core::avio::MemoryIo;
+use rustmpeg_format_core::avio::{MemoryIo, AVSEEK_FLAG_BACKWARD, AVSEEK_FLAG_BYTE};
 use rustmpeg_format_core::context::{AVFormatContext, InputFormat as _};
 use rustmpeg_formats_tta::TtaDemuxer;
 use rustmpeg_util::{AVPacket, AVERROR_EOF};
@@ -150,4 +150,41 @@ fn tta_seek_by_bytes_is_ignored() {
         .unwrap();
     let pkt = demux.read_packet(&mut ctx, &mut io).unwrap();
     check_packet(&pkt, &refs[1], "by_bytes");
+}
+
+#[test]
+fn tta_read_seek_flags_backward_selects_previous_entry() {
+    let refs = reference();
+    // One tick into frame 2 (between frame 2 and frame 3): forward selects
+    // frame 3, backward selects frame 2.
+    let (mut demux, mut ctx, mut io) = open();
+    demux.read_seek_flags(&mut io, refs[2].pts + 1, 0).unwrap();
+    let pkt = demux.read_packet(&mut ctx, &mut io).unwrap();
+    check_packet(&pkt, &refs[3], "forward between frames");
+
+    let (mut demux, mut ctx, mut io) = open();
+    demux
+        .read_seek_flags(&mut io, refs[2].pts + 1, AVSEEK_FLAG_BACKWARD)
+        .unwrap();
+    let pkt = demux.read_packet(&mut ctx, &mut io).unwrap();
+    check_packet(&pkt, &refs[2], "backward between frames");
+
+    // BYTE is ignored by the search, BACKWARD is honoured.
+    let (mut demux, mut ctx, mut io) = open();
+    demux
+        .read_seek_flags(
+            &mut io,
+            refs[2].pts + 1,
+            AVSEEK_FLAG_BACKWARD | AVSEEK_FLAG_BYTE,
+        )
+        .unwrap();
+    let pkt = demux.read_packet(&mut ctx, &mut io).unwrap();
+    check_packet(&pkt, &refs[2], "backward+byte between frames");
+
+    // Before the first frame: backward has no entry -> -1.
+    let (mut demux, mut ctx, mut io) = open();
+    assert_eq!(
+        demux.read_seek_flags(&mut io, -1, AVSEEK_FLAG_BACKWARD),
+        Err(-1)
+    );
 }
