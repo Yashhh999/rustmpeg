@@ -7,7 +7,8 @@
 //! - MPEG audio header (`mpegaudiodecheader.c`)
 //! - AC-3/E-AC-3 header (`ac3_parser.c`/`ac3tab.c` frame size table)
 //! - DVD LPCM substream header (`pcm-dvd.c`)
-//! - DTS core header (`dca.c` sample-rate table)
+//! - DTS core header (`dca.c` `ff_dca_parse_core_frame_header` and
+//!   `dca_sample_rate_tab.h`)
 
 use rustmpeg_codec_core::codec_id::*;
 use rustmpeg_format_core::context::AVStream;
@@ -284,47 +285,88 @@ const DTS_SAMPLE_RATES: [i32; 16] = [
     0, 8000, 16000, 32000, 0, 0, 11025, 22050, 44100, 0, 0, 12000, 24000, 48000, 96000, 192000,
 ];
 
-/// Parse a DTS core frame header at `buf[0]` (`0x7FFE8001`).
+/// `ff_dca_bits_per_sample[8]` (dca.c).
+const DTS_BITS_PER_SAMPLE: [u8; 8] = [16, 16, 20, 20, 0, 24, 24, 0];
+
+/// `DCA_CORE_FRAME_HEADER_SIZE` (dca.h).
+const DCA_CORE_FRAME_HEADER_SIZE: usize = 18;
+
+/// Channel count per `audio_mode` (`prm_ch_to_spkr_map` / `audio_mode_ch_mask`
+/// in dca_core.c): mono, dual-mono, stereo (3 variants), 3.0, 2.1, 3.1, 2.2,
+/// 5.0.
+const DTS_AUDIO_MODE_CHANNELS: [i32; 10] = [1, 2, 2, 2, 2, 3, 3, 4, 4, 5];
+
+/// Parse a DTS core frame header at `buf[0]` (`0x7FFE8001`), following
+/// `ff_dca_parse_core_frame_header` (libavcodec/dca.c) field order and
+/// validation.
 #[must_use]
 pub fn parse_dts_header(buf: &[u8]) -> Option<DtsHeader> {
-    if buf.len() < 12 {
+    if buf.len() < DCA_CORE_FRAME_HEADER_SIZE {
         return None;
     }
-    if buf[0] != 0x7f || buf[1] != 0xfe || buf[2] != 0x80 || buf[3] != 0x01 {
+    if u32::from_be_bytes([buf[0], buf[1], buf[2], buf[3]]) != 0x7FFE_8001 {
         return None;
     }
     let mut bits = BitReader::new(&buf[4..]);
-    let _frame_type = bits.read(1)?;
-    let _deficit = bits.read(5)?;
-    let _crc = bits.read(1)?;
-    let npcm = bits.read(7)?;
+    let _normal_frame = bits.read(1)?;
+    let deficit_samples = bits.read(5)? + 1;
+    if deficit_samples != 32 {
+        return None;
+    }
+    let crc_present = bits.read(1)?;
+    let npcmblocks = bits.read(7)? + 1;
+    if npcmblocks & 7 != 0 {
+        return None;
+    }
+    let frame_size = bits.read(14)? + 1;
+    if frame_size < 96 {
+        return None;
+    }
+    let audio_mode = bits.read(6)? as usize;
+    if audio_mode >= DTS_AUDIO_MODE_CHANNELS.len() {
+        return None;
+    }
     let sfreq = bits.read(4)? as usize;
-    let nblks = bits.read(5)?;
-    let fsize = bits.read(14)?;
-    let amode = bits.read(6)?;
     let sample_rate = DTS_SAMPLE_RATES[sfreq];
     if sample_rate == 0 {
         return None;
     }
-    let channels = match amode {
-        0 => 1,
-        1 => 2,
-        2 => 2,
-        3 => 2,
-        4 => 2,
-        5 => 2,
-        6 => 2,
-        7 => 2,
-        8 => 2,
-        9 => 2,
-        _ => 2,
-    };
-    let _ = npcm;
+    let _br_code = bits.read(5)?;
+    let reserved = bits.read(1)?;
+    if reserved != 0 {
+        return None;
+    }
+    let _drc_present = bits.read(1)?;
+    let _ts_present = bits.read(1)?;
+    let _aux_present = bits.read(1)?;
+    let _hdcd_master = bits.read(1)?;
+    let _ext_audio_type = bits.read(3)?;
+    let _ext_audio_present = bits.read(1)?;
+    let _sync_ssf = bits.read(1)?;
+    let lfe_present = bits.read(2)?;
+    if lfe_present == 3 {
+        return None;
+    }
+    let _predictor_history = bits.read(1)?;
+    if crc_present != 0 {
+        let _crc = bits.read(16)?;
+    }
+    let _filter_perfect = bits.read(1)?;
+    let _encoder_rev = bits.read(4)?;
+    let _copy_hist = bits.read(2)?;
+    let pcmr_code = bits.read(3)? as usize;
+    if DTS_BITS_PER_SAMPLE[pcmr_code] == 0 {
+        return None;
+    }
+    let _sumdiff_front = bits.read(1)?;
+    let _sumdiff_surround = bits.read(1)?;
+    let _dn_code = bits.read(4)?;
+
     Some(DtsHeader {
         sample_rate,
-        channels,
-        frame_size: fsize as usize + 1,
-        samples: (nblks + 1) * 32,
+        channels: DTS_AUDIO_MODE_CHANNELS[audio_mode],
+        frame_size: frame_size as usize,
+        samples: npcmblocks * 32,
     })
 }
 
@@ -611,6 +653,70 @@ mod tests {
         assert_eq!(h.sample_rate, 48000);
         assert_eq!(h.frame_size, 512);
         assert_eq!(h.samples, 1536);
+    }
+
+    #[test]
+    fn dts_core_header_parses_and_validates() {
+        // First 18 bytes of a real DCA core frame from
+        // tests/fixtures/oracle_mux_dts.vob: mono, 48 kHz, 256 bytes,
+        // 16 PCM blocks = 512 samples.
+        let hdr: [u8; 18] = [
+            0x7f, 0xfe, 0x80, 0x01, 0xfc, 0x3c, 0x0f, 0xf0, 0x34, 0xc0, 0x01, 0x38, 0x00, 0x01,
+            0xef, 0x83, 0x26, 0x04,
+        ];
+        let h = parse_dts_header(&hdr).expect("valid DTS core header");
+        assert_eq!(h.sample_rate, 48000);
+        assert_eq!(h.channels, 1);
+        assert_eq!(h.frame_size, 256);
+        assert_eq!(h.samples, 512);
+
+        assert!(parse_dts_header(&hdr[..17]).is_none(), "short header");
+        let mut bad_sync = hdr;
+        bad_sync[3] = 0x02;
+        assert!(parse_dts_header(&bad_sync).is_none(), "bad sync");
+
+        // Rewrite a 4-bit field at bit offset `start` (after the sync word)
+        // and repack.
+        let set_field = |base: [u8; 18], start: usize, width: usize, value: u32| -> [u8; 18] {
+            let mut bits: Vec<u8> = base[4..]
+                .iter()
+                .flat_map(|b| (0..8).map(move |i| (b >> (7 - i)) & 1))
+                .collect();
+            for i in 0..width {
+                bits[start + i] = ((value >> (width - 1 - i)) & 1) as u8;
+            }
+            let mut out = base;
+            for (i, chunk) in bits.chunks(8).enumerate() {
+                let mut b = 0u8;
+                for bit in chunk {
+                    b = (b << 1) | bit;
+                }
+                out[4 + i] = b;
+            }
+            out
+        };
+
+        // Field offsets after sync: normal(1), deficit(5), crc(1),
+        // npcmblocks(7), frame_size(14), audio_mode(6), sr_code(4).
+        assert!(
+            parse_dts_header(&set_field(hdr, 34, 4, 4)).is_none(),
+            "invalid sr_code"
+        );
+        assert!(
+            parse_dts_header(&set_field(hdr, 28, 6, 10)).is_none(),
+            "invalid audio_mode"
+        );
+        assert!(
+            parse_dts_header(&set_field(hdr, 14, 14, 94)).is_none(),
+            "frame_size < 96"
+        );
+        assert!(
+            parse_dts_header(&set_field(hdr, 1, 5, 30)).is_none(),
+            "deficit != 32"
+        );
+        // Valid modifications keep the header parseable.
+        let h2 = parse_dts_header(&set_field(hdr, 34, 4, 12)).expect("24 kHz still valid");
+        assert_eq!(h2.sample_rate, 24000);
     }
 
     #[test]

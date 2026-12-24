@@ -47,6 +47,16 @@
 //!
 //! The interleaving queue (`av_interleaved_write_frame`) lives outside the
 //! muxer upstream as well: packets are written in the order they are given.
+//!
+//! # Oracle coverage of the codec-specific paths
+//!
+//! `tests/mpegps_mux_ext_oracle.rs` and `tests/mpegps_mux_oracle.rs` cover
+//! byte-identical MPEG-1 system, VCD (including zero padding sectors), VOB,
+//! SVCD and DVD/NAV output with MP2, AC-3, DTS, LPCM, PCM-DVD and raw
+//! s16be LPCM, plus the MPEG-2 PES extension (P-STD buffer size, scale
+//! 0x4000 for MPEG audio ids and 0x6000 for all other ids). MLP and TrueHD
+//! are rejected with `AVERROR_PATCHWELCOME` exactly like upstream (verified
+//! against the ffmpeg 9.1 oracle's exit code and error message).
 
 use std::collections::VecDeque;
 

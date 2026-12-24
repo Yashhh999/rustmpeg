@@ -28,10 +28,10 @@ use rustmpeg_codec_core::codec_id::*;
 use rustmpeg_codec_core::codec_par::ChannelLayout;
 use rustmpeg_format_core::avio::AvioRead;
 use rustmpeg_format_core::context::{AVFormatContext, InputFormat, discard};
-use rustmpeg_util::{AV_NOPTS_VALUE, AVERROR_EOF, AVERROR_INVALIDDATA, AVPacket};
+use rustmpeg_util::{AV_NOPTS_VALUE, AVERROR_EOF, AVERROR_INVALIDDATA, AVPacket, av_rescale};
 
 use crate::elementary;
-use crate::parsers::{ElementarySplitter, SplitOutput};
+use crate::parsers::{ElementarySplitter, SplitOutput, is_relative};
 
 // mpeg.h
 pub const PACK_START_CODE: i32 = 0x0000_01ba;
@@ -74,6 +74,11 @@ pub const AVPROBE_SCORE_EXTENSION: i32 = 50;
 
 /// `FFERROR_REDO`: internal "restart header scan" sentinel.
 const FFERROR_REDO: i32 = -0x4f44_4552; // FFERRTAG('R','E','D','O')
+
+/// `AV_PTS_WRAP_*` (libavutil/avutil.h).
+const AV_PTS_WRAP_IGNORE: i32 = 0;
+const AV_PTS_WRAP_ADD_OFFSET: i32 = 1;
+const AV_PTS_WRAP_SUB_OFFSET: i32 = 2;
 
 /// `AV_PKT_DATA_MPEGTS_STREAM_ID`-style side data is not emitted by mpegps.
 const _: () = ();
@@ -118,6 +123,12 @@ pub struct MpegPsDemuxer {
     /// report EOF, e.g. file-backed IO).
     io_eof: bool,
     eof: bool,
+    /// `AVFormatContext.correct_ts_overflow` (default 1).
+    correct_ts_overflow: bool,
+    /// Per-stream `FFStream.pts_wrap_reference` (`demux.c` update_wrap_reference).
+    pts_wrap_reference: Vec<i64>,
+    /// Per-stream `FFStream.pts_wrap_behavior`.
+    pts_wrap_behavior: Vec<i32>,
 }
 
 impl Default for MpegPsDemuxer {
@@ -136,6 +147,9 @@ impl MpegPsDemuxer {
             parsing: true,
             io_eof: false,
             eof: false,
+            correct_ts_overflow: true,
+            pts_wrap_reference: Vec::new(),
+            pts_wrap_behavior: Vec::new(),
         }
     }
 
@@ -143,6 +157,13 @@ impl MpegPsDemuxer {
     /// Disabled output matches `ffprobe -fflags +noparse+nofillin`.
     pub fn set_parsing(&mut self, enabled: bool) {
         self.parsing = enabled;
+    }
+
+    /// `AVFormatContext.correct_ts_overflow` (default true): unwrap 33-bit
+    /// PES timestamps that sit just before a wrap point into negative values,
+    /// like `update_wrap_reference`/`wrap_timestamp` in `libavformat/demux.c`.
+    pub fn set_correct_ts_overflow(&mut self, enabled: bool) {
+        self.correct_ts_overflow = enabled;
     }
 
     /// Expose the internal `MpegDemuxContext` for tests/tools.
@@ -1039,6 +1060,220 @@ impl MpegPsDemuxer {
         }
         self.splitters.clear();
     }
+    // ----- timestamp wrap handling (libavformat/demux.c) -----
+
+    /// `av_find_program_from_stream`.
+    fn find_program_from_stream(
+        ctx: &AVFormatContext,
+        last: Option<usize>,
+        s: i32,
+    ) -> Option<usize> {
+        let mut last = last;
+        for i in 0..ctx.programs.len() {
+            if Some(i) == last {
+                last = None;
+            } else if last.is_none()
+                && ctx.programs[i]
+                    .stream_index
+                    .iter()
+                    .any(|&idx| idx == s as u32)
+            {
+                return Some(i);
+            }
+        }
+        None
+    }
+
+    /// `av_find_default_stream_index` (libavformat/avformat.c).
+    fn find_default_stream_index(ctx: &AVFormatContext) -> i32 {
+        if ctx.streams.is_empty() {
+            return -1;
+        }
+        let mut best_stream = 0i32;
+        let mut best_score = i32::MIN;
+        let attached_pic = rustmpeg_format_core::context::disposition::ATTACHED_PIC;
+        for (i, st) in ctx.streams.iter().enumerate() {
+            let mut score = 0i32;
+            if st.codecpar.codec_type == AVMEDIA_TYPE_VIDEO {
+                if st.disposition & attached_pic != 0 {
+                    score -= 400;
+                }
+                if st.codecpar.width != 0 && st.codecpar.height != 0 {
+                    score += 50;
+                }
+                score += 25;
+            }
+            if st.codecpar.codec_type == AVMEDIA_TYPE_AUDIO && st.codecpar.sample_rate != 0 {
+                score += 50;
+            }
+            if st.codec_info_nb_frames != 0 {
+                score += 12;
+            }
+            if st.discard != discard::ALL {
+                score += 200;
+            }
+            if score > best_score {
+                best_score = score;
+                best_stream = i as i32;
+            }
+        }
+        best_stream
+    }
+
+    /// `wrap_timestamp`: undo a 33-bit wrap when that gives negative
+    /// timestamps near the start of a stream.
+    fn wrap_timestamp(&self, ctx: &AVFormatContext, si: usize, timestamp: i64) -> i64 {
+        let Some(st) = ctx.streams.get(si) else {
+            return timestamp;
+        };
+        let behavior = self
+            .pts_wrap_behavior
+            .get(si)
+            .copied()
+            .unwrap_or(AV_PTS_WRAP_IGNORE);
+        let reference = self
+            .pts_wrap_reference
+            .get(si)
+            .copied()
+            .unwrap_or(AV_NOPTS_VALUE);
+        if behavior != AV_PTS_WRAP_IGNORE
+            && st.pts_wrap_bits < 64
+            && reference != AV_NOPTS_VALUE
+            && timestamp != AV_NOPTS_VALUE
+        {
+            let wrap = (1u64 << st.pts_wrap_bits) as i64;
+            if behavior == AV_PTS_WRAP_ADD_OFFSET && timestamp < reference {
+                return timestamp.wrapping_add(wrap);
+            } else if behavior == AV_PTS_WRAP_SUB_OFFSET && timestamp >= reference {
+                return timestamp.wrapping_sub(wrap);
+            }
+        }
+        timestamp
+    }
+
+    /// `update_wrap_reference`: establish the wrap reference/behavior.
+    /// Returns true when the reference was newly established for this stream.
+    fn update_wrap_reference(
+        &mut self,
+        ctx: &mut AVFormatContext,
+        si: usize,
+        pkt: &AVPacket,
+    ) -> bool {
+        if si >= ctx.streams.len() {
+            return false;
+        }
+        if self.pts_wrap_reference.len() < ctx.streams.len() {
+            self.pts_wrap_reference
+                .resize(ctx.streams.len(), AV_NOPTS_VALUE);
+            self.pts_wrap_behavior
+                .resize(ctx.streams.len(), AV_PTS_WRAP_IGNORE);
+        }
+        let mut reference = if pkt.dts != AV_NOPTS_VALUE {
+            pkt.dts
+        } else {
+            pkt.pts
+        };
+        let bits = ctx.streams[si].pts_wrap_bits;
+        if self.pts_wrap_reference[si] != AV_NOPTS_VALUE
+            || bits >= 63
+            || reference == AV_NOPTS_VALUE
+            || !self.correct_ts_overflow
+        {
+            return false;
+        }
+        reference &= (1i64 << bits) - 1;
+
+        let tb = ctx.streams[si].time_base;
+        let rescale_60s = av_rescale(60, i64::from(tb.den), i64::from(tb.num));
+        let mut pts_wrap_reference = reference.wrapping_sub(rescale_60s);
+        let wrap = 1i64 << bits;
+        let eighth = 1i64.wrapping_shl(((bits - 3) & 63) as u32);
+        let mut pts_wrap_behavior = if reference < wrap.wrapping_sub(eighth)
+            || reference < wrap.wrapping_sub(rescale_60s)
+        {
+            AV_PTS_WRAP_ADD_OFFSET
+        } else {
+            AV_PTS_WRAP_SUB_OFFSET
+        };
+
+        let first_program = Self::find_program_from_stream(ctx, None, si as i32);
+        if first_program.is_none() {
+            let default_stream_index = Self::find_default_stream_index(ctx);
+            if default_stream_index < 0 {
+                return false;
+            }
+            let default_sti = default_stream_index as usize;
+            if self.pts_wrap_reference[default_sti] == AV_NOPTS_VALUE {
+                for i in 0..ctx.streams.len() {
+                    if Self::find_program_from_stream(ctx, None, i as i32).is_some() {
+                        continue;
+                    }
+                    self.pts_wrap_reference[i] = pts_wrap_reference;
+                    self.pts_wrap_behavior[i] = pts_wrap_behavior;
+                }
+            } else {
+                self.pts_wrap_reference[si] = self.pts_wrap_reference[default_sti];
+                self.pts_wrap_behavior[si] = self.pts_wrap_behavior[default_sti];
+            }
+        } else {
+            let mut program = first_program;
+            while let Some(pi) = program {
+                if ctx.programs[pi].pts_wrap_reference != AV_NOPTS_VALUE {
+                    pts_wrap_reference = ctx.programs[pi].pts_wrap_reference;
+                    pts_wrap_behavior = ctx.programs[pi].pts_wrap_behavior;
+                    break;
+                }
+                program = Self::find_program_from_stream(ctx, program, si as i32);
+            }
+
+            // update every program with differing pts_wrap_reference
+            let mut program = first_program;
+            while let Some(pi) = program {
+                if ctx.programs[pi].pts_wrap_reference != pts_wrap_reference {
+                    let indexes = ctx.programs[pi].stream_index.clone();
+                    for i in indexes {
+                        let i = i as usize;
+                        if i < ctx.streams.len() {
+                            if self.pts_wrap_reference.len() <= i {
+                                self.pts_wrap_reference.resize(i + 1, AV_NOPTS_VALUE);
+                                self.pts_wrap_behavior.resize(i + 1, AV_PTS_WRAP_IGNORE);
+                            }
+                            self.pts_wrap_reference[i] = pts_wrap_reference;
+                            self.pts_wrap_behavior[i] = pts_wrap_behavior;
+                        }
+                    }
+                    ctx.programs[pi].pts_wrap_reference = pts_wrap_reference;
+                    ctx.programs[pi].pts_wrap_behavior = pts_wrap_behavior;
+                }
+                program = Self::find_program_from_stream(ctx, program, si as i32);
+            }
+        }
+        true
+    }
+
+    /// `update_timestamps`: unwrap the raw packet's PTS/DTS before parsing.
+    fn update_timestamps(&mut self, ctx: &mut AVFormatContext, pkt: &mut AVPacket) {
+        let si = pkt.stream_index as usize;
+        if si >= ctx.streams.len() {
+            return;
+        }
+        let changed = self.update_wrap_reference(ctx, si, pkt);
+        if changed
+            && self
+                .pts_wrap_behavior
+                .get(si)
+                .copied()
+                .unwrap_or(AV_PTS_WRAP_IGNORE)
+                == AV_PTS_WRAP_SUB_OFFSET
+        {
+            let start_time = ctx.streams[si].start_time;
+            if !is_relative(start_time) {
+                ctx.streams[si].start_time = self.wrap_timestamp(ctx, si, start_time);
+            }
+        }
+        pkt.dts = self.wrap_timestamp(ctx, si, pkt.dts);
+        pkt.pts = self.wrap_timestamp(ctx, si, pkt.pts);
+    }
 }
 
 /// Result of `mpegps_read_pes_header`.
@@ -1118,7 +1353,10 @@ impl InputFormat for MpegPsDemuxer {
                 return Err(AVERROR_EOF);
             }
             match self.read_raw_packet(ctx, io) {
-                Ok(raw) => self.process_raw_packet(ctx, raw),
+                Ok(mut raw) => {
+                    self.update_timestamps(ctx, &mut raw);
+                    self.process_raw_packet(ctx, raw);
+                }
                 Err(e) if e == FFERROR_REDO => {}
                 Err(e) if e == AVERROR_EOF => {
                     self.eof = true;
@@ -1541,5 +1779,92 @@ mod tests {
         let mut io = MemoryIo::from_slice(&[]);
         d.read_header(&mut ctx, &mut io).unwrap();
         assert_eq!(d.read_packet(&mut ctx, &mut io).unwrap_err(), AVERROR_EOF);
+    }
+
+    #[test]
+    fn pes_extension_private_data_skip_and_ext2_id() {
+        // PES extension flag 0x01 with pes_ext 0xB0: skip = ((0xB0 >> 4) &
+        // 0xb) = 0xb; skip += skip & 0x9 = 20 bytes. header_len = 1 + 20.
+        let payload = [0xde, 0xad, 0xbe, 0xef];
+        let mut body = vec![0x80, 0x01, 21, 0xB0];
+        body.extend((0..20u8).map(|i| i + 1));
+        body.extend_from_slice(&payload);
+        let mut data = vec![0x00, 0x00, 0x01, 0xe0];
+        data.extend_from_slice(&(body.len() as u16).to_be_bytes());
+        data.extend_from_slice(&body);
+
+        let mut d = MpegPsDemuxer::new();
+        let mut io = MemoryIo::from_slice(&data);
+        let h = d.read_pes_header(&mut io).unwrap();
+        assert_eq!(h.startcode, 0x1e0);
+        assert_eq!(h.len, payload.len() as i32);
+        assert_eq!(h.pts, AV_NOPTS_VALUE);
+        assert_eq!(h.dts, AV_NOPTS_VALUE);
+        let mut left = [0u8; 4];
+        rustmpeg_format_core::avio::AvioRead::avio_read(&mut io, &mut left).unwrap();
+        assert_eq!(left, payload);
+
+        // PES extension 2: ext2_len low bits != 0 reads id_ext and folds it
+        // into the stream id when the high bit is clear.
+        let make = |id_ext: u8| -> Vec<u8> {
+            let body = vec![0x80, 0x01, 0x03, 0x01, 0x01, id_ext, 0xaa, 0xbb];
+            let mut data = vec![0x00, 0x00, 0x01, 0xe0];
+            data.extend_from_slice(&(body.len() as u16).to_be_bytes());
+            data.extend_from_slice(&body);
+            data
+        };
+        let data = make(0x23);
+        let mut d = MpegPsDemuxer::new();
+        let mut io = MemoryIo::from_slice(&data);
+        let h = d.read_pes_header(&mut io).unwrap();
+        assert_eq!(h.startcode, 0xe023);
+        assert_eq!(h.len, 2);
+
+        let data = make(0x83);
+        let mut d = MpegPsDemuxer::new();
+        let mut io = MemoryIo::from_slice(&data);
+        let h = d.read_pes_header(&mut io).unwrap();
+        assert_eq!(h.startcode, 0x1e0);
+        assert_eq!(h.len, 2);
+    }
+
+    #[test]
+    fn negative_pes_timestamps_unwrapped_like_demux_c() {
+        let vpts = (1i64 << 33) - 3600;
+        let apts = (1i64 << 33) - 982;
+        let mut data = pack_mpeg1();
+        data.extend_from_slice(&pes(0xe0, false, Some(vpts), None, &[0x11, 0x22]));
+        data.extend_from_slice(&pes(
+            0xc0,
+            false,
+            Some(apts),
+            None,
+            &[0xff, 0xfd, 0x84, 0x00],
+        ));
+
+        let mut d = MpegPsDemuxer::new();
+        d.set_parsing(false);
+        let mut ctx = AVFormatContext::new("t.mpg");
+        let mut io = MemoryIo::from_slice(&data);
+        d.read_header(&mut ctx, &mut io).unwrap();
+        let v = d.read_packet(&mut ctx, &mut io).unwrap();
+        assert_eq!(v.pts, -3600);
+        assert_eq!(v.dts, -3600);
+        let a = d.read_packet(&mut ctx, &mut io).unwrap();
+        assert_eq!(a.pts, -982);
+        assert_eq!(a.dts, -982);
+
+        let mut d = MpegPsDemuxer::new();
+        d.set_parsing(false);
+        d.set_correct_ts_overflow(false);
+        let mut ctx = AVFormatContext::new("t.mpg");
+        let mut io = MemoryIo::from_slice(&data);
+        d.read_header(&mut ctx, &mut io).unwrap();
+        let v = d.read_packet(&mut ctx, &mut io).unwrap();
+        assert_eq!(v.pts, vpts);
+        assert_eq!(v.dts, vpts);
+        let a = d.read_packet(&mut ctx, &mut io).unwrap();
+        assert_eq!(a.pts, apts);
+        assert_eq!(a.dts, apts);
     }
 }

@@ -9,13 +9,15 @@
 //! - `mpegvideo_parser.c` (`mpeg1_find_frame_end`, header extraction)
 //! - `mpegaudio_parser.c`
 //! - `ac3_parser.c` + `aac_ac3_parser.c` (AC-3/E-AC-3 only)
+//! - `dca_parser.c` (`dca_find_frame_end`, `dca_parse`; core/EXSS frame
+//!   delimiters, initial-padding skip, core header duration/sample rate)
 //! - `compute_pkt_fields`, `compute_frame_duration`, `update_initial_durations`,
 //!   `update_initial_timestamps`, `select_from_pts_buffer`
 
 use rustmpeg_codec_core::codec_id::*;
 use rustmpeg_util::{
     AV_NOPTS_VALUE, AVPacket, AVRational, AvRounding, av_add_stable, av_mul_q, av_reduce,
-    av_rescale_q_rnd,
+    av_rescale, av_rescale_q_rnd,
 };
 
 use crate::elementary::{parse_ac3_header, parse_mpga_header};
@@ -38,6 +40,13 @@ const EXT_START_CODE: u32 = 0x1b5;
 const AV_PICTURE_TYPE_NONE: i32 = 0;
 const AV_PICTURE_TYPE_I: i32 = 1;
 const AV_PICTURE_TYPE_B: i32 = 3;
+
+// DCA sync words (`libavcodec/dca_syncwords.h`).
+const DCA_SYNCWORD_CORE_BE: u32 = 0x7FFE_8001;
+const DCA_SYNCWORD_CORE_LE: u32 = 0xFE7F_0180;
+const DCA_SYNCWORD_CORE_14B_BE: u32 = 0x1FFF_E800;
+const DCA_SYNCWORD_CORE_14B_LE: u32 = 0xFF1F_00E8;
+const DCA_SYNCWORD_SUBSTREAM: u32 = 0x6458_2025;
 
 pub(crate) fn is_relative(ts: i64) -> bool {
     ts > RELATIVE_TS_BASE - (1 << 48)
@@ -242,6 +251,11 @@ struct ParserState {
     remaining_size: i32,
     need_next_header: i32,
     state64: u64,
+    // DCA parser (`dca_parser.c`)
+    dca_lastmarker: u32,
+    dca_size: i32,
+    dca_framesize: i32,
+    dca_startpos: u32,
 }
 
 impl Default for ParserState {
@@ -285,6 +299,10 @@ impl Default for ParserState {
             remaining_size: 0,
             need_next_header: 0,
             state64: 0,
+            dca_lastmarker: 0,
+            dca_size: 0,
+            dca_framesize: 0,
+            dca_startpos: 0,
         }
     }
 }
@@ -637,6 +655,213 @@ fn ac3_parse(ps: &mut ParserState, buf: &[u8], codec_id: i32) -> (i32, Option<Ve
     (i, Some(out))
 }
 
+// ---------------------------------------------------------------------------
+// DCA parser (`libavcodec/dca_parser.c`)
+// ---------------------------------------------------------------------------
+
+fn dca_is_core_marker(state: u64) -> bool {
+    ((state & 0xFFFF_FFFF_F0FF) == ((u64::from(DCA_SYNCWORD_CORE_14B_LE) << 16) | 0xF007))
+        || ((state & 0xFFFF_FFFF_FFF0) == ((u64::from(DCA_SYNCWORD_CORE_14B_BE) << 16) | 0x07F0))
+        || ((state & 0xFFFF_FFFF_00FC) == ((u64::from(DCA_SYNCWORD_CORE_LE) << 16) | 0x00FC))
+        || ((state & 0xFFFF_FFFF_FC00) == ((u64::from(DCA_SYNCWORD_CORE_BE) << 16) | 0xFC00))
+}
+
+fn dca_is_exss_marker(state: u64) -> bool {
+    (state & 0xFFFF_FFFF) == u64::from(DCA_SYNCWORD_SUBSTREAM)
+}
+
+fn dca_is_marker(state: u64) -> bool {
+    dca_is_core_marker(state) || dca_is_exss_marker(state)
+}
+
+fn dca_core_marker(state: u64) -> u32 {
+    ((state >> 16) & 0xFFFF_FFFF) as u32
+}
+
+fn dca_exss_marker(state: u64) -> u32 {
+    (state & 0xFFFF_FFFF) as u32
+}
+
+fn dca_state_le(state: u64) -> u64 {
+    ((state & 0xFF00_FF00) >> 8) | ((state & 0x00FF_00FF) << 8)
+}
+
+fn dca_state_14(state: u64) -> u64 {
+    ((state & 0x3FFF_0000) >> 8) | ((state & 0x0000_3FFF) >> 6)
+}
+
+fn dca_core_framesize(state: u64) -> i32 {
+    (((state >> 4) & 0x3FFF) + 1) as i32
+}
+
+fn dca_exss_framesize(state: u64) -> i32 {
+    if state & 0x20_0000_0000 != 0 {
+        (((state >> 5) & 0xF_FFFF) + 1) as i32
+    } else {
+        (((state >> 13) & 0x0_FFFF) + 1) as i32
+    }
+}
+
+/// `dca_find_frame_end` (dca_parser.c): returns the position of the first
+/// byte of the next frame, or `END_NOT_FOUND`.
+fn dca_find_frame_end(ps: &mut ParserState, buf: &[u8]) -> i32 {
+    let buf_size = buf.len();
+    let mut start_found = ps.pc.frame_start_found;
+    let mut state = ps.pc.state64;
+    let mut size = ps.dca_size;
+    let mut i = 0usize;
+
+    if start_found == 0 {
+        while i < buf_size {
+            size += 1;
+            state = (state << 8) | u64::from(buf[i]);
+            if dca_is_marker(state)
+                && (ps.dca_lastmarker == 0
+                    || ps.dca_lastmarker == dca_core_marker(state)
+                    || ps.dca_lastmarker == DCA_SYNCWORD_SUBSTREAM)
+            {
+                if ps.dca_lastmarker == 0 {
+                    ps.dca_startpos = if dca_is_exss_marker(state) {
+                        (size - 4) as u32
+                    } else {
+                        (size - 6) as u32
+                    };
+                }
+                ps.dca_lastmarker = if dca_is_exss_marker(state) {
+                    dca_exss_marker(state)
+                } else {
+                    dca_core_marker(state)
+                };
+                start_found = 1;
+                size = 0;
+                i += 1;
+                break;
+            }
+            i += 1;
+        }
+    }
+
+    if start_found != 0 {
+        while i < buf_size {
+            size += 1;
+            state = (state << 8) | u64::from(buf[i]);
+            if start_found == 1 {
+                match ps.dca_lastmarker {
+                    DCA_SYNCWORD_CORE_BE => {
+                        if size == 2 {
+                            ps.dca_framesize = dca_core_framesize(state);
+                            start_found = 2;
+                        }
+                    }
+                    DCA_SYNCWORD_CORE_LE => {
+                        if size == 2 {
+                            ps.dca_framesize = dca_core_framesize(dca_state_le(state));
+                            start_found = 4;
+                        }
+                    }
+                    DCA_SYNCWORD_CORE_14B_BE => {
+                        if size == 4 {
+                            ps.dca_framesize = dca_core_framesize(dca_state_14(state));
+                            start_found = 4;
+                        }
+                    }
+                    DCA_SYNCWORD_CORE_14B_LE => {
+                        if size == 4 {
+                            ps.dca_framesize =
+                                dca_core_framesize(dca_state_14(dca_state_le(state)));
+                            start_found = 4;
+                        }
+                    }
+                    DCA_SYNCWORD_SUBSTREAM => {
+                        if size == 6 {
+                            ps.dca_framesize = dca_exss_framesize(state);
+                            start_found = 4;
+                        }
+                    }
+                    _ => {}
+                }
+                i += 1;
+                continue;
+            }
+
+            if start_found == 2 && dca_is_exss_marker(state) && ps.dca_framesize <= size + 2 {
+                ps.dca_framesize = size + 2;
+                start_found = 3;
+                i += 1;
+                continue;
+            }
+
+            if start_found == 3 {
+                if size == ps.dca_framesize + 4 {
+                    ps.dca_framesize += dca_exss_framesize(state);
+                    start_found = 4;
+                }
+                i += 1;
+                continue;
+            }
+
+            if ps.dca_framesize > size {
+                i += 1;
+                continue;
+            }
+
+            if dca_is_marker(state)
+                && (ps.dca_lastmarker == dca_core_marker(state)
+                    || ps.dca_lastmarker == DCA_SYNCWORD_SUBSTREAM)
+            {
+                ps.pc.frame_start_found = 0;
+                ps.pc.state64 = u64::MAX;
+                ps.dca_size = 0;
+                return if dca_is_exss_marker(state) {
+                    i as i32 - 3
+                } else {
+                    i as i32 - 5
+                };
+            }
+            i += 1;
+        }
+    }
+
+    ps.pc.frame_start_found = start_found;
+    ps.pc.state64 = state;
+    ps.dca_size = size;
+    END_NOT_FOUND
+}
+
+/// `dca_parse` (dca_parser.c): split one frame and read its duration/sample
+/// rate from the DTS core header (`ff_dca_parse_core_frame_header`).
+fn dca_parse(ps: &mut ParserState, buf: &[u8]) -> (i32, Option<Vec<u8>>) {
+    let next = dca_find_frame_end(ps, buf);
+    let (out, next_orig) = match ps.pc.combine_frame(next, buf) {
+        Some(v) => v,
+        None => return (buf.len() as i32, None),
+    };
+    let mut out = out;
+    // Skip initial padding written before the first sync word.
+    if out.len() > ps.dca_startpos as usize {
+        out.drain(..ps.dca_startpos as usize);
+    }
+    ps.dca_startpos = 0;
+
+    if let Some(h) = crate::elementary::parse_dts_header(&out) {
+        if ps.sample_rate == 0 {
+            ps.sample_rate = h.sample_rate;
+        }
+        ps.duration = if h.sample_rate != 0 {
+            av_rescale(
+                i64::from(h.samples),
+                i64::from(ps.sample_rate),
+                i64::from(h.sample_rate),
+            )
+        } else {
+            0
+        };
+    } else {
+        ps.duration = 0;
+    }
+    (next_orig, Some(out))
+}
+
 /// Elementary splitter for one stream.
 pub struct ElementarySplitter {
     ps: ParserState,
@@ -660,6 +885,7 @@ enum SplitKind {
     MpegVideo,
     MpegAudio,
     Ac3,
+    Dca,
 }
 
 /// Output of a splitter push.
@@ -679,6 +905,7 @@ impl ElementarySplitter {
             AV_CODEC_ID_MPEG1VIDEO | AV_CODEC_ID_MPEG2VIDEO => SplitKind::MpegVideo,
             AV_CODEC_ID_MP1 | AV_CODEC_ID_MP2 | AV_CODEC_ID_MP3 => SplitKind::MpegAudio,
             AV_CODEC_ID_AC3 | AV_CODEC_ID_EAC3 => SplitKind::Ac3,
+            AV_CODEC_ID_DTS => SplitKind::Dca,
             _ => SplitKind::None,
         };
         if kind == SplitKind::None {
@@ -887,6 +1114,7 @@ impl ElementarySplitter {
             }
             SplitKind::MpegAudio => mpegaudio_parse(&mut self.ps, buf, self.codec_id),
             SplitKind::Ac3 => ac3_parse(&mut self.ps, buf, self.codec_id),
+            SplitKind::Dca => dca_parse(&mut self.ps, buf),
             SplitKind::None => (buf.len() as i32, None),
         };
 
@@ -1180,4 +1408,58 @@ impl ElementarySplitter {
 impl ParserState {
     // Extra fields used by compute_pkt_fields that live on ParserState in C
     // (they are FFStream members upstream; kept here for locality).
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dca_frame() -> Vec<u8> {
+        // 18-byte DCA core header from tests/fixtures/oracle_mux_dts.vob:
+        // mono, 48 kHz, frame size 256, 16 PCM blocks (512 samples).
+        let mut frame = vec![
+            0x7f, 0xfe, 0x80, 0x01, 0xfc, 0x3c, 0x0f, 0xf0, 0x34, 0xc0, 0x01, 0x38, 0x00, 0x01,
+            0xef, 0x83, 0x26, 0x04,
+        ];
+        frame.resize(256, 0);
+        frame
+    }
+
+    #[test]
+    fn dca_parser_splits_frames_and_interpolates_timestamps() {
+        let frame = dca_frame();
+        let mut data = Vec::new();
+        for _ in 0..3 {
+            data.extend_from_slice(&frame);
+        }
+        let mut raw = AVPacket::new(&data);
+        raw.stream_index = 0;
+        raw.pts = 9000;
+        raw.dts = 9000;
+        raw.time_base = AVRational::new(1, 90000);
+        raw.pos = 0;
+
+        let mut splitter =
+            ElementarySplitter::for_codec(AV_CODEC_ID_DTS, AVMEDIA_TYPE_AUDIO).expect("dca parser");
+        let mut pkts = match splitter.push(&raw) {
+            SplitOutput::Packets(p) => p,
+            SplitOutput::Passthrough => panic!("dca parser must split"),
+        };
+        assert_eq!(pkts.len(), 2, "two complete frames in the first push");
+        pkts.extend(splitter.flush());
+        assert_eq!(pkts.len(), 3, "flush emits the trailing frame");
+
+        for (i, p) in pkts.iter().enumerate() {
+            assert_eq!(p.size(), 256, "frame {i} size");
+            assert_eq!(p.data(), &frame[..], "frame {i} payload");
+            assert_eq!(p.duration, 960, "frame {i} duration (512/48000s)");
+            assert_eq!(
+                p.flags & rustmpeg_util::pkt_flag::KEY,
+                rustmpeg_util::pkt_flag::KEY,
+                "frame {i} key flag"
+            );
+        }
+        let pts: Vec<i64> = pkts.iter().map(|p| p.pts).collect();
+        assert_eq!(pts, vec![9000, 9960, 10920]);
+    }
 }
