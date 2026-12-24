@@ -23045,10 +23045,10 @@
    "c_file": "libavformat/framehash.c",
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-format-core/src/framehash.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-315: framehash.rs (format-core) - ff_framehash_write_header and channel-layout description. Traps: #sar uses AVStream.sample_aspect_ratio (not codecpar's); #software only when nb_streams > 0 and not bitexact; audio channel-layout description runs before the sample-rate lines; unknown media type prints (null)."
   },
   {
    "c_file": "libavformat/frmdec.c",
@@ -23252,10 +23252,10 @@
    "c_file": "libavformat/hashenc.c",
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-format-core/src/hashenc.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-315: hashenc.rs (format-core) - HashMuxer for hash/md5/streamhash/framehash/framemd5 plus HashContext/HashSlot, media type chars and the OutputFormat impl. Oracle: 21 tests in oracle_fmtcore10 (known MD5 digests, upstream byte outputs, CLI hash formats match system ffmpeg 9.1). Traps: framehash has no write_trailer (only hash/md5/streamhash do); framehash_init does NOT call av_hash_init (per-packet/extradata init); hash_print_extradata always uses hashes[0]; streamhash format_version<2 writes no header and prints i,<type>,<name>=<hex> in the trailer; framehash prints side data only when format_version>1; prefix snprintf widths 56/127 truncate. Limits: no AVOption tables (fields with defaults; md5 format_version defaults to 0), no coded_side_data suffix for streamhash, deinit as a method."
   },
   {
    "c_file": "libavformat/hca.c",
@@ -26411,10 +26411,10 @@
    "c_file": "libavformat/tee_common.c",
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-format-core/src/tee_common.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-315: tee_common.rs (format-core) - ff_tee_parse_slave_options. Traps: only a single leading '[' is skipped (extra ']' stays in the filename); on any parse error all options parsed so far are freed. Exact upstream messages verified against ffmpeg (No option found near ..., Unterminated slave options ...)."
   },
   {
    "c_file": "libavformat/teeproto.c",
