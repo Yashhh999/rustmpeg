@@ -23633,7 +23633,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-330: ip.rs (format-core) - ff_ip_check_source_lists, ff_ip_parse_sources/blocks, ff_ip_resolve_host. Oracle: gcc-compiled C harness + system getaddrinfo. Traps: compare_addr ignores ports; exclude wins over include; negative counts are truthy; parse helpers append and keep earlier tokens on error. Limits: SocketAddr model (hints preserved in signature only), log omitted."
   },
   {
    "c_file": "libavformat/ipfsgateway.c",
@@ -25370,7 +25370,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-330: rtmpdh.rs (format-core) - DH handshake helpers over a local BigNum (u32 limbs, Montgomery modexp). Oracle: Python big-int reference reproducing the GMP random loop and modexp, plus boundary checks. Traps: generate_public_key's while(!ret) effectively runs once; validation computes p-1 (not p-2 per comment) and rejects 1 and p-1; num_bytes is bn_num_bytes(p)-1 (127 for P1024); write returns EINVAL when absent/short; Montgomery subtraction must pad to modulus width."
   },
   {
    "c_file": "libavformat/rtmpdigest.c",
@@ -25379,7 +25379,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-330: rtmpdigest.rs (format-core) - ff_rtmp_calc_digest and ff_rtmp_calc_digest_pos. Oracle: Python hmac sha256 and hand-computed positions. Traps: gap <= 0 hashes src[..len]; gap > 0 hashes src[..gap] then src[gap+32..len]; pos = sum of four unsigned bytes % mod_val + add_val."
   },
   {
    "c_file": "libavformat/rtmphttp.c",

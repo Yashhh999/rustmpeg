@@ -4301,3 +4301,8 @@
 - Oracle: gcc-compiled verbatim release/9.1 C harnesses (block/bswap/videodsp incl. 16-bit template) with embedded FNV transcripts.
 - Traps: fill_block_tab[0] is 16-wide and [1] 8-wide, h<=0 writes nothing; bswap is unconditional (not host-endian) and negative len does nothing, in-place needs *_in_place; emulated_edge_mc takes the full picture at (0,0) plus signed src_x/src_y and clamps per pixel; videodsp 8-bit for bpc<=8, 16-bit for bpc>=9, 16-bit dims in pixels but strides in bytes.
 - Limits: C reference callbacks only (no arch SIMD init overrides); negative row offsets panic instead of addressing before a slice.
+
+## wave-330 - Format-core batch 12 (ip/rtmpdh/rtmpdigest) + swscale continuation 12 (664 fixtures) (2026-12-24)
+- [DONE] libavformat/ip.c, rtmpdh.c, rtmpdigest.c -> rustmpeg-format-core. 10 oracle tests (compiled C harness, Python big-int and HMAC references).
+- [DONE] swscale: packed YUV inputs (AYUV family, AYUV64, XV30/V30X, XV36, XV48, Y210/Y212/Y216) and packed float RGB inputs (RGBF32/RGBF16/RGBAF16) - 664 byte-exact fixtures now.
+- Traps: compare_addr ignores ports and negative counts are truthy; DH generate_public_key runs once, validation uses p-1 and rejects 1 and p-1, P1024 private is 1016 bits; digest gap skips exactly 32 bytes; swscale's packed-YUV input gate must be relaxed with the readers and 16-bit packed YUV feeds the 16-bit hscale with actual depth while 8-bit AYUV uses the 8-bit path with fast bilinear; XV48 reuses AYUV64 offsets minus alpha; float RGB is input-only upstream via the isAnyRGB srcBpc=16 rule.
