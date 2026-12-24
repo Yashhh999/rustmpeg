@@ -6,6 +6,8 @@
 
 #![forbid(unsafe_code)]
 
+pub mod ac3;
+pub mod audio_frame_queue;
 pub mod avcodec;
 pub mod bsf;
 pub mod canopus;
@@ -14,6 +16,7 @@ pub mod codec_id;
 pub mod codec_par;
 pub mod decode;
 pub mod encode;
+pub mod gain_map;
 pub mod hashtable;
 pub mod mpeg4audio;
 pub mod options;

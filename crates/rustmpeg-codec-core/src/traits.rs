@@ -302,7 +302,7 @@ fn par_sample_rate_tb(par: &AVCodecParameters) -> rustmpeg_util::AVRational {
 mod tests {
     use super::*;
     use crate::codec_id::*;
-    use crate::codec_par::ChannelLayout;
+    use crate::codec_par::{AVCodecParameters, ChannelLayout};
     use rustmpeg_util::*;
 
     #[test]
