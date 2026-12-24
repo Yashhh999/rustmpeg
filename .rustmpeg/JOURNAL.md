@@ -4204,3 +4204,8 @@
 - [DONE] formats-mp4: multiple stsd entries / pseudo_stream_id with NEW_EXTRADATA side data, and covr cover-art muxing. 8 new oracle tests matching ffprobe; multi-stsd and covr remuxes byte-identical; full crate exit 0.
 - Traps: EVC narrows fields to uint8/uint16 before checks; httpcookie trims the whole line before control checks and falls through from parse_time to day parsing; HLS file-entry order and ties-to-even rounding; MP4 stsc cursor must not advance on peeks and pseudo_stream_id is read before the codec tag overwrite.
 - Limits: HLS program_date_time uses UTC (std has no localtime_r); EVC has no CLI oracle; MP4 HEVC open-GOP key points not implemented.
+
+## wave-312 - SIMD batch 5: full-pel put/avg + median_sad/hf_noise/sum_abs_dctelem (2026-12-24)
+- hpeldsp put_pixels/avg_pixels (fpel.asm OP_PIXELS) and me_cmp median_sad8/16, hf_noise8/16, sum_abs_dctelem as AVX2 intrinsics with scalar references and runtime dispatch. 19 + 11 + 11 + 11 + 13 + 10 + 10 + 20 + 19 tests, EXIT=0, AVX2 active.
+- Traps: HADAMARD8_DIFF intentionally skipped (paddusw saturation, upstream FIXME - not bit-exact with C); accumulators use exact u32/u64 where asm paddw/paddusw would wrap/saturate (matching C int for all block sizes, verified above 64k); pabsw(-32768)=0x8000 handled via zero-extension so i16::MIN counts 32768; median_sad16 needs cross-lane previous word; hf_noise shifts in-register instead of reading past the row.
+- Limits: row-slice API with non-negative strides; h==0 returns 0, median_sad supports h==1, hf_noise needs h>=2.
