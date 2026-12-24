@@ -6719,10 +6719,10 @@
    "c_file": "libavcodec/itut35.c",
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-codec-core/src/itut35.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-307: itut35.rs in codec-core - ITU_T_T35_* constants, FFITUTT35, ff_itut_t35_parse_buffer with exact bytestream checked/unchecked semantics. Oracle: compiled C harness over 46 vectors (all country/provider branches, truncation, ignore=0, success=1, INVALIDDATA, untouched fields, country-code flag). Traps: an empty buffer returns 0 (unsupported country), [0xFF] returns INVALIDDATA; ATSC DTG1 consumes ONE byte after checking two remain; FFITUTT35 fields are untouched on 0/error. Limit: payload-to-struct/frame conversion helpers depend on other crates and are skipped."
   },
   {
    "c_file": "libavcodec/ivi.c",
@@ -9842,10 +9842,10 @@
    "c_file": "libavcodec/null.c",
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
-   "rust_module": "rustmpeg-codecs-video/src/null.rs",
+   "rust_module": "rustmpeg-codec-core/src/null.rs",
    "status": "DONE",
    "oracle": "PASS",
-   "notes": "wave-305: null.rs (NullDecoder/NullEncoder, video vnull half) - emits no packets/frames, EAGAIN until flush then EOF; matches ffmpeg 9.1 behavior recorded in tests/null/oracle.txt. Limit: audio anull codecs are in the audio crate."
+   "notes": "wave-307: null.rs in codec-core - vnull/anull decoder and encoder callbacks plus descriptors/registry (video counterpart lives in codecs-video). Oracle: compiled C harness + live ffmpeg -h decoder=vnull/anull / encoder=vnull/anull and encode runs, plus registry/open/send/receive paths. Traps: null_decode returns avpkt->size (not 0) and both overwrite got_frame/got_packet with 0; anull sample-format order includes s64/s64p between s32p and flt; local codec ids are dense rather than upstream's 0x10000 audio namespace so upstream static asserts could not all be reproduced."
   },
   {
    "c_file": "libavcodec/nuv.c",
@@ -13703,10 +13703,10 @@
    "c_file": "libavcodec/version.c",
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-codec-core/src/version.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-307: version.rs in codec-core - LIBAVCODEC_VERSION_* (63.24.100, matching the 9.1 oracle), LIBAVCODEC_IDENT, avcodec_version/configuration/license. Oracle: compiled C harness + live ffmpeg -version (libavcodec 63. 24. 100). Traps: avcodec_license() returns the bare license string (the C prefix trick indexes past the prefix); configuration returns the local build identity; the registered 9.1 branch head says 63.24.101 while the release binary says 63.24.100 (kept the oracle value)."
   },
   {
    "c_file": "libavcodec/videodsp.c",

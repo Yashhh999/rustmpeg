@@ -4182,3 +4182,9 @@
 - [DONE] libavformat/sbgdec.c -> formats-subs/src/sbg.rs (last unported libavformat format in the subtitle family). Also added AssMuxer::ignore_readorder, WebVttDemuxer::kind, MicroDvdDemuxer subfps. 6 new oracle tests (crate lib 104, all green exit 0); scratch deleted.
 - Oracle: 5 SBG scripts match ffprobe exactly (probe 33, ffwavesynth 8000 Hz stereo 1/8000, wrap 64, extradata CRC32s, 60 packet CRC32s); WebVTT kind dispositions, MicroDVD time bases and ASS readorder mode all match ffprobe/ffmpeg output byte-for-byte.
 - Traps: SBG mixed absolute/relative times use UTC NOW fallback; max_file_size == file size returns EFBIG (upstream eof_reached quirk); unsupported SBG features return PATCHWELCOME.
+
+## wave-307 - Codec-core batch 6: version.c, itut35.c, null.c (2026-12-24)
+- [DONE] 3 entries -> rustmpeg-codec-core. oracle_core6: 8 new tests green, whole crate green.
+- Oracle: compiled C harnesses for version/itut35/null, plus live ffmpeg -version, -h decoder=vnull/anull etc., and real encode runs; 46 ITU-T T.35 vectors.
+- Traps: avcodec_license has no prefix (the C prefix trick returns the bare string); empty T.35 buffer returns 0 while [0xFF] is INVALIDDATA and DTG1 consumes one byte after peeking two; null_decode returns avpkt->size and both null callbacks zero got_frame/got_packet.
+- Limits: configuration returns the local build identity; version triple follows the 9.1 oracle (63.24.100) not the registered branch head (63.24.101); T.35 payload conversion helpers skipped.

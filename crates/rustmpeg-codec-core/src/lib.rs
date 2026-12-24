@@ -18,7 +18,9 @@ pub mod decode;
 pub mod encode;
 pub mod gain_map;
 pub mod hashtable;
+pub mod itut35;
 pub mod mpeg4audio;
+pub mod null;
 pub mod options;
 pub mod packet;
 pub mod parser;
@@ -27,6 +29,7 @@ pub mod raw;
 pub mod rl;
 pub mod traits;
 pub mod utils;
+pub mod version;
 
 pub use codec_desc::{
     avcodec_descriptor_get, avcodec_descriptor_get_by_name, avcodec_descriptor_next,
