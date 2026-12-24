@@ -20,22 +20,32 @@
 //! in `parser_stage` where it is observable: MPEG audio / AC-3 / E-AC-3 / AAC
 //! frame splitting and video key flags.
 //!
-//! # Documented limits
+//! # Stream groups and DVB strings
 //!
-//! - `AVStreamGroup` handling (`create_stream_groups`, LCEVC/Dolby Vision
-//!   grouping): format-core has no stream-group API. The descriptors are
-//!   still parsed and their per-stream effects applied.
+//! - `AVStreamGroup` handling (`detect_bdmv_dovi_group`,
+//!   `create_stream_groups`, LCEVC/Dolby Vision grouping) is ported and
+//!   exposed through [`MpegTsDemuxer::stream_groups`] as
+//!   [`MpegTsStreamGroup`] values (format-core has no stream-group API, so the
+//!   list lives in the demuxer). Pending per-program groups follow the C
+//!   `struct StreamGroup` fields (type, id, dep_pid, stream indices).
 //! - Dolby Vision side data: `AVCodecParameters` has no `coded_side_data`
 //!   (where `mpegts.c` stores the `AV_PKT_DATA_DOVI_CONF` record); the parsed
 //!   configuration record is kept per stream and exposed through
 //!   [`MpegTsDemuxer::dovi_config`].
-//! - DVB string conversion (`getstr8` with `CONFIG_ICONV`): the byte-copy
-//!   fallback path is implemented (ASCII service names are identical).
+//! - DVB string conversion (`getstr8` with `CONFIG_ICONV`): ported in
+//!   `dvb_string.rs` for the encoding table used by `mpegts.c`, including
+//!   the `ISO-8859-x`, `UCS-2BE`, `UTF-8`, `GB2312`, `KSC_5601` and
+//!   empty-charset (Windows-1252) converters, and the `no_iconv:` raw-copy
+//!   fallback (used when conversion fails, e.g. for the `ISO6937` default
+//!   which the reference iconv build cannot open).
 //! - MPEG-4 SL/IOD descriptors: the descriptor structure and the SL
 //!   configuration are parsed (as in `mpegts.c`), and decoder-config
 //!   extradata synthesis is ported (`ff_mp4_read_dec_config_descr` from
 //!   `isom.c` + `avpriv_mpeg4audio_get_config2` from `mpeg4audio.c`, in
 //!   `mp4_descr.rs`) for the SL, FMC and M4OD section-filter paths.
+//! - `mpegts_get_pcr` (marked `av_unused` upstream and not referenced by the
+//!   `mpegts`/`mpegtsraw` demuxer tables; both use `mpegts_get_dts`) is not
+//!   ported (see `demux/seek.rs`).
 //! - Timestamp seek: the generic binary-search driver lives in
 //!   `libavformat/seek.c` (ported in `rustmpeg-format-core::seek`) and is
 //!   driven by `mpegts_get_dts` (the `read_timestamp` callback).
@@ -53,6 +63,7 @@ use rustmpeg_format_core::avio::AvioRead;
 use rustmpeg_format_core::context::{AVFormatContext, InputFormat};
 use rustmpeg_util::{AVPacket, AVRational, AV_NOPTS_VALUE, AVERROR_EOF, AVERROR_INVALIDDATA};
 
+mod dvb_string;
 mod mp4_descr;
 mod parser_stage;
 mod pes;
@@ -64,7 +75,10 @@ mod id3v2;
 #[cfg(test)]
 mod port_tests;
 
-pub use sections::{DoviConfig, MpegTsProgram};
+pub use sections::{
+    DoviConfig, MpegTsProgram, MpegTsStreamGroup, AV_STREAM_GROUP_PARAMS_DOLBY_VISION,
+    AV_STREAM_GROUP_PARAMS_LCEVC, AV_STREAM_GROUP_PARAMS_NONE,
+};
 
 // ---------------------------------------------------------------------------
 // Constants (mpegts.h / mpegts.c)
@@ -284,6 +298,7 @@ const AVPROBE_SCORE_STREAM_RETRY: i32 = 100 / 4 - 1;
 // POSIX errno value as used by AVERROR() on the reference platforms
 // (EAGAIN = 11).
 const AVERROR_EAGAIN: i32 = -11;
+const AVERROR_EINVAL: i32 = -22;
 
 // AVDiscard
 const AVDISCARD_NONE: i32 = -16;
@@ -410,7 +425,14 @@ fn parse_section_header(h: &mut SectionHeader, buf: &[u8], pp: &mut i64, p_end: 
     0
 }
 
-/// `getstr8` (non-iconv fallback path): length-prefixed string.
+/// `getstr8`: length-prefixed DVB text string, converted to UTF-8 through
+/// `dvb_string::convert()` (the `CONFIG_ICONV` path with the encoding table
+/// from `mpegts.c`). When the conversion fails, the raw bytes are copied
+/// (`no_iconv:`).
+///
+/// The C function returns a NUL-terminated `char *`; the only consumer
+/// (`sdt_cb`) passes it to `av_dict_set()`, which stops at the first NUL.
+/// Invalid UTF-8 bytes are rendered as U+FFFD (what ffprobe prints).
 fn getstr8(buf: &[u8], pp: &mut i64, p_end: i64) -> Option<String> {
     let mut p = *pp;
     let len = get8(buf, &mut p, p_end);
@@ -422,9 +444,16 @@ fn getstr8(buf: &[u8], pp: &mut i64, p_end: i64) -> Option<String> {
         return None;
     }
     let start = p as usize;
-    p += len as i64;
-    *pp = p;
-    Some(String::from_utf8_lossy(&buf[start..start + len]).into_owned())
+    let input = &buf[start..start + len];
+    let converted: Option<Vec<u8>> = if len > 0 {
+        dvb_string::convert(input)
+    } else {
+        None
+    };
+    let out = converted.unwrap_or_else(|| input.to_vec());
+    *pp = p + len as i64;
+    let end = out.iter().position(|&b| b == 0).unwrap_or(out.len());
+    Some(dvb_string::utf8_validate_lossy(&out[..end]))
 }
 
 /// Section/table callback kind (C function pointer).
@@ -565,6 +594,20 @@ struct StreamEntry {
     stream_identifier: i32,
 }
 
+/// `struct StreamGroup` of `ts->prg[]` (pending per-program stream groups; the
+/// published groups live in [`sections::MpegTsStreamGroup`] once
+/// `create_stream_groups()` has resolved them).
+#[derive(Clone, Default)]
+struct PendingStreamGroup {
+    /// `enum AVStreamGroupParamsType`.
+    group_type: i32,
+    id: i64,
+    /// PID of the linked dependency stream (Dolby Vision profile 7 EL).
+    dep_pid: i32,
+    /// Stream indices (C: `AVStream *streams[]`).
+    streams: Vec<i32>,
+}
+
 /// `struct Program` (`ts->prg[]`).
 #[derive(Clone, Default)]
 struct Program {
@@ -572,6 +615,7 @@ struct Program {
     pids: Vec<u32>,
     streams: Vec<StreamEntry>,
     nb_streams: usize,
+    stream_groups: Vec<PendingStreamGroup>,
     pmt_found: bool,
 }
 
@@ -689,6 +733,10 @@ pub struct MpegTsDemuxer {
     /// `AVFormatContext.programs` analogue.
     av_programs: Vec<MpegTsProgram>,
 
+    /// `AVFormatContext.stream_groups` analogue (Dolby Vision / LCEVC groups
+    /// created by `create_stream_groups()`).
+    stream_groups: Vec<sections::MpegTsStreamGroup>,
+
     /// Per-stream `FFStream` state (indexed like `AVFormatContext::streams`).
     stream_states: Vec<StreamState>,
 
@@ -747,6 +795,7 @@ impl MpegTsDemuxer {
             current_pid: 0,
             epg_stream: -1,
             av_programs: Vec::new(),
+            stream_groups: Vec::new(),
             stream_states: Vec::new(),
             probesize: 5_000_000,
             raw_pending: VecDeque::new(),
@@ -826,6 +875,16 @@ impl MpegTsDemuxer {
     #[must_use]
     pub fn programs(&self) -> &[MpegTsProgram] {
         &self.av_programs
+    }
+
+    /// `AVFormatContext.stream_groups` analogue: the LCEVC and Dolby Vision
+    /// groups created by `create_stream_groups()` (release/9.1 `mpegts.c`).
+    /// Populated for the descriptors handled by `ff_parse_mpeg2_descriptor`
+    /// (`DOVI_video_stream_descriptor`, `LCEVC_video_descriptor`,
+    /// `LCEVC_linkage_descriptor`) and by `detect_bdmv_dovi_group()`.
+    #[must_use]
+    pub fn stream_groups(&self) -> &[MpegTsStreamGroup] {
+        &self.stream_groups
     }
 
     /// Dolby Vision configuration record parsed for `stream_index`

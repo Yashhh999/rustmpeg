@@ -52,6 +52,32 @@ impl MpegTsProgram {
     }
 }
 
+/// `AVStreamGroupParamsType` values used by `mpegts.c` (libavformat/avformat.h).
+pub const AV_STREAM_GROUP_PARAMS_NONE: i32 = 0;
+pub const AV_STREAM_GROUP_PARAMS_LCEVC: i32 = 4;
+pub const AV_STREAM_GROUP_PARAMS_DOLBY_VISION: i32 = 6;
+
+/// `AVStreamGroup` analogue: a stream group created by `create_stream_groups()`
+/// from the LCEVC / Dolby Vision descriptors or by `detect_bdmv_dovi_group()`.
+/// `streams` holds `AVStream.index` values (`AVStream *` in C).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MpegTsStreamGroup {
+    /// `AVStreamGroup.index` (position in `AVFormatContext.stream_groups`).
+    pub index: usize,
+    /// `AVStreamGroup.id`.
+    pub id: i64,
+    /// `AVStreamGroup.type` (`AV_STREAM_GROUP_PARAMS_*`).
+    pub group_type: i32,
+    /// Stream indices in the group (`AVStreamGroup` entries).
+    pub streams: Vec<i32>,
+    /// `AVStreamGroupLayeredVideo.el_index` (LCEVC and Dolby Vision).
+    pub el_index: u32,
+    /// `AVStreamGroupLayeredVideo.width` (Dolby Vision: base layer width).
+    pub width: i32,
+    /// `AVStreamGroupLayeredVideo.height` (Dolby Vision: base layer height).
+    pub height: i32,
+}
+
 /// `AVDOVIDecoderConfigurationRecord` subset parsed from the Dolby Vision
 /// video stream descriptor (0xb0).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -593,6 +619,146 @@ impl MpegTsDemuxer {
         if self.pids.get(pcr_pid as usize).map_or(false, Option::is_none) {
             self.open_pcr_filter(pcr_pid as u16);
         }
+
+        if let Some(pi) = prg {
+            self.detect_bdmv_dovi_group(ctx, pi, prog_reg_desc);
+            self.create_stream_groups(ctx, pi);
+        }
+    }
+
+    /// `detect_bdmv_dovi_group`: UHD Blu-ray titles
+    /// signal a dual-PID Profile 7 Dolby Vision stream with the HDMV
+    /// registration descriptor and HEVC stream types on the fixed M2TS PIDs.
+    pub(super) fn detect_bdmv_dovi_group(
+        &mut self,
+        ctx: &AVFormatContext,
+        pi: usize,
+        prog_reg_desc: u32,
+    ) {
+        if prog_reg_desc != HDMV_WORD {
+            return;
+        }
+        if self.programs[pi].stream_groups.len() >= MAX_STREAMS_PER_PROGRAM {
+            return;
+        }
+        if self.programs[pi]
+            .stream_groups
+            .iter()
+            .any(|g| g.group_type == AV_STREAM_GROUP_PARAMS_DOLBY_VISION)
+        {
+            return;
+        }
+        let mut bl_st: Option<i32> = None;
+        let mut el_st: Option<i32> = None;
+        let nb_streams = self.programs[pi].nb_streams;
+        for entry in self.programs[pi].streams.iter().take(nb_streams) {
+            let idx = entry.idx;
+            if idx < 0 || idx as usize >= ctx.streams.len() {
+                continue;
+            }
+            let st = &ctx.streams[idx as usize];
+            if st.codecpar.codec_id != AV_CODEC_ID_HEVC {
+                continue;
+            }
+            if st.id == i32::from(M2TS_VIDEO_PID) {
+                bl_st = Some(idx);
+            } else if st.id == i32::from(M2TS_VIDEO_EL_PID) {
+                el_st = Some(idx);
+            }
+        }
+        if let (Some(bl), Some(el)) = (bl_st, el_st) {
+            let id = i64::from(ctx.streams[el as usize].id);
+            self.programs[pi]
+                .stream_groups
+                .push(PendingStreamGroup {
+                    group_type: AV_STREAM_GROUP_PARAMS_DOLBY_VISION,
+                    id,
+                    dep_pid: -1,
+                    streams: vec![bl, el],
+                });
+        }
+    }
+
+    /// `create_stream_groups`: resolve the pending per-program groups and
+    /// publish them into `stream_groups` (`AVFormatContext.stream_groups`).
+    pub(super) fn create_stream_groups(&mut self, ctx: &AVFormatContext, pi: usize) {
+        let pending = self.programs[pi].stream_groups.clone();
+        for grp in pending {
+            let mut streams = grp.streams.clone();
+
+            // The DOVI descriptor on a Profile 7 EL points at its base layer
+            // via dependency_pid. Resolve the BL now that all streams of the
+            // program have been added.
+            if grp.group_type == AV_STREAM_GROUP_PARAMS_DOLBY_VISION && streams.len() == 1 {
+                let nb_streams = self.programs[pi].nb_streams;
+                for entry in self.programs[pi].streams.iter().take(nb_streams) {
+                    let idx = entry.idx;
+                    if idx < 0 || idx as usize >= ctx.streams.len() {
+                        continue;
+                    }
+                    if idx == streams[0]
+                        || i64::from(ctx.streams[idx as usize].id) != i64::from(grp.dep_pid)
+                    {
+                        continue;
+                    }
+                    streams = vec![idx, streams[0]];
+                    break;
+                }
+            }
+
+            if streams.len() < 2 {
+                continue;
+            }
+            if self.stream_groups.iter().any(|sg| sg.id == grp.id) {
+                continue;
+            }
+
+            let mut sg = MpegTsStreamGroup {
+                index: self.stream_groups.len(),
+                id: grp.id,
+                group_type: grp.group_type,
+                streams: Vec::new(),
+                el_index: 0,
+                width: 0,
+                height: 0,
+            };
+            let last = streams.len() - 1;
+            let mut aborted = false;
+            for (j, &sid) in streams.iter().enumerate() {
+                // avformat_stream_group_add_stream(): returns EEXIST for a
+                // duplicate stream index; create_stream_groups() then removes
+                // the group it just created and continues.
+                if sg.streams.contains(&sid) {
+                    aborted = true;
+                    break;
+                }
+                sg.streams.push(sid);
+                match grp.group_type {
+                    AV_STREAM_GROUP_PARAMS_LCEVC => {
+                        if sid >= 0
+                            && (sid as usize) < ctx.streams.len()
+                            && ctx.streams[sid as usize].codecpar.codec_id == AV_CODEC_ID_LCEVC
+                        {
+                            sg.el_index = (sg.streams.len() - 1) as u32;
+                        }
+                    }
+                    AV_STREAM_GROUP_PARAMS_DOLBY_VISION => {
+                        if j == 0 && sid >= 0 && (sid as usize) < ctx.streams.len() {
+                            sg.width = ctx.streams[sid as usize].codecpar.width;
+                            sg.height = ctx.streams[sid as usize].codecpar.height;
+                        }
+                        if j == last {
+                            sg.el_index = (sg.streams.len() - 1) as u32;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            if aborted {
+                continue;
+            }
+            self.stream_groups.push(sg);
+        }
     }
 
     /// `is_pes_stream`.
@@ -865,6 +1031,7 @@ impl MpegTsDemuxer {
             pids: Vec::new(),
             streams: Vec::new(),
             nb_streams: 0,
+            stream_groups: Vec::new(),
             pmt_found: false,
         });
         self.programs.len() - 1
@@ -876,6 +1043,7 @@ impl MpegTsDemuxer {
         p.pids.clear();
         p.streams.clear();
         p.nb_streams = 0;
+        p.stream_groups.clear();
         p.pmt_found = false;
     }
 
@@ -1715,8 +1883,40 @@ impl MpegTsDemuxer {
                     dovi.dv_md_compression = 0;
                 }
                 self.stream_states[si].dovi = Some(dovi);
-                // Stream-group bookkeeping for Dolby Vision profile 7 is a
-                // documented limit (no AVStreamGroup in format-core).
+                // A Profile 7 dual-track EL stream points at its base layer via
+                // the descriptor's dependency_pid. Record a pending group
+                // entry, it will be resolved once all streams are available.
+                if dovi.dv_profile == 7
+                    && dovi.el_present_flag != 0
+                    && dovi.bl_present_flag == 0
+                    && dovi.dependency_pid >= 0
+                {
+                    if let Some(pi) = self.get_program(u32::from(prg_id)) {
+                        let existing = self.programs[pi].stream_groups.iter().position(|g| {
+                            g.group_type == AV_STREAM_GROUP_PARAMS_DOLBY_VISION
+                                && g.streams.first() == Some(&st)
+                        });
+                        let gi = match existing {
+                            Some(gi) => gi,
+                            None => {
+                                if self.programs[pi].stream_groups.len()
+                                    == MAX_STREAMS_PER_PROGRAM
+                                {
+                                    return AVERROR_EINVAL;
+                                }
+                                let id = i64::from(ctx.streams[si].id);
+                                self.programs[pi].stream_groups.push(PendingStreamGroup {
+                                    group_type: AV_STREAM_GROUP_PARAMS_DOLBY_VISION,
+                                    id,
+                                    dep_pid: -1,
+                                    streams: vec![st],
+                                });
+                                self.programs[pi].stream_groups.len() - 1
+                            }
+                        };
+                        self.programs[pi].stream_groups[gi].dep_pid = dovi.dependency_pid;
+                    }
+                }
             }
             EXTENSION_DESCRIPTOR => {
                 let ret = self.parse_mpeg2_extension_descriptor(
@@ -1817,27 +2017,90 @@ impl MpegTsDemuxer {
             }
             LCEVC_VIDEO_DESCRIPTOR => {
                 // LCEVC video descriptor
-                let _lcevc_stream_tag = get8(buf, pp, desc_end);
-                if self.get_program(u32::from(prg_id)).is_none() {
+                let lcevc_stream_tag = get8(buf, pp, desc_end);
+                let Some(pi) = self.get_program(u32::from(prg_id)) else {
                     return 0;
-                }
+                };
                 if ctx.streams[si].codecpar.codec_id != AV_CODEC_ID_LCEVC {
                     return AVERROR_INVALIDDATA;
                 }
-                // Stream group creation is a documented limit (no
-                // AVStreamGroup in format-core).
+                let tag = i64::from(lcevc_stream_tag);
+                let existing = self.programs[pi]
+                    .stream_groups
+                    .iter()
+                    .position(|g| {
+                        g.group_type == AV_STREAM_GROUP_PARAMS_LCEVC && g.id == tag
+                    });
+                let gi = match existing {
+                    Some(gi) => gi,
+                    None => {
+                        if self.programs[pi].stream_groups.len() == MAX_STREAMS_PER_PROGRAM {
+                            return AVERROR_EINVAL;
+                        }
+                        self.programs[pi].stream_groups.push(PendingStreamGroup {
+                            group_type: AV_STREAM_GROUP_PARAMS_LCEVC,
+                            id: tag,
+                            dep_pid: 0,
+                            streams: Vec::new(),
+                        });
+                        self.programs[pi].stream_groups.len() - 1
+                    }
+                };
+                let stg = &mut self.programs[pi].stream_groups[gi];
+                let existing_stream = stg.streams.iter().position(|&idx| {
+                    idx >= 0
+                        && (idx as usize) < ctx.streams.len()
+                        && ctx.streams[idx as usize].codecpar.codec_id == AV_CODEC_ID_LCEVC
+                });
+                if let Some(pos) = existing_stream {
+                    stg.streams[pos] = st;
+                } else {
+                    if stg.streams.len() == MAX_STREAMS_PER_PROGRAM {
+                        return AVERROR_EINVAL;
+                    }
+                    stg.streams.push(st);
+                }
             }
             LCEVC_LINKAGE_DESCRIPTOR => {
                 // LCEVC linkage descriptor
                 let num_lcevc_stream_tags = get8(buf, pp, desc_end);
-                if self.get_program(u32::from(prg_id)).is_none() {
+                let Some(pi) = self.get_program(u32::from(prg_id)) else {
                     return 0;
-                }
+                };
                 if ctx.streams[si].codecpar.codec_id == AV_CODEC_ID_LCEVC {
                     return AVERROR_INVALIDDATA;
                 }
                 for _ in 0..num_lcevc_stream_tags.max(0) {
-                    let _tag = get8(buf, pp, desc_end);
+                    let lcevc_stream_tag = get8(buf, pp, desc_end);
+                    let tag = i64::from(lcevc_stream_tag);
+                    let existing = self.programs[pi]
+                        .stream_groups
+                        .iter()
+                        .position(|g| {
+                            g.group_type == AV_STREAM_GROUP_PARAMS_LCEVC && g.id == tag
+                        });
+                    let gi = match existing {
+                        Some(gi) => gi,
+                        None => {
+                            if self.programs[pi].stream_groups.len() == MAX_STREAMS_PER_PROGRAM {
+                                return AVERROR_EINVAL;
+                            }
+                            self.programs[pi].stream_groups.push(PendingStreamGroup {
+                                group_type: AV_STREAM_GROUP_PARAMS_LCEVC,
+                                id: tag,
+                                dep_pid: 0,
+                                streams: Vec::new(),
+                            });
+                            self.programs[pi].stream_groups.len() - 1
+                        }
+                    };
+                    let stg = &mut self.programs[pi].stream_groups[gi];
+                    if !stg.streams.contains(&st) {
+                        if stg.streams.len() == MAX_STREAMS_PER_PROGRAM {
+                            return AVERROR_EINVAL;
+                        }
+                        stg.streams.push(st);
+                    }
                 }
             }
             _ => {}

@@ -21,6 +21,12 @@
 //! - `libavformat/isom.c` `ff_mp4_read_dec_config_descr` + `libavcodec/
 //!   mpeg4audio.c` AudioSpecificConfig parsing for MPEG-4 SL/IOD/FMC/M4OD
 //!   decoder-config extradata synthesis (`demux/mp4_descr.rs`)
+//! - `getstr8()` DVB text string conversion (`CONFIG_ICONV` encoding table,
+//!   UCS-2BE, UTF-8, GB2312, KSC_5601, ISO-8859-x and the raw-copy fallback)
+//!   in `demux/dvb_string.rs`
+//! - `detect_bdmv_dovi_group()` / `create_stream_groups()` and the LCEVC /
+//!   Dolby Vision stream-group bookkeeping exposed through
+//!   [`MpegTsDemuxer::stream_groups`] (`demux/sections.rs`)
 
 #![forbid(unsafe_code)]
 

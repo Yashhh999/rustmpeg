@@ -436,6 +436,167 @@ fn remux_oracle_h264_aac() {
 
 /// Default muxer settings (max_delay 700000 like ffmpeg CLI): oracle must
 /// accept the shifted timestamps and decode.
+/// Live oracle check for DVB text string conversion: compare our program
+/// metadata against `ffprobe 9.1 -show_programs` for `dvb_strings.ts`.
+#[test]
+fn oracle_dvb_strings_matches_ffprobe() {
+    let path = Path::new("tests/demux/dvb_strings.ts");
+    let data = std::fs::read(path).expect("read dvb_strings.ts");
+    let mut demux = MpegTsDemuxer::new();
+    let mut ctx = AVFormatContext::new("dvb_strings.ts");
+    let _pkts = our_packets(&mut demux, &mut ctx, &data);
+
+    let out = Command::new(ffprobe_path())
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-analyzeduration",
+            "0",
+            "-probesize",
+            "32",
+            "-show_entries",
+            "program=program_id,pmt_pid,pcr_pid:program_tags=service_name,service_provider",
+            "-of",
+            "csv=p=0",
+        ])
+        .arg(path)
+        .output()
+        .expect("run oracle ffprobe");
+    assert!(
+        out.status.success(),
+        "ffprobe failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let oracle: Vec<String> = String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter(|l| !l.is_empty())
+        .map(|l| l.replace(',', "|"))
+        .collect();
+    let ours: Vec<String> = demux
+        .programs()
+        .iter()
+        .map(|p| {
+            let get = |key: &str| {
+                p.metadata
+                    .iter()
+                    .find(|(k, _)| k == key)
+                    .map(|(_, v)| v.clone())
+                    .unwrap_or_default()
+            };
+            format!(
+                "{}|{}|{}|{}|{}",
+                p.id,
+                p.pmt_pid,
+                p.pcr_pid,
+                get("service_name"),
+                get("service_provider")
+            )
+        })
+        .collect();
+    assert_eq!(ours, oracle, "DVB string metadata vs ffprobe 9.1");
+}
+
+/// Live oracle check for stream groups: compare index/id/nb_streams/type and
+/// layered-video component fields against `ffprobe 9.1 -show_entries
+/// stream_group -of compact`.
+fn check_stream_groups_oracle(name: &str) {
+    let path = Path::new("tests/demux").join(name);
+    let data = std::fs::read(&path).expect("read fixture");
+    let mut demux = MpegTsDemuxer::new();
+    let mut ctx = AVFormatContext::new(name);
+    let _pkts = our_packets(&mut demux, &mut ctx, &data);
+
+    let out = Command::new(ffprobe_path())
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-show_entries",
+            "stream_group",
+            "-of",
+            "compact=p=0:nk=0",
+        ])
+        .arg(&path)
+        .output()
+        .expect("run oracle ffprobe");
+    assert!(
+        out.status.success(),
+        "ffprobe failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let mut oracle = Vec::new();
+    for line in String::from_utf8_lossy(&out.stdout).lines() {
+        if !line.starts_with("index=") || !line.contains("nb_streams=") {
+            continue;
+        }
+        let fields: Vec<&str> = line.split('|').collect();
+        let index = fields[0].trim_start_matches("index=");
+        let id = fields
+            .iter()
+            .find(|f| f.starts_with("id="))
+            .map(|f| f.trim_start_matches("id="))
+            .unwrap();
+        let nb_streams = fields
+            .iter()
+            .find(|f| f.starts_with("nb_streams="))
+            .map(|f| f.trim_start_matches("nb_streams="))
+            .unwrap();
+        let type_name = fields
+            .iter()
+            .find(|f| f.starts_with("type="))
+            .map(|f| f.trim_start_matches("type="))
+            .unwrap();
+        let comp_field = |key: &str| -> String {
+            fields
+                .iter()
+                .find_map(|f| {
+                    let marker = format!(":{key}=");
+                    f.find(&marker)
+                        .map(|pos| f[pos + marker.len()..].to_string())
+                })
+                .unwrap_or_else(|| "0".to_string())
+        };
+        oracle.push(format!(
+            "{index}|{id}|{nb_streams}|{type_name}|{}|{}|{}",
+            comp_field("el_index"),
+            comp_field("width"),
+            comp_field("height")
+        ));
+    }
+
+    let type_name = |t: i32| -> &'static str {
+        match t {
+            4 => "LCEVC (Split video and enhancement)",
+            6 => "Dolby Vision (Split base and enhancement layer)",
+            _ => "?",
+        }
+    };
+    let ours: Vec<String> = demux
+        .stream_groups()
+        .iter()
+        .map(|g| {
+            format!(
+                "{}|0x{:x}|{}|{}|{}|{}|{}",
+                g.index,
+                g.id,
+                g.streams.len(),
+                type_name(g.group_type),
+                g.el_index,
+                g.width,
+                g.height
+            )
+        })
+        .collect();
+    assert_eq!(ours, oracle, "{name}: stream groups vs ffprobe 9.1");
+}
+
+#[test]
+fn oracle_stream_groups_match_ffprobe() {
+    check_stream_groups_oracle("stream_groups.ts");
+    check_stream_groups_oracle("bdmv_dovi_group.ts");
+}
+
 #[test]
 fn mux_default_delay_oracle_decodes() {
     let data = fixture("oracle_mpeg2_mp2.ts");

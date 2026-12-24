@@ -15,8 +15,10 @@
 //!   the `AVSTREAM_PARSE_FULL` parser stage.
 //!
 //! Fixture matrix: mpeg2/mp2 (+language descriptor), h264/aac, hevc, ac3,
-//! multi-stream (mpeg2 + mp2 + ac3), MPEG-4 SL descriptor (IOD/SL) and M2TS
-//! (192-byte packets).
+//! multi-stream (mpeg2 + mp2 + ac3), MPEG-4 SL descriptor (IOD/SL), M2TS
+//! (192-byte packets), DVB text strings (UTF-8, ISO-8859-x, UCS-2BE,
+//! GB2312, KSC_5601, ACP, raw fallback) and LCEVC / Dolby Vision stream
+//! groups (descriptor-signalled and BDMV HDMV detection).
 //!
 //! The packet comparison is per stream: FFmpeg's parsers add a
 //! one-frame delay to some streams, so the cross-stream interleaving of
@@ -28,7 +30,10 @@
 //!   (`avctx->codec_id`), timestamp interpolation for frames without PTS and
 //!   the exact parser reordering delay are parser-stage behaviour outside
 //!   `mpegts.c` and are not compared here (the raw codec id is).
-//! - DVB string conversion (iconv) is not ported (see `demux` module docs).
+//! - DVB string conversion is ported in pure Rust (no `unsafe`/iconv): the
+//!   tables match the reference FFmpeg 9.1 iconv build on this system (see
+//!   `demux/dvb_string.rs`); the `ISO6937` default converter fails there and
+//!   takes the raw-copy fallback.
 //!
 //! `mpeg4_sl.ts` was produced by FFmpeg 9.1 (`testsrc2` + stereo 44100 Hz
 //! `sine`, mpeg2video + aac) and its PMT rewritten to carry an IOD descriptor
@@ -45,6 +50,9 @@ use std::path::{Path, PathBuf};
 use rustmpeg_codec_core::codec_id::*;
 use rustmpeg_format_core::avio::MemoryIo;
 use rustmpeg_format_core::context::{disposition, AVFormatContext, InputFormat, OutputFormat};
+use rustmpeg_formats_mpegts::demux::{
+    AV_STREAM_GROUP_PARAMS_DOLBY_VISION, AV_STREAM_GROUP_PARAMS_LCEVC,
+};
 use rustmpeg_formats_mpegts::{MpegTsDemuxer, MpegTsMuxer, MpegTsRawDemuxer};
 use rustmpeg_util::{av_md5_digest, pkt_flag, AVPacket, AVRational, AV_NOPTS_VALUE, AVERROR_EOF};
 
@@ -417,6 +425,16 @@ fn fixture_matrix_is_complete() {
     }
     assert!(fixture_dir().join("raw_pcr.raw.txt").exists());
     assert!(fixture_dir().join("mpeg4_sl.codec.txt").exists());
+    for name in [
+        "dvb_strings.ts",
+        "dvb_strings.programs.txt",
+        "stream_groups.ts",
+        "stream_groups.groups.txt",
+        "bdmv_dovi_group.ts",
+        "bdmv_dovi_group.groups.txt",
+    ] {
+        assert!(fixture_dir().join(name).exists(), "missing {name}");
+    }
 }
 
 #[test]
@@ -539,6 +557,87 @@ fn mpeg4_sl_decoder_config_matches_oracle() {
     assert_eq!(par.bit_rate, 96000);
     // mpegts.c: AAC + extradata -> need_parsing = 0, need_context_update = 1.
     assert_eq!(demux.need_parsing(1), 0);
+}
+
+// ---------------------------------------------------------------------------
+// DVB strings (getstr8) and stream groups
+// ---------------------------------------------------------------------------
+
+/// `index|id|type|streams|el_index|width|height` for every published group.
+fn stream_group_lines(demux: &MpegTsDemuxer) -> Vec<String> {
+    demux
+        .stream_groups()
+        .iter()
+        .map(|g| {
+            let streams: Vec<String> = g.streams.iter().map(i32::to_string).collect();
+            format!(
+                "{}|0x{:x}|{}|{}|{}|{}|{}",
+                g.index,
+                g.id,
+                g.group_type,
+                streams.join(","),
+                g.el_index,
+                g.width,
+                g.height
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn demux_dvb_strings() {
+    let data = fixture("dvb_strings.ts");
+    let (_ctx, demux, _pkts) = demux_all(&data);
+    assert_lines_eq(
+        "dvb_strings.ts: programs",
+        &program_lines(&demux),
+        &expectation("dvb_strings.programs.txt"),
+    );
+}
+
+#[test]
+fn demux_stream_groups() {
+    let data = fixture("stream_groups.ts");
+    let (ctx, demux, _pkts) = demux_all(&data);
+    assert_eq!(ctx.streams.len(), 4);
+    let groups = demux.stream_groups();
+    assert_eq!(groups.len(), 2);
+    assert_eq!(groups[0].group_type, AV_STREAM_GROUP_PARAMS_LCEVC);
+    assert_eq!(groups[0].id, 7);
+    assert_eq!(groups[0].streams, vec![0, 2]);
+    assert_eq!(groups[0].el_index, 1);
+    assert_eq!(groups[1].group_type, AV_STREAM_GROUP_PARAMS_DOLBY_VISION);
+    assert_eq!(groups[1].id, 0x103);
+    assert_eq!(groups[1].streams, vec![0, 3]);
+    assert_eq!(groups[1].el_index, 1);
+    assert_lines_eq(
+        "stream_groups.ts: groups",
+        &stream_group_lines(&demux),
+        &expectation("stream_groups.groups.txt"),
+    );
+    // The DOVI config is still exposed per stream.
+    let dovi = demux.dovi_config(3).expect("dovi config on EL stream");
+    assert_eq!(dovi.dv_profile, 7);
+    assert_eq!(dovi.el_present_flag, 1);
+    assert_eq!(dovi.bl_present_flag, 0);
+    assert_eq!(dovi.dependency_pid, 0x100);
+}
+
+#[test]
+fn demux_bdmv_dovi_group() {
+    let data = fixture("bdmv_dovi_group.ts");
+    let (_ctx, demux, _pkts) = demux_all(&data);
+    let groups = demux.stream_groups();
+    assert_eq!(groups.len(), 1);
+    assert_eq!(groups[0].group_type, AV_STREAM_GROUP_PARAMS_DOLBY_VISION);
+    assert_eq!(groups[0].id, 0x1015);
+    assert_eq!(groups[0].streams, vec![0, 1]);
+    assert_eq!(groups[0].el_index, 1);
+    assert_lines_eq(
+        "bdmv_dovi_group.ts: groups",
+        &stream_group_lines(&demux),
+        &expectation("bdmv_dovi_group.groups.txt"),
+    );
 }
 
 // ---------------------------------------------------------------------------
