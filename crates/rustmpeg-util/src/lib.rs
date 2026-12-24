@@ -30,6 +30,7 @@ pub mod downmix_info;
 pub mod film_grain_params;
 pub mod mastering_display_metadata;
 pub mod mem;
+pub mod metadata;
 pub mod parseutils;
 pub mod side_data;
 pub mod spherical;
@@ -44,6 +45,7 @@ pub mod hdr_dynamic_vivid_metadata;
 
 pub mod audio_fifo;
 pub mod avsscanf;
+pub mod codec_par;
 pub mod container_fifo;
 pub mod csp;
 pub mod detection_bbox;
@@ -88,6 +90,37 @@ pub use mastering_display_metadata::{
 pub use spherical::{
     av_spherical_alloc, av_spherical_from_name, av_spherical_projection_name,
     av_spherical_tile_bounds, AVSphericalMapping,
+};
+pub use codec_par::{
+    av_packet_side_data_add, av_packet_side_data_free, av_packet_side_data_get,
+    av_packet_side_data_name, av_packet_side_data_new, av_packet_side_data_remove,
+    avcodec_parameters_alloc, avcodec_parameters_copy, avcodec_parameters_free,
+    codec_parameters_copy_side_data, codec_parameters_reset, AVPacketSideData,
+    AVCodecParameters, AV_PKT_DATA_3D_REFERENCE_DISPLAYS, AV_PKT_DATA_A53_CC,
+    AV_PKT_DATA_AFD, AV_PKT_DATA_AMBIENT_VIEWING_ENVIRONMENT,
+    AV_PKT_DATA_AUDIO_SERVICE_TYPE, AV_PKT_DATA_CPB_PROPERTIES,
+    AV_PKT_DATA_DISPLAYMATRIX, AV_PKT_DATA_DOVI_CONF,
+    AV_PKT_DATA_DYNAMIC_HDR10_PLUS, AV_PKT_DATA_DYNAMIC_HDR_SMPTE_2094_APP5,
+    AV_PKT_DATA_ENCRYPTION_INFO, AV_PKT_DATA_ENCRYPTION_INIT_INFO, AV_PKT_DATA_EXIF,
+    AV_PKT_DATA_FALLBACK_TRACK, AV_PKT_DATA_FRAME_CROPPING, AV_PKT_DATA_GAIN_MAP_PARAMS,
+    AV_PKT_DATA_H263_MB_INFO, AV_PKT_DATA_HEVC_CONF, AV_PKT_DATA_IAMF_DEMIXING_INFO_PARAM,
+    AV_PKT_DATA_IAMF_MIX_GAIN_PARAM, AV_PKT_DATA_IAMF_RECON_GAIN_INFO_PARAM,
+    AV_PKT_DATA_ICC_PROFILE, AV_PKT_DATA_JP_DUALMONO, AV_PKT_DATA_LCEVC,
+    AV_PKT_DATA_MASTERING_DISPLAY_METADATA, AV_PKT_DATA_MATROSKA_BLOCKADDITIONAL,
+    AV_PKT_DATA_METADATA_UPDATE, AV_PKT_DATA_MPEGTS_STREAM_ID, AV_PKT_DATA_NB,
+    AV_PKT_DATA_NEW_EXTRADATA, AV_PKT_DATA_PALETTE, AV_PKT_DATA_PARAM_CHANGE,
+    AV_PKT_DATA_PRFT, AV_PKT_DATA_QUALITY_STATS, AV_PKT_DATA_REPLAYGAIN,
+    AV_PKT_DATA_RTCP_SR, AV_PKT_DATA_S12M_TIMECODE, AV_PKT_DATA_SKIP_SAMPLES,
+    AV_PKT_DATA_SPHERICAL, AV_PKT_DATA_STEREO3D, AV_PKT_DATA_STRINGS_METADATA,
+    AV_PKT_DATA_SUBTITLE_POSITION, AV_PKT_DATA_WEBVTT_IDENTIFIER,
+    AV_PKT_DATA_WEBVTT_SETTINGS, AV_INPUT_BUFFER_PADDING_SIZE, AVALPHA_MODE_NB,
+    AVALPHA_MODE_PREMULTIPLIED, AVALPHA_MODE_STRAIGHT, AVALPHA_MODE_UNSPECIFIED,
+    AV_CODEC_ID_NONE, AVMEDIA_TYPE_UNKNOWN, AV_FIELD_UNKNOWN, AV_LEVEL_UNKNOWN,
+    AV_PROFILE_UNKNOWN,
+};
+pub use metadata::{
+    av_dict_from_metadata, av_dict_from_metadata_with_flags, av_dict_metadata_get,
+    av_dict_to_metadata, Metadata,
 };
 pub use side_data::{
     av_frame_side_data_add, av_frame_side_data_clone, av_frame_side_data_desc,
