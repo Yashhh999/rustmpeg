@@ -143,6 +143,10 @@ pub mod r210;
 pub mod mjpeg;
 pub mod jpegls;
 pub mod speedhq;
+pub mod speedhqenc;
+pub use speedhqenc::SpeedHqEncoder;
+pub mod null;
+pub use null::{NullDecoder, NullEncoder};
 pub mod h261;
 pub mod h263;
 pub mod h263_tables;
@@ -337,6 +341,8 @@ pub use rtv1::Rtv1Decoder;
 
 pub mod dv;
 pub use dv::DvDecoder;
+pub mod dvenc;
+pub use dvenc::DvEncoder;
 
 pub mod m101;
 pub use m101::M101Decoder;
@@ -347,6 +353,8 @@ pub use truemotion2::TrueMotion2Decoder;
 pub mod svq1;
 pub mod svq1_tables;
 pub use svq1::Svq1Decoder;
+pub mod svq1enc;
+pub use svq1enc::Svq1Encoder;
 pub mod hqx;
 pub mod hqx_tables;
 pub use hqx::HqxDecoder;

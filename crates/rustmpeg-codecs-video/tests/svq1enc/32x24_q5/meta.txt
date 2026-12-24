@@ -1,0 +1,7 @@
+﻿width=32
+height=24
+pix_fmt=yuv410p
+qscale=5
+frames=2
+oracle: ffmpeg 9.1 -cpuflags 0 -f rawvideo -pix_fmt yuv410p -s 32x24 -r 25 -i in.yuv -c:v svq1 -g 1 -qscale:v 5 -threads 1 out.avi
+decode: ffmpeg 9.1 -cpuflags 0 -i out.avi -f rawvideo -pix_fmt yuv410p -

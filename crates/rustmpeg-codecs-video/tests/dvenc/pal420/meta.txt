@@ -1,0 +1,6 @@
+width=720
+height=576
+pix_fmt=yuv420p
+time_base=1/25
+frames=2
+frame_size=288000

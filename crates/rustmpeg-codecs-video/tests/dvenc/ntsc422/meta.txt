@@ -1,0 +1,6 @@
+width=720
+height=480
+pix_fmt=yuv422p
+time_base=1001/30000
+frames=1
+frame_size=240000

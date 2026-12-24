@@ -1,0 +1,7 @@
+width=64
+height=48
+pix_fmt=yuv420p
+qscale=10
+frames=1
+oracle: ffmpeg 9.1 -cpuflags 0 -f rawvideo -pix_fmt <pix_fmt> -s <W>x<H> -r 25 -i in.yuv -c:v speedhq -qscale:v <qscale> -threads 1 out.avi
+decode: ffmpeg 9.1 -cpuflags 0 -i out.avi -f rawvideo -pix_fmt <pix_fmt> -

@@ -1,0 +1,7 @@
+﻿Oracle: system ffmpeg 9.1 (libavcodec 63.24.100)
+ffmpeg -hide_banner -v error -f rawvideo -pix_fmt yuv420p -s 16x16 -r 25 -i in.yuv -c:v vnull -f null -
+exit 0, 0 packets emitted
+ffmpeg -hide_banner -v error -f rawvideo -pix_fmt yuv420p -s 16x16 -r 25 -i in.yuv -c:v vnull -f rawvideo out.bin
+exit 0, out.bin size 0
+ffmpeg -hide_banner -v error -f lavfi -i testsrc=size=16x16:rate=1 -frames:v 1 -c:v vnull -f null -
+exit 0, 0 frames decoded
