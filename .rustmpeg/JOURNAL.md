@@ -4289,3 +4289,9 @@
 - Fixes: shared TextReader r8 PUT_UTF8 byte count (av_log2, not bit length) affecting UTF-16 SRT/ASS/RealText/MCC, 32-bit int saturation for %d scanning and EventInfo.duration, WebVTT %u through int, MCC probe BOM sniffing and CR/LF line semantics, SAMI/SCC GET_UTF16 surrogate consumption, same-timestamp lookback in custom queue seek (SAMI/SCC/MicroDVD/JACOsub), SBG legacy read_seek ignores flags, ASS strtol clamps to 32-bit long.
 - Oracle: all 31 `ffmpeg -h demuxer/muxer` help blocks match byte-for-byte; UTF-16 SRT/ASS/RealText/MCC packets match ffprobe and SRT/ASS remuxes are byte-identical; %u/%d overflow cases match ffprobe. 126 lib + full suite green, exit 0.
 - Note: rustmpeg-util::av_opt_show2 omits the space before empty help strings (C prints " %s" whenever help != NULL); the test restores that one space in a documented helper.
+
+## wave-328 - NUT stream_index seek + full BMP tags; AIFF audit fixes; filter batch 68; FLAC ID3v2 parsing (2026-12-24)
+- NUT: read_seek_stream with stream_index (time base + index table; invalid index EINVAL) and the complete 458-entry ff_codec_bmp_tags. Remux with MPNG/FLV1/tga  is byte-identical; 51 tests.
+- AIFF: case-insensitive AIFC fourcc fallback (SOWT), exact-bps audio frame duration, full bits-per-sample table, ReplayGain export, corrected MONO/CHAN tag mappings, first-case-insensitive put_meta lookup. All new AIFC/ADPCM/5.0/ReplayGain/APIC fixtures match ffprobe and remux byte-identically.
+- Filters 68: bandpass, lowshelf, highshelf, tiltshelf, biquad -> the af_biquads.c family is now complete (88 oracle tests + 6 unit tests).
+- FLAC: full ID3v2 payload parsing with zlib-compressed frames, APIC/CHAP/PRIV, legacy COMM flag and the open_input merge rule; 4 new real fixtures match ffprobe in tag order (75 lib + 39 integration tests).
