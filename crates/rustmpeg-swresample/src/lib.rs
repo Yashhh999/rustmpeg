@@ -5,11 +5,19 @@
 //!
 //! Modules mirror the C files:
 //! - [`convert`] - `audioconvert.c`, `dsd2pcm.c`
-//! - [`rematrix`] - `rematrix.c`
-//! - [`dither`] - `dither.c`, `noise_shaping_data.c`
+//! - [`rematrix`] - `rematrix.c`, `rematrix_template.c`
+//! - [`dither`] - `dither.c`, `dither_template.c`, `noise_shaping_data.c`
 //! - [`resample`] / [`resample_dsp`] - `resample.c`, `resample_template.c`
-//! - [`context`] - `swresample.c`, `options.c`
+//! - [`context`] - `swresample.c`
+//! - [`options`] - `options.c` (the full `SwrContext` AVOption table and class)
+//! - [`frame`] - `swresample_frame.c` (`swr_config_frame` / `swr_convert_frame`)
+//! - [`version`] - `version.c` (`swresample_version` and friends)
 //! - [`channel_layout`] - the `libavutil/channel_layout.c` subset used here
+//!
+//! `reverse.c` and `log2_tab.c` are one-line includes of the libavutil files
+//! already ported as [`rustmpeg_util::ff_reverse`] and
+//! [`rustmpeg_util::FF_LOG2_TAB`]; `soxr_resample.c` is an external-library
+//! wrapper (soxr is not ported, see [`context`]).
 
 #![forbid(unsafe_code)]
 // Literal C ports: casts, magic constants and repeated small helpers are
@@ -43,10 +51,18 @@ pub mod channel_layout;
 pub mod context;
 pub mod convert;
 pub mod dither;
+pub mod frame;
+pub mod options;
 pub mod rematrix;
 pub mod resample;
 pub mod resample_dsp;
+pub mod version;
 
 pub use context::{channel_count, convert_packed, SwrContext, SWR_FLAG_RESAMPLE};
 pub use convert::{convert_buffer, convert_sample, pair_supported, silence_byte};
+pub use frame::{config_changed, swr_config_frame, swr_convert_frame};
+pub use options::{swr_alloc, swr_get_class, swr_get_option, swr_options, swr_set_option};
 pub use resample::{FilterBank, FilterType, ResampleContext, ResampleParams};
+pub use version::{
+    swresample_configuration, swresample_license, swresample_version, LIBSWRESAMPLE_VERSION_INT,
+};

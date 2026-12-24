@@ -29471,10 +29471,10 @@
    "c_file": "libswresample/options.c",
    "library": "libswresample",
    "target_crate": "rustmpeg-swresample",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-swresample/src/options.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-291: options.rs - full 66-entry AVOption table with aliases/ranges/units/constants, SwrField offsets, swr_get_class (SWResampler/SWR), swr_alloc, swr_set_option/get_option bridging through OptObject. Limits: options for unported soxr/async/timestamp compensation (resampler, precision, cheby, min_comp, min_hard_comp, comp_duration, max_soft_comp, async, first_pts) are parsed and range-checked but not consumed. Traps: the SWResampler AVOptions block appears twice in ffmpeg -h full (68 lines); named constants are emitted per parent option, so table order matters; clev/slev default is C_30DB = M_SQRT1_2 (0.707107), not C30DB."
   },
   {
    "c_file": "libswresample/rematrix.c",
@@ -29552,10 +29552,10 @@
    "c_file": "libswresample/swresample_frame.c",
    "library": "libswresample",
    "target_crate": "rustmpeg-swresample",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-swresample/src/frame.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-291: frame.rs - swr_config_frame, config_changed, convert_frame, available_samples, swr_convert_frame; auto-init from frames, input/output change detection, output auto-allocation from swr_get_delay, planar/packed/extended planes. Rust Option/Result APIs; invalid plane bytes return -22 instead of C UB. Traps: swr_config_frame calls swr_close and updates user_* layouts (not active in/out_ch_layout); swr_convert_frame reports count via out.nb_samples (errors set it to 0); swr_set_option seeds from the current context before applying one option."
   },
   {
    "c_file": "libswresample/tests/rematrix.c",
@@ -29588,10 +29588,10 @@
    "c_file": "libswresample/version.c",
    "library": "libswresample",
    "target_crate": "rustmpeg-swresample",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-swresample/src/version.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-291: version.rs - LIBSWRESAMPLE_VERSION_*, LIBSWRESAMPLE_IDENT, swresample_version/configuration/license and the banner line; version string is \"9.1\" and configuration is this port's identity. Also added SwrContext::swr_close/swr_is_initialized. Oracle: the libswresample banner line is exact against system ffmpeg 9.1; 31 unit + 7 oracle tests (new filter_bn/cubic/kaiser_beta12, downmix 5.1 fixtures with -cpuflags 0)."
   },
   {
    "c_file": "libswresample/x86/audio_convert_init.c",

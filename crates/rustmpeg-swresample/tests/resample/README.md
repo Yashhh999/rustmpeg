@@ -43,3 +43,19 @@ ffmpeg -cpuflags 0 -f f32le -ar 44100 -ac 1 -i down_48k_to_44k1.f32le -af "aresa
 
 `dither_lip_samerate.s16le` isolates the noise-shaping dither from the
 resampler (same-rate FLT -> S16).
+
+Additional references for the `options.c` option paths (`filter_type`,
+`kaiser_beta`, mix levels, `matrix_encoding`, forced resampling):
+
+```sh
+ffmpeg -cpuflags 0 -f s16le -ar 44100 -ac 1 -i in_44100_mono_s16.raw -af "aresample=48000:filter_type=blackman_nuttall" -f f32le filter_bn.f32le
+ffmpeg -cpuflags 0 -f s16le -ar 44100 -ac 1 -i in_44100_mono_s16.raw -af "aresample=48000:filter_type=cubic" -f f32le filter_cubic.f32le
+ffmpeg -cpuflags 0 -f s16le -ar 44100 -ac 1 -i in_44100_mono_s16.raw -af "aresample=48000:kaiser_beta=12" -f f32le kaiser_beta12.f32le
+ffmpeg -cpuflags 0 -f s16le -ar 44100 -ac 6 -i in_51_44100_s16.raw -af "aresample=48000:ochl=stereo:clev=1.0:slev=0.5:lfe_mix_level=0.25:rematrix_volume=0.8" -f f32le down51_mixlevels.f32le
+ffmpeg -cpuflags 0 -f s16le -ar 44100 -ac 6 -i in_51_44100_s16.raw -af "aresample=48000:ochl=stereo:matrix_encoding=dolby" -f f32le down51_dolby.f32le
+ffmpeg -cpuflags 0 -f s16le -ar 44100 -ac 1 -i in_44100_mono_s16.raw -af "aresample=44100:flags=res:filter_type=blackman_nuttall" -f f32le sameflags_res.f32le
+```
+
+`tests/fixtures/swresampler_help.txt` is the `SWResampler AVOptions:` block
+from `ffmpeg -hide_banner -h filter=aresample` (system FFmpeg 9.1), used by
+the options-table oracle.

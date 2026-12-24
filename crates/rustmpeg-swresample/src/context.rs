@@ -218,6 +218,18 @@ impl SwrContext {
         self.initialized
     }
 
+    /// `swr_is_initialized` (alias of [`Self::is_initialized`]).
+    #[inline]
+    pub fn swr_is_initialized(&self) -> bool {
+        self.initialized
+    }
+
+    /// `swr_close`: clear the conversion state (C `clear_context`), leaving
+    /// the configured options intact.
+    pub fn swr_close(&mut self) {
+        self.clear_context();
+    }
+
     /// Number of output channels (`s->out.ch_count`).
     #[inline]
     pub fn out_count(&self) -> i32 {
@@ -229,6 +241,9 @@ impl SwrContext {
         self.in_buffer_count = 0;
         self.resample_in_constraint = 0;
         self.flushed = 0;
+        self.in_ch_layout = AVChannelLayout::default();
+        self.out_ch_layout = AVChannelLayout::default();
+        self.used_ch_layout = AVChannelLayout::default();
         self.in_convert = None;
         self.out_convert = None;
         self.full_convert = None;

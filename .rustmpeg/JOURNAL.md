@@ -4114,3 +4114,11 @@
 
 ## wave-317 - AU audit (2026-12-20)
 - AU demuxer audit: 32-bit wrapping bit_rate in au_read_header (C unsigned math), the ch < 32768 guard in audio_frame_duration, the audit table in the crate docs and unit tests for the codec-tag table and channel guard. The agent's final report never arrived; I verified its work in-tree: 9 lib + 13 oracle_au + 5 oracle_auenc tests pass, including an ffprobe-verified wrapping bit_rate fixture (512 ch x 2000000 Hz x 64 bps -> 1111490560).
+
+## wave-291 - swresample: options.c, swresample_frame.c, version.c (2026-12-24)
+- [DONE] 3 PENDING entries -> rustmpeg-swresample. 31 unit + 7 oracle tests green (verified in-tree: oracle_resample 7/7; scratch dir deleted by the agent).
+- options.rs: 66-entry AVOption table with aliases/units/constants, swr_get_class, swr_alloc, swr_set/get_option through OptObject.
+- frame.rs: swr_config_frame, config_changed, convert_frame, available_samples, swr_convert_frame (auto-init and auto-allocation).
+- version.rs: version constants/functions and the exact banner line.
+- Traps: the SWResampler AVOptions block appears twice in ffmpeg -h full; clev/slev default is C_30DB (0.707107), not C30DB; swr_config_frame updates user_* layouts, not active in/out_ch_layout; swr_set_option seeds from the context before applying.
+- Limits: soxr/async/timestamp-compensation options are parsed/range-checked but not consumed; the version string is "9.1" with this port's configuration identity.
