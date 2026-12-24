@@ -1179,6 +1179,9 @@ fn handle_http_client(
     body: &[u8],
     captured: &Arc<Mutex<Vec<Option<String>>>>,
 ) -> std::io::Result<()> {
+    // Windows accepts may inherit the listener's nonblocking mode; force
+    // blocking so the request headers are read before responding.
+    stream.set_nonblocking(false)?;
     stream.set_read_timeout(Some(Duration::from_secs(2)))?;
     let mut req = Vec::new();
     let mut tmp = [0u8; 1024];
