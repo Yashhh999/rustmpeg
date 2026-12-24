@@ -16,12 +16,15 @@
 //! de-duplication, wrong-count rejection, G.729 hack, data-size derived
 //! count) set `AVStream.duration`.
 //!
-//! Not ported: the SPDIF payload path (`set_spdif` + `ff_spdif_read_packet`
-//! from `spdifdec.c`) and `ID3 `/`id3 ` chunk parsing. No ID3v2 parser is
-//! reachable from this crate: the MP3 crate only has the encoder and the DSF
-//! crate embeds its own `id3v2.c` port, which this repo's convention says is
-//! not shared across format crates. `ID3 `/`id3 ` chunks are skipped as
-//! unknown chunks, exactly like upstream skips any unknown tag.
+//! IEC 61937 payloads are detected by `set_spdif` and read by
+//! [`spdif::ff_spdif_read_packet`] (port of `spdifdec.c` / `spdif.c`,
+//! including the ADTS header parser needed for AAC bursts) through the
+//! [`spdif`] module. `ID3 `/`id3 ` chunks are parsed by the local
+//! [`id3v2`] module (port of the `id3v2.c` subset: tag frames, metadata
+//! conversion, date merge, `APIC`, `CHAP`, `PRIV`); APIC frames add
+//! attached-picture streams, CHAP frames add chapters, and PRIV frames add
+//! `id3v2_priv.<owner>` metadata. Compressed ID3v2 frames remain unsupported
+//! (no local zlib), matching the other format crates' ID3v2 ports.
 //!
 //! # Audit against FFmpeg release/9.1
 //!
@@ -35,7 +38,7 @@
 //! | upstream | here | status |
 //! |---|---|---|
 //! | `set_max_size` | `demux::default_packet_size`, `WavDemuxer::set_max_size` | yes (`max_size` option as a setter; reads are no longer capped at 64 KiB) |
-//! | `set_spdif` | — | no (SPDIF probe/payload path, see above) |
+//! | `set_spdif` | `WavDemuxer::set_spdif` + `spdif::ff_spdif_probe` | yes (codec_tag == 1, 64 KiB probe, score > `AVPROBE_SCORE_EXTENSION`) |
 //! | `next_tag` | inline in `WavDemuxer::read_header` | yes (RIFX sizes are big-endian) |
 //! | `wav_seek_tag` | `WavDemuxer::wav_seek_tag` | yes |
 //! | `find_tag` | `WavDemuxer::find_tag` | yes |
@@ -46,9 +49,9 @@
 //! | `wav_parse_bext_string` | `bext::parse_bext_string` | yes |
 //! | `wav_parse_bext_tag` | `bext::read_bext_tag` | yes |
 //! | `wav_metadata_conv` | `bext::WAV_METADATA_CONV` | yes |
-//! | `wav_read_header` | `WavDemuxer::read_header` | partial (all chunks + ds64 + post-processing; ID3, SPDIF, W64 and stream probing omitted) |
+//! | `wav_read_header` | `WavDemuxer::read_header` | partial (all chunks + ds64 + post-processing + ID3 + SPDIF; W64 and generic stream probing omitted) |
 //! | `find_guid` | `rustmpeg-formats-w64` | elsewhere (W64 demuxer) |
-//! | `wav_read_packet` | `WavDemuxer::read_packet` | partial (SMV interleaving, `find_tag`, block sizing, `ignore_length`; SPDIF/W64 branches elsewhere or unported; local pts/dts/duration additions documented in the code) |
+//! | `wav_read_packet` | `WavDemuxer::read_packet` | partial (SPDIF dispatch, SMV interleaving, `find_tag`, block sizing, `ignore_length`; W64 branch is the w64 crate; local pts/dts/duration additions documented in the code) |
 //! | `wav_read_seek` | `WavDemuxer::read_seek` + local `ff_pcm_read_seek` | partial (codec switch + SMV block ported; `stream_index` selector absent from the local trait) |
 //! | `demux_options` (`ignore_length`, `max_size`) | `set_ignore_length`, `set_max_size` | partial (no `AVOption` system) |
 //! | `w64_probe`, `w64_read_header`, `ff_w64_demuxer` | `rustmpeg-formats-w64` | elsewhere |
@@ -99,6 +102,26 @@
 //! | `ff_put_guid` | `wav_tags::wav_codec_get_guid` callers | partial (only the WAV GUID table is needed here) |
 //! | `ff_get_codec_guid` | `wav_tags::wav_codec_get_guid` | yes |
 //!
+//! ## spdifdec.c / spdif.c / adts_header.c / adts_parser.c
+//!
+//! | upstream | here | status |
+//! |---|---|---|
+//! | `ff_spdif_probe` | `spdif::ff_spdif_probe` | yes |
+//! | `spdif_get_offset_and_codec` | `spdif::spdif_get_offset_and_codec` | yes |
+//! | `spdif_get_pkt_size_bits` | `spdif::spdif_get_pkt_size_bits` | yes |
+//! | `ff_spdif_read_packet` | `spdif::ff_spdif_read_packet` | yes (logging/need_parsing omitted; stream-creation branch kept) |
+//! | `ff_spdif_bswap_buf16` | `spdif::ff_spdif_bswap_buf16` | yes |
+//! | `ff_adts_header_parse` | `spdif::ff_adts_header_parse` | yes (7-byte header bit reader) |
+//! | `ff_adts_header_parse_buf` | `spdif::ff_adts_header_parse_buf` | yes |
+//! | `av_adts_header_parse` | `spdif::av_adts_header_parse` | yes (short slice returns `AVERROR(EINVAL)` instead of overreading) |
+//!
+//! ## id3v2.c
+//!
+//! The subset used by wavdec's `ID3 `/`id3 ` chunk (`ff_id3v2_read`,
+//! `ff_id3v2_parse_apic`, `ff_id3v2_parse_chapters`,
+//! `ff_id3v2_parse_priv`) lives in [`id3v2`], ported locally because format
+//! crates do not depend on each other.
+//!
 //! ## Documented model adaptations
 //!
 //! * `AVChannelLayout` is [`rustmpeg_codec_core::codec_par::ChannelLayout`]
@@ -110,6 +133,15 @@
 //!   `wav_write_trailer` lives in [`WavMuxer::patch_trailer`].
 //! * `AVStreamInternal` fields (`request_probe`, `need_parsing`, `cur_dts`)
 //!   are generic-layer state; the SMV interleaving tracks `cur_dts` locally.
+//!   SPDIF packets keep `ff_spdif_read_packet`'s raw payload/pos; like the
+//!   audio path, `WavDemuxer::read_packet` also fills the accumulated pts and
+//!   the `av_get_audio_frame_duration2` duration that upstream's generic
+//!   `compute_pkt_fields` produces.
+//! * ID3 `APIC` pictures are exposed on `AVStream::attached_pic` (with
+//!   `AV_DISPOSITION_ATTACHED_PIC`), `CHAP` frames create chapters with
+//!   `time_base 1/1000`, and `PRIV` frames add `id3v2_priv.<owner>` metadata.
+//!   `avformat_queue_attached_pictures()` packet queueing lives above the
+//!   demuxer and is not modelled by `read_packet`.
 //! * The peak envelope chunk's ASCII timestamp uses UTC from
 //!   `std::time::SystemTime` (upstream formats `localtime_r()`; the crate has
 //!   no timezone data). Bitexact output is all zeroes, exactly like upstream,
@@ -120,8 +152,10 @@
 pub mod bext;
 pub mod chapters;
 pub mod demux;
+pub mod id3v2;
 pub mod mux;
 pub mod riff_info;
+pub mod spdif;
 pub mod wav_tags;
 
 pub use demux::WavDemuxer;

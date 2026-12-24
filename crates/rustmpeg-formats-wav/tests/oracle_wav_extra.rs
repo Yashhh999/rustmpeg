@@ -62,6 +62,43 @@
 //! `sample_count` (`fact` counts are rejected by the wrong-count check and
 //! recomputed from the data size).
 //!
+//! `spdif/spdif.wav` wraps an IEC 61937 stream in a PCM-tagged WAV:
+//!
+//! ```text
+//! ffmpeg -f lavfi -i "sine=frequency=440:sample_rate=48000:duration=0.1" \
+//!   -c:a ac3 -b:a 192k -fflags +bitexact -f spdif spdif_short.bin
+//! :: RIFF/WAVE, fmt PCM tag 1 stereo 48 kHz s16, data = spdif_short.bin
+//! ffmpeg -i spdif/spdif.wav -c:a copy -f ac3 spdif/ac3.ac3
+//! ```
+//!
+//! ffprobe 9.1 (with `-fflags noparse` for the raw demuxer packets) reports
+//! `codec_name=ac3`, `codec_tag=0x0001`, `sample_rate=48000`,
+//! `time_base=1/48000`, `duration_ts=6144`, `format_name=wav`,
+//! `duration=0.128000`, and four packets `(size=768,
+//! pts=dts=0/1536/3072/4608, duration=1536, pos=44/6188/12332/18476)`.
+//! (ffprobe shows `channels=1` because its stream-info decoder probe replaces
+//! the WAV `fmt ` channel count with the mono AC3 layout; wavdec's codecpar
+//! keeps the `fmt ` values, 2 channels.) `spdif/ac3.ac3` is the ffmpeg 9.1
+//! extraction of the exact packet payloads (3072 bytes, MD5
+//! `079C68B13CFD597A3A162CBA8A17D9D4`, `ff_spdif_bswap_buf16` output).
+//!
+//! `id3/id3_meta.wav` and `id3/id3_meta_after.wav` are the same WAV with an
+//! ID3v2.4 chunk (`TIT2`, `TPE1`, `TALB`, `TDRC`, `COMM` eng, `PRIV` owner
+//! `owner` with data `41 00 5c ff`, an `APIC` PNG picture and a `CHAP` frame
+//! 0..500 ms whose nested `TIT2` is "Chapter One") placed before or after
+//! `data`. `id3/id3_v23.wav` and `id3/id3_lower.wav` carry a v2.3 tag in an
+//! `ID3 `/`id3 ` chunk after `data` with `TIT2`, `TYER` 2024, `TDAT` 1912 and
+//! `TIME` 0102. ffprobe 9.1 reports:
+//!
+//! * `id3_meta*.wav` format tags `title=Hello ID3`, `artist=The Artist`,
+//!   `album=Test Album`, `date=2024-12-19`, `comment-eng=A comment`,
+//!   `id3v2_priv.owner=A\x00\x5c\xff`; stream 1 `png` with
+//!   `attached_pic=1`, tags `title=cover`, `comment=Cover (front)`; chapter
+//!   `start=0`, `end=500`, `time_base=1/1000`, `title=Chapter One`; audio
+//!   packet `size=128 pos=294` (before) or `pos=44` (after).
+//! * `id3_v23.wav` / `id3_lower.wav` tags `title=Hello v23`,
+//!   `date=2024-12-19 01:02`; audio packet `size=128 pos=44`.
+//!
 //! Expected metadata below is ffprobe 9.1's `format_tags` output; packet
 //! tuples `(size, pts, dts, duration, pos)` are ffprobe's packet fields.
 //! Stream durations are wavdec.c's `sample_count` (`ffprobe duration_ts`);
@@ -71,7 +108,7 @@
 use rustmpeg_codec_core::codec_id::*;
 use rustmpeg_codec_core::codec_par::{AVCodecParameters, ChannelLayout};
 use rustmpeg_format_core::avio::MemoryIo;
-use rustmpeg_format_core::context::{AVFormatContext, InputFormat, OutputFormat};
+use rustmpeg_format_core::context::{disposition, AVFormatContext, InputFormat, OutputFormat};
 use rustmpeg_formats_wav::mux::patch_sizes;
 use rustmpeg_formats_wav::{WavDemuxer, WavMuxer};
 use rustmpeg_util::opt::{av_dict_set, AVDictionary};
@@ -690,4 +727,177 @@ fn demux_smv0_matches_ffprobe() {
         vec![(10, 0, 0, 2, 99), (16, 0, 0, 8, 44), (12, 2, 2, 2, 131)],
         "video block 0, audio packet, video block 1 (wavdec interleaving)"
     );
+}
+
+/// SPDIF oracle: `set_spdif` probes the data chunk of a PCM-tagged WAV,
+/// adopts the IEC 61937 codec and routes packet reading to
+/// `ff_spdif_read_packet` (see the module docs for how the fixture was made
+/// and the exact ffprobe 9.1 values).
+#[test]
+fn demux_spdif_matches_ffprobe() {
+    let bytes = include_bytes!("spdif/spdif.wav");
+    let (mut ctx, mut demux, mut io) = demux(bytes);
+
+    {
+        let st = &ctx.streams[0];
+        assert_eq!(st.codecpar.codec_id, AV_CODEC_ID_AC3, "detected codec");
+        assert_eq!(st.codecpar.codec_tag, 0x0001, "fmt tag stays PCM tag 1");
+        assert_eq!(st.codecpar.sample_rate, 48000, "sample rate");
+        // The WAV fmt chunk says stereo; ffprobe displays mono because its
+        // stream-info probe decodes the AC3 and replaces the channel count.
+        assert_eq!(st.codecpar.ch_layout.nb_channels, 2, "channels from fmt");
+        assert_eq!(st.codecpar.block_align, 4, "block align");
+        assert_eq!(st.time_base, AVRational::new(1, 48000), "time base");
+        // wavdec.c's sample_count from the PCM data size: 24576*8/(2*16).
+        assert_eq!(st.duration, 6144, "duration_ts");
+    }
+    let packets = read_packets(&mut demux, &mut ctx, &mut io);
+    assert_eq!(
+        packets,
+        vec![
+            (768, 0, 0, 1536, 44),
+            (768, 1536, 1536, 1536, 6188),
+            (768, 3072, 3072, 1536, 12332),
+            (768, 4608, 4608, 1536, 18476),
+        ],
+        "ffprobe -fflags noparse packets (size, pts, dts, duration, pos)"
+    );
+    // ff_spdif_read_packet sets s->bit_rate to the 16-bit stereo PCM rate
+    // when it is still zero (on the first packet).
+    assert_eq!(ctx.bit_rate, 2 * 16 * 48000, "container bit_rate");
+
+    // Packet payloads after ff_spdif_bswap_buf16 are byte-identical to the
+    // AC3 elementary stream ffmpeg 9.1 extracts from the fixture.
+    let (mut ctx2, mut demux2, mut io2) = self::demux(bytes);
+    let mut payload = Vec::new();
+    loop {
+        match demux2.read_packet(&mut ctx2, &mut io2) {
+            Ok(p) => {
+                assert_eq!(p.stream_index, 0);
+                payload.extend_from_slice(p.data());
+            }
+            Err(e) => {
+                assert_eq!(e, AVERROR_EOF);
+                break;
+            }
+        }
+    }
+    assert_eq!(payload.as_slice(), include_bytes!("spdif/ac3.ac3"));
+}
+
+/// ID3 chunk oracle: v2.4 tag (with PRIV, APIC, CHAP) before `data`; tags,
+/// attached-pic stream, chapter and audio packet all match ffprobe 9.1.
+#[test]
+fn demux_id3_meta_matches_ffprobe() {
+    let bytes = include_bytes!("id3/id3_meta.wav");
+    let (mut ctx, mut demux, mut io) = demux(bytes);
+
+    let expected: Vec<(String, String)> = [
+        ("title", "Hello ID3"),
+        ("artist", "The Artist"),
+        ("album", "Test Album"),
+        ("date", "2024-12-19"),
+        ("comment-eng", "A comment"),
+        ("id3v2_priv.owner", "A\\x00\\x5c\\xff"),
+    ]
+    .iter()
+    .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
+    .collect();
+    assert_eq!(tag_pairs(&ctx.metadata), expected, "format tags");
+
+    assert_eq!(ctx.chapters.len(), 1, "chapter count");
+    {
+        let ch = &ctx.chapters[0];
+        assert_eq!(ch.id, 0, "chapter id");
+        assert_eq!(ch.time_base, AVRational::new(1, 1000), "chapter time_base");
+        assert_eq!(ch.start, 0, "chapter start");
+        assert_eq!(ch.end, 500, "chapter end");
+        assert_eq!(
+            ch.metadata,
+            vec![("title".to_string(), "Chapter One".to_string())],
+            "chapter title (nested TIT2 overrides element id)"
+        );
+    }
+
+    assert_eq!(ctx.streams.len(), 2, "audio + attached picture");
+    assert_eq!(ctx.streams[0].codecpar.codec_id, AV_CODEC_ID_PCM_S16LE);
+    {
+        let st = &ctx.streams[1];
+        assert_eq!(st.codecpar.codec_type, AVMEDIA_TYPE_VIDEO);
+        assert_eq!(st.codecpar.codec_id, AV_CODEC_ID_PNG);
+        assert_eq!(st.disposition & disposition::ATTACHED_PIC, disposition::ATTACHED_PIC);
+        assert_eq!(
+            st.metadata,
+            vec![
+                ("title".to_string(), "cover".to_string()),
+                ("comment".to_string(), "Cover (front)".to_string()),
+            ],
+            "attached pic metadata"
+        );
+        let pic = st.attached_pic.as_ref().expect("attached_pic");
+        assert_eq!(pic.size(), 24, "PNG signature + 16 payload bytes");
+        assert_eq!(
+            &pic.data()[..8],
+            b"\x89PNG\r\n\x1a\n",
+            "PNG signature sets codec_id"
+        );
+    }
+
+    let packets = read_packets(&mut demux, &mut ctx, &mut io);
+    assert_eq!(packets, vec![(128, 0, 0, 64, 294)], "audio packet");
+}
+
+/// The same ID3v2.4 tag after `data` is found by the post-data chunk scan
+/// and produces the same metadata, chapters and attached picture.
+#[test]
+fn demux_id3_meta_after_data_matches_ffprobe() {
+    let bytes = include_bytes!("id3/id3_meta_after.wav");
+    let (mut ctx, mut demux, mut io) = demux(bytes);
+    let keys: Vec<(String, String)> = tag_pairs(&ctx.metadata);
+    assert_eq!(
+        keys,
+        vec![
+            ("title".to_string(), "Hello ID3".to_string()),
+            ("artist".to_string(), "The Artist".to_string()),
+            ("album".to_string(), "Test Album".to_string()),
+            ("date".to_string(), "2024-12-19".to_string()),
+            ("comment-eng".to_string(), "A comment".to_string()),
+            ("id3v2_priv.owner".to_string(), "A\\x00\\x5c\\xff".to_string()),
+        ],
+        "format tags"
+    );
+    assert_eq!(ctx.chapters.len(), 1);
+    assert_eq!(ctx.chapters[0].start, 0);
+    assert_eq!(ctx.chapters[0].end, 500);
+    assert_eq!(ctx.streams.len(), 2);
+    assert_eq!(ctx.streams[1].codecpar.codec_id, AV_CODEC_ID_PNG);
+    assert_eq!(
+        read_packets(&mut demux, &mut ctx, &mut io),
+        vec![(128, 0, 0, 64, 44)]
+    );
+}
+
+/// ID3v2.3 date merge (`TYER`/`TDAT`/`TIME` -> `date`) in a trailing `ID3 `
+/// chunk, plus the lowercase `id3 ` chunk tag.
+#[test]
+fn demux_id3_v23_and_lowercase_chunk_matches_ffprobe() {
+    for bytes in [
+        &include_bytes!("id3/id3_v23.wav")[..],
+        &include_bytes!("id3/id3_lower.wav")[..],
+    ] {
+        let (mut ctx, mut demux, mut io) = demux(bytes);
+        assert_eq!(
+            tag_pairs(&ctx.metadata),
+            vec![
+                ("title".to_string(), "Hello v23".to_string()),
+                ("date".to_string(), "2024-12-19 01:02".to_string()),
+            ]
+        );
+        assert_eq!(ctx.streams.len(), 1);
+        assert_eq!(ctx.chapters.len(), 0);
+        assert_eq!(
+            read_packets(&mut demux, &mut ctx, &mut io),
+            vec![(128, 0, 0, 64, 44)]
+        );
+    }
 }

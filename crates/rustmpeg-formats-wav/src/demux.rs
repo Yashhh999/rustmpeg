@@ -8,6 +8,7 @@ use rustmpeg_codec_core::codec_par::ChannelLayout;
 use rustmpeg_format_core::avio::{AvioRead, AVSEEK_FLAG_BACKWARD};
 use rustmpeg_format_core::context::{InputFormat, AVFormatContext};
 use rustmpeg_format_core::demux::RELATIVE_TS_BASE;
+use rustmpeg_format_core::format::AVPROBE_SCORE_EXTENSION;
 use rustmpeg_util::intreadwrite::{av_rl16, av_rl32, av_rb16, av_rb32};
 use rustmpeg_util::{
     averror, av_compare_ts, av_rescale, av_rescale_rnd, mktag, AvRounding, AVRational,
@@ -139,6 +140,8 @@ pub struct WavDemuxState {
     pub audio_eof: bool,
     /// `wav->smv_given_first`.
     pub smv_given_first: bool,
+    /// `wav->spdif`: IEC 61937 payload detected by `set_spdif`.
+    pub spdif: bool,
     /// `FFStream.cur_dts` of the audio stream. The generic demux layer owns
     /// that field upstream; this crate's `AVStream` has no `cur_dts`, so the
     /// demuxer tracks the same values itself (starts at `RELATIVE_TS_BASE`).
@@ -190,6 +193,40 @@ impl WavDemuxer {
     /// (AVOption range 0..1<<22; 0 selects ff_pcm_default_packet_size).
     pub fn set_max_size(&mut self, max_size: i32) {
         self.state.max_size = max_size.clamp(0, 1 << 22);
+    }
+
+    /// `set_spdif()` (wavdec.c): when the stream codec tag is 1 (PCM), read
+    /// up to 64 KiB from the current position, probe it with
+    /// `ff_spdif_probe`, and on a score above `AVPROBE_SCORE_EXTENSION` adopt
+    /// the detected codec and remember that packets come from
+    /// `ff_spdif_read_packet`. The stream position is restored either way.
+    fn set_spdif(ctx: &mut AVFormatContext, io: &mut dyn AvioRead) -> bool {
+        if ctx.streams.is_empty() || ctx.streams[0].codecpar.codec_tag != 1 {
+            return false;
+        }
+        let len = 1usize << 16;
+        let pos = io.avio_tell();
+        let mut buf = vec![0u8; len];
+        // avio_read(s->pb, buf, len): fill the buffer up to len unless EOF.
+        let mut total = 0usize;
+        while total < len {
+            match io.avio_read(&mut buf[total..]) {
+                Ok(0) => break,
+                Ok(n) => total += n,
+                Err(_) => break,
+            }
+        }
+        let mut detected = false;
+        if total > 0 {
+            let mut codec = 0i32;
+            let ret = crate::spdif::ff_spdif_probe(&buf[..total], &mut codec);
+            if ret > AVPROBE_SCORE_EXTENSION {
+                ctx.streams[0].codecpar.codec_id = codec;
+                detected = true;
+            }
+        }
+        let _ = io.avio_seek(pos, 0);
+        detected
     }
 
     /// `wav_probe`.
@@ -919,7 +956,22 @@ impl InputFormat for WavDemuxer {
                         }
                     }
                 }
-                // 'id3 '/'ID3 ' chunks are not modelled.
+            } else if tag4 == b"ID3 " || tag4 == b"id3 " {
+                // ff_id3v2_read(s, ID3v2_DEFAULT_MAGIC, &extra, 0):
+                // metadata goes into s->metadata, APIC/CHAP/PRIV frames are
+                // materialized on the context. The chunk size is not passed
+                // (upstream reads the tag length from the ID3 header).
+                let extra = crate::id3v2::id3v2_read(
+                    io,
+                    crate::id3v2::ID3V2_DEFAULT_MAGIC,
+                    &mut ctx.metadata,
+                    0,
+                );
+                if !extra.is_empty() {
+                    crate::id3v2::parse_apic(ctx, &extra)?;
+                    crate::id3v2::parse_chapters(ctx, &extra)?;
+                    crate::id3v2::parse_priv(ctx, &extra);
+                }
             } else if tag4 == b"bext" {
                 crate::bext::read_bext_tag(io, &mut ctx.metadata, size)?;
             } else if tag4 == b"SMV0" {
@@ -1121,6 +1173,7 @@ impl InputFormat for WavDemuxer {
         // bext names first, then the RIFF INFO names.
         crate::bext::wav_metadata_to_generic(&mut ctx.metadata);
         crate::riff_info::metadata_to_generic(&mut ctx.metadata);
+        self.state.spdif = Self::set_spdif(ctx, io);
         self.state.started = true;
         ctx.format_name = "wav".to_string();
         ctx.format_long_name = "WAV / WAVE (Waveform Audio)".to_string();
@@ -1128,6 +1181,30 @@ impl InputFormat for WavDemuxer {
     }
 
     fn read_packet(&mut self, ctx: &mut AVFormatContext, io: &mut dyn AvioRead) -> Result<AVPacket, i32> {
+        if self.state.spdif {
+            let mut pkt = crate::spdif::ff_spdif_read_packet(ctx, io)?;
+            pkt.stream_index = 0;
+            // As in the audio path below, report the running sample position
+            // and the packet duration (upstream leaves both to the generic
+            // demux layer's compute_pkt_fields, which yields the same values
+            // for AC3: duration = av_get_audio_frame_duration2 = 1536).
+            pkt.pts = self.state.pts_accum;
+            pkt.dts = self.state.pts_accum;
+            let frame_duration = rustmpeg_codec_core::utils::av_get_audio_frame_duration2(
+                &ctx.streams[0].codecpar,
+                pkt.size() as i32,
+            );
+            pkt.duration = if frame_duration > 0 {
+                i64::from(frame_duration)
+            } else {
+                0
+            };
+            pkt.time_base = ctx.streams[0].time_base;
+            pkt.flags = rustmpeg_util::pkt_flag::KEY;
+            self.state.pts_accum += pkt.duration;
+            self.state.audio_cur_dts = RELATIVE_TS_BASE.saturating_add(self.state.pts_accum);
+            return Ok(pkt);
+        }
         'smv: loop {
             // ---- SMV interleaving (wavdec.c) ----
             if self.state.smv_data_ofs > 0 {
