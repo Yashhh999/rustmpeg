@@ -1,0 +1,3 @@
+lavfi.aphasemeter.phase=-0.006771
+lavfi.aphasemeter.phase=0.001661
+lavfi.aphasemeter.phase=-0.022138

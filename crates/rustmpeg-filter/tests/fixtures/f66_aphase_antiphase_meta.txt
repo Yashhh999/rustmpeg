@@ -1,0 +1,2 @@
+lavfi.aphasemeter.phase=-0.995465
+lavfi.aphasemeter.out_phase_start=0

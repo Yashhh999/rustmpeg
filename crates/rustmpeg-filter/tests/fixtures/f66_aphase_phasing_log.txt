@@ -1,0 +1,2 @@
+mono_start: 0
+mono_end: 0.01 | mono_duration: 0.01

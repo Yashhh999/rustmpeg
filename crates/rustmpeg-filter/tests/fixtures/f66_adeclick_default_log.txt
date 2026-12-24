@@ -1,0 +1,1 @@
+Detected clicks in 53 of 8820 samples (0.600907%).

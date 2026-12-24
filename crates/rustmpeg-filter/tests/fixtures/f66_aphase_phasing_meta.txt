@@ -1,0 +1,2 @@
+lavfi.aphasemeter.phase=1.000000
+lavfi.aphasemeter.mono_start=0
