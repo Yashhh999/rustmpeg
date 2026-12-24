@@ -1346,10 +1346,10 @@
    "c_file": "libavcodec/ac3.c",
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-codec-core/src/ac3.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-294: ac3.rs in codec-core - AC3BitAllocParameters, AC-3 tables, ff_ac3_bit_alloc_calc_psd and ff_ac3_bit_alloc_calc_mask. Oracle: unmodified release/9.1 C compiled with gcc and driven by a deterministic harness (9 PSD range vectors, 13 mask/DBA vectors, full table dumps and FNV digests). Traps: end <= 0 returns INVALIDDATA but DBA errors return -1; DBA values >= 4 use (v-3)*128, others (v-4)*128; the hearing threshold indexes band >> sr_shift in the 50x3 table. Limits: av_log omitted; callers must give upstream array sizes and 0 <= start <= end <= 253."
   },
   {
    "c_file": "libavcodec/ac3_channel_layout_tab.c",
@@ -2462,10 +2462,10 @@
    "c_file": "libavcodec/audio_frame_queue.c",
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-codec-core/src/audio_frame_queue.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-294: audio_frame_queue.rs in codec-core - AudioFrame, AudioFrameQueue, ff_af_queue_init/close/add/remove. Oracle: two scenarios vs compiled C plus a real ffmpeg AAC -debug_ts match (packet timing and initial_padding 1024). Traps: after draining, frame_count == 0 but frame_alloc != 0 still reads the stale frames[0].pts (the empty-queue path adds samples to that stale PTS and the shortfall becomes the second word of the 10-byte SKIP_SAMPLES side data); frame discard padding applies only when 0 < discard_padding < nb_samples; output_delay uses min(output_delay, removed_samples) and clamps to 0. Limits: av_assert0 becomes assert!; allocation failure checks av_max_alloc only."
   },
   {
    "c_file": "libavcodec/audiodsp.c",
@@ -5270,10 +5270,10 @@
    "c_file": "libavcodec/flac_parser.c",
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
-   "rust_module": "rustmpeg-codecs-audio/src/flac_parser.rs",
+   "rust_module": "rustmpeg-formats-flac/src/flac_parser.rs",
    "status": "DONE",
    "oracle": "PASS",
-   "notes": "wave-152: flac_parser.rs (+ ff_flac_decode_frame_header from flac.c, FLACFrameInfo). Oracle: 3 fixtures x 19 chunk sizes reproduce ffprobe -f flac packet size/pos exactly, including frame-number restart and payload bytes. Traps: callers re-feed bytes when index is 0; flac_fifo_read clamps only to ring capacity (stale tail readable); next_frame_offset uses the previous call's cur_offset+index (negative on EOF). Limits: sample-rate-change concatenation is never-panic only (C emits overlapping junk there); post-flush feeding is API misuse in C."
+   "notes": "wave-292: full FLAC parser port in formats-flac/src/flac_parser.rs (FIFO ring, header scanning/validation, CRC-8/16 scoring, mismatch penalties, best-header selection, EOF flush, ParserImpl integration, parser registry). flac_read_timestamp() ported in demux.rs with lazily allocated parser_dec and raw partial reads (RAW_PACKET_SIZE 1024); flac.rs needs PARSER_FLAG_USE_CODEC_TS to write pc->pts. Oracle: a real 3 s flac (no SEEKTABLE) - read_timestamp at every frame start matches all 130 ffprobe packets (pos/size/pts/duration) except the lone final fixed-block frame where C returns NOPTS; mid-frame, in-metadata and past-EOF probes; raw_packet_size 1/17/1024/8192 identical; seek_file matches ffprobe -read_intervals for 0.25/0.75/2.5 s; fastseek uses SEEKTABLE. 54+1+9+13+4+7 tests, exit 0. Traps: pts_updated avoids leaking stale PTS; the EOF loop still calls the parser with an empty buffer; the final frame has no following header so pc->pts stays unset; ffprobe -read_intervals uses the BACKWARD path. Limit: av_log output not modelled; parser_dec held in the demuxer."
   },
   {
    "c_file": "libavcodec/flacdata.c",
@@ -5603,10 +5603,10 @@
    "c_file": "libavcodec/gain_map.c",
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-codec-core/src/gain_map.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-294: gain_map.rs in codec-core - XMP constants, ff_gain_map_params_check_xmp, ff_gain_map_params_to_xmp. Oracle: compiled release/9.1 C transcripts (defaults, valid cases, every validation failure, null pointers, exact XMP strings). Traps: an invalid struct makes check_xmp return 0 and to_xmp return AVERROR(ENOTSUP) (not INVALIDDATA); when base_hdr_headroom > alternate_hdr_headroom offsets and capacity min/max are swapped and BaseRenditionIsHDR=True; 3-channel XMP requires all three channel structs identical; %g formatting is C-compatible (6 sig digits). Limit: POSIX ENOTSUP -95 (mingw C uses -129)."
   },
   {
    "c_file": "libavcodec/gdv.c",
@@ -29852,7 +29852,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": "wave-117: swscale continuation 2 - 79 fixtures BYTE-EXACT now (52 kept + 27 new): planar bit-depth conversion with the full DITHER_COPY macro, NV12/NV21 both directions, yuv422p<->yuyv/uyvy, 16-bit packed RGB input (rgb48/bgr48/rgba64/bgra64 LE+BE), gray8<->gray16, yuv420p<->nv12/nv21, yuv420p16/10 conversions. Remaining limits: packed YUV OUTPUT through the general graph, NV24/NV42, P010/P016, palette, Bayer, planar-RGB/RGB16 wrappers, rgbToRgbWrapper, bswap_16bpc/32bpc, yvu9 are still not ported. Traps: DITHER_COPY tail loops differ from the main loop; the dither table index uses src_depth-dst_depth with row i&7; upstream's packed-YUV writer is not slice-safe (references use -filter_threads 1); 16-bit packed RGB formulas must wrap in 32-bit."
+   "notes": "wave-117: swscale continuation 2 - 79 fixtures BYTE-EXACT now (52 kept + 27 new): planar bit-depth conversion with the full DITHER_COPY macro, NV12/NV21 both directions, yuv422p<->yuyv/uyvy, 16-bit packed RGB input (rgb48/bgr48/rgba64/bgra64 LE+BE), gray8<->gray16, yuv420p<->nv12/nv21, yuv420p16/10 conversions. Remaining limits: packed YUV OUTPUT through the general graph, NV24/NV42, P010/P016, palette, Bayer, planar-RGB/RGB16 wrappers, rgbToRgbWrapper, bswap_16bpc/32bpc, yvu9 are still not ported. Traps: DITHER_COPY tail loops differ from the main loop; the dither table index uses src_depth-dst_depth with row i&7; upstream's packed-YUV writer is not slice-safe (references use -filter_threads 1); 16-bit packed RGB formulas must wrap in 32-bit. wave-293: swscale continuation 10 - 500 fixtures BYTE-EXACT (39 added): half-float planar RGB(A) input (gbrpf16/gbrapf16 LE/BE via a bit-exact half2float table, verified over all 65536 halves), 8-bit packed AYUV/UYVA/VUYA/VUYX destinations, monochrome (MONOWHITE general path and MONOBLACK's special direct yuv2rgb_c_1_ordered_dither path with bpp=1 tables incl. yoffs), and a fast-bilinear right-edge clamp. Traps: only MONOBLACK uses the direct ordered-dither function; bpp=1 tables need table_gU with yoffs and signed table_gV; hyscale_fast reads src[xx+1] (clamped); ffmpeg cannot encode gbrpf16 so fixtures narrow f32 with matching endianness; descriptor flags are incomplete for some BE float formats; half 0x7c00 is +Inf while 0x7c01 is a quiet NaN. Remaining: GBRAP32 input returns EINVAL; monochrome error-diffusion dither unreachable through the public API; widths not divisible by 8 depend on upstream padding; dither tails/odd packed widths/slice alignment/cross-endian rgb wrapper remain upstream-dependent."
   },
   {
    "c_file": "libswscale/jit.c",
@@ -30059,7 +30059,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": "wave-117: swscale continuation 2 - 79 fixtures BYTE-EXACT now (52 kept + 27 new): planar bit-depth conversion with the full DITHER_COPY macro, NV12/NV21 both directions, yuv422p<->yuyv/uyvy, 16-bit packed RGB input (rgb48/bgr48/rgba64/bgra64 LE+BE), gray8<->gray16, yuv420p<->nv12/nv21, yuv420p16/10 conversions. Remaining limits: packed YUV OUTPUT through the general graph, NV24/NV42, P010/P016, palette, Bayer, planar-RGB/RGB16 wrappers, rgbToRgbWrapper, bswap_16bpc/32bpc, yvu9 are still not ported. Traps: DITHER_COPY tail loops differ from the main loop; the dither table index uses src_depth-dst_depth with row i&7; upstream's packed-YUV writer is not slice-safe (references use -filter_threads 1); 16-bit packed RGB formulas must wrap in 32-bit."
+   "notes": "wave-117: swscale continuation 2 - 79 fixtures BYTE-EXACT now (52 kept + 27 new): planar bit-depth conversion with the full DITHER_COPY macro, NV12/NV21 both directions, yuv422p<->yuyv/uyvy, 16-bit packed RGB input (rgb48/bgr48/rgba64/bgra64 LE+BE), gray8<->gray16, yuv420p<->nv12/nv21, yuv420p16/10 conversions. Remaining limits: packed YUV OUTPUT through the general graph, NV24/NV42, P010/P016, palette, Bayer, planar-RGB/RGB16 wrappers, rgbToRgbWrapper, bswap_16bpc/32bpc, yvu9 are still not ported. Traps: DITHER_COPY tail loops differ from the main loop; the dither table index uses src_depth-dst_depth with row i&7; upstream's packed-YUV writer is not slice-safe (references use -filter_threads 1); 16-bit packed RGB formulas must wrap in 32-bit. wave-293: swscale continuation 10 - 500 fixtures BYTE-EXACT (39 added): half-float planar RGB(A) input (gbrpf16/gbrapf16 LE/BE via a bit-exact half2float table, verified over all 65536 halves), 8-bit packed AYUV/UYVA/VUYA/VUYX destinations, monochrome (MONOWHITE general path and MONOBLACK's special direct yuv2rgb_c_1_ordered_dither path with bpp=1 tables incl. yoffs), and a fast-bilinear right-edge clamp. Traps: only MONOBLACK uses the direct ordered-dither function; bpp=1 tables need table_gU with yoffs and signed table_gV; hyscale_fast reads src[xx+1] (clamped); ffmpeg cannot encode gbrpf16 so fixtures narrow f32 with matching endianness; descriptor flags are incomplete for some BE float formats; half 0x7c00 is +Inf while 0x7c01 is a quiet NaN. Remaining: GBRAP32 input returns EINVAL; monochrome error-diffusion dither unreachable through the public API; widths not divisible by 8 depend on upstream padding; dither tails/odd packed widths/slice alignment/cross-endian rgb wrapper remain upstream-dependent."
   },
   {
    "c_file": "libswscale/ppc/swscale.c",
@@ -30149,7 +30149,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": "wave-137: swscale continuation 3 - now 143 conversion fixtures BYTE-EXACT (79 kept + 64 new): bswap_16/32bpc, planar RGB/RGBA <-> packed and RGB16 wrappers, rgbToRgbWrapper kernels, NV24/NV42 in/out, P010/P016 (from 8- and 10/16-bit), palette to RGB/GBRP, yvu9, Bayer wrappers. Remaining limits: X2RGB10 conversions, some rgbToRgbWrapper kernels (ALT32_CORR *_1, 15/16-bit BGR), packed YUV output through the general graph, P010/NV24/NV42 as general-graph inputs, palette only to byte RGB/GBRP/GBRAP, packed RGB 15/16-bit outputs. Traps: later wrapper assignments override earlier ones (a planar endian swap is really the simple copy); slice-dependent wrappers (yvu9 align 4, Bayer align 2) mean references must use -filter_threads 1; bayer_template.c has two independent #if selectors; bswap_16bpc never advances by srcSliceY and applies chrDstVSubSample to every plane; fillPlane16's alpha arg is a flag; NV24 uses chrSrcW and full luma height unlike NV12."
+   "notes": "wave-137: swscale continuation 3 - now 143 conversion fixtures BYTE-EXACT (79 kept + 64 new): bswap_16/32bpc, planar RGB/RGBA <-> packed and RGB16 wrappers, rgbToRgbWrapper kernels, NV24/NV42 in/out, P010/P016 (from 8- and 10/16-bit), palette to RGB/GBRP, yvu9, Bayer wrappers. Remaining limits: X2RGB10 conversions, some rgbToRgbWrapper kernels (ALT32_CORR *_1, 15/16-bit BGR), packed YUV output through the general graph, P010/NV24/NV42 as general-graph inputs, palette only to byte RGB/GBRP/GBRAP, packed RGB 15/16-bit outputs. Traps: later wrapper assignments override earlier ones (a planar endian swap is really the simple copy); slice-dependent wrappers (yvu9 align 4, Bayer align 2) mean references must use -filter_threads 1; bayer_template.c has two independent #if selectors; bswap_16bpc never advances by srcSliceY and applies chrDstVSubSample to every plane; fillPlane16's alpha arg is a flag; NV24 uses chrSrcW and full luma height unlike NV12. wave-293: swscale continuation 10 - 500 fixtures BYTE-EXACT (39 added): half-float planar RGB(A) input (gbrpf16/gbrapf16 LE/BE via a bit-exact half2float table, verified over all 65536 halves), 8-bit packed AYUV/UYVA/VUYA/VUYX destinations, monochrome (MONOWHITE general path and MONOBLACK's special direct yuv2rgb_c_1_ordered_dither path with bpp=1 tables incl. yoffs), and a fast-bilinear right-edge clamp. Traps: only MONOBLACK uses the direct ordered-dither function; bpp=1 tables need table_gU with yoffs and signed table_gV; hyscale_fast reads src[xx+1] (clamped); ffmpeg cannot encode gbrpf16 so fixtures narrow f32 with matching endianness; descriptor flags are incomplete for some BE float formats; half 0x7c00 is +Inf while 0x7c01 is a quiet NaN. Remaining: GBRAP32 input returns EINVAL; monochrome error-diffusion dither unreachable through the public API; widths not divisible by 8 depend on upstream padding; dither tails/odd packed widths/slice alignment/cross-endian rgb wrapper remain upstream-dependent."
   },
   {
    "c_file": "libswscale/rgb2rgb_template.c",
@@ -30356,7 +30356,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": "wave-117: swscale continuation 2 - 79 fixtures BYTE-EXACT now (52 kept + 27 new): planar bit-depth conversion with the full DITHER_COPY macro, NV12/NV21 both directions, yuv422p<->yuyv/uyvy, 16-bit packed RGB input (rgb48/bgr48/rgba64/bgra64 LE+BE), gray8<->gray16, yuv420p<->nv12/nv21, yuv420p16/10 conversions. Remaining limits: packed YUV OUTPUT through the general graph, NV24/NV42, P010/P016, palette, Bayer, planar-RGB/RGB16 wrappers, rgbToRgbWrapper, bswap_16bpc/32bpc, yvu9 are still not ported. Traps: DITHER_COPY tail loops differ from the main loop; the dither table index uses src_depth-dst_depth with row i&7; upstream's packed-YUV writer is not slice-safe (references use -filter_threads 1); 16-bit packed RGB formulas must wrap in 32-bit."
+   "notes": "wave-117: swscale continuation 2 - 79 fixtures BYTE-EXACT now (52 kept + 27 new): planar bit-depth conversion with the full DITHER_COPY macro, NV12/NV21 both directions, yuv422p<->yuyv/uyvy, 16-bit packed RGB input (rgb48/bgr48/rgba64/bgra64 LE+BE), gray8<->gray16, yuv420p<->nv12/nv21, yuv420p16/10 conversions. Remaining limits: packed YUV OUTPUT through the general graph, NV24/NV42, P010/P016, palette, Bayer, planar-RGB/RGB16 wrappers, rgbToRgbWrapper, bswap_16bpc/32bpc, yvu9 are still not ported. Traps: DITHER_COPY tail loops differ from the main loop; the dither table index uses src_depth-dst_depth with row i&7; upstream's packed-YUV writer is not slice-safe (references use -filter_threads 1); 16-bit packed RGB formulas must wrap in 32-bit. wave-293: swscale continuation 10 - 500 fixtures BYTE-EXACT (39 added): half-float planar RGB(A) input (gbrpf16/gbrapf16 LE/BE via a bit-exact half2float table, verified over all 65536 halves), 8-bit packed AYUV/UYVA/VUYA/VUYX destinations, monochrome (MONOWHITE general path and MONOBLACK's special direct yuv2rgb_c_1_ordered_dither path with bpp=1 tables incl. yoffs), and a fast-bilinear right-edge clamp. Traps: only MONOBLACK uses the direct ordered-dither function; bpp=1 tables need table_gU with yoffs and signed table_gV; hyscale_fast reads src[xx+1] (clamped); ffmpeg cannot encode gbrpf16 so fixtures narrow f32 with matching endianness; descriptor flags are incomplete for some BE float formats; half 0x7c00 is +Inf while 0x7c01 is a quiet NaN. Remaining: GBRAP32 input returns EINVAL; monochrome error-diffusion dither unreachable through the public API; widths not divisible by 8 depend on upstream padding; dither tails/odd packed widths/slice alignment/cross-endian rgb wrapper remain upstream-dependent."
   },
   {
    "c_file": "libswscale/vulkan/ops.c",

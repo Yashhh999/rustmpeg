@@ -4122,3 +4122,10 @@
 - version.rs: version constants/functions and the exact banner line.
 - Traps: the SWResampler AVOptions block appears twice in ffmpeg -h full; clev/slev default is C_30DB (0.707107), not C30DB; swr_config_frame updates user_* layouts, not active in/out_ch_layout; swr_set_option seeds from the context before applying.
 - Limits: soxr/async/timestamp-compensation options are parsed/range-checked but not consumed; the version string is "9.1" with this port's configuration identity.
+
+## wave-292/293/294 - FLAC parser+read_timestamp, swscale 500 fixtures, util batch 21, codec-core batch 5 (2026-12-24)
+- FLAC: full flac_parser.c port + flac_read_timestamp/seek_file; 7 new oracle tests (130 ffprobe packets at every frame start, mid-frame/in-metadata/past-EOF, raw_packet_size invariance, SEEKTABLE fastseek).
+- swscale: 500 byte-exact fixtures now (half-float planar RGB input, AYUV/UYVA/VUYA/VUYX 8-bit packed, MONOWHITE/MONOBLACK incl. bpp=1 tables, fast-bilinear edge clamp).
+- [DONE] rustmpeg-util codec_par.rs (coded side data on AVCodecParameters + full-order channel layout) and metadata.rs (AVDictionary <-> Vec bridge) - batch 21 has 10 oracle tests (FATE dict/channel_layout refs, ffmpeg -layouts, ffmetadata, ffprobe display matrix).
+- [DONE] codec-core ac3.c, audio_frame_queue.c, gain_map.c - batch 5 has 7 oracle tests (compiled C transcripts + ffmpeg AAC debug_ts).
+- All four agents deleted their scratch directories.
