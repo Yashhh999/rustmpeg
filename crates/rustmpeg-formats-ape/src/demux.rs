@@ -102,13 +102,14 @@ pub fn ape_probe(pd: &ProbeData<'_>) -> i32 {
 #[derive(Debug)]
 pub struct ApeDemuxer {
     header: ApeHeader,
-    frames: Vec<ApeFrame>,
+    pub(crate) frames: Vec<ApeFrame>,
     currentframe: usize,
     apetag_start: i64,
     tags: Vec<(String, String)>,
     tag_filenames: Vec<ApeBinaryTagFilename>,
     started: bool,
     seekable: bool,
+    pub(crate) data_offset: i64,
 }
 
 impl Default for ApeDemuxer {
@@ -124,6 +125,7 @@ impl Default for ApeDemuxer {
             // File- and memory-backed AvioRead implementations (all the ones
             // in this workspace) correspond to AVIO_SEEKABLE_NORMAL.
             seekable: true,
+            data_offset: 0,
         }
     }
 }
@@ -240,6 +242,7 @@ impl ApeDemuxer {
         self.apetag_start = 0;
         self.currentframe = 0;
         self.started = false;
+        self.data_offset = 0;
 
         let mut r = ByteReader::new(io);
 
@@ -498,6 +501,10 @@ impl ApeDemuxer {
             let _ = r.seek(0, 0); // upstream ignores the result too
         }
 
+        // avformat_open_input records s->data_offset = avio_tell(pb) after
+        // read_header: 0 for a seekable file (the trailing-tag branch above
+        // rewinds), otherwise wherever the header parse stopped.
+        self.data_offset = r.tell();
         self.header = h;
         self.frames = frames;
         self.started = true;

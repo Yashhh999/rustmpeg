@@ -20,6 +20,20 @@
 //! `OutputFormat` path that mirrors the WavPack/TTA trailers: pass-through
 //! packets plus the APEv2 tag.
 //!
+//! Seeking is wired into the literal `libavformat/seek.c` port of
+//! `rustmpeg-format-core` by the `seek` module: [`ApeSeekFormat`] is the
+//! `AVInputFormat` vtable and [`ApeDemuxer::read_seek_frame`] /
+//! [`ApeDemuxer::read_seek_file`] / [`ApeDemuxer::read_seek_time`] expose
+//! `av_seek_frame` / `avformat_seek_file` (the last is the exact call
+//! ffprobe's `-read_intervals` makes).
+//!
+//! # Status
+//!
+//! Complete for `libavformat/ape.c` and `libavformat/apetag.c` of FFmpeg
+//! release/9.1: every non-debug function in both files is ported, and the
+//! remaining differences are the documented local-model limits below
+//! (no FFmpeg debug logging, trait shape, lossy UTF-8 metadata view).
+//!
 //! # Audit vs FFmpeg release/9.1
 //!
 //! `libavformat/ape.c`, `libavformat/apetag.c`, `libavformat/apetag.h` and
@@ -38,7 +52,9 @@
 //! | `ape_read_packet` | `ApeDemuxer::read_packet` | ported |
 //! | `ape_read_close` | `Drop` | nothing to release |
 //! | `ape_read_seek` | `read_seek` / [`ApeDemuxer::read_seek_flags`] | ported |
-//! | `ff_ape_demuxer` | `impl InputFormat for ApeDemuxer` + [`ApeDemuxer::input_format_desc`] | ported (`.extensions = "ape,apl,mac"`, `read_probe` = [`ape_probe`]) |
+//! | `ff_ape_demuxer` | `impl InputFormat for ApeDemuxer` + [`ApeDemuxer::input_format_desc`] + [`ApeSeekFormat`] | ported (`.extensions = "ape,apl,mac"`, `read_probe` = [`ape_probe`], `p.flags = 0`, no `read_seek2`/`read_timestamp`) |
+//! | `av_seek_frame` / `avformat_seek_file` / `seek_frame_internal` / `seek_frame_byte` / `seek_frame_generic` (`seek.c`) | `seek` module over `rustmpeg_format_core::seek` | ported |
+//! | `avformat_queue_attached_pictures` (`demux_utils.c`) | `seek` module via `av_seek_frame` | ported (queues APE tag attached pictures into `SeekContext::raw_packet_buffer`) |
 //! | `ape_tag_read_field` | `ape_tag::ape_tag_read_field` (private) | ported |
 //! | `ff_ape_parse_tag` | [`ape_parse_tag`] | ported |
 //! | `string_is_ascii` | `string_is_ascii` (private) | ported |
@@ -53,7 +69,7 @@
 //! | `avpriv_set_pts_info` (`avformat.c`) | `avpriv_set_pts_info` (`rustmpeg-format-core`) | ported (wrap bits 64; invalid rate keeps 1/90000) |
 //! | `ff_index_search_timestamp` (`seek.c`) | `index_search_timestamp` (private) | ported (discard/keyframe scans are no-ops: every entry is a keyframe) |
 //! | `av_index_search_timestamp` (`seek.c`) | the call in `read_seek_impl` | ported |
-//! | `av_add_index_entry` / `ff_add_index_entry` (`seek.c`) | `ApeFrame::pts` frame table | equivalent index model (the frame table is the index) |
+//! | `av_add_index_entry` / `ff_add_index_entry` (`seek.c`) | `ApeFrame::pts` frame table + [`ApeDemuxer::seek_context`] | equivalent index model (the frame table is the index; `seek_context` mirrors it as `AVINDEX_KEYFRAME` entries with `size = 0`, `min_distance = 0`, stream 0 only) |
 //! | `ff_parse_creation_time_metadata` / `ff_standardize_creation_time` (`mux_utils.c`) | `standardize_creation_time` (private) | ported |
 //! | `ff_dict_set_timestamp` (`utils.c`) | `set_timestamp` + `gmtime`/`civil_from_days` (private) | ported (gmtime_r/strftime reimplemented) |
 //! | `av_dict_set` / `av_dict_get` / `av_dict_iterate` (`dict.c`) | `rustmpeg-util::opt` | ported by the util crate |
@@ -74,12 +90,19 @@
 //!   (`read_avio`, `ff_get_extradata`, `av_get_packet`); raw `avio_r8`-style
 //!   reads still return zero like C. `MemoryIo::avio_eof` is position-based
 //!   (`pos >= len`) instead of the latched `AVIOContext.eof_reached`.
-//! * The local `read_seek` trait carries `(ts, by_bytes)` instead of
-//!   `(stream_index, ts, flags)`: the audio stream is always the seek
-//!   target, `AVSEEK_FLAG_BACKWARD` is only reachable through
-//!   [`ApeDemuxer::read_seek_flags`], and the `av_seek_frame` byte-seek fast
-//!   path (`seek_frame_byte`, which handles `AVSEEK_FLAG_BYTE` before the
-//!   demuxer callback) is not modelled.
+//! * The local `InputFormat::read_seek` trait carries `(ts, by_bytes)`
+//!   instead of `(stream_index, ts, flags)`: there it calls `ape_read_seek`
+//!   directly with `AVSEEK_FLAG_BYTE` when `by_bytes` is set (the index
+//!   search ignores that bit) and never passes `AVSEEK_FLAG_BACKWARD`. The
+//!   complete upstream flow with all flags, byte seeks and the generic
+//!   fallback is available through the `seek` module
+//!   ([`ApeDemuxer::read_seek_frame`], [`ApeDemuxer::read_seek_file`],
+//!   [`ApeDemuxer::read_seek_time`], [`ApeSeekFormat`]).
+//! * ID3v1: upstream `ape.c`/`apetag.c` do not call `ff_id3v1_read`, so a
+//!   trailing ID3v1 tag is not metadata - it is just trailing bytes included
+//!   (word-aligned) in the final packet, as ffprobe 9.1 reports. Leading
+//!   ID3v2/junk is still handled through `junklength` (the generic layer
+//!   positions the stream before `read_header`).
 //! * `AVDictionary` values are Rust `String`s: a non-UTF-8 binary-tag
 //!   filename is converted lossily in `AVStream::metadata`; extension
 //!   matching uses the raw bytes and the exact filename bytes are preserved in
@@ -103,6 +126,7 @@ mod bytes;
 pub mod ape_tag;
 pub mod demux;
 pub mod mux;
+pub mod seek;
 
 pub use ape_tag::{
     ape_parse_tag, ape_parse_tag_with_filenames, ape_tag_fields, ape_write_tag,
@@ -114,3 +138,4 @@ pub use demux::{
     APE_MAX_VERSION, APE_MIN_VERSION,
 };
 pub use mux::ApeMuxer;
+pub use seek::{ApeSeekFormat, AvioSeek, SeekIoAvio};

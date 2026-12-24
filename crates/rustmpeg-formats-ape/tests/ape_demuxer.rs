@@ -391,6 +391,29 @@ fn input_format_descriptor_and_extensions_match_ape_c() {
 }
 
 #[test]
+fn trailing_id3v1_is_not_parsed_by_ape_demuxer() {
+    // ape.c/apetag.c never call ff_id3v1_read; ffprobe 9.1 shows no tags for
+    // an APE file with an appended ID3v1 tag. The 128 bytes are ordinary
+    // trailing data, so they are included (word-aligned) in the final packet.
+    let mut data = fixture("new20.ape");
+    let mut id3v1 = [0u8; 128];
+    id3v1[0..3].copy_from_slice(b"TAG");
+    id3v1[3..19].copy_from_slice(b"Title From ID3v1");
+    id3v1[33..39].copy_from_slice(b"Artist");
+    data.extend_from_slice(&id3v1);
+    assert_eq!(data.len(), 344);
+
+    let d = demux_all(&data);
+    assert_eq!(d.ctx.streams.len(), 1, "no tag-created streams");
+    assert!(d.demux.tags().is_empty(), "no ID3v1 metadata");
+    assert_eq!(d.demux.apetag_start(), 0);
+    assert_eq!(d.packets.len(), 1);
+    // final_size = 344 - 108 = 236 (already 4-aligned), packet = 236 + 8.
+    assert_eq!(d.packets[0].size(), 244);
+    assert_eq!(&d.packets[0].data()[8..], &data[108..]);
+}
+
+#[test]
 fn extensions_match_ffmpeg_9_1() {
     let ffmpeg = std::env::var_os("FFMPEG").or_else(|| {
         let exe = if cfg!(windows) { "ffmpeg.exe" } else { "ffmpeg" };
