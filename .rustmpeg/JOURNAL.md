@@ -4198,3 +4198,9 @@
 - WAV: levl only written after a complete peak block (80-sample fixture = plain 204-byte WAV; peak_only = 12 bytes), data_pos set when unset, all write_header put_wav_header errors map to ENOSYS. 3 new byte-identical fixtures; full crate green (81+7+1+19). Confirmed 9.1 wavenc has no write_id3v2 option.
 - AIFF: zlib-compressed ID3v2 frames (local inflate.rs) and format-level NAME/AUTH/(c)/ANNO metadata; 4 new oracle tests (compressed-ID3 fixture matches ffprobe, metadata lands on format, re-muxes byte-identical to ffmpeg).
 - Both agents deleted their scratch dirs.
+
+## wave-311 - Format-core batch 9 (httpcookie/evc/hlsplaylist) + MP4 multi-stsd & covr mux (2026-12-24)
+- [DONE] libavformat/httpcookie.c, evc.c, hlsplaylist.c -> rustmpeg-format-core. 11 oracle tests: FATE httpcookie ref line-for-line + live loopback ffmpeg Cookie header; EVC config record hex outputs equal compiled C; HLS playlists byte-identical to ffmpeg 9.1 hls muxer output. Also fixed a Windows-only nonblocking race in oracle_fmtcore8's test server.
+- [DONE] formats-mp4: multiple stsd entries / pseudo_stream_id with NEW_EXTRADATA side data, and covr cover-art muxing. 8 new oracle tests matching ffprobe; multi-stsd and covr remuxes byte-identical; full crate exit 0.
+- Traps: EVC narrows fields to uint8/uint16 before checks; httpcookie trims the whole line before control checks and falls through from parse_time to day parsing; HLS file-entry order and ties-to-even rounding; MP4 stsc cursor must not advance on peeks and pseudo_stream_id is read before the codec tag overwrite.
+- Limits: HLS program_date_time uses UTC (std has no localtime_r); EVC has no CLI oracle; MP4 HEVC open-GOP key points not implemented.

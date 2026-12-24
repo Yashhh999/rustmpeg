@@ -22856,10 +22856,10 @@
    "c_file": "libavformat/evc.c",
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-format-core/src/evc.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-311: evc.rs (format-core) - EVC config record parse/write (evcc_parse_sps/init/write/close, ff_isom_write_evcc, NAL helpers and constants). Oracle: unmodified release/9.1 evc.c compiled with gcc against minimal stubs; exact hex outputs and error codes asserted, plus NAL helpers, array ordering, >16/no-SPS/short-input/forbidden-bit/truncation/uint16 NAL-length cases. No CLI oracle (libxeve produced no packets). Traps: chroma_format_idc, bit depths, width/height and nalUnitLength narrow to uint8/uint16 (256 -> 0 passes the >3 check, 66816 -> 1280, 65537 -> 1); input < 8 bytes is INVALIDDATA before data[0]==1; data[0]==1 is copied verbatim; arrays are written SPS,PPS,APS,SEI regardless of input order; SPS shorter than 2 bytes gives EINVAL (-22), not INVALIDDATA; trailing truncated length prefix ignored; evc_get_nalu_type returns -1 for forbidden zero bit or invalid type (valid 0..=62)."
   },
   {
    "c_file": "libavformat/evcdec.c",
@@ -23333,10 +23333,10 @@
    "c_file": "libavformat/hlsplaylist.c",
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-format-core/src/hlsplaylist.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-311: hlsplaylist.rs (format-core) - all HLS playlist writers (header, file entry, init file, audio/subtitle rendition, stream info, end list, version). Oracle: every writer checked against the exact C format strings, and real ffmpeg 9.1 hls muxer playlists (default + VOD) are byte-identical to our writer output. Traps: allowcache prints only for exactly 0/1; PLAYLIST_TYPE_EVENT/VOD after MEDIA-SEQUENCE while NONE/other print nothing; EXT-X-I-FRAMES-ONLY is last in the header; file-entry order is DISCONTINUITY, EXTINF, BYTERANGE, PROGRAM-DATE-TIME, baseurl, filename (None -> EINVAL); round_duration uses ties-to-even (%f 6 digits); milli = clamp(lrint(1000*(pdt-tt)),0,999) and *prog_date_time advances by the unrounded duration. Limit: prog_date_time uses UTC (+0000) since std has no localtime_r/strftime %z/mktime - matches C only in UTC. C NULL-out guards unrepresentable."
   },
   {
    "c_file": "libavformat/hnm.c",
@@ -23369,10 +23369,10 @@
    "c_file": "libavformat/httpcookie.c",
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-format-core/src/httpcookie.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-311: httpcookie.rs (format-core) - ff_http_parse_date/parse_set_cookie, host_is_ip_literal, cookie_domain, cookie_expiry(_at), bind_cookies_to_host. Oracle: the upstream tests/ref/fate/httpcookie is asserted line-for-line (22 Set-Cookie, 9 dates, bound output); live ffmpeg 9.1 loopback server sees the expected Cookie header; extra C edge cases. Traps: whole-line trim before the control-char check; '=' checked before name trim; invalid Max-Age/Expires/empty Domain ignored; a failed parse_time can leave tm_hour set and fall through to the day parser; two-digit year pivot 70/100; Max-Age precedence, non-positive -> 1, saturating add; bind trims only trailing whitespace and emits invalid lines with @hostonly. Limits: time(NULL) isolated as unix_time_now; C strdup failure paths omitted."
   },
   {
    "c_file": "libavformat/hxvs.c",
@@ -24299,7 +24299,7 @@
    "rust_module": "rustmpeg-formats-mp4/src/demux.rs",
    "status": "DONE",
    "oracle": "KAT_PASS",
-   "notes": "wave-8 (AAC: steady-state RMS 0.024 vs oracle; short transitions known deviation) wave-233: creation_time parsing (mvhd/mdhd v0/v1 with the pre-1970 heuristic and UTC ff_dict_set_timestamp) and chpl chapters (Nero atom v0/v1 + avpriv_new_chapter id replacement) added to mov_udta.rs - 2 new oracle tests, crate total 103 green, exact against ffprobe for v0 (including the 2034 quirk), v1 and a real chpl m4a. wave-263: covr cover-art export (attached-pic streams from covr / mdta artwork, codec from the data type plus PNG/JPEG sniffing, multiple data atoms, pos absolute), loci (float-precision %+08.4f%+09.4f coordinates, 99-byte place cap), HMMT chapters (1/1000, ids from 0), and ---- freeform atoms (mean/name/data loop, DISCSUBTITLE delete quirk, cdec exclusion, iTunSMPB priming -> initial_padding). Oracle: 7 new tests match ffprobe exactly (cover stream codec/id/tb/disposition/size/pos and payload equal to ffmpeg's extraction; location/location-eng; chapter times; disc_subtitle/TESTKEY/iTunSMPB and initial_padding 2112); full crate 55 lib + 53 integration tests green. Traps: attached_pic.pos is the absolute file offset (atom-relative was 16 vs 2414); cover streams have id 0 and tb 1/90000; %+09.4f of zero longitude is +000.0000; loci divides in float; avio_get_str keeps consuming past 99 bytes; ---- is ignored when no stream exists yet. wave-302: MP4 continuation 8 (formats-mp4): mov_update_sample_durations (per-sample VFR durations from presentation-order PTS), mov_estimate_video_delay (H.264 video_delay via the exact circular-buffer swap-count), uncompressed-audio edit lists (PCM stts single-entry branch with samples_per_frame/bytes_per_frame and sample_size), and stps/sbgp rap/sdtp parsing (stps partial-sync KEY, sbgp rap KEY, sdtp -> AV_PKT_FLAG_DISPOSABLE). Oracle: 9 new tests match ffprobe 9.1 - VFR durations (80 on samples 10/11) and video_delay 1 (from ffmpeg debug log), PCM edit list (-2205 etc, skip 2205, initial_padding 2205) with a BYTE-IDENTICAL remux, empty+media edit, stps key indices 0/10/22, injected sbgp rap pattern, sdtp disposable flags + byte-identical sdtp remux. Crate total exit 0 (55 lib + 53 integration). Limits: multiple stsd descriptions/pseudo_stream_id, HEVC open-GOP key points, H.264-only video_delay. Traps: ffprobe's has_b_frames is overwritten by find_stream_info (2 vs demuxer 1); parsers rewrite KEY so expectations use -fflags +noparse; last PCM duration comes from demux.c compute_frame_duration."
+   "notes": "wave-8 (AAC: steady-state RMS 0.024 vs oracle; short transitions known deviation) wave-233: creation_time parsing (mvhd/mdhd v0/v1 with the pre-1970 heuristic and UTC ff_dict_set_timestamp) and chpl chapters (Nero atom v0/v1 + avpriv_new_chapter id replacement) added to mov_udta.rs - 2 new oracle tests, crate total 103 green, exact against ffprobe for v0 (including the 2034 quirk), v1 and a real chpl m4a. wave-263: covr cover-art export (attached-pic streams from covr / mdta artwork, codec from the data type plus PNG/JPEG sniffing, multiple data atoms, pos absolute), loci (float-precision %+08.4f%+09.4f coordinates, 99-byte place cap), HMMT chapters (1/1000, ids from 0), and ---- freeform atoms (mean/name/data loop, DISCSUBTITLE delete quirk, cdec exclusion, iTunSMPB priming -> initial_padding). Oracle: 7 new tests match ffprobe exactly (cover stream codec/id/tb/disposition/size/pos and payload equal to ffmpeg's extraction; location/location-eng; chapter times; disc_subtitle/TESTKEY/iTunSMPB and initial_padding 2112); full crate 55 lib + 53 integration tests green. Traps: attached_pic.pos is the absolute file offset (atom-relative was 16 vs 2414); cover streams have id 0 and tb 1/90000; %+09.4f of zero longitude is +000.0000; loci divides in float; avio_get_str keeps consuming past 99 bytes; ---- is ignored when no stream exists yet. wave-302: MP4 continuation 8 (formats-mp4): mov_update_sample_durations (per-sample VFR durations from presentation-order PTS), mov_estimate_video_delay (H.264 video_delay via the exact circular-buffer swap-count), uncompressed-audio edit lists (PCM stts single-entry branch with samples_per_frame/bytes_per_frame and sample_size), and stps/sbgp rap/sdtp parsing (stps partial-sync KEY, sbgp rap KEY, sdtp -> AV_PKT_FLAG_DISPOSABLE). Oracle: 9 new tests match ffprobe 9.1 - VFR durations (80 on samples 10/11) and video_delay 1 (from ffmpeg debug log), PCM edit list (-2205 etc, skip 2205, initial_padding 2205) with a BYTE-IDENTICAL remux, empty+media edit, stps key indices 0/10/22, injected sbgp rap pattern, sdtp disposable flags + byte-identical sdtp remux. Crate total exit 0 (55 lib + 53 integration). Limits: multiple stsd descriptions/pseudo_stream_id, HEVC open-GOP key points, H.264-only video_delay. Traps: ffprobe's has_b_frames is overwritten by find_stream_info (2 vs demuxer 1); parsers rewrite KEY so expectations use -fflags +noparse; last PCM duration comes from demux.c compute_frame_duration. wave-311: multiple stsd entries / pseudo_stream_id (per-entry extradata table, stsd_count, stsd_extradata, mov_skip_multiple_stsd filters, primary extradata from stsc_data[0].id-1, mov_build_index pseudo_stream_id filtering, NEW_EXTRADATA side data on description switches, stsc_index/sample cursor) and covr muxing (codec_cover_image_tags D/E/1B, first cover packet stored and excluded from mdat/ftyp detection, mov_write_covr after cpil before trkn, second picture ignored). Oracle: multi-stsd and covr fixtures match ffprobe 9.1 field-for-field and remux BYTE-IDENTICALLY (8 new tests; crate total 55 lib + all oracle files exit 0). Traps: the stsc_sample cursor must not advance on legacy peeks; pseudo_stream_id is evaluated before the current stsd codec tag overwrites codec_tag; each stsd entry's extradata is cleared before the next and entry 0 (or first stsc-referenced) restored as primary. Limits: HEVC open-GOP key points not implemented (no seek method); covr requires the caller to feed the picture packet through write_packet; no video_codec_id option."
   },
   {
    "c_file": "libavformat/mov_chan.c",
