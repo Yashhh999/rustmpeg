@@ -27,7 +27,9 @@
 //!   demuxer; the core port is `rustmpeg_format_core::seek`. Raw audio packets
 //!   are walked by the demuxer itself instead of
 //!   `ff_raw_read_partial_packet` + the FLAC parser, so packet pts/duration
-//!   come from the frame walker.
+//!   come from the frame walker. `flac_read_timestamp` (used by the generic
+//!   binary-search seek) drives the FLAC parser of [`crate::flac_parser`]
+//!   over `raw_packet_size` reads of the IO exactly like upstream.
 //! * ReplayGain is exposed as [`FlacDemuxer::replaygain`] instead of
 //!   `AV_PKT_DATA_REPLAYGAIN` coded side data.
 //! * `AVFormatContext.event_flags` (`AVFMT_EVENT_FLAG_METADATA_UPDATED`) is
@@ -49,7 +51,13 @@
 //!   `raw_flac_probe()`.
 
 use rustmpeg_bitstream::reader::GetBitContext;
+use rustmpeg_codec_core::avcodec::{
+    avcodec_alloc_context3, avcodec_parameters_to_context, AVCodecContext,
+};
 use rustmpeg_codec_core::codec_id::*;
+use rustmpeg_codec_core::parser::{
+    av_parser_init, av_parser_parse2, PARSER_FLAG_USE_CODEC_TS,
+};
 use rustmpeg_format_core::avformat::avpriv_set_pts_info;
 use rustmpeg_format_core::avio::{AvioRead, AVSEEK_FLAG_BYTE};
 use rustmpeg_format_core::context::{flags, InputFormat, AVFormatContext};
@@ -58,8 +66,23 @@ use rustmpeg_format_core::format::{
     ID3V2_DEFAULT_MAGIC, ID3V2_HEADER_SIZE,
 };
 use rustmpeg_format_core::replaygain::{ff_replaygain_export, AVReplayGain};
-use rustmpeg_format_core::seek::{ff_index_search_timestamp, AVIndexEntry};
-use rustmpeg_util::{pkt_flag, AVPacket, AVERROR_EOF, AVERROR_INVALIDDATA, AVRational, AV_NOPTS_VALUE};
+use rustmpeg_format_core::seek::{
+    avformat_seek_file, ff_index_search_timestamp, AVIndexEntry, SeekContext, SeekStream,
+    AV_INDEX_ENTRY_SIZE,
+};
+use rustmpeg_util::{
+    pkt_flag, AVPacket, AVERROR_EOF, AVERROR_INVALIDDATA, AVRational, AV_NOPTS_VALUE,
+};
+
+/// `RAW_PACKET_SIZE` (rawdec.c): default of the `raw_packet_size` option used
+/// by `ff_raw_read_partial_packet()` (called by `flac_read_timestamp`).
+pub const RAW_PACKET_SIZE: i32 = 1024;
+
+/// `AVERROR(EAGAIN)`.
+const AVERROR_EAGAIN: i32 = rustmpeg_codec_core::traits::AVERROR_EAGAIN;
+
+/// `AVERROR(EINVAL)`.
+const AVERROR_EINVAL: i32 = -22;
 
 use crate::metadata::{
     apply_channel_mask, parse_block_header, parse_cuesheet, parse_seektable, parse_vorbis_comment,
@@ -220,6 +243,18 @@ pub struct FlacDemuxer {
     seek_allocated: u32,
     /// `FormatContextInternal.chapter_ids_monotonic` for `avpriv_new_chapter`.
     chapter_state: ChapterIdState,
+    /// `FFRawDemuxerContext.raw_packet_size` (rawdec.c, default 1024): read
+    /// size of `ff_raw_read_partial_packet` used by `flac_read_timestamp`.
+    pub raw_packet_size: i32,
+    /// `FLACDecContext.parser_dec`: allocated on the first
+    /// `flac_read_timestamp` call with `avcodec_alloc_context3(NULL)` +
+    /// `avcodec_parameters_to_context(st->codecpar)` and kept until
+    /// `flac_close`.
+    parser_dec: Option<AVCodecContext>,
+    /// `AVFormatContext.data_offset` recorded by `avformat_open_input` after
+    /// `read_header`: the byte position of the first audio frame (or of the
+    /// first raw frame when there is no `fLaC` marker).
+    pub data_offset: i64,
 }
 
 impl Default for FlacDemuxer {
@@ -239,6 +274,9 @@ impl Default for FlacDemuxer {
             seek_nb: 0,
             seek_allocated: 0,
             chapter_state: ChapterIdState::default(),
+            raw_packet_size: RAW_PACKET_SIZE,
+            parser_dec: None,
+            data_offset: 0,
         }
     }
 }
@@ -424,6 +462,250 @@ impl FlacDemuxer {
         }
         Ok(pos)
     }
+
+    /// `FLACDecContext.parser_dec` after the first
+    /// [`Self::read_timestamp`] call (upstream `flac_close` frees it; Rust
+    /// drops it with the demuxer).
+    #[must_use]
+    pub fn parser_dec(&self) -> Option<&AVCodecContext> {
+        self.parser_dec.as_ref()
+    }
+
+    /// `ff_raw_read_partial_packet()` read half (rawdec.c): read up to
+    /// `raw_packet_size` bytes. `avio_read_partial()` reports `AVERROR_EOF`
+    /// at end of file, while the local `AvioRead::avio_read` returns 0.
+    /// Returns `(ret, payload)`.
+    fn read_partial_packet(&mut self, io: &mut dyn AvioRead) -> (i32, Vec<u8>) {
+        if self.raw_packet_size <= 0 {
+            // AVOption range is 1..INT_MAX.
+            return (AVERROR_EINVAL, Vec::new());
+        }
+        let mut buf = vec![0u8; self.raw_packet_size as usize];
+        match io.avio_read(&mut buf) {
+            Ok(0) => (AVERROR_EOF, Vec::new()),
+            Ok(n) => {
+                buf.truncate(n);
+                (n as i32, buf)
+            }
+            Err(e) => (e, Vec::new()),
+        }
+    }
+
+    /// `flac_read_timestamp()` (`libavformat/flacdec.c`, release/9.1).
+    ///
+    /// Seeks to `*ppos`, feeds `ff_raw_read_partial_packet` chunks through the
+    /// FLAC parser (`av_parser_init(st->codecpar->codec_id)` with
+    /// `PARSER_FLAG_USE_CODEC_TS` and a persistent `parser_dec` context) until
+    /// a parsed frame has a timestamp, then updates `*ppos` to that frame's
+    /// start (`parser->next_frame_offset - size`) and returns the timestamp.
+    /// `AV_NOPTS_VALUE` when no timestamp is found.
+    ///
+    /// `pos_limit` is unused, exactly like the C function.
+    pub fn read_timestamp(
+        &mut self,
+        ctx: &mut AVFormatContext,
+        io: &mut dyn AvioRead,
+        stream_index: i32,
+        ppos: &mut i64,
+        _pos_limit: i64,
+    ) -> i64 {
+        let mut pts = AV_NOPTS_VALUE;
+
+        if !matches!(io.avio_seek(*ppos, 0), Ok(p) if p >= 0) {
+            return AV_NOPTS_VALUE;
+        }
+
+        // C: AVStream *st = s->streams[stream_index];
+        if stream_index < 0 || stream_index as usize >= ctx.streams.len() {
+            return AV_NOPTS_VALUE;
+        }
+
+        if self.parser_dec.is_none() {
+            let mut dec = avcodec_alloc_context3(None);
+            if let Err(ret) = avcodec_parameters_to_context(
+                &mut dec,
+                &ctx.streams[stream_index as usize].codecpar,
+            ) {
+                return i64::from(ret);
+            }
+            self.parser_dec = Some(dec);
+        }
+
+        // av_parser_init(st->codecpar->codec_id) over parser_list[]; the
+        // local parser list is explicit and holds ff_flac_parser.
+        let registry = crate::flac_parser::flac_parser_registry();
+        let codec_id = ctx.streams[stream_index as usize].codecpar.codec_id;
+        let Some(mut parser) = av_parser_init(&registry, codec_id) else {
+            return AV_NOPTS_VALUE;
+        };
+        parser.flags |= PARSER_FLAG_USE_CODEC_TS;
+
+        let mut ret: i32 = 0;
+        loop {
+            let mut data: Vec<u8> = Vec::new();
+
+            if ret >= 0 || ret == AVERROR_EAGAIN {
+                // ret = ff_raw_read_partial_packet(s, pkt);
+                let (r, d) = self.read_partial_packet(io);
+                ret = r;
+                data = d;
+            }
+            if ret == 0 {
+                // av_packet_unref(pkt); continue;
+                continue;
+            }
+            if ret < 0 {
+                if ret == AVERROR_EAGAIN {
+                    continue;
+                }
+                // av_packet_unref(pkt): pkt->size = 0 and pkt->pts/dts =
+                // AV_NOPTS_VALUE; the parser still gets the empty flush call.
+                data = Vec::new();
+            }
+
+            let avctx = self
+                .parser_dec
+                .as_mut()
+                .expect("parser_dec was just allocated");
+            let pkt = match av_parser_parse2(
+                &mut parser,
+                avctx,
+                &data,
+                AV_NOPTS_VALUE,
+                AV_NOPTS_VALUE,
+                *ppos,
+            ) {
+                Ok((_, pkt)) => pkt,
+                // av_parser_parse2 only returns an error for the C assert1
+                // conditions (no parser / mismatched codec id).
+                Err(_) => return AV_NOPTS_VALUE,
+            };
+            let size = pkt.map_or(0, |p| p.size());
+            if size != 0 {
+                if parser.pts != AV_NOPTS_VALUE {
+                    // seeking may not have started from beginning of a frame
+                    // calculate frame start position from next frame backwards
+                    *ppos = parser.next_frame_offset - size as i64;
+                    pts = parser.pts;
+                    break;
+                }
+            } else if ret < 0 {
+                break;
+            }
+        }
+        pts
+    }
+
+    /// `flac_seek()` (`libavformat/flacdec.c`) with the full C `flags`
+    /// (`AVSEEK_FLAG_BACKWARD` included). The SEEKTABLE index lives on the
+    /// demuxer because the local `AVStream` has no `index_entries`.
+    pub fn read_seek_flags(
+        &mut self,
+        ctx: &mut AVFormatContext,
+        io: &mut dyn AvioRead,
+        timestamp: i64,
+        seek_flags: i32,
+    ) -> Result<(), i32> {
+        if !self.found_seektable || ctx.flags & flags::FAST_SEEK == 0 {
+            return Err(-1);
+        }
+        let index =
+            ff_index_search_timestamp(&self.seek_entries, self.seek_nb, timestamp, seek_flags);
+        if index < 0 || index >= self.seek_nb {
+            return Err(-1);
+        }
+        let e = self.seek_entries[index as usize];
+        match io.avio_seek(e.pos, 0) {
+            Ok(pos) if pos >= 0 => {
+                self.pos = e.pos.max(0) as usize;
+                self.next_pts = e.timestamp;
+                Ok(())
+            }
+            _ => Err(-1),
+        }
+    }
+
+    /// The `AVStream`/`FFStream` fields `seek.c` reads, as a [`SeekContext`].
+    /// The SEEKTABLE index (when `AVFMT_FLAG_FAST_SEEK` parsed it) is
+    /// mirrored into stream 0; `data_offset` is the first-frame position.
+    #[must_use]
+    pub fn seek_context(&self, ctx: &AVFormatContext) -> SeekContext {
+        let mut sc = SeekContext::new();
+        sc.data_offset = self.data_offset;
+        sc.url.clone_from(&ctx.url);
+        for (i, st) in ctx.streams.iter().enumerate() {
+            let mut ss = SeekStream::new(i as i32);
+            ss.time_base = st.time_base;
+            ss.codec_type = st.codecpar.codec_type;
+            ss.codec_id = st.codecpar.codec_id;
+            ss.width = st.codecpar.width;
+            ss.height = st.codecpar.height;
+            ss.sample_rate = st.codecpar.sample_rate;
+            ss.disposition = st.disposition;
+            ss.discard = st.discard;
+            ss.attached_pic = st.attached_pic.clone().unwrap_or_default();
+            ss.pts_wrap_bits = st.pts_wrap_bits;
+            if i == 0 {
+                for e in self.seek_points() {
+                    ss.index_entries.push(*e);
+                }
+                ss.nb_index_entries = ss.index_entries.len() as i32;
+                ss.index_entries_allocated_size = if ss.index_entries.is_empty() {
+                    0
+                } else {
+                    (ss.index_entries.len() * AV_INDEX_ENTRY_SIZE) as u32
+                };
+            }
+            ss.probe_packets = sc.max_probe_packets;
+            sc.streams.push(ss);
+        }
+        sc
+    }
+
+    /// `avformat_seek_file()` over the literal `seek.c` port with the FLAC
+    /// demuxer vtable ([`crate::seek::FlacSeekFormat`]): `flac_seek` first,
+    /// then `ff_seek_frame_binary()` driven by [`Self::read_timestamp`].
+    /// On success the demuxer position/timestamp are resynchronised so the
+    /// next [`InputFormat::read_packet`] resumes at the selected frame.
+    pub fn seek_file(
+        &mut self,
+        ctx: &mut AVFormatContext,
+        io: &mut dyn AvioRead,
+        stream_index: i32,
+        min_ts: i64,
+        ts: i64,
+        max_ts: i64,
+        seek_flags: i32,
+    ) -> Result<(), i32> {
+        let mut sc = self.seek_context(ctx);
+        let used_timestamp = {
+            let mut avio = crate::seek::AvioSeek { io };
+            let mut fmt = crate::seek::FlacSeekFormat {
+                demux: self,
+                ctx,
+                used_timestamp: false,
+            };
+            let ret = avformat_seek_file(
+                &mut sc,
+                stream_index,
+                min_ts,
+                ts,
+                max_ts,
+                seek_flags,
+                &mut avio,
+                &mut fmt,
+            );
+            if ret < 0 {
+                return Err(ret);
+            }
+            fmt.used_timestamp
+        };
+        self.pos = io.avio_tell().max(0) as usize;
+        if used_timestamp {
+            self.next_pts = sc.streams.first().map_or(0, |st| st.cur_dts);
+        }
+        Ok(())
+    }
 }
 
 impl InputFormat for FlacDemuxer {
@@ -552,13 +834,17 @@ impl InputFormat for FlacDemuxer {
         }
         ctx.format_name = "flac".to_string();
         ctx.start_time = 0;
+        // avformat_open_input(): s->data_offset = avio_tell(s->pb) after
+        // read_header (the first audio frame, or the first raw frame).
+        self.data_offset = self.pos as i64;
         self.started = true;
         Ok(())
     }
 
     /// `flac_seek`: only with a SEEKTABLE index and `AVFMT_FLAG_FAST_SEEK`.
     /// The local signature only carries the byte-seek bit of the C flags;
-    /// `AVSEEK_FLAG_BACKWARD` has no counterpart here.
+    /// [`Self::read_seek_flags`] accepts the full C flags
+    /// (`AVSEEK_FLAG_BACKWARD` included).
     fn read_seek(
         &mut self,
         ctx: &mut AVFormatContext,
@@ -566,23 +852,8 @@ impl InputFormat for FlacDemuxer {
         ts: i64,
         by_bytes: bool,
     ) -> Result<(), i32> {
-        if !self.found_seektable || ctx.flags & flags::FAST_SEEK == 0 {
-            return Err(-1);
-        }
         let seek_flags = if by_bytes { AVSEEK_FLAG_BYTE } else { 0 };
-        let index = ff_index_search_timestamp(&self.seek_entries, self.seek_nb, ts, seek_flags);
-        if index < 0 || index >= self.seek_nb {
-            return Err(-1);
-        }
-        let e = self.seek_entries[index as usize];
-        match io.avio_seek(e.pos, 0) {
-            Ok(pos) if pos >= 0 => {
-                self.pos = e.pos.max(0) as usize;
-                self.next_pts = e.timestamp;
-                Ok(())
-            }
-            _ => Err(-1),
-        }
+        self.read_seek_flags(ctx, io, ts, seek_flags)
     }
 
     fn read_packet(&mut self, ctx: &mut AVFormatContext, _io: &mut dyn AvioRead) -> Result<AVPacket, i32> {

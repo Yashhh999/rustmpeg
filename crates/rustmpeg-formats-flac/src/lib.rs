@@ -3,7 +3,12 @@
 //! `libavformat/flac_picture.c` (METADATA_BLOCK_PICTURE).
 //!
 //! * [`demux`]: ID3v2 pre-stripping, `fLaC` marker, metadata blocks,
-//!   `flac_probe`, frame walking.
+//!   `flac_probe`, frame walking, `flac_read_timestamp`.
+//! * [`flac_parser`]: literal port of `libavcodec/flac_parser.c` (the FLAC
+//!   parser driven by `flac_read_timestamp`) and its `ff_flac_parser`
+//!   descriptor.
+//! * [`seek`]: `ff_flac_demuxer`'s `AVInputFormat` vtable for the
+//!   `libavformat/seek.c` port (`flac_seek` + `flac_read_timestamp`).
 //! * [`mux`]: STREAMINFO/VORBIS_COMMENT/PADDING/PICTURE header emission,
 //!   packet queueing for attached pictures, trailer STREAMINFO rewrite.
 //! * [`picture`]: picture-block parser into an attached-pic stream.
@@ -22,16 +27,16 @@
 //! | upstream | ported | counterpart / notes |
 //! |---|---|---|
 //! | `SEEKPOINT_SIZE` | yes | `metadata::SEEKPOINT_SIZE` |
-//! | `FLACDecContext` | yes | `demux::FlacDemuxer` (`found_seektable`; `parser_dec` only exists for `flac_read_timestamp`) |
+//! | `FLACDecContext` | yes | `demux::FlacDemuxer` (`found_seektable`, `parser_dec`, `raw_packet_size`, `data_offset`) |
 //! | `reset_index_position()` | yes | seek-entry rebase in `FlacDemuxer::read_header` (`0x7FFF_FFFF_FFFF_FFFF` overflow returns `AVERROR_INVALIDDATA`) |
 //! | `sr_table[]` | yes | `demux::SR_TABLE` (sample rate code -> rate/50) |
 //! | `flac_read_header()` | yes | `FlacDemuxer::read_header` + `read_metadata_inner` |
 //! | `raw_flac_probe()` | yes | private helper behind `FlacDemuxer::probe_bytes` |
 //! | `flac_probe()` | yes | `demux::flac_probe` |
-//! | `flac_read_timestamp()` | no | needs the FLAC parser and an `AVCodecContext` (`parser_dec`); the local seek layer exposes a `read_timestamp` hook (`rustmpeg_format_core::seek::SeekFormat`) but there is no FLAC parser to drive it. Seeking uses `flac_seek` or the generic index path. |
-//! | `flac_close()` | yes | implicit: the parser context does not exist and the demuxer owns no resources |
-//! | `flac_seek()` | yes | `InputFormat::read_seek`: `found_seektable` + `AVFMT_FLAG_FAST_SEEK` gate, `ff_index_search_timestamp`, `avio_seek`. `AVSEEK_FLAG_BACKWARD` cannot reach the local trait (only the byte-seek bit is passed). |
-//! | `ff_flac_demuxer` registration | yes | `FlacDemuxer` implements `InputFormat` (name `flac`, long name `raw FLAC`, probe, read_header, read_packet, read_seek). `AVFMT_GENERIC_INDEX`/`FF_INFMT_FLAG_ID3V2_AUTO` are modelled by the probe/ID3 strip and the seek layer; `raw_codec_id = FLAC` by the stream created in `read_header`. |
+//! | `flac_read_timestamp()` | yes | `FlacDemuxer::read_timestamp`: seeks to `*ppos`, lazily allocates `parser_dec` (`avcodec_alloc_context3(NULL)` + `avcodec_parameters_to_context(st->codecpar)`), initialises the FLAC parser through `av_parser_init` with `PARSER_FLAG_USE_CODEC_TS`, reads `raw_packet_size` chunks like `ff_raw_read_partial_packet`, calls `av_parser_parse2`, and on a non-empty frame with a timestamp updates `*ppos = parser->next_frame_offset - size`. `ff_flac_demuxer.read_timestamp` reaches it through [`seek::FlacSeekFormat`] and `FlacDemuxer::seek_file`; the parser is [`flac_parser::FlacParser`]. |
+//! | `flac_close()` | yes | implicit: dropping `FlacDemuxer` frees `parser_dec` (C `avcodec_free_context(&flac->parser_dec)`) |
+//! | `flac_seek()` | yes | `InputFormat::read_seek` maps the byte-seek bit; `FlacDemuxer::read_seek_flags` (used by [`seek::FlacSeekFormat`]) takes the full C `flags` including `AVSEEK_FLAG_BACKWARD`. Gate: `found_seektable` + `AVFMT_FLAG_FAST_SEEK`, then `ff_index_search_timestamp`, `avio_seek`. |
+//! | `ff_flac_demuxer` registration | yes | `FlacDemuxer` implements `InputFormat` (name `flac`, long name `raw FLAC`, probe, read_header, read_packet, read_seek). `AVFMT_GENERIC_INDEX`/`FF_INFMT_FLAG_ID3V2_AUTO` are modelled by the probe/ID3 strip and [`seek::FlacSeekFormat`]; `raw_codec_id = FLAC` by the stream created in `read_header`. |
 //!
 //! `flac_read_header()` adaptations: the `fLaC` marker and metadata loop are
 //! literal; the ID3v2 prefix is stripped by `id3v2_strip_len()` (the payload
@@ -90,6 +95,23 @@
 //! | `ff_flac_write_header()` | yes | `mux::write_streaminfo` (extradata < 34 -> `AVERROR_INVALIDDATA`) |
 //! | `ff_flac_is_native_layout()` | yes | `mux::flac_is_native_layout` |
 //!
+//! ## libavcodec/flac_parser.c
+//!
+//! | upstream | ported | counterpart / notes |
+//! |---|---|---|
+//! | `FLAC_MAX_SEQUENTIAL_HEADERS`, `FLAC_MIN_HEADERS`, `FLAC_AVG_FRAME_SIZE`, `FLAC_HEADER_*`, `MAX_FRAME_HEADER_SIZE`, `MAX_FRAME_VERIFY_SIZE` | yes | `flac_parser::*` constants |
+//! | `FLACFrameInfo` (flac_parse.h) | yes | `flac_parser::FlacFrameInfo` |
+//! | `get_utf8()`, `ff_flac_decode_frame_header()` (flac.c) | yes | `flac_parser::get_utf8`, `flac_parser::flac_decode_frame_header` (sample rate table from `flacdata.c`, sample size table from `flac.c`) |
+//! | `FLACHeaderMarker`, `FLACParseContext` | yes | `flac_parser::HeaderMarker` (arena with links), `flac_parser::FlacParser` |
+//! | `frame_header_is_valid()` | yes | `flac_parser::frame_header_is_valid` |
+//! | `flac_fifo_size/space/read_wrap/read/grow/write/drain/alloc/free` | yes | `flac_parser::FifoBuffer` methods (the C ring buffer with `rptr`/`wptr` as indices) |
+//! | `find_headers_search_validate()`, `find_headers_search()`, `find_new_headers()` | yes | `flac_parser::FlacParser` methods |
+//! | `check_header_fi_mismatch()`, `check_header_mismatch()` | yes | `flac_parser::FlacParser` methods (logs omitted) |
+//! | `score_header()`, `score_sequences()`, `get_best_header()` | yes | `flac_parser::FlacParser` methods |
+//! | `flac_parse()` | yes | `flac_parser::FlacParser::parse_ex` + `ParserImpl::parse` (writes `AVCodecParserContext.duration` and, only on the C branches, `.pts`) |
+//! | `flac_parse_init()`, `flac_parse_close()` | yes | `flac_parser::FlacParser::new`, `Drop` of its FIFO/markers |
+//! | `ff_flac_parser` | yes | `flac_parser::flac_parser_descriptor` / `flac_parser_registry` / `flac_parser_init` |
+//!
 //! ## Helpers these files call
 //!
 //! | upstream helper | local |
@@ -100,30 +122,49 @@
 //! | `ff_metadata_conv()` (metadata.c) | `metadata::metadata_conv_to_generic` (demux direction), `dict::metadata_conv` (mux direction) |
 //! | `ff_vorbiscomment_length()`, `ff_vorbiscomment_write()` (vorbiscomment.c) | `mux::vorbiscomment_length`, `mux::write_vorbiscomment` |
 //! | `av_get_bits_per_pixel()` (pixdesc.c), `av_clip_uintp2()` | `mux::av_get_bits_per_pixel`, `mux::av_clip_uintp2` |
-//! | `ff_flac_set_channel_layout()` (libavcodec/flac.c) | `demux::default_mask` |
+//! | `ff_flac_set_channel_layout()` (libavcodec/flac.c) | `demux::default_mask` (parser sets `FlacParser::channels`) |
 //! | `ff_replaygain_export()` (replaygain.c) | `rustmpeg_format_core::replaygain` |
 //! | `ff_id3v2_mime_tags[]`, `ff_id3v2_picture_types[]` (id3v2.c) | `picture::ID3V2_MIME_TAGS`, `picture::ID3V2_PICTURE_TYPES` |
 //! | `ff_id3v2_read_dict()`, `ff_id3v2_match()`, `ff_id3v2_tag_len()` | format-core ID3v2 helpers + `demux::id3v2_strip_len` (payload parsing is outside this crate) |
 //! | `ff_add_attached_pic()`, `avformat_queue_attached_pictures()` (demux_utils.c) | `picture::parse_picture_with_options` fills `AVStream::attached_pic`; queueing is `rustmpeg_format_core::seek::avformat_queue_attached_pictures` |
-//! | `ff_raw_read_partial_packet()` + FLAC parser | local frame walker in [`demux`] (`parse_header`, `walk_subframe`, `frame_len`); packet sizes/pts are verified against ffprobe |
+//! | `ff_raw_read_partial_packet()` + FLAC parser | `demux::FlacDemuxer::read_partial_packet` for `flac_read_timestamp`; regular packets use the local frame walker in [`demux`] (`parse_header`, `walk_subframe`, `frame_len`), verified against ffprobe |
+//! | `av_parser_init()`, `av_parser_parse2()` (libavcodec/parser.c) | `rustmpeg_codec_core::parser` + `flac_parser::flac_parser_registry` |
 //! | `ffio_read_size()` | `rustmpeg_format_core::aviobuf` (`AVERROR_INVALIDDATA` on short/EOF reads) |
 //!
 //! # Limits
 //!
-//! `flac_read_timestamp()` is the only upstream function without a port (see
-//! above). The ID3v2 tag payload parser, the FLAC parser and the logging
-//! system are outside this crate; the demuxer walks frames itself.
+//! * `flac_read_timestamp()` relies on `flac_parser::FlacParser`; the parser's
+//!   `av_log` output is omitted, and `AVCodecContext` is modelled by the
+//!   parser itself (like the codec crate's parser does), with `parser_dec`
+//!   kept to mirror `FLACDecContext.parser_dec` (codecpar fields and
+//!   extradata copied from `st->codecpar`).
+//! * `av_parser_init()`'s global parser list is modelled by an explicit
+//!   [`flac_parser::flac_parser_registry`] holding `ff_flac_parser`.
+//! * The regular `read_packet` path still uses the local frame walker
+//!   instead of `ff_raw_read_partial_packet` + parser relayering; packet
+//!   boundaries are verified against ffprobe.
+//! * The ID3v2 tag payload parser and the logging system are outside this
+//!   crate.
 
 #![forbid(unsafe_code)]
 
 mod dict;
 
 pub mod demux;
+pub mod flac_parser;
 pub mod metadata;
 pub mod mux;
 pub mod picture;
+pub mod seek;
 
-pub use demux::{flac_probe, frame_len, parse_streaminfo_body, FlacDemuxer, FlacStreamInfo};
+pub use demux::{
+    flac_probe, frame_len, parse_streaminfo_body, FlacDemuxer, FlacStreamInfo, RAW_PACKET_SIZE,
+};
+pub use flac_parser::{
+    flac_parser_descriptor, flac_parser_init, flac_parser_registry, FlacFrameInfo, FlacParseOutput,
+    FlacParser,
+};
+pub use seek::{FlacSeekFormat, SeekIoAvio};
 pub use metadata::{
     apply_channel_mask, new_chapter, parse_block_header, parse_cuesheet, parse_seektable,
     parse_vorbis_comment, ChapterIdState, SEEKPOINT_SIZE, VORBISCOMMENT_METADATA_CONV,

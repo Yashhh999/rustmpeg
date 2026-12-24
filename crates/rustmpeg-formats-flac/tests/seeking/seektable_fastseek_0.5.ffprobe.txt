@@ -1,0 +1,12 @@
+pts=21504
+duration=1024
+size=366
+pos=16588
+pts=22528
+duration=1024
+size=356
+pos=16954
+pts=23552
+duration=1024
+size=357
+pos=17310
