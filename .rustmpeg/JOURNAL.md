@@ -4268,3 +4268,8 @@
 - me_cmp hadamard8_diff/hadamard8_diff16 (HADAMARD8_DIFF) and a new mpegvideoencdsp module with pix_sum/pix_norm1 (PIX_SUM16, PIX_NORM1) as AVX2 intrinsics with scalar C references and runtime dispatch. 21 + 11+11+11+13+10+10+20+19+18 tests, EXIT=0, AVX2 active.
 - Traps: the upstream hadamard asm saturates at 64k (paddusw/HSUM) while C accumulates in int; the AVX2 port keeps the 16-bit butterfly exact (max magnitude 16320) and widens the abs accumulation to i32/u64, matching C even above 65535 (tested). All loads are unaligned, padding bytes never contribute.
 - Limits: non-negative strides; hadamard8_diff16 processes the bottom blocks only when h == 16 (like WRAPPER8_16_SQ); return values are u64 but fit C int for all inputs.
+
+## wave-324 - filter batch 67: equalizer/bass/treble/bandreject/allpass (af_biquads.c) (2026-12-24)
+- [DONE] af_biquads.c (5 more filter classes) -> filters67.rs with a shared BiquadsEngine. 38 oracle tests byte-exact + 5 unit tests; scratch deleted.
+- Coverage: all upstream options/aliases/defaults/ranges/units/positional order, all 7 transforms (di, dii, tdi, tdii, latt, svf, zdf), 4-precision format lists (s16p/s32p/fltp/dblp), channel selection, blocksize buffering (with drain()/take_pending()), bypass, clipping logs. Also implemented the missing highpass/lowpass? (they already existed in filters3.rs) - other biquad filters (bandpass, lowshelf, highshelf, tiltshelf, biquad) remain for a later batch.
+- Traps: s16/flt use float state while s32/dbl use double; dry = 1. - wet is computed in double then converted; ff_exp10 is exp2(M_LOG2_10*x); -0.0 signed-zero handling; clipping applies per pass including intermediate blocksize buffers.
