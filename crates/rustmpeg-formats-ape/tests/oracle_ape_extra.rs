@@ -22,7 +22,7 @@ use rustmpeg_codec_core::traits::Decoder as _;
 use rustmpeg_codecs_audio::ApeDecoder;
 use rustmpeg_format_core::avio::MemoryIo;
 use rustmpeg_format_core::context::{disposition, AVFormatContext, InputFormat};
-use rustmpeg_formats_ape::ApeDemuxer;
+use rustmpeg_formats_ape::{ApeBinaryTagFilename, ApeDemuxer};
 use rustmpeg_util::AVERROR_EOF;
 
 #[derive(Debug, Clone, Default)]
@@ -163,7 +163,7 @@ fn demux(name: &str) -> (ApeDemuxer, AVFormatContext, MemoryIo, usize) {
 #[test]
 fn tag_streams_match_ffprobe_oracle() {
     let oracle = load_oracle();
-    assert_eq!(oracle.len(), 10, "all extension fixtures are covered");
+    assert_eq!(oracle.len(), 11, "all extension fixtures are covered");
     for (name, o) in &oracle {
         let data = extra_fixture(name);
         assert_eq!(ApeDemuxer::probe_bytes(&data), o.probe, "{name}: probe");
@@ -324,6 +324,50 @@ fn binary_field_edge_cases() {
     assert_eq!(pic.data(), &data[data.len() - 32..]);
     assert_ne!(pic.flags & rustmpeg_util::pkt_flag::CORRUPT, 0);
     assert!(pic.is_key());
+}
+
+#[test]
+fn non_utf8_binary_filename_keeps_raw_bytes_and_lossy_metadata() {
+    // cover_png-style APE file whose stored picture filename is
+    // `bad\xff.png`: the extension still matches `.png` on raw bytes, the
+    // UTF-8 metadata value uses U+FFFD, and the raw bytes are available.
+    let (demux, ctx, _, len) = demux("nonutf8_filename.ape");
+    assert_eq!(len, 410);
+    assert_eq!(demux.apetag_start(), 216);
+    assert_eq!(demux.tags(), &[("Artist".to_string(), "Someone".to_string())]);
+    assert_eq!(ctx.streams.len(), 2);
+    let st = &ctx.streams[1];
+    assert_eq!(st.codecpar.codec_type, AVMEDIA_TYPE_VIDEO);
+    assert_eq!(st.codecpar.codec_id, AV_CODEC_ID_PNG);
+    assert_eq!(
+        st.metadata,
+        vec![(
+            "Cover Art (Front)".to_string(),
+            "bad\u{FFFD}.png".to_string()
+        )]
+    );
+    let expected = ApeBinaryTagFilename {
+        key: "Cover Art (Front)".to_string(),
+        stream_index: 1,
+        filename: vec![b'b', b'a', b'd', 0xff, b'.', b'p', b'n', b'g'],
+    };
+    assert_eq!(demux.tag_filenames(), std::slice::from_ref(&expected));
+    assert_eq!(st.attached_pic.as_ref().unwrap().data().len(), 73);
+
+    // The free parser returns the same raw records.
+    let data = extra_fixture("nonutf8_filename.ape");
+    let mut io = MemoryIo::from_slice(&data);
+    let mut ctx2 = AVFormatContext::new("nonutf8_filename.ape");
+    let (start, raws) = rustmpeg_formats_ape::ape_parse_tag_with_filenames(&mut ctx2, &mut io);
+    assert_eq!(start, 216);
+    // Without a pre-existing audio stream the binary field creates stream 0.
+    assert_eq!(
+        raws,
+        vec![ApeBinaryTagFilename {
+            stream_index: 0,
+            ..expected
+        }]
+    );
 }
 
 fn system_ffmpeg() -> Option<std::ffi::OsString> {

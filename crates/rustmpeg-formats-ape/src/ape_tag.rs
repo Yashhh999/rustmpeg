@@ -18,19 +18,23 @@
 //! `ff_standardize_creation_time` (see [`crate::mux::ApeMuxer`] for the
 //! minimal muxer path that calls it from `write_trailer`).
 //!
-//! # Documented limits
+//! # Documented limits and mappings
 //!
-//! * The `avio_write` calls inside `ff_ape_write_tag` return `void` in C
-//!   (errors are latched in the AVIOContext); the Rust port propagates the
-//!   first [`AvioWrite`] error instead.
+//! * `ff_ape_write_tag`'s `avio_write` calls return `void` in C and latch the
+//!   first error in `AVIOContext.error`; the Rust port models that latch
+//!   (`LatchedAvioWrite`) so later writes are dropped and [`ape_write_tag`]
+//!   returns the first [`AvioWrite`] error.
 //! * `strftime("%Y")`/`gmtime_r` are reimplemented for the proleptic Gregorian
 //!   calendar; years before 0 or outside `i32` seconds are not exercised.
 //! * `AVDictionary` values are Rust `String`s, so a non-UTF-8 filename stored
-//!   in a binary tag field is converted lossily (upstream keeps raw bytes).
-//!   Extension matching is done on the raw bytes, exactly like C.
-//! * `AVIOContext` errors inside the tag payload are folded into EOF by
-//!   `ByteReader` (the in-memory IO used by this crate never
-//!   errors mid-stream).
+//!   in a binary tag field is converted lossily in `AVStream::metadata`
+//!   (upstream keeps raw bytes). Extension matching is done on the raw bytes,
+//!   and the exact raw bytes are returned by [`ape_parse_tag_with_filenames`]
+//!   / [`crate::ApeDemuxer::tag_filenames`] as [`ApeBinaryTagFilename`].
+//! * `ByteReader` latches the first hard `AvioRead` error like
+//!   `AVIOContext.error` and surfaces it from `avio_read`-style calls
+//!   (`ff_get_extradata` propagates it instead of turning it into
+//!   `AVERROR_INVALIDDATA`); raw `avio_r8`-style reads still return zero.
 //! * ape.c only parses tags when `pb->seekable & AVIO_SEEKABLE_NORMAL`.
 //!   `AvioRead` has no seekability query, so [`crate::ApeDemuxer`] carries
 //!   the flag ([`crate::ApeDemuxer::set_seekable`], default seekable like
@@ -54,7 +58,7 @@ use rustmpeg_codec_core::codec_id::{
 };
 use rustmpeg_format_core::avio::{AvioRead, AvioWrite};
 use rustmpeg_format_core::context::{disposition, AVFormatContext, AVStream};
-use rustmpeg_util::error::AVERROR_INVALIDDATA;
+use rustmpeg_util::error::{AVERROR_EOF, AVERROR_INVALIDDATA};
 use rustmpeg_util::opt::{av_dict_get, av_dict_set, AVDictionary};
 use rustmpeg_util::{av_parse_time, pkt_flag, AVPacket, AVRational};
 
@@ -81,6 +85,23 @@ const AV_INPUT_BUFFER_PADDING_SIZE: i64 = 64;
 /// Text fields of the trailing APE tag, in `AVDictionary` order. Kept as the
 /// demuxer's public view alongside `AVFormatContext::metadata`.
 pub type ApeTagFields = Vec<(String, String)>;
+
+/// Raw stored filename of one binary APE tag field.
+///
+/// Upstream `ape_tag_read_field` keeps the filename as raw C bytes in
+/// `AVStream::metadata` (`av_dict_set(..., filename, 0)`). The local
+/// `AVDictionary` stores Rust `String`s, so the metadata value is the lossy
+/// UTF-8 view; this record preserves the exact bytes (up to the first NUL,
+/// i.e. the effective C string) alongside the key and created stream index.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ApeBinaryTagFilename {
+    /// Tag field key (printable ASCII).
+    pub key: String,
+    /// Index of the stream created for the binary field.
+    pub stream_index: i32,
+    /// Raw C-string bytes of the stored filename (before its NUL).
+    pub filename: Vec<u8>,
+}
 
 /// `av_dict_set(dict, key, value, 0)` over the `Vec<(String, String)>` model
 /// used by `AVStream::metadata`: an existing key is swapped with the last
@@ -237,13 +258,49 @@ fn av_get_packet(r: &mut ByteReader<'_>, size: i64) -> Result<AVPacket, i32> {
     let size = usize::try_from(size).map_err(|_| -22i32)?;
     let pos = r.tell();
     let mut data = Vec::new();
-    data.try_reserve_exact(size).map_err(|_| -12i32)?; // AVERROR(ENOMEM)
-    data.resize(size, 0);
-    let n = r.read_avio(&mut data)?;
-    data.truncate(n);
+    // append_packet_chunked() reads in chunks bounded by the known input size
+    // and SANE_CHUNK_SIZE; reading incrementally keeps a declared-but-absent
+    // payload (up to INT_MAX - AV_INPUT_BUFFER_PADDING_SIZE) from allocating
+    // gigabytes before discovering EOF. 64 KiB chunks produce the same bytes,
+    // CORRUPT flag and return value.
+    const CHUNK: usize = 64 * 1024;
+    let mut remaining = size;
+    let mut corrupt = false;
+    if size == 0 {
+        // avio_read(pb, data, 0): reports EOF/error when nothing is available.
+        let _ = r.read_avio(&mut [])?;
+    }
+    while remaining > 0 {
+        let chunk = remaining.min(CHUNK);
+        let start = data.len();
+        data.try_reserve(chunk).map_err(|_| -12i32)?; // AVERROR(ENOMEM)
+        data.resize(start + chunk, 0);
+        match r.read_avio(&mut data[start..]) {
+            Ok(n) if n == chunk => {
+                remaining -= n;
+            }
+            Ok(n) => {
+                data.truncate(start + n);
+                corrupt = true;
+                break;
+            }
+            Err(e) => {
+                data.truncate(start);
+                if data.is_empty() {
+                    // Nothing was read at all: av_get_packet returns the error
+                    // (AVERROR_EOF or the latched hard error) and no packet.
+                    return Err(e);
+                }
+                // Previous chunks were kept by append_packet_chunked(): the
+                // packet is returned with the bytes read so far + CORRUPT.
+                corrupt = true;
+                break;
+            }
+        }
+    }
     let mut pkt = AVPacket::new(&data);
     pkt.pos = pos;
-    if n < size {
+    if corrupt {
         // append_packet_chunked(): `if (size > 0) pkt->flags |= CORRUPT`.
         pkt.flags |= pkt_flag::CORRUPT;
     }
@@ -269,8 +326,8 @@ fn ff_add_attached_pic(st: &mut AVStream, r: &mut ByteReader<'_>, size: i64) -> 
 /// `ff_get_extradata(s, par, pb, size)`: read exactly `size` bytes into
 /// `par.extradata`; a short read is an error (upstream frees the buffer).
 fn ff_get_extradata(r: &mut ByteReader<'_>, st: &mut AVStream, size: i64) -> i32 {
-    // ff_alloc_extradata: size < 0 || size > INT_MAX - AV_INPUT_BUFFER_PADDING_SIZE.
-    if size < 0 || size > i64::from(i32::MAX) - AV_INPUT_BUFFER_PADDING_SIZE {
+    // ff_alloc_extradata: size < 0 || size >= INT32_MAX - AV_INPUT_BUFFER_PADDING_SIZE.
+    if size < 0 || size >= i64::from(i32::MAX) - AV_INPUT_BUFFER_PADDING_SIZE {
         return -22; // AVERROR(EINVAL)
     }
     let size_usize = size as usize;
@@ -279,19 +336,28 @@ fn ff_get_extradata(r: &mut ByteReader<'_>, st: &mut AVStream, size: i64) -> i32
         return -12; // AVERROR(ENOMEM)
     }
     data.resize(size_usize, 0);
-    let n = r.read(&mut data);
-    if n != size_usize {
-        return AVERROR_INVALIDDATA;
+    // ffio_read_size(): propagate a hard read error, map EOF/short read to
+    // AVERROR_INVALIDDATA.
+    match r.read_avio(&mut data) {
+        Ok(n) if n == size_usize => {
+            st.codecpar.extradata = data;
+            size as i32
+        }
+        Ok(_) => AVERROR_INVALIDDATA,
+        Err(e) if e == AVERROR_EOF => AVERROR_INVALIDDATA,
+        Err(e) => e,
     }
-    st.codecpar.extradata = data;
-    size as i32
 }
 
 /// Port of `ape_tag_read_field`. Text fields go to the format metadata;
 /// binary fields create a stream (filename in its metadata) that becomes an
 /// attached picture or an attachment. Returns a negative AVERROR on the same
 /// conditions as upstream.
-fn ape_tag_read_field(ctx: &mut AVFormatContext, r: &mut ByteReader<'_>) -> i32 {
+fn ape_tag_read_field(
+    ctx: &mut AVFormatContext,
+    r: &mut ByteReader<'_>,
+    raw_filenames: &mut Option<&mut Vec<ApeBinaryTagFilename>>,
+) -> i32 {
     let size = i64::from(r.rl32()); // field size
     let flags = i64::from(r.rl32()); // field flags
     let mut key = String::new();
@@ -334,10 +400,18 @@ fn ape_tag_read_field(ctx: &mut AVFormatContext, r: &mut ByteReader<'_>) -> i32 
         }
         let payload_size = size - i64::from(ret);
         let name_end = filename.iter().position(|&b| b == 0).unwrap_or(filename.len());
-        let filename_str = String::from_utf8_lossy(&filename[..name_end]).into_owned();
+        let raw_filename = &filename[..name_end];
+        let filename_str = String::from_utf8_lossy(raw_filename).into_owned();
         dict_set(&mut st.metadata, &key, &filename_str);
+        if let Some(list) = raw_filenames.as_deref_mut() {
+            list.push(ApeBinaryTagFilename {
+                key: key.clone(),
+                stream_index: st.index,
+                filename: raw_filename.to_vec(),
+            });
+        }
 
-        let id = ff_guess_image2_codec(&filename[..name_end]);
+        let id = ff_guess_image2_codec(raw_filename);
         if id != AV_CODEC_ID_NONE {
             let ret = ff_add_attached_pic(st, r, payload_size);
             if ret < 0 {
@@ -376,6 +450,25 @@ fn ape_tag_read_field(ctx: &mut AVFormatContext, r: &mut ByteReader<'_>) -> i32 
 /// Port of `ff_ape_parse_tag`: returns the offset of the tag start in the
 /// file (0 when no tag was found or the tag was rejected).
 pub fn ape_parse_tag(ctx: &mut AVFormatContext, io: &mut dyn AvioRead) -> i64 {
+    ape_parse_tag_impl(ctx, io, None)
+}
+
+/// [`ape_parse_tag`] that additionally returns the exact raw filename bytes
+/// of every stored binary tag field (see [`ApeBinaryTagFilename`]).
+pub fn ape_parse_tag_with_filenames(
+    ctx: &mut AVFormatContext,
+    io: &mut dyn AvioRead,
+) -> (i64, Vec<ApeBinaryTagFilename>) {
+    let mut filenames = Vec::new();
+    let start = ape_parse_tag_impl(ctx, io, Some(&mut filenames));
+    (start, filenames)
+}
+
+fn ape_parse_tag_impl(
+    ctx: &mut AVFormatContext,
+    io: &mut dyn AvioRead,
+    mut raw_filenames: Option<&mut Vec<ApeBinaryTagFilename>>,
+) -> i64 {
     let file_size = io.avio_size();
     if file_size < APE_TAG_FOOTER_BYTES {
         return 0;
@@ -418,7 +511,7 @@ pub fn ape_parse_tag(ctx: &mut AVFormatContext, io: &mut dyn AvioRead) -> i64 {
     }
     let tag_start = file_size - i64::from(tag_bytes);
     for _ in 0..fields {
-        if ape_tag_read_field(ctx, &mut r) < 0 {
+        if ape_tag_read_field(ctx, &mut r, &mut raw_filenames) < 0 {
             break;
         }
     }
@@ -530,6 +623,39 @@ fn standardize_creation_time(metadata: &mut Option<AVDictionary>) -> i32 {
     set_timestamp(metadata, "creation_time", timestamp)
 }
 
+/// Models the `AVIOContext` write-error latch used by `ff_ape_write_tag`:
+/// upstream `avio_write()` returns `void`; `writeout()` records the first
+/// negative `write_packet` result in `s->error` and never calls the protocol
+/// again while it is set. Here the first [`AvioWrite::avio_write`] error is
+/// kept sticky, later writes are dropped, and [`Self::finish`] returns it.
+/// Zero-length writes are ignored like `avio_write()`'s `if (size <= 0)`.
+struct LatchedAvioWrite<'a> {
+    io: &'a mut dyn AvioWrite,
+    error: Option<i32>,
+}
+
+impl<'a> LatchedAvioWrite<'a> {
+    fn new(io: &'a mut dyn AvioWrite) -> Self {
+        Self { io, error: None }
+    }
+
+    fn write(&mut self, data: &[u8]) {
+        if self.error.is_some() || data.is_empty() {
+            return;
+        }
+        if let Err(e) = self.io.avio_write(data) {
+            self.error = Some(e);
+        }
+    }
+
+    fn finish(self) -> Result<(), i32> {
+        match self.error {
+            Some(e) => Err(e),
+            None => Ok(()),
+        }
+    }
+}
+
 /// Port of `ff_ape_write_tag()`: serialise `ctx.metadata` as an APEv2 tag
 /// (32-byte header + items + 32-byte footer) into `io`.
 ///
@@ -575,24 +701,234 @@ pub fn ape_write_tag(ctx: &mut AVFormatContext, io: &mut dyn AvioWrite) -> Resul
     }
 
     let size = items.len() as u32 + APE_TAG_FOOTER_BYTES as u32;
+    let mut out = LatchedAvioWrite::new(io);
 
     // header
-    io.avio_write(APE_TAG_PREAMBLE)?; // id
-    io.avio_write(&APE_TAG_VERSION.to_le_bytes())?; // version
-    io.avio_write(&size.to_le_bytes())?;
-    io.avio_write(&count.to_le_bytes())?;
+    out.write(APE_TAG_PREAMBLE); // id
+    out.write(&APE_TAG_VERSION.to_le_bytes()); // version
+    out.write(&size.to_le_bytes());
+    out.write(&count.to_le_bytes());
     // flags
-    io.avio_write(&(APE_TAG_FLAG_CONTAINS_HEADER | APE_TAG_FLAG_IS_HEADER).to_le_bytes())?;
-    io.avio_write(&[0u8; 8])?; // reserved
+    out.write(&(APE_TAG_FLAG_CONTAINS_HEADER | APE_TAG_FLAG_IS_HEADER).to_le_bytes());
+    out.write(&[0u8; 8]); // reserved
 
-    io.avio_write(&items)?;
+    out.write(&items);
 
     // footer
-    io.avio_write(APE_TAG_PREAMBLE)?; // id
-    io.avio_write(&APE_TAG_VERSION.to_le_bytes())?; // version
-    io.avio_write(&size.to_le_bytes())?; // size
-    io.avio_write(&count.to_le_bytes())?; // tag count
-    io.avio_write(&APE_TAG_FLAG_CONTAINS_HEADER.to_le_bytes())?; // flags
-    io.avio_write(&[0u8; 8])?; // reserved
-    Ok(())
+    out.write(APE_TAG_PREAMBLE); // id
+    out.write(&APE_TAG_VERSION.to_le_bytes()); // version
+    out.write(&size.to_le_bytes()); // size
+    out.write(&count.to_le_bytes()); // tag count
+    out.write(&APE_TAG_FLAG_CONTAINS_HEADER.to_le_bytes()); // flags
+    out.write(&[0u8; 8]); // reserved
+    out.finish()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rustmpeg_format_core::avio::AvioRead;
+
+    /// Memory IO with a scripted hard error once the cursor reaches `fail_at`.
+    struct ScriptIo {
+        data: Vec<u8>,
+        pos: usize,
+        fail_at: Option<usize>,
+        error: i32,
+    }
+
+    impl ScriptIo {
+        fn new(data: &[u8]) -> Self {
+            Self {
+                data: data.to_vec(),
+                pos: 0,
+                fail_at: None,
+                error: -5,
+            }
+        }
+
+        fn fail_at(mut self, at: usize, error: i32) -> Self {
+            self.fail_at = Some(at);
+            self.error = error;
+            self
+        }
+    }
+
+    impl AvioRead for ScriptIo {
+        fn avio_read(&mut self, buf: &mut [u8]) -> Result<usize, i32> {
+            if self.fail_at.is_some_and(|at| self.pos >= at) {
+                return Err(self.error);
+            }
+            if self.pos >= self.data.len() {
+                return Ok(0);
+            }
+            let mut n = buf.len().min(self.data.len() - self.pos);
+            if let Some(at) = self.fail_at {
+                n = n.min(at.saturating_sub(self.pos));
+            }
+            buf[..n].copy_from_slice(&self.data[self.pos..self.pos + n]);
+            self.pos += n;
+            Ok(n)
+        }
+
+        fn avio_read_line(&mut self, buf: &mut [u8]) -> Result<usize, i32> {
+            self.avio_read(buf)
+        }
+
+        fn avio_seek(&mut self, offset: i64, whence: i32) -> Result<i64, i32> {
+            let base = match whence {
+                0 => 0i64,
+                1 => self.pos as i64,
+                2 => self.data.len() as i64,
+                _ => return Err(-22),
+            };
+            let target = base.checked_add(offset).ok_or(-22)?;
+            if target < 0 {
+                return Err(-22);
+            }
+            self.pos = target as usize;
+            Ok(target)
+        }
+
+        fn avio_tell(&mut self) -> i64 {
+            self.pos as i64
+        }
+
+        fn avio_size(&self) -> i64 {
+            self.data.len() as i64
+        }
+
+        fn avio_eof(&self) -> bool {
+            self.pos >= self.data.len()
+        }
+    }
+
+    #[test]
+    fn av_get_packet_matches_append_packet_chunked() {
+        // Short read: keep data, mark CORRUPT, pos is the start offset.
+        let mut io = ScriptIo::new(&[7u8; 30]);
+        let mut r = ByteReader::new(&mut io);
+        let pkt = av_get_packet(&mut r, 100).unwrap();
+        assert_eq!(pkt.size(), 30);
+        assert_eq!(pkt.data(), &[7u8; 30]);
+        assert_eq!(pkt.pos, 0);
+        assert_ne!(pkt.flags & pkt_flag::CORRUPT, 0);
+
+        // Exact read: no CORRUPT.
+        let mut io = ScriptIo::new(&[3u8; 10]);
+        let mut r = ByteReader::new(&mut io);
+        let pkt = av_get_packet(&mut r, 10).unwrap();
+        assert_eq!(pkt.size(), 10);
+        assert_eq!(pkt.flags & pkt_flag::CORRUPT, 0);
+
+        // Zero-size request away from EOF: empty packet; at EOF: AVERROR_EOF.
+        let mut io = ScriptIo::new(b"abc");
+        let mut r = ByteReader::new(&mut io);
+        let pkt = av_get_packet(&mut r, 0).unwrap();
+        assert_eq!(pkt.size(), 0);
+        let mut io = ScriptIo::new(b"");
+        let mut r = ByteReader::new(&mut io);
+        assert_eq!(av_get_packet(&mut r, 0).err(), Some(AVERROR_EOF));
+
+        // Hard error with nothing read is propagated.
+        let mut io = ScriptIo::new(&[1u8; 100]).fail_at(0, -5);
+        let mut r = ByteReader::new(&mut io);
+        assert_eq!(av_get_packet(&mut r, 100).err(), Some(-5));
+
+        // Hard error after a complete 64 KiB chunk keeps the earlier bytes,
+        // marks CORRUPT and returns the packet (append_packet_chunked).
+        let mut io = ScriptIo::new(&[9u8; 70_000]).fail_at(70_000, -5);
+        let mut r = ByteReader::new(&mut io);
+        let pkt = av_get_packet(&mut r, 200_000).unwrap();
+        assert_eq!(pkt.size(), 70_000);
+        assert!(pkt.data().iter().all(|&b| b == 9));
+        assert_ne!(pkt.flags & pkt_flag::CORRUPT, 0);
+    }
+
+    #[test]
+    fn ff_get_extradata_maps_errors_like_c() {
+        let boundary = i64::from(i32::MAX) - AV_INPUT_BUFFER_PADDING_SIZE;
+
+        let mut io = ScriptIo::new(b"abcd");
+        let mut r = ByteReader::new(&mut io);
+        let mut st = AVStream::new(0);
+        assert_eq!(ff_get_extradata(&mut r, &mut st, 4), 4);
+        assert_eq!(st.codecpar.extradata, b"abcd");
+
+        // ff_alloc_extradata rejects size >= INT32_MAX - padding.
+        assert_eq!(ff_get_extradata(&mut r, &mut st, boundary), -22);
+
+        // Short read / EOF -> AVERROR_INVALIDDATA.
+        let mut io = ScriptIo::new(b"ab");
+        let mut r = ByteReader::new(&mut io);
+        let mut st = AVStream::new(0);
+        assert_eq!(ff_get_extradata(&mut r, &mut st, 4), AVERROR_INVALIDDATA);
+        assert!(st.codecpar.extradata.is_empty());
+
+        let mut io = ScriptIo::new(b"");
+        let mut r = ByteReader::new(&mut io);
+        let mut st = AVStream::new(0);
+        assert_eq!(ff_get_extradata(&mut r, &mut st, 4), AVERROR_INVALIDDATA);
+
+        // Hard read error on the first byte is propagated (ffio_read_size).
+        let mut io = ScriptIo::new(b"abcd").fail_at(0, -5);
+        let mut r = ByteReader::new(&mut io);
+        let mut st = AVStream::new(0);
+        assert_eq!(ff_get_extradata(&mut r, &mut st, 4), -5);
+    }
+
+    struct FailingWriter {
+        calls: usize,
+        fail_on: usize,
+        error: i32,
+        bytes: Vec<u8>,
+    }
+
+    impl AvioWrite for FailingWriter {
+        fn avio_write(&mut self, data: &[u8]) -> Result<usize, i32> {
+            self.calls += 1;
+            if self.calls == self.fail_on {
+                return Err(self.error);
+            }
+            self.bytes.extend_from_slice(data);
+            Ok(data.len())
+        }
+
+        fn avio_flush(&mut self) -> Result<(), i32> {
+            Ok(())
+        }
+
+        fn avio_tell(&mut self) -> i64 {
+            self.bytes.len() as i64
+        }
+    }
+
+    #[test]
+    fn ape_write_tag_latches_first_write_error_and_stops() {
+        let mut ctx = AVFormatContext::new("out.ape");
+        av_dict_set(&mut ctx.metadata, Some("title"), Some("T"), 0);
+        let mut w = FailingWriter {
+            calls: 0,
+            fail_on: 2,
+            error: -5,
+            bytes: Vec::new(),
+        };
+        assert_eq!(ape_write_tag(&mut ctx, &mut w), Err(-5));
+        // First write (preamble, 8 bytes) succeeded; second failed; the
+        // latched error prevents any further AvioWrite calls.
+        assert_eq!(w.calls, 2);
+        assert_eq!(w.bytes, APE_TAG_PREAMBLE.to_vec());
+
+        let mut ctx = AVFormatContext::new("out.ape");
+        av_dict_set(&mut ctx.metadata, Some("title"), Some("T"), 0);
+        let mut w = FailingWriter {
+            calls: 0,
+            fail_on: 1,
+            error: -28,
+            bytes: Vec::new(),
+        };
+        assert_eq!(ape_write_tag(&mut ctx, &mut w), Err(-28));
+        assert_eq!(w.calls, 1);
+        assert!(w.bytes.is_empty());
+    }
 }

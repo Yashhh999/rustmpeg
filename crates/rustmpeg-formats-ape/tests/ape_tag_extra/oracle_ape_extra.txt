@@ -75,3 +75,12 @@ FORMAT|ape
 STREAM|0|audio|ape|0|6|1/44100
 STREAM|1|unknown||0|0|1/90000
 END
+FILE|nonutf8_filename.ape
+PROBE|100
+FORMAT|ape
+FMTTAG|Artist=Someone
+STREAM|0|audio|ape|0|6|1/44100
+STREAM|1|video|png|1|0|1/90000
+STREAMTAG|Cover Art (Front)=bad�.png
+PIC|73|d061443e
+END

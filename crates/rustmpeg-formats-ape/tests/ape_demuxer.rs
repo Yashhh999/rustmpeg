@@ -352,3 +352,75 @@ fn packet_entirely_past_eof_is_eof() {
         Some(AVERROR_EOF)
     );
 }
+
+#[test]
+fn input_format_descriptor_and_extensions_match_ape_c() {
+    use rustmpeg_format_core::format::{av_match_ext, ProbeData};
+    use rustmpeg_formats_ape::{ape_probe, APE_EXTENSIONS};
+
+    assert_eq!(ApeDemuxer::EXTENSIONS, "ape,apl,mac");
+    assert_eq!(APE_EXTENSIONS, "ape,apl,mac");
+    let d = ApeDemuxer::input_format_desc();
+    assert_eq!(d.name, "ape");
+    assert_eq!(d.extensions, Some("ape,apl,mac"));
+    assert_eq!(d.mime_type, None);
+    assert_eq!(d.flags, 0);
+    let probe = d.read_probe.expect("read_probe callback");
+
+    let data = fixture("new20.ape");
+    let pd = ProbeData {
+        filename: "new20.ape",
+        buf: &data,
+        mime_type: None,
+    };
+    assert_eq!(probe(&pd), 100);
+    assert_eq!(ape_probe(&pd), 100);
+    let short = ProbeData {
+        filename: "short.ape",
+        buf: b"MAC ",
+        mime_type: None,
+    };
+    assert_eq!(probe(&short), 25);
+
+    for name in ["song.ape", "song.apl", "song.mac", "SONG.APE", "a.b.mac"] {
+        assert_eq!(av_match_ext(Some(name), APE_EXTENSIONS), 1, "{name}");
+    }
+    for name in ["song.mp3", "song.ap", "song", "ape"] {
+        assert_eq!(av_match_ext(Some(name), APE_EXTENSIONS), 0, "{name}");
+    }
+}
+
+#[test]
+fn extensions_match_ffmpeg_9_1() {
+    let ffmpeg = std::env::var_os("FFMPEG").or_else(|| {
+        let exe = if cfg!(windows) { "ffmpeg.exe" } else { "ffmpeg" };
+        std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+            .map(|dir| dir.join(exe))
+            .find(|c| !c.components().any(|x| x.as_os_str() == "target") && c.is_file())
+            .map(|c| c.into_os_string())
+    });
+    let Some(ffmpeg) = ffmpeg else {
+        eprintln!("system ffmpeg not found; skipping demuxer descriptor oracle");
+        return;
+    };
+    let out = std::process::Command::new(ffmpeg)
+        .args(["-hide_banner", "-h", "demuxer=ape"])
+        .output()
+        .expect("run ffmpeg -h demuxer=ape");
+    assert!(
+        out.status.success(),
+        "ffmpeg failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        text.starts_with("Demuxer ape [Monkey's Audio]:"),
+        "unexpected ffmpeg output: {text}"
+    );
+    let line = text
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("Common extensions: "))
+        .expect("Common extensions line");
+    let ext = line.trim().strip_suffix('.').expect("trailing dot");
+    assert_eq!(ext, ApeDemuxer::EXTENSIONS);
+}

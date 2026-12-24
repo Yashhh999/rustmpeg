@@ -59,7 +59,11 @@ impl OutputFormat for ApeMuxer {
         io: &mut dyn AvioWrite,
         pkt: &AVPacket,
     ) -> Result<(), i32> {
-        io.avio_write(pkt.data()).map(|_| ())
+        // avio_write(s, buf, size) returns immediately for size <= 0.
+        if pkt.size() > 0 {
+            io.avio_write(pkt.data())?;
+        }
+        Ok(())
     }
 
     fn write_trailer(
@@ -70,5 +74,49 @@ impl OutputFormat for ApeMuxer {
         // The `ff_ape_write_tag(ctx)` call at the end of the WavPack/TTA
         // trailers.
         ape_write_tag(ctx, io)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct CountingWriter {
+        calls: usize,
+        bytes: Vec<u8>,
+    }
+
+    impl AvioWrite for CountingWriter {
+        fn avio_write(&mut self, data: &[u8]) -> Result<usize, i32> {
+            self.calls += 1;
+            self.bytes.extend_from_slice(data);
+            Ok(data.len())
+        }
+
+        fn avio_flush(&mut self) -> Result<(), i32> {
+            Ok(())
+        }
+
+        fn avio_tell(&mut self) -> i64 {
+            self.bytes.len() as i64
+        }
+    }
+
+    #[test]
+    fn write_packet_skips_empty_packets_like_avio_write() {
+        let mut mux = ApeMuxer::new();
+        let mut ctx = AVFormatContext::new("out.ape");
+        let mut w = CountingWriter {
+            calls: 0,
+            bytes: Vec::new(),
+        };
+        let empty = AVPacket::new(&[]);
+        mux.write_packet(&mut ctx, &mut w, &empty).unwrap();
+        assert_eq!(w.calls, 0, "avio_write(size <= 0) is a no-op");
+
+        let data = AVPacket::new(b"abc");
+        mux.write_packet(&mut ctx, &mut w, &data).unwrap();
+        assert_eq!(w.calls, 1);
+        assert_eq!(w.bytes, b"abc");
     }
 }

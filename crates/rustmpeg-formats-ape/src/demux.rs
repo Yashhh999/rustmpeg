@@ -12,12 +12,15 @@ use rustmpeg_codec_core::codec_id::{AVMEDIA_TYPE_AUDIO, AV_CODEC_ID_APE};
 use rustmpeg_format_core::avformat::avpriv_set_pts_info;
 use rustmpeg_format_core::avio::{AvioRead, AVSEEK_FLAG_BACKWARD, AVSEEK_FLAG_BYTE};
 use rustmpeg_format_core::context::{InputFormat, AVFormatContext, AV_TIME_BASE_Q};
+use rustmpeg_format_core::format::{ProbeData, ProbeInputFormat};
 use rustmpeg_util::{
     av_rescale_q, mktag, pkt_flag, AVPacket, AVERROR_EOF, AVERROR_INVALIDDATA,
     AVERROR_PATCHWELCOME, AV_NOPTS_VALUE,
 };
 
-use crate::ape_tag::{ape_parse_tag, ape_tag_fields};
+use crate::ape_tag::{
+    ape_parse_tag_with_filenames, ape_tag_fields, ApeBinaryTagFilename,
+};
 use crate::bytes::ByteReader;
 
 /// Earliest container version understood by ape.c.
@@ -26,6 +29,8 @@ pub const APE_MIN_VERSION: i16 = 3800;
 pub const APE_MAX_VERSION: i16 = 3990;
 /// `APE_EXTRADATA_SIZE`: file version, compression type, format flags.
 pub const APE_EXTRADATA_SIZE: usize = 6;
+/// `ff_ape_demuxer.p.extensions` (`AVInputFormat.extensions`).
+pub const APE_EXTENSIONS: &str = "ape,apl,mac";
 
 const MAC_FORMAT_FLAG_8_BIT: u16 = 1; // is 8-bit [OBSOLETE]
 // Flag 2 (MAC_FORMAT_FLAG_CRC) is obsolete: ape.c parses it but never checks
@@ -86,6 +91,13 @@ pub struct ApeFrame {
     pub pts: i64,
 }
 
+/// `ape_probe`: the `read_probe` callback of `ff_ape_demuxer`, usable with
+/// [`ProbeInputFormat`]/[`ProbeData`].
+#[must_use]
+pub fn ape_probe(pd: &ProbeData<'_>) -> i32 {
+    ApeDemuxer::probe_bytes(pd.buf)
+}
+
 /// Monkey's Audio demuxer.
 #[derive(Debug)]
 pub struct ApeDemuxer {
@@ -94,6 +106,7 @@ pub struct ApeDemuxer {
     currentframe: usize,
     apetag_start: i64,
     tags: Vec<(String, String)>,
+    tag_filenames: Vec<ApeBinaryTagFilename>,
     started: bool,
     seekable: bool,
 }
@@ -106,6 +119,7 @@ impl Default for ApeDemuxer {
             currentframe: 0,
             apetag_start: 0,
             tags: Vec::new(),
+            tag_filenames: Vec::new(),
             started: false,
             // File- and memory-backed AvioRead implementations (all the ones
             // in this workspace) correspond to AVIO_SEEKABLE_NORMAL.
@@ -115,9 +129,27 @@ impl Default for ApeDemuxer {
 }
 
 impl ApeDemuxer {
+    /// `ff_ape_demuxer.p.extensions`.
+    pub const EXTENSIONS: &'static str = APE_EXTENSIONS;
+
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// The probe-relevant `AVInputFormat` fields of `ff_ape_demuxer`:
+    /// name `"ape"`, extensions `"ape,apl,mac"`, no MIME type, no format
+    /// flags and [`ape_probe`] as `read_probe`. The local [`InputFormat`]
+    /// trait itself has no metadata fields, so the descriptor exposes them.
+    #[must_use]
+    pub fn input_format_desc() -> ProbeInputFormat {
+        ProbeInputFormat {
+            name: "ape",
+            extensions: Some(Self::EXTENSIONS),
+            mime_type: None,
+            flags: 0,
+            read_probe: Some(ape_probe),
+        }
     }
 
     /// `pb->seekable & AVIO_SEEKABLE_NORMAL` for the IO this demuxer will
@@ -189,6 +221,14 @@ impl ApeDemuxer {
         &self.tags
     }
 
+    /// Raw stored filename bytes of every binary field parsed from the
+    /// trailing APE tag (the lossless complement of the lossy UTF-8 strings
+    /// in `AVStream::metadata`).
+    #[must_use]
+    pub fn tag_filenames(&self) -> &[ApeBinaryTagFilename] {
+        &self.tag_filenames
+    }
+
     fn read_header_impl(
         &mut self,
         ctx: &mut AVFormatContext,
@@ -196,6 +236,7 @@ impl ApeDemuxer {
     ) -> Result<(), i32> {
         self.frames.clear();
         self.tags.clear();
+        self.tag_filenames.clear();
         self.apetag_start = 0;
         self.currentframe = 0;
         self.started = false;
@@ -450,7 +491,9 @@ impl ApeDemuxer {
         // flag stands in for the AVIOContext field this port's AvioRead does
         // not have.
         if self.seekable {
-            self.apetag_start = ape_parse_tag(ctx, r.io());
+            let (tag_start, filenames) = ape_parse_tag_with_filenames(ctx, r.io());
+            self.apetag_start = tag_start;
+            self.tag_filenames = filenames;
             self.tags = ape_tag_fields(ctx.metadata.as_ref());
             let _ = r.seek(0, 0); // upstream ignores the result too
         }
