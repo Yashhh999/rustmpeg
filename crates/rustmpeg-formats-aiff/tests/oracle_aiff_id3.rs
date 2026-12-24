@@ -22,10 +22,41 @@
 //! (chapters.txt is an FFMETADATA1 file with two chapters, 0-25 ms and
 //! 25-50 ms, titled "Chapter One" / "Chapter Two".)
 //!
+//! Additional fixtures:
+//!
+//! * `id3_meta_remux.aiff` / `id3_meta_v3_remux.aiff`: FFmpeg 9.1's own
+//!   re-mux of the two metadata fixtures (needed because `NAME`/`ANNO` chunks
+//!   now merge into `s->metadata` before the ID3 frames, and `read_ttag`
+//!   uses `AV_DICT_DONT_OVERWRITE`, so the dictionary order differs from the
+//!   original ID3 frame order):
+//!   ```text
+//!   ffmpeg -y -i tests/fixtures/id3_meta.aiff -map 0:a -c:a copy -map_metadata 0 \
+//!     -write_id3v2 1 -id3v2_version 4 -f aiff tests/fixtures/id3_meta_remux.aiff
+//!   ffmpeg -y -i tests/fixtures/id3_meta_v3.aiff -map 0:a -c:a copy -map_metadata 0 \
+//!     -fflags +bitexact -write_id3v2 1 -id3v2_version 3 -f aiff \
+//!     tests/fixtures/id3_meta_v3_remux.aiff
+//!   ```
+//! * `id3_meta_zlib.aiff`: `id3_meta.aiff` with its TIT2 (also frame-level
+//!   unsynchronised), TPE1, COMM and TDRC frames zlib-compressed (ID3v2.4
+//!   COMPRESSION|DATALEN flags, big-endian data-length indicator, syncsafe
+//!   frame sizes), written with:
+//!   ```python
+//!   # parse id3_meta.aiff's ID3v2.4 frames; for TIT2/TPE1/COMM/TDRC:
+//!   z = zlib.compress(payload, 9)
+//!   # TIT2: insert 0x00 after every 0xff and set frame flag 0x0002
+//!   payload2 = struct.pack('>I', len(payload)) + z
+//!   flags |= 0x0001 | 0x0008
+//!   ```
+//!   `ffprobe -show_entries format_tags -of default=nw=1` 9.1 reports:
+//!   `title=TestTitle`, `comment=TestComment`, `artist=TestArtist`,
+//!   `album=TestAlbum`, `date=2024`, `encoder=Lavf63.16.100` (same as
+//!   `id3_meta.aiff`), and re-muxing it must equal `id3_meta_remux.aiff`.
+//!
 //! The expected values below are what `ffprobe -show_format -show_streams
 //! -show_chapters` 9.1 reports (metadata converted to the generic keys the
 //! demuxer exposes). Each fixture is demuxed, checked, then re-muxed with
-//! `write_id3v2` enabled and required to be byte-identical to the oracle file.
+//! `write_id3v2` enabled and required to be byte-identical to the oracle file
+//! (or the explicitly named FFmpeg re-mux oracle).
 
 use rustmpeg_codec_core::codec_id::*;
 use rustmpeg_format_core::avio::MemoryIo;
@@ -48,6 +79,8 @@ struct Chapter {
 struct Fixture {
     name: &'static str,
     path: &'static str,
+    /// File the re-muxed output must match byte for byte (defaults to `path`).
+    remux_oracle: Option<&'static str>,
     /// ID3v2 minor version in the `ID3 ` chunk (muxer option to reproduce).
     id3v2_version: i32,
     /// Format-level metadata in `AVDictionary` order.
@@ -61,12 +94,15 @@ const FIXTURES: &[Fixture] = &[
     Fixture {
         name: "id3_meta.aiff",
         path: "tests/fixtures/id3_meta.aiff",
+        remux_oracle: Some("tests/fixtures/id3_meta_remux.aiff"),
         id3v2_version: 4,
+        // ffprobe format tags: NAME/ANNO are inserted first, then the ID3
+        // frames are merged with AV_DICT_DONT_OVERWRITE.
         metadata: &[
             ("title", "TestTitle"),
+            ("comment", "TestComment"),
             ("artist", "TestArtist"),
             ("album", "TestAlbum"),
-            ("comment", "TestComment"),
             ("date", "2024"),
             ("encoder", "Lavf63.16.100"),
         ],
@@ -77,13 +113,15 @@ const FIXTURES: &[Fixture] = &[
     Fixture {
         name: "id3_meta_v3.aiff",
         path: "tests/fixtures/id3_meta_v3.aiff",
+        remux_oracle: Some("tests/fixtures/id3_meta_v3_remux.aiff"),
         id3v2_version: 3,
         // TYER/TDAT are merged into `date` (appended last); TIT2 is UTF-16.
+        // NAME/ANNO precede the ID3 frames in the merged dictionary.
         metadata: &[
             ("title", "Tëst"),
+            ("comment", "TestComment"),
             ("artist", "TestArtist"),
             ("album", "TestAlbum"),
-            ("comment", "TestComment"),
             ("date", "2004-05-06"),
         ],
         packet_sizes: &[800],
@@ -93,6 +131,7 @@ const FIXTURES: &[Fixture] = &[
     Fixture {
         name: "id3_pic.aiff",
         path: "tests/fixtures/id3_pic.aiff",
+        remux_oracle: None,
         id3v2_version: 4,
         metadata: &[
             ("title", "PicTitle"),
@@ -111,6 +150,7 @@ const FIXTURES: &[Fixture] = &[
     Fixture {
         name: "id3_chap.aiff",
         path: "tests/fixtures/id3_chap.aiff",
+        remux_oracle: None,
         id3v2_version: 4,
         metadata: &[("encoder", "Lavf63.16.100")],
         packet_sizes: &[800],
@@ -127,6 +167,25 @@ const FIXTURES: &[Fixture] = &[
                 end: 50,
             },
         ],
+    },
+    Fixture {
+        // TIT2 (frame-unsynchronised), TPE1, COMM and TDRC are zlib
+        // compressed; ffprobe 9.1 reports the same tags as id3_meta.aiff.
+        name: "id3_meta_zlib.aiff",
+        path: "tests/fixtures/id3_meta_zlib.aiff",
+        remux_oracle: Some("tests/fixtures/id3_meta_remux.aiff"),
+        id3v2_version: 4,
+        metadata: &[
+            ("title", "TestTitle"),
+            ("comment", "TestComment"),
+            ("artist", "TestArtist"),
+            ("album", "TestAlbum"),
+            ("date", "2024"),
+            ("encoder", "Lavf63.16.100"),
+        ],
+        packet_sizes: &[800],
+        picture: None,
+        chapters: &[],
     },
 ];
 
@@ -281,7 +340,7 @@ fn check_fixture(f: &Fixture) {
     let mut bytes = out.into_bytes();
     mux.patch_sizes(&mut bytes);
 
-    let oracle = std::fs::read(f.path).unwrap();
+    let oracle = std::fs::read(f.remux_oracle.unwrap_or(f.path)).unwrap();
     if bytes != oracle {
         let diff_at = bytes
             .iter()
@@ -327,4 +386,9 @@ fn oracle_id3_apic_picture() {
 #[test]
 fn oracle_id3_chapters() {
     check_fixture(&FIXTURES[3]);
+}
+
+#[test]
+fn oracle_id3_zlib_compressed_frames() {
+    check_fixture(&FIXTURES[4]);
 }

@@ -166,7 +166,20 @@ fn check_fixture(f: &Fixture) {
         .iter()
         .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
         .collect();
-    assert_eq!(st.metadata, expected_md, "{} metadata", f.name);
+    // aiffdec.c get_meta() writes NAME/AUTH/(c) /ANNO into s->metadata
+    // (format-level), exactly as ffprobe reports them under format.tags.
+    let got_md: Vec<(String, String)> = ctx
+        .metadata
+        .as_ref()
+        .map(|m| {
+            m.entries()
+                .iter()
+                .map(|e| (e.key.clone(), e.value.clone().unwrap_or_default()))
+                .collect()
+        })
+        .unwrap_or_default();
+    assert_eq!(got_md, expected_md, "{} metadata", f.name);
+    assert!(st.metadata.is_empty(), "{} stream metadata", f.name);
 
     let mut packets: Vec<AVPacket> = Vec::new();
     let mut pts = 0i64;
@@ -213,8 +226,8 @@ fn check_fixture(f: &Fixture) {
         st.codecpar.ch_layout = audio.codecpar.ch_layout;
         st.codecpar.bits_per_coded_sample = audio.codecpar.bits_per_coded_sample;
         st.codecpar.block_align = audio.codecpar.block_align;
-        st.metadata = audio.metadata.clone();
     }
+    mctx.metadata = ctx.metadata.clone();
     let mut out = MemoryIo::new_writable();
     mux.write_header(&mut mctx, &mut out)
         .unwrap_or_else(|e| panic!("{} mux header: {e}", f.name));

@@ -8,8 +8,8 @@
 //! tag mapping, literal `ff_pcm_read_seek` block-aligned seeking
 //! (`libavformat/pcm.c`, in `pcm.rs`), and upstream-identical
 //! AIFF/AIFF-C muxing (header, metadata chunks, sample-rate 80-bit
-//! extended float, CHAN, optional `ID3 ` chunk with metadata/chapters/APIC
-//! pictures via `id3v2enc.rs`, trailer fixups).
+//! extended float, CHAN, optional `ID3 ` chunk with metadata/zlib-compressed
+//! frames/chapters/APIC pictures via `id3v2enc.rs`, trailer fixups).
 
 #![forbid(unsafe_code)]
 
@@ -17,6 +17,7 @@ pub mod aiff;
 pub mod demux;
 pub mod id3v2;
 pub mod id3v2enc;
+pub mod inflate;
 pub mod mux;
 pub mod pcm;
 

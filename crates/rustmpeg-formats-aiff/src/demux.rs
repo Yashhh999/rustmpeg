@@ -10,9 +10,8 @@
 //!   attached-picture streams (`AVStream::attached_pic`) and CHAP frames
 //!   create chapters, exactly like `aiff_read_header`'s `ff_id3v2_read` /
 //!   `ff_id3v2_parse_apic` / `ff_id3v2_parse_chapters` calls.
-//! - `NAME`/`AUTH`/`(c) `/`ANNO` metadata is exposed on stream 0's
-//!   metadata list (the port's `AVFormatContext` has no format-level
-//!   dictionary, matching the APE/FLAC demuxer convention).
+//! - `NAME`/`AUTH`/`(c) `/`ANNO` metadata goes into `ctx.metadata`
+//!   (upstream `s->metadata`), exactly like the `ID3 ` chunk metadata.
 //! - `CHAN` handling covers native-layout tags the AIFF muxer writes and
 //!   bitmap layouts; custom channel descriptions are skipped.
 
@@ -118,18 +117,9 @@ fn skip(io: &mut dyn AvioRead, n: i64) -> Result<(), i32> {
     Ok(())
 }
 
-fn set_meta(ctx: &mut AVFormatContext, key: &str, value: String) {
-    if let Some(st) = ctx.streams.first_mut() {
-        if let Some(e) = st.metadata.iter_mut().find(|(k, _)| k == key) {
-            e.1 = value;
-        } else {
-            st.metadata.push((key.to_string(), value));
-        }
-    }
-}
-
-/// `get_meta`: read `size` bytes, stop at first NUL like C's C-string
-/// dictionary set, and skip any remainder.
+/// `get_meta`: read `size` bytes and `av_dict_set(&s->metadata, key, str, 0)`.
+/// The value is a C string, so it stops at the first NUL byte; the remainder
+/// of the chunk is skipped.
 fn get_meta(
     ctx: &mut AVFormatContext,
     io: &mut dyn AvioRead,
@@ -152,11 +142,9 @@ fn get_meta(
         remaining -= n as i64;
     }
     size = remaining;
-    if !data.is_empty() {
-        let end = data.iter().position(|&b| b == 0).unwrap_or(data.len());
-        let val = String::from_utf8_lossy(&data[..end]).into_owned();
-        set_meta(ctx, key, val);
-    }
+    let end = data.iter().position(|&b| b == 0).unwrap_or(data.len());
+    let val = String::from_utf8_lossy(&data[..end]).into_owned();
+    rustmpeg_util::av_dict_set(&mut ctx.metadata, Some(key), Some(&val), 0);
     skip(io, size)
 }
 
@@ -761,7 +749,15 @@ mod tests {
             crate::aiff::layout_masks::FIVE_POINT_ONE
         );
         assert_eq!(st.codecpar.block_align, 12);
-        assert_eq!(st.metadata, vec![("title".to_string(), "hello".to_string())]);
+        assert!(st.metadata.is_empty());
+        let md = ctx.metadata.as_ref().expect("format metadata");
+        assert_eq!(md.count(), 1);
+        assert_eq!(
+            md.entries()[0].key,
+            "title",
+            "NAME metadata lives in AVFormatContext::metadata"
+        );
+        assert_eq!(md.entries()[0].value.as_deref(), Some("hello"));
     }
 
     #[test]

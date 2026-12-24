@@ -14,9 +14,8 @@
 //!   and the queued picture packets, exactly like `put_id3v2_tags`.
 //! - `metadata_header_padding` (default 0) is likewise a public field.
 //! - Format metadata (`title`, `author`, `copyright`, `comment`) for the
-//!   AIFF text chunks is read from the audio stream's metadata list (the
-//!   port convention); the `ID3 ` chunk reads `AVFormatContext::metadata`
-//!   like upstream.
+//!   AIFF text chunks and the `ID3 ` chunk both read
+//!   `AVFormatContext::metadata` (upstream `s->metadata`).
 //! - `CHAN` is emitted for >2 channels using the native layout mask,
 //!   matching `ff_mov_write_chan`.
 
@@ -128,11 +127,15 @@ impl AiffMuxer {
         Ok(())
     }
 
-    fn audio_metadata(ctx: &AVFormatContext, idx: usize) -> Vec<(String, String)> {
-        ctx.streams
-            .get(idx)
-            .map(|s| s.metadata.clone())
-            .unwrap_or_default()
+    fn format_metadata(ctx: &AVFormatContext) -> Vec<(String, String)> {
+        match &ctx.metadata {
+            Some(d) => d
+                .entries()
+                .iter()
+                .map(|e| (e.key.clone(), e.value.clone().unwrap_or_default()))
+                .collect(),
+            None => Vec::new(),
+        }
     }
 
     /// `put_id3v2_tags`: write the `ID3 ` chunk (header, ID3v2 tag from
@@ -154,14 +157,7 @@ impl AiffMuxer {
         // The port's `AVDictionary` is a `Vec` model inside id3v2enc; the C
         // writer mutates `s->metadata` in place, so the result is copied back
         // with the same MULTIKEY|DEDUP semantics used by ff_metadata_conv.
-        let mut metadata: Metadata = match &ctx.metadata {
-            Some(d) => d
-                .entries()
-                .iter()
-                .map(|e| (e.key.clone(), e.value.clone().unwrap_or_default()))
-                .collect(),
-            None => Vec::new(),
-        };
+        let mut metadata: Metadata = Self::format_metadata(ctx);
 
         let mut writer = Id3v2Writer::start(self.id3v2_version, ID3V2_DEFAULT_MAGIC);
         writer.write_metadata(&mut metadata, &mut ctx.chapters)?;
@@ -264,7 +260,7 @@ impl OutputFormat for AiffMuxer {
             return Err(-22);
         }
         let aifc = ctx.streams[idx].codecpar.codec_tag != TAG_NONE;
-        let metadata = Self::audio_metadata(ctx, idx);
+        let metadata = Self::format_metadata(ctx);
         let sample_rate_i32 = ctx.streams[idx].codecpar.sample_rate;
         let channels_i32 = ctx.streams[idx].codecpar.ch_layout.nb_channels;
         let mask = ctx.streams[idx].codecpar.ch_layout.mask;
@@ -471,9 +467,9 @@ mod tests {
             };
             st.codecpar.bits_per_coded_sample = 16;
             st.codecpar.block_align = 12;
-            st.metadata.push(("title".into(), "hello".into()));
-            st.metadata.push(("author".into(), "me".into()));
         }
+        av_dict_set(&mut ctx.metadata, Some("title"), Some("hello"), 0);
+        av_dict_set(&mut ctx.metadata, Some("author"), Some("me"), 0);
         mux.write_header(&mut ctx, &mut io).unwrap();
         mux.write_trailer(&mut ctx, &mut io).unwrap();
         let mut bytes = io.into_bytes();

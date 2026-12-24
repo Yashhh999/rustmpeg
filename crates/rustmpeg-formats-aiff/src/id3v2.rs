@@ -13,9 +13,6 @@
 //!
 //! # Documented limits
 //!
-//! * Compressed ID3v2 frames are skipped: the reference FFmpeg build has zlib,
-//!   but this workspace has no zlib implementation to port against.
-//!   Encrypted frames are skipped exactly like upstream.
 //! * `AVFormatContext` metadata is the port's `AVDictionary`; the `ID3 `
 //!   chunk metadata is written there (upstream `s->metadata`). `AVStream` and
 //!   `AVChapter` metadata use the port's `Vec<(String, String)>` dictionary
@@ -1446,7 +1443,7 @@ pub fn id3v2_parse(
         while len >= taghdrlen {
             let mut tflags: u32 = 0;
             let mut tunsync = false;
-            let _dlen: u32;
+            let dlen: u32;
             let mut tlen: u32;
 
             if isv34 {
@@ -1506,10 +1503,10 @@ pub fn id3v2_parse(
                 if tlen < 4 {
                     break;
                 }
-                _dlen = rb32(io);
+                dlen = rb32(io);
                 tlen -= 4;
             } else {
-                _dlen = tlen;
+                dlen = tlen;
             }
 
             let tcomp = tflags & ID3V2_FLAG_COMPRESSION != 0;
@@ -1518,15 +1515,15 @@ pub fn id3v2_parse(
             let extra_func = get_extra_meta_func(&tag, isv34);
             let tagstr = cstr(&tag);
 
-            /* skip encrypted tags and, without zlib, compressed tags */
-            if tencr || tcomp {
+            /* skip encrypted tags (compressed tags are inflated below) */
+            if tencr {
                 skip(io, i64::from(tlen));
             } else if tag[0] == b'T'
                 || tag[..4] == *b"USLT"
                 || tagstr == comm_frame
                 || extra_func.is_some()
             {
-                let mut local: Option<SliceIo> = None;
+                let mut frame_data: Option<Vec<u8>> = None;
                 if unsync || tunsync {
                     let mut buffer = vec![0u8; tlen as usize];
                     if read(io, &mut buffer) != tlen as usize {
@@ -1546,9 +1543,47 @@ pub fn id3v2_parse(
                     }
                     buffer.truncate(b);
                     tlen = b as u32;
-                    local = Some(SliceIo::new(buffer));
+                    frame_data = Some(buffer);
                 }
 
+                if tcomp {
+                    // Port of id3v2.c's CONFIG_ZLIB block:
+                    //   if (tlen <= 0) goto seek;
+                    //   if (dlen / 32768 > tlen) goto seek;
+                    //   if (!(unsync || tunsync)) tlen = avio_read(pb, buffer, tlen);
+                    //   err = uncompress(uncompressed_buffer, &dlen, buffer, tlen);
+                    //   if (err != Z_OK) goto seek;
+                    //   tlen = dlen;
+                    if tlen == 0 {
+                        let _ = io.avio_seek(next, 0);
+                        continue;
+                    }
+                    if dlen / 32768 > tlen {
+                        let _ = io.avio_seek(next, 0);
+                        continue;
+                    }
+                    let compressed = match frame_data.take() {
+                        Some(buffer) => buffer,
+                        None => {
+                            let mut buffer = vec![0u8; tlen as usize];
+                            let n = read(io, &mut buffer);
+                            buffer.truncate(n);
+                            buffer
+                        }
+                    };
+                    match crate::inflate::uncompress(&compressed, dlen as usize) {
+                        Ok(out) => {
+                            tlen = out.len() as u32;
+                            frame_data = Some(out);
+                        }
+                        Err(_) => {
+                            let _ = io.avio_seek(next, 0);
+                            continue;
+                        }
+                    }
+                }
+
+                let mut local = frame_data.map(SliceIo::new);
                 let pbx: &mut dyn AvioRead = match local.as_mut() {
                     Some(r) => r,
                     None => io,
@@ -2108,5 +2143,94 @@ mod tests {
         assert_eq!(g.file_name, "f.txt");
         assert_eq!(g.description, "desc");
         assert_eq!(g.data, b"xyz");
+    }
+
+    /// ID3v2.4 frame with arbitrary flags and payload.
+    fn frame_v4(id: &[u8; 4], flags: u16, payload: &[u8]) -> Vec<u8> {
+        let sz = payload.len() as u32;
+        let mut out = id.to_vec();
+        out.extend_from_slice(&[
+            (sz >> 21) as u8 & 0x7f,
+            (sz >> 14) as u8 & 0x7f,
+            (sz >> 7) as u8 & 0x7f,
+            sz as u8 & 0x7f,
+        ]);
+        out.extend_from_slice(&flags.to_be_bytes());
+        out.extend_from_slice(payload);
+        out
+    }
+
+    fn tag_v4_body(body: &[u8]) -> Vec<u8> {
+        let n = body.len() as u32;
+        let mut out = b"ID3\x04\x00\x00".to_vec();
+        out.extend_from_slice(&[
+            (n >> 21) as u8 & 0x7f,
+            (n >> 14) as u8 & 0x7f,
+            (n >> 7) as u8 & 0x7f,
+            n as u8 & 0x7f,
+        ]);
+        out.extend_from_slice(body);
+        out
+    }
+
+    #[test]
+    fn compressed_frame_with_unsync_and_datalen() {
+        // Title "\0A": the stored zlib stream contains FF 00 (end of NLEN
+        // followed by the text), so ID3 unsynchronisation inserts a 0 byte.
+        let text = b"\x00A";
+        let z = crate::inflate::deflate_zlib_stored(text);
+        let mut unsynced = Vec::new();
+        for &b in &z {
+            unsynced.push(b);
+            if b == 0xff {
+                unsynced.push(0);
+            }
+        }
+        let mut payload = (text.len() as u32).to_be_bytes().to_vec();
+        payload.extend_from_slice(&unsynced);
+        // DATALEN | UNSYNCH | COMPRESSION
+        let body = frame_v4(b"TIT2", 0x000b, &payload);
+        let mut io = MemoryIo::from_slice(&tag_v4_body(&body));
+        let mut md: Option<AVDictionary> = None;
+        id3v2_read(&mut io, ID3V2_DEFAULT_MAGIC, &mut md, 0);
+        assert_eq!(
+            av_dict_get(md.as_ref(), "title", None, 0)
+                .unwrap()
+                .value
+                .as_deref(),
+            Some("A")
+        );
+    }
+
+    #[test]
+    fn compressed_frame_errors_are_skipped() {
+        let text = b"\x00Title";
+        let z = crate::inflate::deflate_zlib_stored(text);
+
+        // Corrupt zlib stream (bad header byte).
+        let mut bad = (text.len() as u32).to_be_bytes().to_vec();
+        let mut corrupt = z.clone();
+        corrupt[0] ^= 0xff;
+        bad.extend_from_slice(&corrupt);
+
+        // Valid stream but the data-length indicator is too small.
+        let mut too_small = ((text.len() - 1) as u32).to_be_bytes().to_vec();
+        too_small.extend_from_slice(&z);
+
+        let mut body = frame_v4(b"TIT2", 0x0009, &bad); // DATALEN | COMPRESSION
+        body.extend_from_slice(&frame_v4(b"TALB", 0x0009, &too_small));
+        body.extend_from_slice(&frame_v4(b"TPE1", 0, b"\x00Artist"));
+
+        let mut io = MemoryIo::from_slice(&tag_v4_body(&body));
+        let mut md: Option<AVDictionary> = None;
+        id3v2_read(&mut io, ID3V2_DEFAULT_MAGIC, &mut md, 0);
+        let entries: Vec<(String, String)> = md
+            .as_ref()
+            .unwrap()
+            .entries()
+            .iter()
+            .map(|e| (e.key.clone(), e.value.clone().unwrap_or_default()))
+            .collect();
+        assert_eq!(entries, vec![("artist".to_string(), "Artist".to_string())]);
     }
 }
