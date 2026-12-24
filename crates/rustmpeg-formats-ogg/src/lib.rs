@@ -18,7 +18,10 @@
 //!   duration/end-trimming.
 //! - `libavformat/oggparseflac.c`: the `\177FLAC` mapping, STREAMINFO
 //!   extradata and comment blocks (plus the FLAC frame-header block-size
-//!   scan that the reference CLI's parser performs for packet durations).
+//!   scan that the reference CLI's parser performs for packet durations),
+//!   and the pre-1.1.1 old FLAC mapping (`ff_old_flac_codec`, magic `fLaC`,
+//!   `nb_header = 0`) with the complete-frame header validation of the FLAC
+//!   parser (`src/flac.rs`).
 //! - `libavformat/oggparsevp8.c`: the `OVP80` VP8 mapping (identification
 //!   header width/height/SAR/framerate, comment header, granule unpacking
 //!   and packet durations).
@@ -38,8 +41,11 @@
 //!   granule→PTS and packet durations.
 //! - `libavformat/oggenc.c`: the Ogg page writer ("OggS" capture pattern,
 //!   lacing values and continued pages, CRC-32 0x04C11DB7, granule-ordered
-//!   page queue with stream interleaving, EOS pages) and the
-//!   Vorbis/Opus/FLAC/Theora/VP8/Speex header builders.
+//!   page queue with stream interleaving, EOS pages), the
+//!   Vorbis/Opus/FLAC/Theora/VP8/Speex header builders, `ogg_init()`'s
+//!   `av_dict_copy(&st->metadata, s->metadata, AV_DICT_DONT_OVERWRITE)` and
+//!   the `AVFMT_ALLOW_FLUSH` / `av_write_frame(s, NULL)` path
+//!   ([`OggMuxer::flush`]).
 //! - `libavformat/vorbiscomment.c` (write path): vendor string and
 //!   `key=value` comment serialization used by the header builders.
 //! - `libavformat/flac_picture.c` through `rustmpeg-formats-flac`:
@@ -60,10 +66,8 @@
 //!   writer emits the chapter trailer for the Opus mapping
 //!   (`ff_vorbiscomment_write`, exactly where `oggenc.c` passes chapters).
 //!
-//! The old FLAC (`\177FLAC` with the Ogg mapping of the pre-standard
-//! encapsulation) codec is not registered; such streams are skipped exactly
-//! like an unknown codec. The muxer does not implement seeking (Ogg output is
-//! sequential) and writes none of the OGM/Skeleton/Dirac mappings.
+//! The muxer does not implement seeking (Ogg output is sequential) and
+//! writes none of the OGM/Skeleton/Dirac mappings.
 
 #![forbid(unsafe_code)]
 

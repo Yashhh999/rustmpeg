@@ -20,6 +20,8 @@ pub enum CodecKind {
     Theora,
     Vp8,
     OldDirac,
+    /// `ff_old_flac_codec` (`fLaC`): the pre-1.1.1 native-FLAC mapping.
+    OldFlac,
     OgmVideo,
     OgmAudio,
     OgmText,
@@ -45,7 +47,7 @@ impl CodecKind {
     #[must_use]
     pub fn nb_header(self) -> i32 {
         match self {
-            CodecKind::Skeleton => 0,
+            CodecKind::Skeleton | CodecKind::OldFlac => 0,
             CodecKind::Speex | CodecKind::Flac => 2,
             CodecKind::Vorbis | CodecKind::Theora => 3,
             CodecKind::Opus | CodecKind::Vp8 => 1,
@@ -66,6 +68,7 @@ impl CodecKind {
             CodecKind::Theora => "Theora",
             CodecKind::Vp8 => "VP8",
             CodecKind::OldDirac => "Dirac (old)",
+            CodecKind::OldFlac => "FLAC (old)",
             CodecKind::OgmVideo => "OGM video",
             CodecKind::OgmAudio => "OGM audio",
             CodecKind::OgmText => "OGM text",
@@ -89,8 +92,8 @@ pub struct CodecDef {
     pub magic: &'static [u8],
 }
 
-/// `ogg_codecs[]`, in the upstream matching order. `ff_old_flac_codec` is
-/// not implemented by this crate and is omitted.
+/// `ogg_codecs[]`, in the upstream matching order (including the old FLAC
+/// `fLaC` mapping, `ff_old_flac_codec`).
 pub const CODECS: &[CodecDef] = &[
     CodecDef {
         kind: CodecKind::Skeleton,
@@ -127,6 +130,10 @@ pub const CODECS: &[CodecDef] = &[
     CodecDef {
         kind: CodecKind::OldDirac,
         magic: b"KW-DIRAC",
+    },
+    CodecDef {
+        kind: CodecKind::OldFlac,
+        magic: b"fLaC",
     },
     CodecDef {
         kind: CodecKind::OgmVideo,
@@ -177,6 +184,7 @@ pub fn header(
         CodecKind::Theora => crate::theora::theora_header(d, ctx, idx),
         CodecKind::Vp8 => crate::vp8::vp8_header(d, ctx, idx),
         CodecKind::OldDirac => crate::dirac::old_dirac_header(d, ctx, idx),
+        CodecKind::OldFlac => crate::flac::old_flac_header(d, ctx, idx),
         CodecKind::OgmVideo | CodecKind::OgmAudio | CodecKind::OgmText => {
             crate::ogm::ogm_header(d, ctx, idx)
         }
@@ -185,7 +193,7 @@ pub fn header(
 }
 
 /// Dispatch to the codec packet callback (`ogg_codec.packet`). Codecs
-/// without one (Skeleton, Dirac) are a no-op.
+/// without one (Skeleton, Dirac, old FLAC) are a no-op.
 ///
 /// # Errors
 ///
@@ -198,7 +206,10 @@ pub fn packet(
     idx: usize,
 ) -> Result<i32, i32> {
     match kind {
-        CodecKind::Skeleton | CodecKind::Dirac | CodecKind::OldDirac => Ok(0),
+        CodecKind::Skeleton
+        | CodecKind::Dirac
+        | CodecKind::OldDirac
+        | CodecKind::OldFlac => Ok(0),
         CodecKind::Speex => crate::speex::speex_packet(d, ctx, idx),
         CodecKind::Vorbis => crate::vorbis::vorbis_packet(d, ctx, idx),
         CodecKind::Opus => crate::opus::opus_packet(d, ctx, idx),
@@ -244,6 +255,8 @@ mod tests {
         assert_eq!(find_codec(b"BBCD\0rest"), Some(CodecKind::Dirac));
         assert_eq!(find_codec(b"Speex   rest"), Some(CodecKind::Speex));
         assert_eq!(find_codec(b"KW-DIRACrest"), Some(CodecKind::OldDirac));
+        assert_eq!(find_codec(b"fLaC\x80\x00\x00\x22rest"), Some(CodecKind::OldFlac));
+        assert_eq!(find_codec(b"\x7fFLACrest"), Some(CodecKind::Flac));
         assert_eq!(find_codec(b"\x01video rest"), Some(CodecKind::OgmVideo));
         assert_eq!(find_codec(b"\x01audio rest"), Some(CodecKind::OgmAudio));
         assert_eq!(find_codec(b"\x01text rest"), Some(CodecKind::OgmText));
@@ -260,6 +273,9 @@ mod tests {
     fn codec_table_flags_match_upstream() {
         assert_eq!(CodecKind::Skeleton.nb_header(), 0);
         assert!(!CodecKind::Skeleton.granule_is_start());
+        // ff_old_flac_codec: nb_header 0, no granule_is_start, no packet cb.
+        assert_eq!(CodecKind::OldFlac.nb_header(), 0);
+        assert!(!CodecKind::OldFlac.granule_is_start());
         for kind in [CodecKind::Dirac, CodecKind::OldDirac] {
             assert_eq!(kind.nb_header(), 1);
             assert!(kind.granule_is_start());

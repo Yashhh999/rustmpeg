@@ -19,6 +19,16 @@
 //!   (`OggVP8` identification/comment headers, granule packing) and Speex
 //!   (identification header with `extra_headers` zeroed + VorbisComment).
 //!
+//! Also ported:
+//! - `ogg_init()`'s `av_dict_copy(&st->metadata, s->metadata,
+//!   AV_DICT_DONT_OVERWRITE)`: format-level metadata (`AVFormatContext.metadata`)
+//!   is copied into every stream's metadata before the codec header builders
+//!   run (stream tags win on a case-insensitive key clash).
+//! - The `AVFMT_ALLOW_FLUSH` / `av_write_frame(s, NULL)` path of
+//!   `ogg_write_packet()`: [`OggMuxer::flush`] turns every stream's current
+//!   page into a queued page and writes the whole queue without setting the
+//!   EOS flag.
+//!
 //! Not ported (documented scope): seeking (Ogg output is sequential).
 //! Chapters are written into the comment header only for the Opus mapping,
 //! exactly like `oggenc.c` (the Vorbis/Theora builder passes no chapters).
@@ -99,7 +109,7 @@ pub struct OggStreamContext {
     pub last_kf_pts: i64,
     /// Theora version revision (granule PTS rounding rule).
     pub vrev: i32,
-    /// VP8 granule flag (upstream field; VP8 is not registered here).
+    /// VP8 granule flag (upstream field).
     pub isvp8: bool,
     /// Number of pages buffered for this stream.
     pub page_count: u32,
@@ -379,12 +389,53 @@ impl OggMuxer {
         self.pref_duration = page_duration;
     }
 
+    /// The `ogg_write_packet(s, NULL)` path (`AVFMT_ALLOW_FLUSH`): buffer
+    /// each stream's current page and write every queued page. The EOS flag
+    /// is not set (that is the trailer's `ogg_write_pages(s, 1)`), and further
+    /// packets continue the same streams. A flush with a pending page ends
+    /// the page early, so it is observable in the page layout (and therefore
+    /// in the granules); flushing when no page is pending (e.g. right after
+    /// the headers) changes nothing.
+    ///
+    /// C returns 1 from the NULL branch on success; this wrapper returns
+    /// `Ok(())`.
+    ///
+    /// # Errors
+    ///
+    /// Propagates an error of the page writes (the local `AvioWrite` sink
+    /// errors).
+    pub fn flush(
+        &mut self,
+        _ctx: &mut AVFormatContext,
+        io: &mut dyn AvioWrite,
+    ) -> Result<(), i32> {
+        for i in 0..self.streams.len() {
+            if self.streams[i].page.segments_count != 0 {
+                self.buffer_page(i)?;
+            }
+        }
+        self.write_pages(io, 2)
+    }
+
     /// `ogg_init`: validate streams, build header packets and serials.
     fn init(&mut self, ctx: &mut AVFormatContext) -> Result<(), i32> {
         let bitexact = ctx.flags & flags::BITEXACT != 0;
         self.streams.clear();
         self.page_list.clear();
         self.failed = false;
+
+        // s->metadata, in dictionary order. av_dict_copy() below appends the
+        // entries whose key is not already in the stream's metadata.
+        let format_metadata: Vec<(String, String)> = ctx
+            .metadata
+            .as_ref()
+            .map(|d| {
+                d.entries()
+                    .iter()
+                    .filter_map(|e| e.value.as_ref().map(|v| (e.key.clone(), v.clone())))
+                    .collect()
+            })
+            .unwrap_or_default();
 
         for i in 0..ctx.streams.len() {
             let st = &mut ctx.streams[i];
@@ -416,6 +467,20 @@ impl OggMuxer {
             // headers are built from the codec parameters.
             if st.codecpar.extradata.is_empty() && st.codecpar.codec_id != AV_CODEC_ID_VP8 {
                 return Err(AVERROR_INVALIDDATA);
+            }
+
+            // av_dict_copy(&st->metadata, s->metadata, AV_DICT_DONT_OVERWRITE):
+            // av_dict_set with DONT_OVERWRITE appends keys that are not
+            // already present (case-insensitive, like av_dict_get), in source
+            // order, and never replaces an existing stream tag.
+            for (key, value) in &format_metadata {
+                if !st
+                    .metadata
+                    .iter()
+                    .any(|(k, _)| k.eq_ignore_ascii_case(key))
+                {
+                    st.metadata.push((key.clone(), value.clone()));
+                }
             }
 
             let mut oggstream = OggStreamContext::new(i as i32);
@@ -1045,5 +1110,79 @@ mod tests {
         // stream 0 even though it was submitted later.
         assert_eq!(data_pages[0].granule, 960 + 312);
         assert_eq!(data_pages[1].granule, 48000 + 960 + 312);
+    }
+
+    #[test]
+    fn format_metadata_is_copied_with_dont_overwrite() {
+        // av_dict_copy(&st->metadata, s->metadata, AV_DICT_DONT_OVERWRITE):
+        // stream tags win (case-insensitively), format entries follow in
+        // dictionary order.
+        let mut ctx = opus_ctx();
+        ctx.streams[0]
+            .metadata
+            .push(("Title".to_string(), "StreamTitle".to_string()));
+        assert_eq!(
+            rustmpeg_util::opt::av_dict_set(
+                &mut ctx.metadata,
+                Some("TITLE"),
+                Some("GlobalTitle"),
+                0
+            ),
+            0
+        );
+        assert_eq!(
+            rustmpeg_util::opt::av_dict_set(
+                &mut ctx.metadata,
+                Some("artist"),
+                Some("GlobalArtist"),
+                0
+            ),
+            0
+        );
+        let mut muxer = OggMuxer::new();
+        muxer.init(&mut ctx).unwrap();
+        assert_eq!(
+            ctx.streams[0].metadata,
+            vec![
+                ("Title".to_string(), "StreamTitle".to_string()),
+                ("artist".to_string(), "GlobalArtist".to_string()),
+            ]
+        );
+        // The copied tags are in the Opus comment header packet.
+        let tags = muxer.streams[0].header[1].as_ref().unwrap();
+        let text = String::from_utf8_lossy(tags);
+        assert!(text.starts_with("OpusTags"));
+        assert!(text.contains("Title=StreamTitle"));
+        assert!(text.contains("artist=GlobalArtist"));
+        assert!(!text.contains("GlobalTitle"));
+    }
+
+    #[test]
+    fn flush_is_the_null_packet_path() {
+        let mut ctx = opus_ctx();
+        let mut muxer = OggMuxer::new();
+        muxer.set_serial_offset(0);
+        let mut out = rustmpeg_format_core::avio::MemoryIo::new_writable();
+        muxer.write_header(&mut ctx, &mut out).unwrap();
+        let mut pkt = AVPacket::new(&[0u8; 32]);
+        pkt.pts = 0;
+        pkt.duration = 960;
+        pkt.stream_index = 0;
+        muxer.write_packet(&mut ctx, &mut out, &pkt).unwrap();
+        // Before flush only the 2 header pages are written.
+        assert_eq!(parse_pages(out.as_bytes()).len(), 2);
+        muxer.flush(&mut ctx, &mut out).unwrap();
+        let pages = parse_pages(out.as_bytes());
+        assert_eq!(pages.len(), 3);
+        assert_eq!(pages[2].flags & FLAG_EOS, 0);
+        assert_eq!(pages[2].payload.len(), 32);
+        // Repeated flush writes nothing new.
+        let len = out.as_bytes().len();
+        muxer.flush(&mut ctx, &mut out).unwrap();
+        assert_eq!(out.as_bytes().len(), len);
+        // The page was already written: the trailer writes nothing more and
+        // no EOS page appears.
+        muxer.write_trailer(&mut ctx, &mut out).unwrap();
+        assert_eq!(parse_pages(out.as_bytes()).len(), 3);
     }
 }

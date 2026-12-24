@@ -1,0 +1,59 @@
+# Old FLAC-in-Ogg (`ff_old_flac_codec`) demux oracle and Ogg muxer metadata/flush oracle.
+# Generated with Gyan FFmpeg 9.1 (release/9.1) on Windows.
+#
+# Old FLAC fixtures (old_flac.ogg = one audio frame per page, old_flac_multi.ogg = three per page):
+#   ffmpeg -hide_banner -loglevel error -f lavfi -i sine=frequency=440:sample_rate=44100:duration=0.2 \
+#          -ac 1 -c:a flac -f flac native_flac.flac
+#   # split the native FLAC stream at its ffprobe packet boundaries; page 0 is BOS with the
+#   # native stream header (fLaC + STREAMINFO + VORBIS_COMMENT + padding), each later page
+#   # carries audio frame(s) with granule = cumulative samples; Ogg CRC-32 poly 0x04C11DB7.
+#   # old_flac.ogg: serial 0x12345678, one frame per page, EOS on the last page.
+#   # old_flac_multi.ogg: serial 0x0badf00d, three frames per page, EOS on the last page.
+# Demux record:
+#   ffprobe -v error -show_entries stream=index,codec_name,codec_type,sample_rate,channels,time_base,start_pts,duration_ts,extradata_size,bits_per_raw_sample -of compact <file>
+#   ffprobe -v error -show_entries packet=stream_index,pts,dts,duration,size,pos,flags,data_hash -show_data_hash md5 -of compact <file>
+# Remux: `ffmpeg -i <file> -map 0 -c copy -fflags +bitexact -serial_offset 0 -f ogg out.ogg`
+#   prints `[ogg @ ...] No extradata present` / `Could not write header (incorrect codec parameters ?): Invalid data found when processing input` and exits 1.
+# META records (byte-identical remux with stream/format metadata) were produced with:
+#   ffmpeg -i <input> -c copy [-metadata:s:a key=value ...] [-metadata key=value ...] -fflags +bitexact -serial_offset 0 -f ogg out.ogg
+# and the MD5 of the output file recorded.
+
+FILE|name=old_flac.ogg.hex
+STREAM|index=0|codec=flac|type=audio|sample_rate=44100|channels=1|time_base=1/44100|start_pts=0|duration_ts=8820|extradata_size=0|bits_per_raw_sample=16
+PKT|stream=0|pts=0|dts=0|duration=N/A|size=353|pos=8348|key=1|md5=696b0ed40b6f830b100ce35cf5e1a420
+PKT|stream=0|pts=1024|dts=1024|duration=N/A|size=373|pos=8730|key=1|md5=31ebcb2fd95058b902018e8f5401d537
+PKT|stream=0|pts=2048|dts=2048|duration=N/A|size=330|pos=9132|key=1|md5=e623bc2be81faae947363ea3ae54eadc
+PKT|stream=0|pts=3072|dts=3072|duration=N/A|size=374|pos=9491|key=1|md5=a32b20f8f548937f4a726e066aa875fd
+PKT|stream=0|pts=4096|dts=4096|duration=N/A|size=336|pos=9894|key=1|md5=645d3df456ffc5ca7630f18018c2b299
+PKT|stream=0|pts=5120|dts=5120|duration=N/A|size=388|pos=10259|key=1|md5=5b85ff6c1fb4c523c2eee7380a7395dc
+PKT|stream=0|pts=6144|dts=6144|duration=N/A|size=352|pos=10676|key=1|md5=662d5863eecd94e70316b5cf143a773a
+PKT|stream=0|pts=7168|dts=7168|duration=N/A|size=352|pos=11057|key=1|md5=08e115332379340e2b48fe3d52fb55e1
+PKT|stream=0|pts=8192|dts=8192|duration=N/A|size=289|pos=11438|key=1|md5=9505739e906cb1522cdd9c0028c7201e
+REMUX|expect=AVERROR_INVALIDDATA
+END
+FILE|name=old_flac_multi.ogg.hex
+STREAM|index=0|codec=flac|type=audio|sample_rate=44100|channels=1|time_base=1/44100|start_pts=0|duration_ts=8820|extradata_size=0|bits_per_raw_sample=16
+PKT|stream=0|pts=0|dts=0|duration=N/A|size=353|pos=8348|key=1|md5=696b0ed40b6f830b100ce35cf5e1a420
+PKT|stream=0|pts=N/A|dts=N/A|duration=N/A|size=373|pos=8348|key=1|md5=31ebcb2fd95058b902018e8f5401d537
+PKT|stream=0|pts=N/A|dts=N/A|duration=N/A|size=330|pos=8348|key=1|md5=e623bc2be81faae947363ea3ae54eadc
+PKT|stream=0|pts=3072|dts=3072|duration=N/A|size=374|pos=9437|key=1|md5=a32b20f8f548937f4a726e066aa875fd
+PKT|stream=0|pts=N/A|dts=N/A|duration=N/A|size=336|pos=9437|key=1|md5=645d3df456ffc5ca7630f18018c2b299
+PKT|stream=0|pts=N/A|dts=N/A|duration=N/A|size=388|pos=9437|key=1|md5=5b85ff6c1fb4c523c2eee7380a7395dc
+PKT|stream=0|pts=6144|dts=6144|duration=N/A|size=352|pos=10568|key=1|md5=662d5863eecd94e70316b5cf143a773a
+PKT|stream=0|pts=N/A|dts=N/A|duration=N/A|size=352|pos=10568|key=1|md5=08e115332379340e2b48fe3d52fb55e1
+PKT|stream=0|pts=N/A|dts=N/A|duration=N/A|size=289|pos=10568|key=1|md5=9505739e906cb1522cdd9c0028c7201e
+REMUX|expect=AVERROR_INVALIDDATA
+END
+
+# META records: input fixture | stream metadata segment | format metadata segment | chapters | md5 | size
+# (`smeta`/`tmeta` are comma-separated key=value pairs; `chapters=1` copies the demuxed chapters.)
+# The keys of `tmeta` go into AVFormatContext.metadata, `smeta` into stream 0's metadata;
+META|name=vorbis_global_meta|input=vorbis.ogg|smeta=|tmeta=title=GlobalTitle,artist=GlobalArtist|chapters=0|md5=4da40a286d49bb5735fa2c35afaf5641|size=4260
+META|name=vorbis_stream_meta_precedence|input=vorbis.ogg|smeta=title=StreamTitle|tmeta=title=GlobalTitle|chapters=0|md5=e55708539b5f87671c4b059de2c7e41c|size=4237
+META|name=vorbis_generic_key_conversion|input=vorbis.ogg|smeta=|tmeta=album_artist=GlobalArtist|chapters=0|md5=07a2e4a27e6f0d0188aa05e63d6718e4|size=4244
+META|name=vorbis_encoder_not_overwritten|input=vorbis.ogg|smeta=|tmeta=encoder=GlobalEncoder|chapters=0|md5=8ada5990e0083e49b000a7b296ca4089|size=4216
+META|name=vorbis_case_insensitive_precedence|input=vorbis.ogg|smeta=Title=StreamTitle|tmeta=TITLE=GlobalTitle,artist=GlobalArtist|chapters=0|md5=20edb0dc9ab301f5ceceece5a4507fae|size=4260
+META|name=theora_vorbis_global_meta|input=av_theora_vorbis.ogg|smeta=|tmeta=title=GlobalTitle|chapters=0|md5=d4a5e3cf3ed0e33a46aa052bde544a9e|size=8268
+META|name=flac_global_meta|input=flac.ogg|smeta=|tmeta=title=GlobalTitle,artist=GlobalArtist|chapters=0|md5=dab5a8308b8a97b60646a8f3279ccb0a|size=6468
+META|name=opus_global_meta|input=opus.ogg|smeta=|tmeta=title=GlobalTitle,artist=GlobalArtist|chapters=0|md5=7e5fb98b69e717ffb20485bb0e4c504c|size=4386
+META|name=opus_chapters_global_meta|input=meta_opus.ogg.hex|smeta=|tmeta=title=GlobalTitle|chapters=1|md5=fe37584b6644f1a0b4419062ebbf38b2|size=5731
