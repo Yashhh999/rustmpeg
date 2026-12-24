@@ -4263,3 +4263,8 @@
 - WavMuxer::put_wav_header_with_flags implements FF_PUT_WAV_HEADER_FORCE_WAVEFORMATEX and FF_PUT_WAV_HEADER_SKIP_CHANNELMASK; set_strict_std_compliance models `-strict -1/-2` (a 32-bit mask >= 0x40000 is written raw instead of 0). Both header and trailer use the configured compliance. SMV0 rate 0 now leaves the video time base at {0,1}/33 instead of 1/0.
 - Oracle: 8 new byte-identical mux tests - RF64_AUTO fact overflow (sample count > UINT32_MAX, fact/ds64 0xFFFFFFFF), RF64 auto/always + peak, 8-bit peak, peak-only downgrade, HEAAC 0x1610 tag, peak variants, and strict-compliance channel mask (differing only at byte 43: 0 vs 0x60000000). 85 lib + 7 + 1 + 27 tests, exit 0.
 - Traps: find_chunk cannot traverse a data chunk of size 0xFFFFFFFF (use ds64); a -strict 0 WAVE file loses its mask on demux (layout UNSPEC) so the strict oracle starts from the -strict -2 fixture; AVStream default pts_wrap_bits is 33.
+
+## wave-323 - SIMD batch 6: Hadamard 8x8/16x16 SAD + mpegvideoencdsp pix_sum/pix_norm1 (2026-12-24)
+- me_cmp hadamard8_diff/hadamard8_diff16 (HADAMARD8_DIFF) and a new mpegvideoencdsp module with pix_sum/pix_norm1 (PIX_SUM16, PIX_NORM1) as AVX2 intrinsics with scalar C references and runtime dispatch. 21 + 11+11+11+13+10+10+20+19+18 tests, EXIT=0, AVX2 active.
+- Traps: the upstream hadamard asm saturates at 64k (paddusw/HSUM) while C accumulates in int; the AVX2 port keeps the 16-bit butterfly exact (max magnitude 16320) and widens the abs accumulation to i32/u64, matching C even above 65535 (tested). All loads are unaligned, padding bytes never contribute.
+- Limits: non-negative strides; hadamard8_diff16 processes the bottom blocks only when h == 16 (like WRAPPER8_16_SQ); return values are u64 but fit C int for all inputs.

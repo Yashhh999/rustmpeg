@@ -24,6 +24,13 @@
 //!   of `nsse8_c` / `nsse16_c`: `sum |(r[x]-r[x+1]) - (r2[x]-r2[x+1])|`.
 //! - `sum_abs_dctelem` ← `SUM_ABS_DCTELEM` (`ff_sum_abs_dctelem_{sse2,ssse3}`),
 //!   C reference `sum_abs_dctelem_c`: `sum_{i<64} |block[i]|`.
+//! - `hadamard8_diff` ← `HADAMARD8_DIFF` (`ff_hadamard8_diff_{sse2,ssse3}`),
+//!   C reference `hadamard8_diff8x8_c`: 2-D 8x8 Walsh-Hadamard transform
+//!   of `src - dst` with the sum of absolute values of all 64 coefficients.
+//! - `hadamard8_diff16` ← the `hadamard8_diff16` wrapper of the same macro
+//!   (`ff_hadamard8_diff16_{sse2,ssse3}`), C reference
+//!   `hadamard8_diff16_c`: the two top 8x8 blocks, plus the two bottom
+//!   blocks when `h == 16`.
 //!
 //! Accumulator note: the upstream asm uses 16-bit `paddw`/`paddusw`
 //! accumulators (the `HADAMARD8_DIFF` and `SUM_ABS_DCTELEM` macros even have
@@ -234,6 +241,109 @@ pub fn sum_abs_dctelem_scalar(block: &[i16]) -> u64 {
         .iter()
         .map(|&v| (v as i32).unsigned_abs() as u64)
         .sum()
+}
+
+/// C `BUTTERFLY1` / half of `BUTTERFLY2`: `(t[a], t[b]) = (t[a] + t[b],
+/// t[a] - t[b])` on `int` accumulators.
+#[inline]
+fn butterfly_at(t: &mut [i32; 64], a: usize, b: usize) {
+    let x = t[a];
+    let y = t[b];
+    t[a] = x + y;
+    t[b] = x - y;
+}
+
+/// C `BUTTERFLYA(x, y) = FFABS(x + y) + FFABS(x - y)`.
+#[inline]
+fn butterflya(x: i32, y: i32) -> u64 {
+    (x + y).unsigned_abs() as u64 + (x - y).unsigned_abs() as u64
+}
+
+/// Literal transcription of `hadamard8_diff8x8_c` (`libavcodec/me_cmp.c`)
+/// at the beginning of `dst`/`src`.
+///
+/// The transform values fit in `i16` (max magnitude 8 * 8 * 255 = 16320)
+/// but the sum of their absolute values can exceed 65535 (the L1 bound for
+/// 64 coefficients with this energy is 130560), so the sum is kept in `u64`
+/// exactly like C's `int` accumulator (the upstream asm's `paddusw`/`HSUM`
+/// saturates at 64k, an upstream FIXME; this port keeps the exact C result
+/// for every input).
+fn hadamard8_diff8x8_scalar_at(dst: &[u8], src: &[u8], stride: usize) -> u64 {
+    let mut temp = [0i32; 64];
+    for i in 0..8 {
+        let base = stride * i;
+        for j in 0..8 {
+            temp[8 * i + j] = src[base + j] as i32 - dst[base + j] as i32;
+        }
+        // First three BUTTERFLY2s: pairs (0,1), (2,3), (4,5), (6,7).
+        for k in (0..8).step_by(2) {
+            butterfly_at(&mut temp, 8 * i + k, 8 * i + k + 1);
+        }
+        // Next BUTTERFLY1s: (0,2), (1,3), (4,6), (5,7).
+        for k in [0usize, 1, 4, 5] {
+            butterfly_at(&mut temp, 8 * i + k, 8 * i + k + 2);
+        }
+        // Last BUTTERFLY1s: (0,4), (1,5), (2,6), (3,7).
+        for k in 0..4 {
+            butterfly_at(&mut temp, 8 * i + k, 8 * i + k + 4);
+        }
+    }
+    let mut sum = 0u64;
+    for i in 0..8 {
+        butterfly_at(&mut temp, 8 * 0 + i, 8 * 1 + i);
+        butterfly_at(&mut temp, 8 * 2 + i, 8 * 3 + i);
+        butterfly_at(&mut temp, 8 * 4 + i, 8 * 5 + i);
+        butterfly_at(&mut temp, 8 * 6 + i, 8 * 7 + i);
+
+        butterfly_at(&mut temp, 8 * 0 + i, 8 * 2 + i);
+        butterfly_at(&mut temp, 8 * 1 + i, 8 * 3 + i);
+        butterfly_at(&mut temp, 8 * 4 + i, 8 * 6 + i);
+        butterfly_at(&mut temp, 8 * 5 + i, 8 * 7 + i);
+
+        sum += butterflya(temp[8 * 0 + i], temp[8 * 4 + i])
+            + butterflya(temp[8 * 1 + i], temp[8 * 5 + i])
+            + butterflya(temp[8 * 2 + i], temp[8 * 6 + i])
+            + butterflya(temp[8 * 3 + i], temp[8 * 7 + i]);
+    }
+    sum
+}
+
+/// `hadamard8_diff8x8_c`: 8x8 Walsh-Hadamard SAD.
+///
+/// Both slices must cover `7 * stride + 8` bytes.
+pub fn hadamard8_diff_scalar(src1: &[u8], src2: &[u8], stride: usize) -> u64 {
+    debug_assert!(covers_block(src1.len(), stride, 8, 8));
+    debug_assert!(covers_block(src2.len(), stride, 8, 8));
+    hadamard8_diff8x8_scalar_at(src1, src2, stride)
+}
+
+/// True bytes needed for `hadamard8_diff16`: with `h == 16` all four 8x8
+/// blocks, otherwise only the two top ones (matching `WRAPPER8_16_SQ`).
+#[inline]
+fn covers_hadamard16(len: usize, stride: usize, h: usize) -> bool {
+    if h == 16 {
+        covers_block(len, stride, 16, 16)
+    } else {
+        covers_block(len, stride, 16, 8)
+    }
+}
+
+/// `hadamard8_diff16_c`: two top 8x8 blocks, plus two bottom blocks when
+/// `h == 16` (the `WRAPPER8_16_SQ` wrapper).
+///
+/// Both slices must cover `15 * stride + 16` bytes when `h == 16` and
+/// `7 * stride + 16` bytes otherwise.
+pub fn hadamard8_diff16_scalar(src1: &[u8], src2: &[u8], stride: usize, h: usize) -> u64 {
+    debug_assert!(covers_hadamard16(src1.len(), stride, h));
+    debug_assert!(covers_hadamard16(src2.len(), stride, h));
+    let mut score =
+        hadamard8_diff8x8_scalar_at(src1, src2, stride) + hadamard8_diff8x8_scalar_at(&src1[8..], &src2[8..], stride);
+    if h == 16 {
+        let off = 8 * stride;
+        score += hadamard8_diff8x8_scalar_at(&src1[off..], &src2[off..], stride);
+        score += hadamard8_diff8x8_scalar_at(&src1[off + 8..], &src2[off + 8..], stride);
+    }
+    score
 }
 
 // ---------------------------------------------------------------- public dispatch
@@ -461,6 +571,54 @@ pub fn sum_abs_dctelem(block: &[i16]) -> u64 {
         }
     }
     sum_abs_dctelem_scalar(block)
+}
+
+/// 8x8 Walsh-Hadamard SAD (`ff_hadamard8_diff_{sse2,ssse3}`): AVX2 when
+/// available, else scalar.
+///
+/// Both slices must cover `7 * stride + 8` bytes.
+pub fn hadamard8_diff(src1: &[u8], src2: &[u8], stride: usize) -> u64 {
+    debug_assert!(covers_block(src1.len(), stride, 8, 8));
+    debug_assert!(covers_block(src2.len(), stride, 8, 8));
+    #[cfg(target_arch = "x86_64")]
+    {
+        if has_avx2()
+            && std::is_x86_feature_detected!("avx2")
+            && covers_block(src1.len(), stride, 8, 8)
+            && covers_block(src2.len(), stride, 8, 8)
+        {
+            // SAFETY: has_avx2() honors the util force/mask overrides and
+            // is_x86_feature_detected!("avx2") confirms the CPUID bit, so a
+            // forced-on flag cannot dispatch AVX2 on a CPU lacking it;
+            // covers_block() guarantees every 8-byte row load of both planes
+            // is in bounds.
+            return unsafe { hadamard8_diff8x8_avx2(src1, src2, stride) };
+        }
+    }
+    hadamard8_diff_scalar(src1, src2, stride)
+}
+
+/// 16x16 Walsh-Hadamard SAD (`ff_hadamard8_diff16_{sse2,ssse3}`): AVX2
+/// when available, else scalar.
+///
+/// Both slices must cover `15 * stride + 16` bytes when `h == 16` and
+/// `7 * stride + 16` bytes otherwise.
+pub fn hadamard8_diff16(src1: &[u8], src2: &[u8], stride: usize, h: usize) -> u64 {
+    debug_assert!(covers_hadamard16(src1.len(), stride, h));
+    debug_assert!(covers_hadamard16(src2.len(), stride, h));
+    #[cfg(target_arch = "x86_64")]
+    {
+        if has_avx2()
+            && std::is_x86_feature_detected!("avx2")
+            && covers_hadamard16(src1.len(), stride, h)
+            && covers_hadamard16(src2.len(), stride, h)
+        {
+            // SAFETY: feature checks as in `hadamard8_diff`; coverage of the
+            // two or four 8x8 blocks is guaranteed by covers_hadamard16().
+            return unsafe { hadamard8_diff16_avx2(src1, src2, stride, h) };
+        }
+    }
+    hadamard8_diff16_scalar(src1, src2, stride, h)
 }
 
 // ---------------------------------------------------------------- AVX2
@@ -981,5 +1139,137 @@ unsafe fn block_sse_avx2(src1: &[u8], src2: &[u8], stride: usize, w: usize, h: u
             y += 1;
         }
         total.wrapping_add(hsum_u64_256(acc))
+    }
+}
+
+/// Load two consecutive 8-byte rows of `src` and `dst`, zero-extend to
+/// 16-bit words, and return `src - dst`. Low 128-bit lane = row `y`, high
+/// lane = row `y + 1`, mirroring `DIFF_PIXELS_1` of `HADAMARD8_DIFF`.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn load_row_pair_diff(
+    src: *const u8,
+    dst: *const u8,
+    stride: usize,
+    row: usize,
+) -> core::arch::x86_64::__m256i {
+    use core::arch::x86_64::*;
+    // SAFETY: caller guarantees that both planes cover the 8x8 block being
+    // processed, so 8 bytes at row*stride and (row+1)*stride are valid.
+    unsafe {
+        let s0 = _mm_loadl_epi64(src.add(row * stride) as *const __m128i);
+        let s1 = _mm_loadl_epi64(src.add((row + 1) * stride) as *const __m128i);
+        let d0 = _mm_loadl_epi64(dst.add(row * stride) as *const __m128i);
+        let d1 = _mm_loadl_epi64(dst.add((row + 1) * stride) as *const __m128i);
+        let sv = _mm256_cvtepu8_epi16(_mm_unpacklo_epi64(s0, s1));
+        let dv = _mm256_cvtepu8_epi16(_mm_unpacklo_epi64(d0, d1));
+        _mm256_sub_epi16(sv, dv)
+    }
+}
+
+/// 8-point Walsh-Hadamard butterfly on eight `i16` words in each 128-bit
+/// lane (the row pass of `HADAMARD8`). Swap distances 1, 2 and 4 correspond
+/// to the three butterfly stages; the result is exact in `i16` because the
+/// largest magnitude is 8 * 255 = 2040.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn wht8_words_256(
+    v: core::arch::x86_64::__m256i,
+    swap1: core::arch::x86_64::__m256i,
+    swap2: core::arch::x86_64::__m256i,
+) -> core::arch::x86_64::__m256i {
+    use core::arch::x86_64::*;
+    // AVX2 is enabled on this function; all shuffle masks are constants
+    // defined inside the 128-bit lanes.
+    let p = _mm256_shuffle_epi8(v, swap1);
+    let v = _mm256_blend_epi16::<0xAA>(_mm256_add_epi16(v, p), _mm256_sub_epi16(v, p));
+    let p = _mm256_shuffle_epi8(v, swap2);
+    let v = _mm256_blend_epi16::<0xCC>(_mm256_add_epi16(v, p), _mm256_sub_epi16(v, p));
+    let p = _mm256_shuffle_epi32::<0x4E>(v);
+    _mm256_blend_epi16::<0xF0>(_mm256_add_epi16(v, p), _mm256_sub_epi16(v, p))
+}
+
+/// Butterfly across the two 128-bit lanes of one vector: returns
+/// `[lo + hi, lo - hi]` (each lane is one row of the 8x8 block).
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn butterfly_lanes_256(v: core::arch::x86_64::__m256i) -> core::arch::x86_64::__m256i {
+    use core::arch::x86_64::*;
+    // AVX2 is enabled on this function; the permutes only move 128-bit
+    // halves of `v`.
+    let p = _mm256_permute2x128_si256::<0x01>(v, v);
+    let s = _mm256_add_epi16(v, p);
+    let d = _mm256_sub_epi16(v, p);
+    // Low lane = lo + hi, high lane = lo - hi.
+    _mm256_permute2x128_si256::<0x20>(s, d)
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn hadamard8_diff8x8_avx2(dst: &[u8], src: &[u8], stride: usize) -> u64 {
+    use core::arch::x86_64::*;
+    // SAFETY: caller guarantees AVX2 and that both slices cover
+    // 7 * stride + 8 bytes. Each row-pair load reads 8 bytes at row*stride
+    // and (row+1)*stride for row in {0,2,4,6}, all inside the block.
+    unsafe {
+        let swap1 = _mm256_broadcastsi128_si256(_mm_setr_epi8(
+            2, 3, 0, 1, 6, 7, 4, 5, 10, 11, 8, 9, 14, 15, 12, 13,
+        ));
+        let swap2 = _mm256_broadcastsi128_si256(_mm_setr_epi8(
+            4, 5, 6, 7, 0, 1, 2, 3, 12, 13, 14, 15, 8, 9, 10, 11,
+        ));
+        let sp = src.as_ptr();
+        let dp = dst.as_ptr();
+
+        // Row-pass WHT for all eight rows, two rows per 256-bit vector.
+        let v0 = wht8_words_256(load_row_pair_diff(sp, dp, stride, 0), swap1, swap2);
+        let v1 = wht8_words_256(load_row_pair_diff(sp, dp, stride, 2), swap1, swap2);
+        let v2 = wht8_words_256(load_row_pair_diff(sp, dp, stride, 4), swap1, swap2);
+        let v3 = wht8_words_256(load_row_pair_diff(sp, dp, stride, 6), swap1, swap2);
+
+        // Column-pass WHT over the eight rows: first the pair inside each
+        // vector (lane butterfly), then the distance-2 and distance-4
+        // butterflies between vectors.
+        let v0 = butterfly_lanes_256(v0);
+        let v1 = butterfly_lanes_256(v1);
+        let v2 = butterfly_lanes_256(v2);
+        let v3 = butterfly_lanes_256(v3);
+
+        let a0 = _mm256_add_epi16(v0, v1);
+        let a1 = _mm256_sub_epi16(v0, v1);
+        let a2 = _mm256_add_epi16(v2, v3);
+        let a3 = _mm256_sub_epi16(v2, v3);
+
+        let b0 = _mm256_add_epi16(a0, a2);
+        let b1 = _mm256_add_epi16(a1, a3);
+        let b2 = _mm256_sub_epi16(a0, a2);
+        let b3 = _mm256_sub_epi16(a1, a3);
+
+        // ABS_SUM_8x8 without the asm's 16-bit saturation: |x| fits in
+        // u16 (max 16320), pairwise sums in i32, total in u64.
+        let ones = _mm256_set1_epi16(1);
+        let mut acc = _mm256_setzero_si256();
+        acc = _mm256_add_epi32(acc, _mm256_madd_epi16(_mm256_abs_epi16(b0), ones));
+        acc = _mm256_add_epi32(acc, _mm256_madd_epi16(_mm256_abs_epi16(b1), ones));
+        acc = _mm256_add_epi32(acc, _mm256_madd_epi16(_mm256_abs_epi16(b2), ones));
+        acc = _mm256_add_epi32(acc, _mm256_madd_epi16(_mm256_abs_epi16(b3), ones));
+        hsum_i32_256(acc)
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn hadamard8_diff16_avx2(src1: &[u8], src2: &[u8], stride: usize, h: usize) -> u64 {
+    // SAFETY: caller guarantees AVX2 and coverage of the two or four 8x8
+    // blocks (covers_hadamard16). Each 8x8 call only reads inside its block.
+    unsafe {
+        let mut score = hadamard8_diff8x8_avx2(src1, src2, stride)
+            + hadamard8_diff8x8_avx2(&src1[8..], &src2[8..], stride);
+        if h == 16 {
+            let off = 8 * stride;
+            score += hadamard8_diff8x8_avx2(&src1[off..], &src2[off..], stride);
+            score += hadamard8_diff8x8_avx2(&src1[off + 8..], &src2[off + 8..], stride);
+        }
+        score
     }
 }
