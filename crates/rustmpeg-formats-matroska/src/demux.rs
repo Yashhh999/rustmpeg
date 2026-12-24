@@ -10,6 +10,10 @@
 //! and Attachments (AttachedFile streams with attached pictures, see
 //! [`crate::attachments`]).
 //!
+//! `V_MS/VFW/FOURCC` and `A_MS/ACM` codec private data are parsed through
+//! [`crate::riff`] (`ff_codec_bmp_tags`/`ff_codec_movvideo_tags`/
+//! `ff_codec_wav_tags` and `ff_get_wav_header`).
+//!
 //! Documented limits (see `AUDIT.md`): no coded side data in the local
 //! `AVStream` (colour mastering, projection, stereo3d, DoVi), no LZO/BZLIB
 //! content encodings, no RealAudio reassembly, no `webm_dash_manifest`
@@ -18,6 +22,7 @@
 use crate::attachments::{self, MatroskaAttachment};
 use crate::codec_tags::mkv_codec_id_from_string;
 use crate::ebml::{read_id, read_size, read_uint};
+use crate::riff::{ff_codec_get_id, ff_get_wav_header, BMP_TAGS, MOV_VIDEO_TAGS};
 use crate::tags::{
     convert_tag, dict_set_timestamp, list_set, MatroskaTag, MatroskaTagTarget, MatroskaTags,
     Metadata,
@@ -2052,7 +2057,7 @@ impl MatroskaDemuxer {
     fn stream_spec(&mut self, tr: &mut TrackState) -> Result<Option<StreamSpec>, i32> {
         let mut spec = StreamSpec::default();
         let mut extradata_offset = 0usize;
-        let mut ch_mask = 0u64;
+        let mut ch_layout = ChannelLayout::default();
         spec.codec_id = mkv_codec_id_from_string(&tr.codec_id_str);
 
         // avpriv_set_pts_info(st, 64, time_scale * track->time_scale, 1e9)
@@ -2072,17 +2077,26 @@ impl MatroskaDemuxer {
 
         match tr.track_type {
             2 => {
-                if !self.parse_audio_codec(tr, &mut spec, &mut extradata_offset, &mut ch_mask) {
+                if !self.parse_audio_codec(tr, &mut spec, &mut extradata_offset, &mut ch_layout)? {
                     return Ok(None);
                 }
                 spec.codec_type = AVMEDIA_TYPE_AUDIO;
                 spec.sample_rate = tr.out_sample_rate;
-                spec.channels = tr.channels as i32;
-                if ch_mask != 0 {
-                    // av_channel_layout_from_mask(): native layout.
-                    spec.ch_mask = ch_mask;
-                    spec.channels = ch_mask.count_ones() as i32;
+                // channel layout may be already set by codec private checks above
+                // (av_channel_layout_check(): nb_channels > 0 and, for a native
+                // mask, popcount(mask) == nb_channels; mask == 0 is UNSPEC).
+                let layout_valid = ch_layout.nb_channels > 0
+                    && (ch_layout.mask == 0
+                        || ch_layout.mask.count_ones() as i32 == ch_layout.nb_channels);
+                if !layout_valid {
+                    // order = AV_CHANNEL_ORDER_UNSPEC; nb_channels = track->audio.channels
+                    ch_layout = ChannelLayout {
+                        mask: 0,
+                        nb_channels: tr.channels as i32,
+                    };
                 }
+                spec.ch_mask = ch_layout.mask;
+                spec.channels = ch_layout.nb_channels;
                 if spec.bits_per_coded_sample == 0 {
                     spec.bits_per_coded_sample = tr.bit_depth;
                 }
@@ -2213,15 +2227,40 @@ impl MatroskaDemuxer {
         Ok(Some(spec))
     }
 
-    /// `mka_parse_audio()`'s codec half. Returns `false` for `SKIP_TRACK`.
+    /// `mka_parse_audio()`'s codec half. `Ok(false)` is `SKIP_TRACK`.
     fn parse_audio_codec(
         &mut self,
         tr: &mut TrackState,
         spec: &mut StreamSpec,
         extradata_offset: &mut usize,
-        ch_mask: &mut u64,
-    ) -> bool {
+        ch_layout: &mut ChannelLayout,
+    ) -> Result<bool, i32> {
         let mut generated: Option<Vec<u8>> = None;
+        if tr.codec_id_str == "A_MS/ACM" && tr.codec_priv.len() >= 14 {
+            // mka_parse_audio_codec(): A_MS/ACM -> ff_get_wav_header().
+            let mut par = rustmpeg_codec_core::codec_par::AVCodecParameters::new(
+                AVMEDIA_TYPE_AUDIO,
+                AV_CODEC_ID_NONE,
+            );
+            ff_get_wav_header(
+                &mut par,
+                &tr.codec_priv,
+                tr.codec_priv.len() as i32,
+                false,
+            )?;
+            spec.codec_id = par.codec_id;
+            spec.codec_tag = par.codec_tag;
+            spec.bits_per_coded_sample = par.bits_per_coded_sample;
+            spec.sample_rate = par.sample_rate;
+            spec.block_align = par.block_align;
+            spec.bit_rate = par.bit_rate;
+            *ch_layout = par.ch_layout;
+            if !par.extradata.is_empty() {
+                spec.extradata = Some(par.extradata);
+            }
+            *extradata_offset = tr.codec_priv.len().min(18);
+            return Ok(true);
+        }
         match spec.codec_id {
             AV_CODEC_ID_PCM_S16BE => match tr.bit_depth {
                 8 => spec.codec_id = AV_CODEC_ID_PCM_U8,
@@ -2269,10 +2308,10 @@ impl MatroskaDemuxer {
             AV_CODEC_ID_TTA => {
                 if tr.channels > u16::MAX as i32 || tr.bit_depth > u16::MAX as i32 {
                     // Skipped when AV_EF_EXPLODE is off (default).
-                    return false;
+                    return Ok(false);
                 }
                 if tr.out_sample_rate < 0 {
-                    return false;
+                    return Ok(false);
                 }
                 let sr = tr.out_sample_rate;
                 let duration = rustmpeg_util::av_rescale(
@@ -2296,7 +2335,8 @@ impl MatroskaDemuxer {
             AV_CODEC_ID_FLAC => {
                 if !tr.codec_priv.is_empty() {
                     if let Some(mask) = Self::parse_flac(tr, extradata_offset) {
-                        *ch_mask = mask;
+                        // av_channel_layout_from_mask(&st->codecpar->ch_layout, mask)
+                        *ch_layout = ChannelLayout::from_mask(mask);
                     }
                 }
             }
@@ -2311,7 +2351,7 @@ impl MatroskaDemuxer {
         if let Some(e) = generated {
             spec.extradata = Some(e);
         }
-        true
+        Ok(true)
     }
 
     /// `mkv_parse_video()`'s codec half.
@@ -2321,6 +2361,34 @@ impl MatroskaDemuxer {
         spec: &mut StreamSpec,
         extradata_offset: &mut usize,
     ) {
+        if tr.codec_id_str == "V_MS/VFW/FOURCC" && tr.codec_priv.len() >= 40 {
+            // VFW extradata is padded to an even length, yet the size field
+            // contains the real length.
+            let size = u32::from_le_bytes([
+                tr.codec_priv[0],
+                tr.codec_priv[1],
+                tr.codec_priv[2],
+                tr.codec_priv[3],
+            ]);
+            if size & 1 != 0 && size == tr.codec_priv.len() as u32 - 1 {
+                tr.codec_priv.pop();
+            }
+            tr.ms_compat = true;
+            spec.bits_per_coded_sample =
+                i32::from(u16::from_le_bytes([tr.codec_priv[14], tr.codec_priv[15]]));
+            spec.codec_tag = u32::from_le_bytes([
+                tr.codec_priv[16],
+                tr.codec_priv[17],
+                tr.codec_priv[18],
+                tr.codec_priv[19],
+            ]);
+            spec.codec_id = ff_codec_get_id(BMP_TAGS, spec.codec_tag);
+            if spec.codec_id == AV_CODEC_ID_NONE {
+                spec.codec_id = ff_codec_get_id(MOV_VIDEO_TAGS, spec.codec_tag);
+            }
+            *extradata_offset = 40;
+            return;
+        }
         match spec.codec_id {
             AV_CODEC_ID_RV10 | AV_CODEC_ID_RV20 | AV_CODEC_ID_RV30 | AV_CODEC_ID_RV40 => {
                 *extradata_offset = 26;
@@ -2341,9 +2409,6 @@ impl MatroskaDemuxer {
             }
             _ => {}
         }
-        // V_MS/VFW/FOURCC and V_QUICKTIME need the AVI/QuickTime codec tag
-            // tables and the WAVEFORMATEX/bitmap-info header parsers, which
-            // this crate does not carry.
     }
 
     /// `mkv_parse_subtitle_codec()`.
@@ -4031,5 +4096,150 @@ mod tests {
         assert_eq!(ctx.streams[0].time_base, AVRational::new(1, 500));
         // cluster 100 in track tb = 100 / 2 = 50.
         assert_eq!(packets[0].pts, 50);
+    }
+
+    fn video_track(number: u64, codec: &str, extra: &[u8]) -> Vec<u8> {
+        let video = cat(&[ebml_uint(0xB0, 64), ebml_uint(0xBA, 48)]);
+        cat(&[
+            ebml_uint(0xD7, number),
+            ebml_uint(0x73C5, number),
+            ebml_uint(0x83, 1),
+            ebml_elem(0x86, codec.as_bytes()),
+            ebml_elem(0xE0, &video),
+            extra.to_vec(),
+        ])
+    }
+
+    fn vfw_private(size_field: u32, bits: u16, tag: &[u8; 4], trailing: &[u8]) -> Vec<u8> {
+        let mut p = vec![0u8; 40];
+        p[0..4].copy_from_slice(&size_field.to_le_bytes());
+        p[14..16].copy_from_slice(&bits.to_le_bytes());
+        p[16..20].copy_from_slice(tag);
+        p.extend_from_slice(trailing);
+        p
+    }
+
+    #[test]
+    fn vfw_codec_private_strips_padding_and_falls_back_to_movvideo_tags() {
+        // BITMAPINFOHEADER + 1 byte of real extradata + 1 padding byte:
+        // biSize = 41 (odd), codec_priv.size = 42 -> the padding is stripped,
+        // extradata is the single 0xAA byte. 'raw ' is only in
+        // ff_codec_movvideo_tags (RAWVIDEO), not in ff_codec_bmp_tags.
+        let priv_data = vfw_private(41, 24, b"raw ", &[0xAA, 0x00]);
+        let extra = ebml_elem(0x63A2, &priv_data);
+        let cluster = cat(&[ebml_uint(0xE7, 0), simple_block(1, 0, 0x80, b"frame")]);
+        let file = build_mkv(&video_track(1, "V_MS/VFW/FOURCC", &extra), &[cluster], &[]);
+        let (ctx, packets) = demux_all(&file);
+        let v = &ctx.streams[0];
+        assert_eq!(v.codecpar.codec_id, AV_CODEC_ID_RAWVIDEO);
+        assert_eq!(v.codecpar.codec_tag, u32::from_le_bytes(*b"raw "));
+        assert_eq!(v.codecpar.bits_per_coded_sample, 24);
+        assert_eq!(v.codecpar.extradata, vec![0xAA]);
+        // The 42-byte element was truncated to the real 41 bytes.
+        assert_eq!(ctx.streams.len(), 1);
+        assert_eq!(packets.len(), 1);
+        assert_eq!(packets[0].data(), b"frame");
+        assert_eq!(packets[0].pts, AV_NOPTS_VALUE);
+        assert_eq!(packets[0].dts, 0);
+
+        // Verify the track itself went through ms_compat and had its
+        // CodecPrivate truncated.
+        let mut demux = MatroskaDemuxer::new();
+        let mut ctx = AVFormatContext::new("synthetic.mkv");
+        let mut io = MemoryIo::from_slice(&file);
+        demux.read_header(&mut ctx, &mut io).unwrap();
+        assert!(demux.tracks[0].ms_compat);
+        assert_eq!(demux.tracks[0].codec_priv.len(), 41);
+    }
+
+    #[test]
+    fn vfw_codec_private_uses_bmp_tags() {
+        // MSVC is in ff_codec_bmp_tags -> MSVIDEO1.
+        let priv_data = vfw_private(40, 16, b"MSVC", &[]);
+        let extra = ebml_elem(0x63A2, &priv_data);
+        let file = build_mkv(
+            &video_track(1, "V_MS/VFW/FOURCC", &extra),
+            &[cat(&[ebml_uint(0xE7, 0), simple_block(1, 0, 0x80, b"x")])],
+            &[],
+        );
+        let (ctx, packets) = demux_all(&file);
+        let v = &ctx.streams[0];
+        assert_eq!(v.codecpar.codec_id, AV_CODEC_ID_MSVIDEO1);
+        assert_eq!(v.codecpar.codec_tag, u32::from_le_bytes(*b"MSVC"));
+        assert_eq!(v.codecpar.bits_per_coded_sample, 16);
+        assert!(v.codecpar.extradata.is_empty());
+        assert_eq!(packets.len(), 1);
+    }
+
+    #[test]
+    fn acm_codec_private_parses_waveformatex() {
+        // WAVEFORMATEXTENSIBLE (tag 0xFFFE, cbSize 22): 2 channels, 48000 Hz,
+        // 16 bits, block align 4, mask FL|FR, PCM subformat GUID.
+        let mut priv_data = Vec::new();
+        priv_data.extend_from_slice(&0xFFFEu16.to_le_bytes());
+        priv_data.extend_from_slice(&2u16.to_le_bytes());
+        priv_data.extend_from_slice(&48000u32.to_le_bytes());
+        priv_data.extend_from_slice(&192_000u32.to_le_bytes());
+        priv_data.extend_from_slice(&4u16.to_le_bytes());
+        priv_data.extend_from_slice(&16u16.to_le_bytes());
+        priv_data.extend_from_slice(&22u16.to_le_bytes()); // cbSize
+        priv_data.extend_from_slice(&16u16.to_le_bytes()); // valid bits
+        priv_data.extend_from_slice(&3u32.to_le_bytes()); // channel mask
+        priv_data.extend_from_slice(&1u32.to_le_bytes()); // subformat tag
+        priv_data.extend_from_slice(&[
+            0x00, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71,
+        ]);
+        let extra = ebml_elem(0x63A2, &priv_data);
+        let file = build_mkv(
+            &audio_track(1, "A_MS/ACM", &extra),
+            &[cat(&[ebml_uint(0xE7, 0), simple_block(1, 0, 0x80, b"x")])],
+            &[],
+        );
+        let (ctx, _packets) = demux_all(&file);
+        let a = &ctx.streams[0];
+        assert_eq!(a.codecpar.codec_id, AV_CODEC_ID_PCM_S16LE);
+        assert_eq!(a.codecpar.codec_tag, 1);
+        // Matroska's Audio/SamplingFrequency (8000 in audio_track) wins over
+        // WAVEFORMATEX, matching mka_parse_audio().
+        assert_eq!(a.codecpar.sample_rate, 8000);
+        // WAVEFORMATEXTENSIBLE's native layout survives (2 channels).
+        assert_eq!(a.codecpar.ch_layout.mask, 3);
+        assert_eq!(a.codecpar.ch_layout.nb_channels, 2);
+        assert_eq!(a.codecpar.bits_per_coded_sample, 16);
+        assert_eq!(a.codecpar.block_align, 4);
+        // Computed inside ff_get_wav_header at the WAVEFORMATEX rate.
+        assert_eq!(a.codecpar.bit_rate, 1_536_000);
+        // No extradata was allocated by ff_get_wav_header (cbSize was consumed
+        // by the WAVEFORMATEXTENSIBLE fields), so matroska_parse_tracks()'s
+        // `!par->extradata && codec_priv.size > extradata_offset` fallback
+        // copies CodecPrivate[18..] (the 22-byte extension) verbatim.
+        assert_eq!(a.codecpar.extradata.len(), 22);
+        assert_eq!(a.codecpar.extradata, priv_data[18..]);
+    }
+
+    #[test]
+    fn acm_codec_private_uses_wav_tags() {
+        // Plain 14-byte WAVEFORMAT: tag 1, 1 channel, 8000 Hz, 8 bit.
+        let mut priv_data = Vec::new();
+        priv_data.extend_from_slice(&1u16.to_le_bytes());
+        priv_data.extend_from_slice(&1u16.to_le_bytes());
+        priv_data.extend_from_slice(&8000u32.to_le_bytes());
+        priv_data.extend_from_slice(&8000u32.to_le_bytes());
+        priv_data.extend_from_slice(&1u16.to_le_bytes());
+        let extra = ebml_elem(0x63A2, &priv_data);
+        let file = build_mkv(
+            &audio_track(1, "A_MS/ACM", &extra),
+            &[cat(&[ebml_uint(0xE7, 0), simple_block(1, 0, 0x80, b"x")])],
+            &[],
+        );
+        let (ctx, _packets) = demux_all(&file);
+        let a = &ctx.streams[0];
+        assert_eq!(a.codecpar.codec_id, AV_CODEC_ID_PCM_U8);
+        assert_eq!(a.codecpar.codec_tag, 1);
+        assert_eq!(a.codecpar.sample_rate, 8000);
+        assert_eq!(a.codecpar.ch_layout.nb_channels, 1);
+        assert_eq!(a.codecpar.bits_per_coded_sample, 8);
+        assert_eq!(a.codecpar.block_align, 1);
+        assert_eq!(a.codecpar.bit_rate, 64_000);
     }
 }

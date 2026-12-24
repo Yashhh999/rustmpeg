@@ -21,7 +21,10 @@
 //! streams) and written back by the muxer (matroskaenc
 //! `mkv_write_attachments`), see [`attachments`].
 //!
-//! Additional libavformat WebM tools ported from release/9.1:
+//! Additional libavformat pieces ported from release/9.1:
+//! - [`riff`]: `riff.c`/`riffdec.c`/`isom_tags.c` codec-tag tables and
+//!   `ff_get_wav_header` used by the `V_MS/VFW/FOURCC` and `A_MS/ACM`
+//!   demuxer paths.
 //! - [`webm_chunk`]: `webm_chunk.c`, the DASH chunk muxer (header chunk +
 //!   one file per chunk over the crate's Matroska/WebM muxer).
 //! - [`webmdashenc`]: `webmdashenc.c`, the WebM DASH Manifest XML muxer
@@ -42,6 +45,7 @@ pub mod ebml;
 pub mod inflate;
 pub mod language;
 pub mod mux;
+pub mod riff;
 pub mod tags;
 pub mod webm_chunk;
 pub mod webmdashenc;

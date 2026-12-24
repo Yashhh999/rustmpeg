@@ -8,6 +8,7 @@ Line-by-line audit of the Matroska family in this crate against upstream
 | `libavformat/matroskadec.c` | `src/demux.rs`, `src/tags.rs`, `src/attachments.rs` |
 | `libavformat/matroskaenc.c` | `src/mux.rs`, `src/tags.rs`, `src/attachments.rs` |
 | `libavformat/matroska.c` | `src/codec_tags.rs`, `src/tags.rs`, `src/language.rs`, `src/demux.rs` |
+| `libavformat/riff.c`, `libavformat/riffdec.c`, `libavformat/isom_tags.c` | `src/riff.rs` |
 | `libavformat/webm_chunk.c` | `src/webm_chunk.rs` |
 | `libavformat/webmdashenc.c` | `src/webmdashenc.rs` |
 
@@ -70,9 +71,9 @@ The crate is a clean-room Rust port with safe code only (`#![forbid(unsafe_code)
 | `mkv_parse_hvce` | no | HEVC extradata `hvcE` handling needs the hvcC parser, which is not in `rustmpeg-format-core`. |
 | `mkv_parse_block_addition_mappings` | yes | `BlockAdditionMapping` parsing. |
 | `get_qt_codec` | no | needs `ff_codec_movvideo_tags`/`ff_codec_movaudio_tags` and the QuickTime palette parser; no local port in this crate. |
-| `mka_parse_audio_codec` | partial | PCM bit-depth refinement, AAC fallback config, ALAC atom, TTA, RA-144 sample-rate fixup, FLAC and WavPack defaults are ported. `A_MS/ACM` (`ff_get_wav_header`), `A_QUICKTIME`, RealAudio reassembly and ATRAC1 block alignment are not. |
+| `mka_parse_audio_codec` | partial | PCM bit-depth refinement, AAC fallback config, ALAC atom, TTA, RA-144 sample-rate fixup, FLAC and WavPack defaults are ported. `A_MS/ACM` is ported via `riff::ff_get_wav_header` (WAVEFORMAT/WAVEFORMATEX/WAVEFORMATEXTENSIBLE/HEAACWAVEFORMAT/XMA, WAV codec tags and GUIDs, `compute_bitrate`), with `extradata_offset = min(CodecPrivate.size, 18)`. `A_QUICKTIME`, the RealAudio codec-private parsing (RA_288/COOK/ATRAC3/SIPR) and ATRAC1 block alignment are not. |
 | `mka_parse_audio` | yes | sample rate, channel layout, bit depth, initial padding and seek preroll (Opus at 48 kHz). |
-| `mkv_parse_video_codec` | partial | RealVideo extradata offset, ProRes codec tag and the VP9 CodecPrivate discard are ported. `V_MS/VFW/FOURCC` and `V_QUICKTIME` are not (codec tag tables + bitmap/WAVEFORMATEX header parsers are absent from this crate). |
+| `mkv_parse_video_codec` | partial | `V_MS/VFW/FOURCC` (biSize odd-padding trim, `ms_compat`, biBitCount at +14, biCompression at +16 looked up in the complete `ff_codec_bmp_tags` then `ff_codec_movvideo_tags`, `extradata_offset = 40`), RealVideo extradata offset, ProRes codec tag and the VP9 CodecPrivate discard are ported. `V_QUICKTIME` (`get_qt_codec` and the QuickTime palette parser) is not.
 | `mkv_parse_video` | partial | dimensions, field order, display-size SAR, frame rate, stereo-mode metadata, alpha metadata and colour fields are ported. Cropping, projection and stereo3d side data are not expressible. |
 | `mkv_parse_subtitle_codec` | yes | ARIB caption profile and WebVTT dispositions. |
 | `matroska_parse_tracks` | partial | track accept/skip rules, dispositions, language/title metadata, time base, codec parsing and CodecPrivate extradata. Coded side data is not expressible. |
@@ -190,6 +191,28 @@ The crate is a clean-room Rust port with safe code only (`#![forbid(unsafe_code)
 | `ff_mkv_metadata_conv` | yes | `tags::MKV_METADATA_CONV`. |
 | `ff_matroska_video_stereo_mode` | yes | `demux::MATROSKA_VIDEO_STEREO_MODE`. |
 
+## riff.c / riffdec.c / isom_tags.c
+
+`src/riff.rs` carries the RIFF pieces used by the `A_MS/ACM` and
+`V_MS/VFW/FOURCC` demuxer paths, ported literally from release/9.1:
+
+| upstream symbol | ported? | local / note |
+| --- | --- | --- |
+| `ff_codec_bmp_tags` | yes | `riff::BMP_TAGS`, complete upstream table (457 entries, upstream order). |
+| `ff_codec_movvideo_tags` | yes | `riff::MOV_VIDEO_TAGS`, complete upstream table (235 entries, upstream order). |
+| `ff_codec_wav_tags` | yes | `riff::WAV_TAGS`, complete upstream table (86 entries, upstream order). |
+| `ff_codec_wav_guids` | yes | `riff::WAV_GUIDS`. |
+| `ff_toupper4` | yes | `riff::ff_toupper4`. |
+| `ff_codec_get_id` | yes | `riff::ff_codec_get_id` (exact match, then case-insensitive fourcc). |
+| `ff_codec_guid_get_id` | yes | `riff::ff_codec_guid_get_id`. |
+| `ff_get_pcm_codec_id` | yes | `riff::ff_get_pcm_codec_id` (libavformat/utils.c). |
+| `ff_wav_codec_get_id` | yes | `riff::ff_wav_codec_get_id` (PCM refinements + ADPCM_ZORK). |
+| `parse_waveformatex` | yes | `riff::parse_waveformatex` (valid bits, channel mask, subformat GUID/base GUID). |
+| `compute_bitrate` | yes | `riff::compute_bitrate` (PCM family via block align; ADPCM_MS/ADPCM_IMA_WAV via `av_get_audio_frame_duration2`). |
+| `ff_get_wav_header` | yes | `riff::ff_get_wav_header` (14-byte WAVEFORMAT, WAVEFORMATEX, HEAACWAVEFORMAT, XMA, G.726/Rhetorex fixups, bitrate consistency override). |
+| `ff_get_bmp_header` | no | not used by matroskadec (the VFW demux path reads biBitCount/biCompression directly). |
+| `ff_put_bmp_header` / `ff_put_wav_header` | no | the muxer's VFW/ACM CodecPrivate paths (`mkv_assemble_codecprivate`) are still not ported. |
+
 ## webm_chunk.c
 
 Ported in `src/webm_chunk.rs` (see the module docs): `webm_chunk_init`,
@@ -216,8 +239,8 @@ are byte-identical to the oracle in `tests/dash_manifest_oracle.rs`.
 
 * `cargo test -p rustmpeg-formats-matroska` - unit tests plus the oracle
   suites (`oracle_mkv`, `oracle_mkv_extra`, `oracle_mkv_tags`,
-  `oracle_mkv_attachments`, `oracle_mkv_audit`, `webm_chunk_oracle`,
-  `dash_manifest_oracle`).
+  `oracle_mkv_attachments`, `oracle_mkv_audit`, `oracle_mkv_riff`,
+  `webm_chunk_oracle`, `dash_manifest_oracle`).
 * Oracle fixtures under `tests/` were produced by ffmpeg/ffprobe 9.1 and
   are compared field by field (see each test's module docs for the exact
   command lines and what is compared).
