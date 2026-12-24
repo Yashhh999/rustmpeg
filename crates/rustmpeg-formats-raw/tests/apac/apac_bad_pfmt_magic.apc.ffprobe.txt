@@ -1,0 +1,3 @@
+[rc=1]
+[stderr]
+apac_bad_pfmt_magic.apc: Invalid data found when processing input

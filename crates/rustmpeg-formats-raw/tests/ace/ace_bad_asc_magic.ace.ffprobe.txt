@@ -1,0 +1,3 @@
+[rc=1]
+[stderr]
+ace_bad_asc_magic.ace: Invalid data found when processing input

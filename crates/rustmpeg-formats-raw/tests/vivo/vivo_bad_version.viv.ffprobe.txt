@@ -1,0 +1,3 @@
+[rc=1]
+[stderr]
+vivo_bad_version.viv: Invalid data found when processing input

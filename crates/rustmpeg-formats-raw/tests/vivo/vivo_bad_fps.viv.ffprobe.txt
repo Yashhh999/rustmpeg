@@ -1,0 +1,3 @@
+[rc=1]
+[stderr]
+vivo_bad_fps.viv: Invalid data found when processing input

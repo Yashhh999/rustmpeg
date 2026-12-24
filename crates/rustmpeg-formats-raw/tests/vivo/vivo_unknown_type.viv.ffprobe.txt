@@ -1,0 +1,4 @@
+[rc=1]
+[stderr]
+[vivo @ 0000024e3b592040] unknown packet type 5
+vivo_unknown_type.viv: Invalid data found when processing input

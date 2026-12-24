@@ -80,9 +80,11 @@
 #![forbid(unsafe_code)]
 
 pub mod aa3;
+pub mod ace;
 pub mod acm;
 pub mod act;
 pub mod adp;
+pub mod apac;
 pub mod ads;
 pub mod adx;
 pub mod aix;
@@ -214,6 +216,7 @@ pub mod tmv;
 pub mod txd;
 pub mod vag;
 pub mod vc1test;
+pub mod vivo;
 pub mod vpk;
 pub mod vqf;
 pub mod wady;
@@ -230,7 +233,9 @@ pub mod yop;
 pub mod yuv4mpeg;
 
 pub use aa3::Aa3Demuxer;
+pub use ace::AceDemuxer;
 pub use acm::AcmDemuxer;
+pub use apac::ApacDemuxer;
 pub use act::ActDemuxer;
 pub use adp::AdpDemuxer;
 pub use ads::AdsDemuxer;
@@ -358,6 +363,7 @@ pub use tmv::TmvDemuxer;
 pub use txd::TxdDemuxer;
 pub use vag::VagDemuxer;
 pub use vc1test::{Vc1tDemuxer, Vc1tMuxer};
+pub use vivo::VivoDemuxer;
 pub use vpk::VpkDemuxer;
 pub use vqf::VqfDemuxer;
 pub use xa::XaDemuxer;

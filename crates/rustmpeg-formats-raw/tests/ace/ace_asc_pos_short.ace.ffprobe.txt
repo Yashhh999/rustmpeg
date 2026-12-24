@@ -1,0 +1,3 @@
+[rc=1]
+[stderr]
+ace_asc_pos_short.ace: Invalid data found when processing input

@@ -1,0 +1,4 @@
+[rc=1]
+[stderr]
+[vivo @ 00000287e4d020c0] coded length is more than two bytes
+vivo_bad_length.viv: Invalid data found when processing input

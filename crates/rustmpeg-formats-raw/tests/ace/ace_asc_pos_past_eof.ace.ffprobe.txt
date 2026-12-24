@@ -1,0 +1,3 @@
+[rc=1]
+[stderr]
+ace_asc_pos_past_eof.ace: Invalid data found when processing input

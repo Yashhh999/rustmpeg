@@ -1,0 +1,3 @@
+[rc=1]
+[stderr]
+vivo_truncated_header.viv: Invalid data found when processing input
