@@ -79,6 +79,8 @@ const AVSEEK_FLAG_BACKWARD: i32 = 1;
 const AVSEEK_FLAG_ANY: i32 = 2;
 /// `AV_PKT_DATA_SKIP_SAMPLES` side-data type.
 const AV_PKT_DATA_SKIP_SAMPLES: i32 = 11;
+/// `AV_PKT_DATA_NEW_EXTRADATA` side-data type.
+const AV_PKT_DATA_NEW_EXTRADATA: i32 = 1;
 
 /// `MOVElst`: one edit list entry.
 #[derive(Debug, Clone, Copy, Default)]
@@ -189,6 +191,19 @@ struct Track {
     index_ready: bool,
     /// `AVCodecParameters.video_delay` from `mov_estimate_video_delay()`.
     video_delay: i32,
+    /// `MOVStreamContext.stsd_count` (number of sample descriptions).
+    stsd_count: usize,
+    /// `MOVStreamContext.pseudo_stream_id` (set while reading each stsd entry).
+    pseudo_stream_id: i32,
+    /// Extradata per sample description (`MOVStreamContext.extradata`).
+    stsd_extradata: Vec<Vec<u8>>,
+    /// `MOVStreamContext.last_stsd_index`, used to decide when a packet needs
+    /// `AV_PKT_DATA_NEW_EXTRADATA`.
+    last_stsd_index: usize,
+    /// `MOVStreamContext.stsc_index` at packet-read time.
+    stsc_index: usize,
+    /// `MOVStreamContext.stsc_sample` at packet-read time.
+    stsc_sample: u32,
 }
 
 /// The stream `mov_read_covr()` creates for one cover picture.
@@ -352,21 +367,81 @@ impl MovDemuxer {
         }
     }
 
-    fn parse_stsd(&self, data: &[u8], start: usize, end: usize, track: &mut Track) {
+    /// `mov_skip_multiple_stsd()`: skip an stsd entry whose format differs
+    /// from the already selected codec tag (with the AVID/ProRes/JPEG
+    /// exceptions of FFmpeg release/9.1). Local model has no
+    /// `video_codec_id` option, so the `codec_tag != 'jpeg'` branch applies.
+    fn mov_skip_multiple_stsd(codec_tag: u32, format: u32) -> bool {
+        let mktag = |s: &[u8; 4]| u32::from_le_bytes(*s);
+        codec_tag != 0
+            && codec_tag != format
+            && (codec_tag != mktag(b"AV1x") || format != mktag(b"AVup"))
+            && codec_tag != mktag(b"apcn")
+            && codec_tag != mktag(b"apch")
+            && codec_tag != mktag(b"dvpp")
+            && codec_tag != mktag(b"dvcp")
+            && codec_tag != mktag(b"jpeg")
+    }
+
+    /// `mov_read_stsd()` + `ff_mov_read_stsd_entries()`: parse every sample
+    /// description, keeping one extradata buffer per entry and restoring the
+    /// first one as the primary extradata (the caller may replace it from the
+    /// first stsc entry, like mov_read_header does).
+    fn parse_stsd(
+        &self,
+        data: &[u8],
+        start: usize,
+        end: usize,
+        track: &mut Track,
+    ) -> Result<(), i32> {
         if start + 8 > end {
-            return;
+            return Ok(());
         }
-        let count = be32(data, start + 4);
-        if count >= 1 && start + 16 <= end {
-            let fmt = [
-                data[start + 12],
-                data[start + 13],
-                data[start + 14],
-                data[start + 15],
-            ];
-            track.codec_tag = u32::from_le_bytes(fmt); // MKTAG packing, as upstream
+        let atom_size = end - start;
+        let entries = be32(data, start + 4);
+        if entries == 0 || entries as usize > atom_size / 8 || entries > 1024 {
+            return Err(AVERROR_INVALIDDATA);
+        }
+
+        track.stsd_extradata = vec![Vec::new(); entries as usize];
+        track.stsd_count = 0;
+        let mut p = start + 8;
+        for pseudo_stream_id in 0..entries {
+            if p + 8 > end {
+                return Err(AVERROR_EOF);
+            }
+            let e = p;
+            let size = be32(data, e) as usize;
+            let fmt = [data[e + 4], data[e + 5], data[e + 6], data[e + 7]];
+            if size >= 16 {
+                if e + 16 > end {
+                    return Err(AVERROR_EOF);
+                }
+                // reserved(4) + reserved(2) + dref_id(2) are consumed.
+            } else if size <= 7 {
+                return Err(AVERROR_INVALIDDATA);
+            }
+            let entry_end = if size > end - e { end } else { e + size };
+            let format = u32::from_le_bytes(fmt);
+            let prev_tag = track.codec_tag;
+
+            if Self::mov_skip_multiple_stsd(prev_tag, format) {
+                track.stsd_count += 1;
+                p = entry_end;
+                continue;
+            }
+
+            // ff_mov_read_stsd_entries(): this is evaluated before
+            // mov_codec_id() overwrites codec_tag, so only the first parsed
+            // entry keeps its pseudo_stream_id (the rest become -1).
+            track.pseudo_stream_id = if prev_tag != 0 {
+                -1
+            } else {
+                pseudo_stream_id as i32
+            };
+            track.codec_tag = format; // MKTAG packing, as upstream
             track.codec_id = codec_id_for_tag(&fmt);
-            let e = start + 8;
+
             if is_audio_tag(&fmt) {
                 if e + 36 <= end {
                     track.channels = be16(data, e + 24) as i32;
@@ -386,7 +461,6 @@ impl MovDemuxer {
                             0,
                         );
                     }
-                    let entry_end = (e + be32(data, e) as usize).min(end);
                     let ver = be16(data, e + 8);
                     // mov_parse_stsd_audio(): QuickTime sound description
                     // v1/v2 extension fields. Version 0 has none.
@@ -509,7 +583,6 @@ impl MovDemuxer {
                     }
                 }
                 // child boxes after the 78-byte fixed part (avcC/hvcC/esds/...)
-                let entry_end = (e + be32(data, e) as usize).min(end);
                 let mut child = e + 86; // VisualSampleEntry fixed part
                 while child + 8 <= entry_end {
                     let csz = be32(data, child) as usize;
@@ -548,13 +621,29 @@ impl MovDemuxer {
                     child += csz;
                 }
             }
-            if track.sample_rate == 0 {
-                track.sample_rate = 44100;
-            }
-            if track.channels == 0 && track.codec_id == AV_CODEC_ID_AAC {
-                track.channels = 2;
-            }
+
+            // Move this entry's extradata to the per-description table and
+            // clear it so the next entry starts clean (like upstream).
+            track.stsd_extradata[pseudo_stream_id as usize] =
+                std::mem::take(&mut track.extradata);
+            track.stsd_count += 1;
+            p = entry_end;
         }
+
+        if track.sample_rate == 0 {
+            track.sample_rate = 44100;
+        }
+        if track.channels == 0 && track.codec_id == AV_CODEC_ID_AAC {
+            track.channels = 2;
+        }
+        // Restore the primary extradata (entry 0) by default; mov_read_header
+        // may select another entry based on the first stsc id.
+        track.extradata = track
+            .stsd_extradata
+            .first()
+            .cloned()
+            .unwrap_or_default();
+        Ok(())
     }
 
     fn parse_trak(&mut self, data: &[u8], start: usize, end: usize) -> Result<(), i32> {
@@ -660,7 +749,7 @@ impl MovDemuxer {
                                                 None => break,
                                             };
                                             let send = box_end(&sb).min(nend);
-                                            self.parse_stbl_box(data, &sb, send, &mut track);
+                                            self.parse_stbl_box(data, &sb, send, &mut track)?;
                                             s = send;
                                         }
                                     }
@@ -735,6 +824,20 @@ impl MovDemuxer {
         // when an edit list is present), then mov_update_sample_durations().
         let codec_type = track_codec_type(&track);
         self.build_index_and_fix(&mut track, codec_type);
+        // mov_read_header(): set the primary extradata from the stsd entry
+        // referenced by the first sample when it is not entry 0.
+        if !track.stsc.is_empty() && !track.stsd_extradata.is_empty() {
+            let id = track.stsc[0].2;
+            if id > 1 && (id as i64) <= track.stsd_count as i64 {
+                let idx = (id - 1) as usize;
+                track.last_stsd_index = idx;
+                track.extradata = track
+                    .stsd_extradata
+                    .get(idx)
+                    .cloned()
+                    .unwrap_or_default();
+            }
+        }
         self.tracks.push(track);
         // mov_read_covr() creates the attached-picture stream right after the
         // stream of the trak being parsed.
@@ -744,10 +847,16 @@ impl MovDemuxer {
         Ok(())
     }
 
-    fn parse_stbl_box(&self, data: &[u8], b: &BoxHdr, end: usize, track: &mut Track) {
+    fn parse_stbl_box(
+        &self,
+        data: &[u8],
+        b: &BoxHdr,
+        end: usize,
+        track: &mut Track,
+    ) -> Result<(), i32> {
         let body = b.start + b.header + 4;
         match &b.typ {
-            b"stsd" => self.parse_stsd(data, b.start + b.header, end, track),
+            b"stsd" => self.parse_stsd(data, b.start + b.header, end, track)?,
             b"stts" => {
                 if body + 4 <= end {
                     let n = be32(data, body) as usize;
@@ -948,6 +1057,7 @@ impl MovDemuxer {
             }
             _ => {}
         }
+        Ok(())
     }
 
     /// `mov_read_elst()`: parse one edit-list entry array into the track.
@@ -1177,13 +1287,21 @@ impl MovDemuxer {
                 if current_offset > i64::MAX - i64::from(sample_size) {
                     return;
                 }
-                track.index.push(IndexEntry {
-                    pos: current_offset,
-                    timestamp: current_dts,
-                    size: sample_size,
-                    min_distance: distance,
-                    flags: if keyframe { AVINDEX_KEYFRAME } else { 0 },
-                });
+                if track.pseudo_stream_id == -1
+                    || track
+                        .stsc
+                        .get(stsc_index)
+                        .map_or(1, |e| e.2.wrapping_sub(1))
+                        == track.pseudo_stream_id
+                {
+                    track.index.push(IndexEntry {
+                        pos: current_offset,
+                        timestamp: current_dts,
+                        size: sample_size,
+                        min_distance: distance,
+                        flags: if keyframe { AVINDEX_KEYFRAME } else { 0 },
+                    });
+                }
                 current_offset += i64::from(sample_size);
                 stream_size += sample_size as u64;
                 let dur = tts.get(stts_index).map_or(0, |t| t.duration) as i64;
@@ -1226,7 +1344,7 @@ impl MovDemuxer {
         spc
     }
 
-    fn next_sample(&mut self, ti: usize) -> Option<AVPacket> {
+    fn next_sample(&mut self, ti: usize, finalize: bool) -> Option<AVPacket> {
         let track = self.tracks[ti].clone();
         let (mut sample_index, mut chunk_index, mut sample_in_chunk) = {
             let c = &self.cursors[ti];
@@ -1281,6 +1399,9 @@ impl MovDemuxer {
         self.cursors[ti].sample_index = sample_index;
         self.cursors[ti].chunk_index = chunk_index;
         self.cursors[ti].sample_in_chunk = sample_in_chunk;
+        if finalize {
+            mov_finalize_extra_data(&mut self.tracks[ti], &mut pkt);
+        }
         Some(pkt)
     }
 
@@ -1389,6 +1510,8 @@ impl MovDemuxer {
         }
         pkt.pos = sample.pos;
 
+        mov_finalize_extra_data(track, &mut pkt);
+
         // libavformat/demux.c: turn the mov.c skip/discard bookkeeping into
         // AV_PKT_DATA_SKIP_SAMPLES (10 bytes: u32 skip, u32 discard, 2 zero).
         let mut discard_padding = 0i64;
@@ -1416,6 +1539,45 @@ impl MovDemuxer {
             track.skip_samples = 0;
         }
         Some(pkt)
+    }
+}
+
+/// `mov_finalize_packet()`'s multiple-stsd handling + `mov_change_extradata()`:
+/// when the sample's chunk references a different stsd entry than the last
+/// one, attach its extradata as `AV_PKT_DATA_NEW_EXTRADATA`, then advance the
+/// stsc cursor for the next sample.
+fn mov_finalize_extra_data(track: &mut Track, pkt: &mut AVPacket) {
+    if track.stsc.is_empty() || track.stsc_index >= track.stsc.len() {
+        return;
+    }
+    let id = track.stsc[track.stsc_index].2;
+    if id > 0
+        && (id as i64 - 1) < track.stsd_count as i64
+        && (id - 1) as usize != track.last_stsd_index
+    {
+        let idx = (id - 1) as usize;
+        track.last_stsd_index = idx;
+        if let Some(extra) = track.stsd_extradata.get(idx) {
+            if !extra.is_empty() {
+                pkt.side_data
+                    .push((AV_PKT_DATA_NEW_EXTRADATA, extra.clone()));
+            }
+        }
+    }
+
+    track.stsc_sample = track.stsc_sample.wrapping_add(1);
+    if track.stsc_index + 1 < track.stsc.len() {
+        // mov_get_stsc_samples() for a non-last stsc entry:
+        // count * (next.first - first).
+        let chunks = track.stsc[track.stsc_index + 1]
+            .0
+            .wrapping_sub(track.stsc[track.stsc_index].0);
+        let chunk_samples =
+            u64::from(track.stsc[track.stsc_index].1 as u32) * u64::from(chunks as u32);
+        if chunk_samples == u64::from(track.stsc_sample) {
+            track.stsc_index += 1;
+            track.stsc_sample = 0;
+        }
     }
 }
 
@@ -2808,7 +2970,7 @@ impl InputFormat for MovDemuxer {
                     .map(|e| e.timestamp)
             } else {
                 let saved = self.cursors[ti].clone();
-                let dts = self.next_sample(ti).map(|p| p.dts);
+                let dts = self.next_sample(ti, false).map(|p| p.dts);
                 self.cursors[ti] = saved;
                 dts
             };
@@ -2823,7 +2985,7 @@ impl InputFormat for MovDemuxer {
                 let pkt = if self.tracks[ti].index_ready {
                     self.take_index_packet(ti)
                 } else {
-                    self.next_sample(ti)
+                    self.next_sample(ti, true)
                 };
                 pkt.ok_or(AVERROR_EOF)
             }
@@ -2920,7 +3082,9 @@ mod tests {
         ] {
             let (data, hdr) = make_stz2(field_size, &sizes);
             let mut track = Track::default();
-            demux.parse_stbl_box(&data, &hdr, data.len(), &mut track);
+            demux
+                .parse_stbl_box(&data, &hdr, data.len(), &mut track)
+                .unwrap();
             assert_eq!(
                 track.stsz,
                 sizes.iter().map(|&s| s as i32).collect::<Vec<_>>(),
@@ -2935,13 +3099,17 @@ mod tests {
         let (data, hdr) = make_stz2(16, &[1, 2, 3]);
         // One byte short: ffio_read_size() would fail -> sample_count stays 0.
         let mut track = Track::default();
-        demux.parse_stbl_box(&data, &hdr, data.len() - 1, &mut track);
+        demux
+            .parse_stbl_box(&data, &hdr, data.len() - 1, &mut track)
+            .unwrap();
         assert!(track.stsz.is_empty());
 
         // Invalid field size.
         let (data, hdr) = make_stz2(12, &[1, 2, 3]);
         let mut track = Track::default();
-        demux.parse_stbl_box(&data, &hdr, data.len(), &mut track);
+        demux
+            .parse_stbl_box(&data, &hdr, data.len(), &mut track)
+            .unwrap();
         assert!(track.stsz.is_empty());
     }
 }

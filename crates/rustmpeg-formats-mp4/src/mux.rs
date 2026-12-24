@@ -6,8 +6,11 @@
 //! `mvhd`/`tkhd`/`mdhd`/`hdlr`/`smhd`/`vmhd`/`nmhd`/`dinf`, sample-entry
 //! extradata boxes (`avcC`/`hvcC`/`esds`/`alac`/`dOps`/`dfLa`/`dac3`/`dec3`/
 //! `pcmC`/`chnl`/`d263`/`vpcC`/`av1C`/`glbl`), `udta`/`meta`/`ilst`
-//! metadata, `mfra`/`tfra` and fragmented output (`moof`/`traf`/`tfhd`/
-//! `tfdt`/`trun`/`mvex`, `sidx`).
+//! metadata (including `covr` cover art from attached-picture streams),
+//! `mfra`/`tfra` and fragmented output (`moof`/`traf`/`tfhd`/
+//! `tfdt`/`trun`/`mvex`, `sidx`). Multiple `stsd` sample descriptions are
+//! written when packets carry `AV_PKT_DATA_NEW_EXTRADATA` (the default
+//! primary entry comes from the stream's extradata).
 //!
 //! # Write-only IO
 //!
@@ -33,6 +36,10 @@
 //! * Not implemented: chapter tracks, `tmcd`/RTP hint tracks, track `kind`
 //!   boxes, CENC encryption, `mdta` metadata style (`use_metadata_tags`),
 //!   `sidx` (local/global) and ISML manifests.
+//! * Cover art (`covr`) is written for streams whose disposition is exactly
+//!   `AV_DISPOSITION_ATTACHED_PIC` and whose first packet is supplied to
+//!   `write_packet` (the fftools `avformat_queue_attached_pictures` flow);
+//!   the stream produces no `trak` and its packet writes no `mdat` bytes.
 //! * The global metadata dictionary is supplied via
 //!   [`MovMuxOptions::metadata`] because `AVFormatContext` has no global
 //!   metadata field; per-stream metadata (`language`, `handler_name`,
@@ -41,7 +48,7 @@
 use rustmpeg_codec_core::codec_id::*;
 use rustmpeg_codec_core::codec_par::{field_order, AVCodecParameters};
 use rustmpeg_format_core::avio::AvioWrite;
-use rustmpeg_format_core::context::{AVFormatContext, AVStream, OutputFormat};
+use rustmpeg_format_core::context::{disposition, AVFormatContext, AVStream, OutputFormat};
 use rustmpeg_util::{
     av_gcd_q, av_reduce, av_rescale, av_rescale_q, av_rescale_rnd, AVPacket, AVRational,
     AvRounding, AV_NOPTS_VALUE,
@@ -314,6 +321,9 @@ pub struct MovTrack {
     pub default_duration: i32,
     pub default_size: i32,
     pub default_sample_flags: u32,
+    /// `MOVTrack.cover_image` (the single packet of an attached-picture
+    /// stream, written as a `covr` item in `ilst`).
+    pub cover_image: Option<AVPacket>,
     /// `frag_info` accumulated for `mfra`.
     pub frag_info: Vec<MovFragmentInfo>,
     /// Pending fragment payload (fragmented mode).
@@ -360,6 +370,7 @@ impl MovTrack {
             default_duration: 0,
             default_size: 0,
             default_sample_flags: 0,
+            cover_image: None,
             frag_info: Vec::new(),
             mdat_buf: Vec::new(),
             entries_flushed: 0,
@@ -700,6 +711,22 @@ const CODEC_MOV_TAGS: &[(i32, &[u8; 4])] = &[
     (AV_CODEC_ID_PNG, b"png "),
     (AV_CODEC_ID_RAWVIDEO, b"raw "),
 ];
+
+/// `codec_cover_image_tags` (movenc.c): the `data` atom type written for a
+/// cover picture.
+fn codec_cover_image_tag(codec_id: i32) -> u32 {
+    match codec_id {
+        AV_CODEC_ID_MJPEG => 0xD,
+        AV_CODEC_ID_PNG => 0xE,
+        AV_CODEC_ID_BMP => 0x1B,
+        _ => 0,
+    }
+}
+
+/// `is_cover_image(st)`: attached picture streams are not written as tracks.
+fn is_cover_image(st: &AVStream) -> bool {
+    st.disposition == disposition::ATTACHED_PIC
+}
 
 fn codec_get_tag(tags: &[(i32, &[u8; 4])], codec_id: i32) -> u32 {
     for (id, tag) in tags {
@@ -2770,6 +2797,37 @@ fn mov_write_int8_metadata(
     size
 }
 
+/// `mov_write_covr()`: every attached-picture track with a stored packet
+/// contributes one `data` entry to a shared `covr` atom.
+fn mov_write_covr(b: &mut Vec<u8>, mov: &MovMuxer) {
+    let mut pos = 0usize;
+    for trk in &mov.tracks {
+        if !is_cover_image(&trk.st) {
+            continue;
+        }
+        let Some(pic) = &trk.cover_image else {
+            continue;
+        };
+        let data = pic.data();
+        if data.is_empty() {
+            continue;
+        }
+        if pos == 0 {
+            pos = b.len();
+            w32(b, 0);
+            fourcc(b, b"covr");
+        }
+        w32(b, 16 + data.len() as u32);
+        fourcc(b, b"data");
+        w32(b, trk.tag);
+        w32(b, 0);
+        b.extend_from_slice(data);
+    }
+    if pos != 0 {
+        update_size(b, pos);
+    }
+}
+
 /// `mov_write_ilst_tag`.
 fn mov_write_ilst_tag(b: &mut Vec<u8>, mov: &MovMuxer) {
     let pos = b.len();
@@ -2806,6 +2864,7 @@ fn mov_write_ilst_tag(b: &mut Vec<u8>, mov: &MovMuxer) {
     mov_write_int8_metadata(b, mov, b"hdvd", "hd_video", 1);
     mov_write_int8_metadata(b, mov, b"pgap", "gapless_playback", 1);
     mov_write_int8_metadata(b, mov, b"cpil", "compilation", 1);
+    mov_write_covr(b, mov);
     mov_write_trkn_tag(b, mov, false);
     mov_write_trkn_tag(b, mov, true);
     mov_write_tmpo_tag(b, mov);
@@ -3027,6 +3086,9 @@ fn mov_write_ftyp_tag(b: &mut Vec<u8>, mov: &MovMuxer) {
     let mut has_video = false;
     let mut has_dolby = false;
     for t in &mov.tracks {
+        if is_cover_image(&t.st) {
+            continue;
+        }
         if t.par.codec_type == AVMEDIA_TYPE_VIDEO {
             has_video = true;
         }
@@ -3227,7 +3289,11 @@ impl MovMuxer {
                 }
             }
             if track.tag == 0 {
-                track.tag = mov_find_codec_tag(mode, &track.par);
+                track.tag = if is_cover_image(&track.st) {
+                    codec_cover_image_tag(track.par.codec_id)
+                } else {
+                    mov_find_codec_tag(mode, &track.par)
+                };
             }
             if track.tag == 0 {
                 return Err(-22);
@@ -3354,6 +3420,13 @@ impl MovMuxer {
         let si = pkt.stream_index.max(0) as usize;
         if si >= self.tracks.len() {
             return Err(-22);
+        }
+        // mov_write_packet(): cover images are stored, never written to mdat.
+        if is_cover_image(&self.tracks[si].st) {
+            if self.tracks[si].cover_image.is_none() {
+                self.tracks[si].cover_image = Some(pkt.clone());
+            }
+            return Ok(());
         }
         let fragmenting = self.has_flag(mov_flags::FRAGMENT);
         if fragmenting && self.should_flush_fragment(pkt) {

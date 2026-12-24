@@ -17,11 +17,14 @@
 //! `AVCodecParameters.video_delay` and `mov_update_sample_durations()`
 //! recomputes sample durations in presentation order for VFR streams.
 //! Partial sync samples (`stps`), `sbgp` `rap ` groups and `sdtp`
-//! dependency bytes (disposable packets) are parsed as well. Packets are read
-//! through the rebuilt index only when an edit list is present; tracks
-//! without `elst` keep the legacy sample cursor. Multiple `stsd` sample
-//! descriptions (`pseudo_stream_id`) and HEVC open-GOP key points are not
-//! modelled.
+//! dependency bytes (disposable packets) are parsed as well. Multiple `stsd`
+//! sample descriptions are supported: every entry's extradata is retained,
+//! the primary extradata comes from the entry referenced by the first `stsc`
+//! entry (`pseudo_stream_id` / `last_stsd_index`), and switching sample
+//! descriptions emits `AV_PKT_DATA_NEW_EXTRADATA` on the packet. Packets are
+//! read through the rebuilt index only when an edit list is present; tracks
+//! without `elst` keep the legacy sample cursor. HEVC open-GOP key points are
+//! not modelled.
 
 #![forbid(unsafe_code)]
 
