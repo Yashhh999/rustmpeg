@@ -11,6 +11,17 @@
 //! the edited timeline, `initial_padding` comes from the accumulated skip,
 //! and `AV_PKT_DATA_SKIP_SAMPLES` carries the skip/discard values.
 //! `MovDemuxOptions::ignore_editlist` restores the raw media-time view.
+//! Uncompressed PCM tracks (single stts entry with duration 1) use
+//! `mov_build_index()`'s chunk-slicing branch, so their edit lists apply too.
+//! For video, `mov_estimate_video_delay()` fills
+//! `AVCodecParameters.video_delay` and `mov_update_sample_durations()`
+//! recomputes sample durations in presentation order for VFR streams.
+//! Partial sync samples (`stps`), `sbgp` `rap ` groups and `sdtp`
+//! dependency bytes (disposable packets) are parsed as well. Packets are read
+//! through the rebuilt index only when an edit list is present; tracks
+//! without `elst` keep the legacy sample cursor. Multiple `stsd` sample
+//! descriptions (`pseudo_stream_id`) and HEVC open-GOP key points are not
+//! modelled.
 
 #![forbid(unsafe_code)]
 

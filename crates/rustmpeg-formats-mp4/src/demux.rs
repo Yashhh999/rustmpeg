@@ -7,8 +7,8 @@ use rustmpeg_format_core::avio::AvioRead;
 use rustmpeg_format_core::context::{AVFormatContext, InputFormat};
 use rustmpeg_util::opt::{av_dict_set, av_dict_set_int, AVDictionary};
 use rustmpeg_util::{
-    av_rescale, av_rescale_q, av_sat_add64, av_sat_sub64, AVPacket, AVRational, AV_NOPTS_VALUE,
-    AVERROR_EOF, AVERROR_INVALIDDATA,
+    av_rescale, av_rescale_q, av_rescale_rnd, av_sat_add64, av_sat_sub64, AVPacket, AVRational,
+    AvRounding, AV_NOPTS_VALUE, AVERROR_EOF, AVERROR_INVALIDDATA,
 };
 
 use crate::isom::ff_mov_lang_to_iso639;
@@ -126,6 +126,21 @@ struct Track {
     stsz: Vec<i32>,
     stco: Vec<i64>,
     stss: Vec<i32>,
+    /// `MOVStreamContext.stps_data` (partial sync samples, 1-based).
+    stps: Vec<i32>,
+    /// `MOVStreamContext.sdtp_data` (sample dependency byte per sample).
+    sdtp: Vec<u8>,
+    /// `MOVStreamContext.rap_group` (`sbgp` grouping_type `rap `):
+    /// `(sample_count, group_description_index)`.
+    rap_group: Vec<(u32, u32)>,
+    /// `MOVStreamContext.sample_size` (bytes per PCM sample frame).
+    sample_size: i32,
+    /// `MOVStreamContext.samples_per_frame` (stsd v1/v2 or codec default).
+    samples_per_frame: i32,
+    /// `MOVStreamContext.bytes_per_frame` (stsd v1/v2 or codec default).
+    bytes_per_frame: i32,
+    /// `AVCodecParameters.bits_per_coded_sample` set by mov_read_stsd.
+    bits_per_coded_sample: i32,
     extradata: Vec<u8>,
     sample_fmt: i32,
     pix_fmt: i32,
@@ -172,6 +187,8 @@ struct Track {
     /// Read packets from `index`/`tts` (an edit list was applied) instead of
     /// the legacy per-`stsz` cursor.
     index_ready: bool,
+    /// `AVCodecParameters.video_delay` from `mov_estimate_video_delay()`.
+    video_delay: i32,
 }
 
 /// The stream `mov_read_covr()` creates for one cover picture.
@@ -226,6 +243,9 @@ pub struct MovDemuxer {
     ignore_editlist: bool,
     /// `MOVContext.time_scale` (`mvhd` timescale).
     movie_timescale: i64,
+    /// The compatible brands string stored in metadata (`parse_ftyp`), used
+    /// by mov_parse_stsd_audio's QuickTime-version check.
+    compatible_brands: String,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -261,6 +281,7 @@ impl MovDemuxer {
             chapters: Vec::new(),
             ignore_editlist: opts.ignore_editlist,
             movie_timescale: 0,
+            compatible_brands: String::new(),
         }
     }
 
@@ -321,6 +342,7 @@ impl MovDemuxer {
                 0,
             );
             let brands = c_str_value(&data[start + 8..end]);
+            self.compatible_brands = brands.clone();
             av_dict_set(
                 &mut self.metadata,
                 Some("compatible_brands"),
@@ -366,6 +388,29 @@ impl MovDemuxer {
                     }
                     let entry_end = (e + be32(data, e) as usize).min(end);
                     let ver = be16(data, e + 8);
+                    // mov_parse_stsd_audio(): QuickTime sound description
+                    // v1/v2 extension fields. Version 0 has none.
+                    if !self.isom
+                        || self.compatible_brands.contains("qt  ")
+                        || ver > 0
+                    {
+                        if ver == 1 && e + 52 <= end {
+                            track.samples_per_frame = be32(data, e + 36) as i32;
+                            track.bytes_per_frame = be32(data, e + 44) as i32;
+                        } else if ver == 2 && e + 72 <= end {
+                            let sample_rate = f64::from_bits(be64(data, e + 40));
+                            if sample_rate >= 0.0
+                                && sample_rate <= f64::from(i32::MAX)
+                                && !sample_rate.is_nan()
+                            {
+                                track.sample_rate = sample_rate as i32;
+                            }
+                            track.channels = be32(data, e + 48) as i32;
+                            track.bits_per_coded_sample = be32(data, e + 56) as i32;
+                            track.bytes_per_frame = be32(data, e + 64) as i32;
+                            track.samples_per_frame = be32(data, e + 68) as i32;
+                        }
+                    }
                     let mut child = match ver {
                         1 => e + 36 + 16,
                         2 => e + 36 + 36,
@@ -401,6 +446,34 @@ impl MovDemuxer {
                             break;
                         }
                         child += csz;
+                    }
+                    // Fixed codec defaults from mov_parse_stsd_audio().
+                    match track.codec_id {
+                        AV_CODEC_ID_MACE3 => {
+                            track.samples_per_frame = 6;
+                            track.bytes_per_frame = 2 * track.channels;
+                        }
+                        AV_CODEC_ID_MACE6 => {
+                            track.samples_per_frame = 6;
+                            track.bytes_per_frame = track.channels;
+                        }
+                        AV_CODEC_ID_ADPCM_IMA_QT => {
+                            track.samples_per_frame = 64;
+                            track.bytes_per_frame = 34 * track.channels;
+                        }
+                        AV_CODEC_ID_GSM => {
+                            track.samples_per_frame = 160;
+                            track.bytes_per_frame = 33;
+                        }
+                        _ => {}
+                    }
+                    let bits = av_get_bits_per_sample_local(track.codec_id);
+                    if bits > 0
+                        && ((bits >> 3) as u64 * track.channels.max(0) as u64)
+                            <= i32::MAX as u64
+                    {
+                        track.bits_per_coded_sample = bits;
+                        track.sample_size = (bits >> 3) * track.channels;
                     }
                 }
             } else if track.codec_id != AV_CODEC_ID_NONE && track.codec_id != 0 {
@@ -658,10 +731,10 @@ impl MovDemuxer {
         if track.codec_id == AV_CODEC_ID_AAC {
             track.sample_fmt = rustmpeg_util::AV_SAMPLE_FMT_FLTP;
         }
-        if !track.elst.is_empty() && !self.ignore_editlist {
-            let codec_type = track_codec_type(&track);
-            self.build_index_and_fix(&mut track, codec_type);
-        }
+        // mov_read_trak(): mov_build_index() (which applies mov_fix_index()
+        // when an edit list is present), then mov_update_sample_durations().
+        let codec_type = track_codec_type(&track);
+        self.build_index_and_fix(&mut track, codec_type);
         self.tracks.push(track);
         // mov_read_covr() creates the attached-picture stream right after the
         // stream of the trak being parsed.
@@ -734,6 +807,11 @@ impl MovDemuxer {
                 if body + 8 <= end {
                     let sample_size = be32(data, body) as i32;
                     let count = be32(data, body + 4) as usize;
+                    // mov_read_stsz(): do not overwrite the value computed in
+                    // mov_parse_stsd_audio().
+                    if track.sample_size == 0 {
+                        track.sample_size = sample_size;
+                    }
                     if sample_size != 0 {
                         track.stsz = vec![sample_size; count];
                     } else {
@@ -818,6 +896,56 @@ impl MovDemuxer {
                     }
                 }
             }
+            b"stps" => {
+                // mov_read_stps(): partial sync samples (1-based).
+                track.stps.clear();
+                if body + 4 <= end {
+                    let n = be32(data, body) as usize;
+                    let mut p = body + 4;
+                    for _ in 0..n {
+                        if p + 4 > end {
+                            break;
+                        }
+                        track.stps.push(be32(data, p) as i32);
+                        p += 4;
+                    }
+                }
+            }
+            b"sdtp" => {
+                // mov_read_sdtp(): version/flags then one byte per sample.
+                track.sdtp.clear();
+                if body <= end {
+                    track.sdtp = data[body..end].to_vec();
+                }
+            }
+            b"sbgp" => {
+                // mov_read_sbgp(): only the `rap ` table is consumed by the
+                // sample index; `sync` is parsed upstream but unused here.
+                if body >= 4 && body + 4 <= end {
+                    let version = data[body - 4];
+                    let grouping_type = &data[body..body + 4];
+                    let mut p = body + 4;
+                    if version == 1 {
+                        p += 4;
+                    }
+                    if p + 4 <= end {
+                        let n = be32(data, p) as usize;
+                        p += 4;
+                        if grouping_type == b"rap " && n > 0 {
+                            track.rap_group.clear();
+                            for _ in 0..n {
+                                if p + 8 > end {
+                                    break;
+                                }
+                                track
+                                    .rap_group
+                                    .push((be32(data, p), be32(data, p + 4)));
+                                p += 8;
+                            }
+                        }
+                    }
+                }
+            }
             _ => {}
         }
     }
@@ -894,14 +1022,45 @@ impl MovDemuxer {
         Ok(())
     }
 
-    /// `mov_build_index()` (sample-table branch) followed by
-    /// `mov_fix_index()` when the track carries an edit list. The
-    /// "uncompressed audio" fast path is intentionally left on the legacy
-    /// sample cursor.
+    /// `mov_build_index()` followed by `mov_fix_index()` (when the track
+    /// carries an edit list), `mov_estimate_video_delay()` and
+    /// `mov_update_sample_durations()`.
+    ///
+    /// The "old uncompressed audio chunk demuxing" branch (stts with a single
+    /// entry of duration 1, e.g. PCM in MOV/MP4) is built from the chunks
+    /// here too, so edit lists apply to PCM as well.
     fn build_index_and_fix(&mut self, track: &mut Track, codec_type: i32) {
-        if codec_type == AVMEDIA_TYPE_AUDIO && track.stts.len() == 1 && track.stts[0].1 == 1 {
+        let uncompressed_audio =
+            codec_type == AVMEDIA_TYPE_AUDIO && track.stts.len() == 1 && track.stts[0].1 == 1;
+        if uncompressed_audio {
+            if !build_audio_chunk_index(track) {
+                return;
+            }
+            // mov_merge_tts_data(MOV_MERGE_CTTS) only: PCM has no stts
+            // entries in tts_data, its duration comes from the index.
+            track.has_ctts = !track.ctts.is_empty();
+            track.has_stts = !track.stts.is_empty();
+            if !track.ctts.is_empty() {
+                let sample_count = track.stsz.len();
+                let mut tts = Vec::new();
+                for &(count, offset) in &track.ctts {
+                    for _ in 0..count {
+                        if tts.len() >= sample_count {
+                            break;
+                        }
+                        tts.push(TimeToSample {
+                            count: 1,
+                            offset,
+                            duration: 0,
+                        });
+                    }
+                }
+                track.tts = tts;
+            }
+            finish_index(track, codec_type, self.movie_timescale);
             return;
         }
+
         let sample_count = track.stsz.len();
         if sample_count == 0 {
             return;
@@ -944,8 +1103,15 @@ impl MovDemuxer {
         track.tts = tts.clone();
 
         let keyframe_absent = track.stss_present && track.stss.is_empty();
-        let key_off = i32::from(!track.stss.is_empty() && track.stss[0] > 0);
+        let key_off = i32::from(
+            (!track.stss.is_empty() && track.stss[0] > 0)
+                || (!track.stps.is_empty() && track.stps[0] > 0),
+        );
         let mut stss_index = 0usize;
+        let mut stps_index = 0usize;
+        let mut rap_group_index = 0usize;
+        let mut rap_group_sample = 0u32;
+        let rap_group_present = !track.rap_group.is_empty();
         let mut distance = 0i32;
         let mut current_sample = 0usize;
         let mut current_dts = 0i64.wrapping_sub(track.dts_shift as i64);
@@ -976,8 +1142,29 @@ impl MovDemuxer {
                     if stss_index + 1 < track.stss.len() {
                         stss_index += 1;
                     }
+                } else if !track.stps.is_empty()
+                    && (current_sample as i32 + key_off) == track.stps[stps_index]
+                {
+                    keyframe = true;
+                    if stps_index + 1 < track.stps.len() {
+                        stps_index += 1;
+                    }
                 }
-                if keyframe_absent && (codec_type == AVMEDIA_TYPE_AUDIO || (i == 0 && j == 0)) {
+                if rap_group_present && rap_group_index < track.rap_group.len() {
+                    if track.rap_group[rap_group_index].1 > 0 {
+                        keyframe = true;
+                    }
+                    rap_group_sample += 1;
+                    if rap_group_sample == track.rap_group[rap_group_index].0 {
+                        rap_group_sample = 0;
+                        rap_group_index += 1;
+                    }
+                }
+                if keyframe_absent
+                    && track.stps.is_empty()
+                    && !rap_group_present
+                    && (codec_type == AVMEDIA_TYPE_AUDIO || (i == 0 && j == 0))
+                {
                     keyframe = true;
                 }
                 if keyframe {
@@ -1024,12 +1211,7 @@ impl MovDemuxer {
             track.bit_rate = br as i64;
         }
 
-        if !track.elst.is_empty() {
-            mov_fix_index(track, self.movie_timescale, codec_type);
-            // Even an empty rebuilt index is authoritative (an edit list with
-            // only empty entries drops every sample upstream).
-            track.index_ready = true;
-        }
+        finish_index(track, codec_type, self.movie_timescale);
     }
 
     fn samples_per_chunk(&self, track: &Track, chunk_idx: usize) -> usize {
@@ -1152,6 +1334,25 @@ impl MovDemuxer {
             }
             pkt.pts = pkt.dts;
         }
+        // libavformat/demux.c compute_pkt_fields(): a still-zero audio
+        // duration is derived from the packet size (compute_frame_duration ->
+        // av_get_audio_frame_duration2), e.g. the last PCM packet of an edit.
+        if pkt.duration == 0 && codec_type == AVMEDIA_TYPE_AUDIO {
+            let dur = audio_duration_from_size(track, size);
+            if dur > 0 {
+                pkt.duration = dur;
+            }
+        }
+
+        // mov_finalize_packet(): sdtp sample dependency: is_depended_on == NO
+        // marks the packet disposable.
+        if !track.sdtp.is_empty() && track.current_sample as usize <= track.sdtp.len() {
+            let sample_flags = track.sdtp[track.current_sample as usize - 1];
+            let sample_is_depended_on = (sample_flags >> 2) & 0x3;
+            if sample_is_depended_on == 2 {
+                pkt.flags |= rustmpeg_util::pkt_flag::DISPOSABLE;
+            }
+        }
 
         // mov_finalize_packet(): audio tail bookkeeping for the discard
         // padding computed in libavformat/demux.c. The local `duration` is
@@ -1223,6 +1424,73 @@ fn stream_tb(track: &Track) -> AVRational {
         AVRational::new(1, track.timescale as i32)
     } else {
         AVRational::new(1, 1000)
+    }
+}
+
+/// `libavformat/demux.c` `compute_frame_duration()` for audio: derive a
+/// packet's duration in stream ticks from its byte size via the ported
+/// `av_get_audio_frame_duration2()`.
+fn audio_duration_from_size(track: &Track, size: usize) -> i64 {
+    let mut par = rustmpeg_codec_core::codec_par::AVCodecParameters::default();
+    par.codec_id = track.codec_id;
+    par.codec_tag = track.codec_tag;
+    par.sample_rate = track.sample_rate;
+    par.ch_layout = ChannelLayout {
+        mask: 0,
+        nb_channels: track.channels,
+    };
+    par.bits_per_coded_sample = track.bits_per_coded_sample;
+    par.bit_rate = track.bit_rate;
+    let frame_size = rustmpeg_codec_core::utils::av_get_audio_frame_duration2(&par, size as i32);
+    if frame_size <= 0 || track.sample_rate <= 0 {
+        return 0;
+    }
+    let tb = stream_tb(track);
+    av_rescale_rnd(
+        1,
+        i64::from(frame_size).saturating_mul(i64::from(tb.den)),
+        i64::from(track.sample_rate).saturating_mul(i64::from(tb.num)),
+        AvRounding::Down,
+    )
+}
+
+/// `av_get_bits_per_sample()` subset covering the PCM codec ids that
+/// mov_parse_stsd_audio() consults to derive `sc->sample_size`.
+fn av_get_bits_per_sample_local(codec_id: i32) -> i32 {
+    match codec_id {
+        AV_CODEC_ID_PCM_ALAW
+        | AV_CODEC_ID_PCM_MULAW
+        | AV_CODEC_ID_PCM_S8
+        | AV_CODEC_ID_PCM_U8
+        | AV_CODEC_ID_PCM_S8_PLANAR
+        | AV_CODEC_ID_PCM_VIDC
+        | AV_CODEC_ID_PCM_SGA => 8,
+        AV_CODEC_ID_PCM_S16LE
+        | AV_CODEC_ID_PCM_S16BE
+        | AV_CODEC_ID_PCM_S16LE_PLANAR
+        | AV_CODEC_ID_PCM_S16BE_PLANAR
+        | AV_CODEC_ID_PCM_U16LE
+        | AV_CODEC_ID_PCM_U16BE => 16,
+        AV_CODEC_ID_PCM_S24LE
+        | AV_CODEC_ID_PCM_S24BE
+        | AV_CODEC_ID_PCM_S24LE_PLANAR
+        | AV_CODEC_ID_PCM_U24LE
+        | AV_CODEC_ID_PCM_U24BE
+        | AV_CODEC_ID_PCM_S24DAUD => 24,
+        AV_CODEC_ID_PCM_S32LE
+        | AV_CODEC_ID_PCM_S32BE
+        | AV_CODEC_ID_PCM_S32LE_PLANAR
+        | AV_CODEC_ID_PCM_U32LE
+        | AV_CODEC_ID_PCM_U32BE
+        | AV_CODEC_ID_PCM_F32LE
+        | AV_CODEC_ID_PCM_F32BE
+        | AV_CODEC_ID_PCM_F16LE
+        | AV_CODEC_ID_PCM_F24LE => 32,
+        AV_CODEC_ID_PCM_F64LE
+        | AV_CODEC_ID_PCM_F64BE
+        | AV_CODEC_ID_PCM_S64LE
+        | AV_CODEC_ID_PCM_S64BE => 64,
+        _ => 0,
     }
 }
 
@@ -1388,6 +1656,239 @@ fn fix_index_entry_timestamps(
             e.timestamp = end_ts;
         }
     }
+}
+
+/// `mov_build_index()`'s "old uncompressed audio chunk demuxing" branch:
+/// builds one index entry per chunk slice (up to 1024 samples) for PCM tracks
+/// whose stts is a single entry with duration 1.
+fn build_audio_chunk_index(track: &mut Track) -> bool {
+    if track.stco.is_empty() || !track.tts.is_empty() || track.stsc.is_empty() {
+        return false;
+    }
+    let stsc_count = track.stsc.len();
+    let mut total: u32 = 0;
+    for i in 0..stsc_count {
+        let chunk_samples = track.stsc[i].1 as u32;
+        if i != stsc_count - 1
+            && track.samples_per_frame != 0
+            && chunk_samples % track.samples_per_frame as u32 != 0
+        {
+            return false;
+        }
+        let count: u32 = if track.samples_per_frame >= 160 {
+            chunk_samples / track.samples_per_frame as u32
+        } else if track.samples_per_frame > 1 {
+            let samples = (1024 / track.samples_per_frame as u32)
+                * track.samples_per_frame as u32;
+            (chunk_samples + samples - 1) / samples
+        } else {
+            (chunk_samples + 1023) / 1024
+        };
+        let chunk_count: u32 = if i + 1 < stsc_count {
+            track.stsc[i + 1].0.wrapping_sub(track.stsc[i].0) as u32
+        } else {
+            (track.stco.len() as u32).wrapping_sub(track.stsc[i].0 as u32 - 1)
+        };
+        total = total.wrapping_add(chunk_count.wrapping_mul(count));
+    }
+
+    let mut current_dts = 0i64;
+    let mut stsc_index = 0usize;
+    for i in 0..track.stco.len() {
+        let mut current_offset = track.stco[i];
+        if stsc_index + 1 < stsc_count && (i as i32 + 1) == track.stsc[stsc_index + 1].0 {
+            stsc_index += 1;
+        }
+        let mut chunk_samples = track.stsc[stsc_index].1 as u32;
+        while chunk_samples > 0 {
+            if track.samples_per_frame > 1 && track.bytes_per_frame == 0 {
+                return false;
+            }
+            let samples: u32;
+            let size: u32;
+            if track.samples_per_frame >= 160 {
+                samples = track.samples_per_frame as u32;
+                size = track.bytes_per_frame as u32;
+            } else if track.samples_per_frame > 1 {
+                let maxs = (1024 / track.samples_per_frame as u32)
+                    * track.samples_per_frame as u32;
+                samples = maxs.min(chunk_samples);
+                size = (samples / track.samples_per_frame as u32)
+                    .wrapping_mul(track.bytes_per_frame as u32);
+            } else {
+                samples = 1024.min(chunk_samples);
+                size = samples.wrapping_mul(track.sample_size as u32);
+            }
+            if track.index.len() as u64 >= u64::from(total) {
+                return false;
+            }
+            if size > 0x3FFF_FFFF {
+                return false;
+            }
+            track.index.push(IndexEntry {
+                pos: current_offset,
+                timestamp: current_dts,
+                size: size as i32,
+                min_distance: 0,
+                flags: AVINDEX_KEYFRAME,
+            });
+            current_offset = current_offset.wrapping_add(i64::from(size));
+            if current_dts > i64::MAX - i64::from(samples) {
+                return false;
+            }
+            current_dts += i64::from(samples);
+            chunk_samples -= samples;
+        }
+    }
+    true
+}
+
+/// The tail of `mov_build_index()` plus `mov_update_sample_durations()`
+/// (called from `mov_read_trak()` right after `mov_build_index()`).
+fn finish_index(track: &mut Track, codec_type: i32, movie_timescale: i64) {
+    if !track.elst.is_empty() {
+        mov_fix_index(track, movie_timescale, codec_type);
+        // Even an empty rebuilt index is authoritative (an edit list with
+        // only empty entries drops every sample upstream).
+        track.index_ready = true;
+    }
+
+    // Update start time of the stream (mov_build_index tail).
+    if track.start_time == AV_NOPTS_VALUE
+        && codec_type == AVMEDIA_TYPE_VIDEO
+        && !track.index.is_empty()
+    {
+        track.start_time = av_sat_add64(track.index[0].timestamp, i64::from(track.dts_shift));
+        if let Some(t) = track.tts.first() {
+            track.start_time = av_sat_add64(track.start_time, i64::from(t.offset));
+        }
+    }
+
+    mov_estimate_video_delay(track);
+    mov_update_sample_durations(track, codec_type);
+}
+
+/// `MAX_REORDER_DELAY` (libavformat/mov.c).
+const MAX_REORDER_DELAY: usize = 16;
+
+/// `mov_estimate_video_delay()`: compute the H.264 reorder depth
+/// (`AVCodecParameters.video_delay`) from the index DTS and the merged CTTS
+/// offsets using the upstream circular-buffer swap count.
+fn mov_estimate_video_delay(track: &mut Track) {
+    if track.video_delay > 0 || track.ctts.is_empty() || track.codec_id != AV_CODEC_ID_H264 {
+        return;
+    }
+    track.video_delay = 0;
+    let mut pts_buf = [i64::MIN; MAX_REORDER_DELAY + 1];
+    let mut buf_start = 0usize;
+    let mut ctts_ind = 0usize;
+    let mut ctts_sample = 0u32;
+    for ind in 0..track.index.len() {
+        if ctts_ind >= track.tts.len() {
+            break;
+        }
+        let j = buf_start;
+        buf_start += 1;
+        if buf_start == MAX_REORDER_DELAY + 1 {
+            buf_start = 0;
+        }
+        pts_buf[j] = track.index[ind]
+            .timestamp
+            .wrapping_add(i64::from(track.tts[ctts_ind].offset));
+        let mut num_swaps = 0i32;
+        let mut jj = j;
+        while jj != buf_start {
+            let r = if jj == 0 {
+                MAX_REORDER_DELAY
+            } else {
+                jj - 1
+            };
+            if pts_buf[jj] < pts_buf[r] {
+                pts_buf.swap(jj, r);
+                num_swaps += 1;
+            } else {
+                break;
+            }
+            jj = r;
+        }
+        track.video_delay = track.video_delay.max(num_swaps);
+        ctts_sample += 1;
+        if ctts_sample == track.tts[ctts_ind].count {
+            ctts_ind += 1;
+            ctts_sample = 0;
+        }
+    }
+}
+
+/// `mov_update_sample_durations()`: for VFR video with composition offsets,
+/// derive each sample's duration from adjacent presentation timestamps and
+/// store them one-per-sample in `tts_data`.
+fn mov_update_sample_durations(track: &mut Track, codec_type: i32) {
+    let count = track.index.len();
+    if codec_type != AVMEDIA_TYPE_VIDEO
+        || track.ctts.is_empty()
+        || track.stts.len() < 2
+        || track.tts.is_empty()
+        || count < 2
+    {
+        return;
+    }
+
+    #[derive(Clone, Copy)]
+    struct PresentationSample {
+        index: usize,
+        pts: i64,
+    }
+
+    let mut samples: Vec<PresentationSample> = Vec::with_capacity(count);
+    let mut tts_data: Vec<TimeToSample> = Vec::with_capacity(count);
+    let mut tts_index = 0usize;
+    let mut tts_sample = 0u32;
+    for i in 0..count {
+        if tts_index >= track.tts.len() || track.tts[tts_index].count == 0 {
+            return;
+        }
+        let mut t = track.tts[tts_index];
+        t.count = 1;
+        tts_data.push(t);
+
+        let dts = track.index[i].timestamp;
+        let offset = i64::from(track.dts_shift) + i64::from(t.offset);
+        if dts == AV_NOPTS_VALUE
+            || (offset > 0 && dts > i64::MAX - offset)
+            || (offset < 0 && dts < i64::MIN - offset)
+        {
+            return;
+        }
+        samples.push(PresentationSample {
+            index: i,
+            pts: dts.wrapping_add(offset),
+        });
+
+        tts_sample += 1;
+        if tts_sample == track.tts[tts_index].count {
+            tts_index += 1;
+            tts_sample = 0;
+        }
+    }
+    if tts_index != track.tts.len() || tts_sample != 0 {
+        return;
+    }
+
+    samples.sort_by(|a, b| a.pts.cmp(&b.pts).then(a.index.cmp(&b.index)));
+
+    for i in 0..count - 1 {
+        if samples[i].pts >= samples[i + 1].pts {
+            return;
+        }
+        let duration = (samples[i + 1].pts as i128 - samples[i].pts as i128) as u64;
+        if duration == 0 || duration > u64::from(u32::MAX) {
+            return;
+        }
+        tts_data[samples[i].index].duration = duration as u32;
+    }
+
+    track.tts = tts_data;
 }
 
 /// `mov_fix_index()` (libavformat/mov.c, release/9.1): rebuild the sample index
@@ -2225,6 +2726,8 @@ impl InputFormat for MovDemuxer {
                 nb_channels: tr.channels,
             };
             st.codecpar.bits_per_raw_sample = tr.bits_per_raw_sample;
+            st.codecpar.bits_per_coded_sample = tr.bits_per_coded_sample;
+            st.codecpar.video_delay = tr.video_delay;
             st.codecpar.bit_rate = tr.bit_rate;
             st.codecpar.format = tr.sample_fmt;
             st.codecpar.extradata = tr.extradata.clone();
