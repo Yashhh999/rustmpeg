@@ -1,0 +1,7 @@
+IVF nb=6
+FRAME 0 size=1192 ret=1192 out_size=1192 out_md5=df6db6dac00b1263 profile=0 key=1 pict=1 format=-1 field=0 struct=0 width=0 height=0 cw=0 ch=0
+FRAME 1 size=73 ret=73 out_size=73 out_md5=7f62ca390f1f0207 profile=0 key=0 pict=2 format=-1 field=0 struct=0 width=0 height=0 cw=0 ch=0
+FRAME 2 size=1186 ret=1186 out_size=1186 out_md5=9970356ffa9c8787 profile=0 key=1 pict=1 format=-1 field=0 struct=0 width=0 height=0 cw=0 ch=0
+FRAME 3 size=52 ret=52 out_size=52 out_md5=d80a0bef223844bb profile=0 key=0 pict=2 format=-1 field=0 struct=0 width=0 height=0 cw=0 ch=0
+FRAME 4 size=1223 ret=1223 out_size=1223 out_md5=cc8d60137437e784 profile=0 key=1 pict=1 format=-1 field=0 struct=0 width=0 height=0 cw=0 ch=0
+FRAME 5 size=131 ret=131 out_size=131 out_md5=ea6a58c479b084a3 profile=0 key=0 pict=2 format=-1 field=0 struct=0 width=0 height=0 cw=0 ch=0

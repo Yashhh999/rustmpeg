@@ -4163,3 +4163,7 @@
 - [DONE] formats-mp3: local inflate.rs, zlib-compressed ID3v2 frames, ReplayGain export from Xing/LAME (91 tests). Compressed-title oracle and ReplayGain remux byte-identical.
 - [DONE] formats-mp4: mov_update_sample_durations, mov_estimate_video_delay, uncompressed-audio edit lists, stps/sbgp-rap/sdtp. 9 new tests match ffprobe; PCM edit-list remux byte-identical; full crate exit 0.
 - Traps: v2.4 compressed frame data-length is max destination size and unsync runs before inflate; ReplayGain is CRC-gated; MP4 parsers rewrite KEY (use -fflags +noparse); ffprobe's has_b_frames is overwritten by find_stream_info.
+
+## wave-303 - image batch 26: CBS VP8/VP9 + VP8/VP9 parsers (2026-12-24)
+- [DONE] cbs_vp8.c, cbs_vp9.c, vp8_parser.c, vp9_parser.c -> codecs-image. 13 oracle tests: parsers match compiled C on real IVF streams and edge cases and decoded output equals ffmpeg -cpuflags 0; CBS read/write and persistent VP9 context state match C (VP9 round-trip byte-identical). Scratch deleted.
+- Traps: cbs_vp8 mixes LE uncompressed-header reads with a BE bool-decoder fill; CBS VP8 has no writer (PATCHWELCOME like C); cbs_vp9 superframe index is BE with LE frame sizes, profile 3 show_existing_frame is up to 9 bits, setup_past_independence does not reset segmentation probs; vp8_parser frame structure is 3 and profile -99; vp9_parser profile 3 can become 4 and returns early.

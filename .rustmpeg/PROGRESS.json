@@ -3677,10 +3677,10 @@
    "c_file": "libavcodec/cbs_vp8.c",
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-codecs-image/src/cbs_vp8.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-303: cbs_vp8.rs (codecs-image) - CBS VP8 read/write. Oracle: every VP8RawFrameHeader field, trailing data, return code and write error matches compiled release/9.1 C on 4 IVF streams and 71 edge-case packets; 13-test suite incl. fuzzing. Traps: the uncompressed header uses LE reads but cbs_vp8_bool_decoder_fill_value calls plain BE get_bits(); token update probs are 1056 entries and only stored when the update flag is set; write_unit/assemble_fragment return PATCHWELCOME exactly like C (no writer upstream). Limits: zero-initialized coeff_prob like C; default probability tables not materialized."
   },
   {
    "c_file": "libavcodec/cbs_vp8_syntax_template.c",
@@ -3695,10 +3695,10 @@
    "c_file": "libavcodec/cbs_vp9.c",
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-codecs-image/src/cbs_vp9.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-303: cbs_vp9.rs (codecs-image) - CBS VP9 read/write with persistent CodedBitstreamVP9Context. Oracle: every field, persistent context state, write output and errors match compiled C on 8 IVF streams (profiles 0/1/2/3, superframes) and 88 edge cases; write_unit/assemble_fragment round-trip byte-identically. Traps: superframe index parsed BE but frame sizes are LE; index_size = 2 + (((last&0x18)>>3)+1)*((last&0x07)+1); profile 3 uses 9 bits for show_existing_frame; setup_past_independence resets loop filter/feature arrays but not segmentation tree/pred probs; RGB profile 0/2 does not infer subsampling bits. Limits: ENOSPC unreachable with the growable writer; av_assert0 -> INVALIDDATA."
   },
   {
    "c_file": "libavcodec/cbs_vp9_syntax_template.c",
@@ -13964,10 +13964,10 @@
    "c_file": "libavcodec/vp8_parser.c",
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": "Partial (wave-57d): the VP8 decoder is delivered and oracle-exact, but the standalone vp8_parser.c (AVCodecParser used for raw VP8 elementary streams) is not ported; crate has no parser layer."
+   "rust_module": "rustmpeg-codecs-image/src/vp8_parser.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-303: vp8_parser.rs (Vp8Parser). Oracle: matches upstream C field-for-field on 16 real frames (4 streams incl. odd 50x34) and 71 crafted edge-case packets; parsed packets decode identically to ffmpeg 9.1 -cpuflags 0 raw YUV. Traps: AV_PICTURE_STRUCTURE_FRAME is 3 (not 0); profile defaults to -99; early returns on invalid profile/<3 bytes/bad sync leave fields untouched; key frames <10 bytes set format but not dimensions; dimensions masked 0x3fff and coded dims 16-aligned."
   },
   {
    "c_file": "libavcodec/vp8data.c",
@@ -14009,10 +14009,10 @@
    "c_file": "libavcodec/vp9_parser.c",
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": "wave-64: partially covered by the VP9 decoder port (vp9.rs); not yet marked DONE."
+   "rust_module": "rustmpeg-codecs-image/src/vp9_parser.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-303: vp9_parser.rs (Vp9Parser). Oracle: matches upstream C on 5 real streams (profiles 0-3, 4:4:4, 10-bit) and 88 edge-case packets; profile-0 packets decode identically to ffmpeg 9.1. Traps: past-end bit reads zero-fill; profile 3 consumes an extra bit and can become 4, which returns early leaving the previous profile; empty/oversized input returns before touching fields."
   },
   {
    "c_file": "libavcodec/vp9block.c",

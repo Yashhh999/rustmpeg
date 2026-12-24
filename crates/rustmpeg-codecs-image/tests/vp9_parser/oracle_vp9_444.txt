@@ -1,0 +1,4 @@
+IVF nb=3
+FRAME 0 size=1785 ret=1785 out_size=1785 out_md5=86a2d6838b617179 profile=1 key=1 pict=1 format=-1 field=0 struct=0 width=0 height=0 cw=0 ch=0
+FRAME 1 size=114 ret=114 out_size=114 out_md5=a7a0bf98e524b081 profile=1 key=0 pict=2 format=-1 field=0 struct=0 width=0 height=0 cw=0 ch=0
+FRAME 2 size=74 ret=74 out_size=74 out_md5=eb6721318388ec64 profile=1 key=0 pict=2 format=-1 field=0 struct=0 width=0 height=0 cw=0 ch=0

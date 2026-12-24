@@ -1,0 +1,2672 @@
+CASE 0 size=0 read=-1094995529 units=0
+CASE 1 size=1 read=-1094995529 units=1
+CASE 2 size=1 read=-1094995529 units=1
+CASE 3 size=1 read=-1094995529 units=1
+CASE 4 size=1 read=-1094995529 units=1
+CASE 5 size=1 read=-1094995529 units=1
+CASE 6 size=1 read=-1094995529 units=0
+CASE 7 size=1 read=-1094995529 units=1
+CASE 8 size=2 read=-1094995529 units=1
+CASE 9 size=3 read=-1094995529 units=1
+CASE 10 size=1 read=-1094995529 units=1
+CASE 11 size=2 read=-1094995529 units=1
+CASE 12 size=3 read=-1094995529 units=1
+CASE 13 size=4 read=-1094995529 units=1
+CASE 14 size=5 read=-1094995529 units=1
+CASE 15 size=6 read=-1094995529 units=1
+CASE 16 size=7 read=-1094995529 units=1
+CASE 17 size=8 read=-1094995529 units=1
+CASE 18 size=9 read=-1094995529 units=1
+CASE 19 size=10 read=-1094995529 units=1
+CASE 20 size=11 read=-1094995529 units=1
+CASE 21 size=12 read=-1094995529 units=1
+CASE 22 size=16 read=-1094995529 units=1
+CASE 23 size=20 read=0 units=1
+UNIT 0 type=0 data_size=20 data_md5=0a55f54b04b7901a
+FRAME 23 raw_size=20 data_size=2 data_md5=08e38f07b5821a7e
+frame_marker=2
+profile_low_bit=0
+profile_high_bit=0
+show_existing_frame=0
+frame_to_show_map_idx=0
+frame_type=0
+show_frame=1
+error_resilient_mode=0
+ten_or_twelve_bit=0
+color_space=0
+color_range=0
+subsampling_x=1
+subsampling_y=1
+refresh_frame_flags=255
+intra_only=0
+reset_frame_context=0
+ref_frame_idx 000000
+ref_frame_sign_bias 00000000
+allow_high_precision_mv=0
+refresh_frame_context=1
+frame_parallel_decoding_mode=1
+frame_context_idx=0
+found_ref 000000
+frame_width_minus_1=63
+frame_height_minus_1=47
+render_and_frame_size_different=0
+render_width_minus_1=0
+render_height_minus_1=0
+is_filter_switchable=0
+raw_interpolation_filter_type=0
+loop_filter_level=2
+loop_filter_sharpness=0
+loop_filter_delta_enabled=1
+loop_filter_delta_update=1
+update_ref_delta 01000101
+loop_filter_ref_deltas 1,0,-1,-1
+update_mode_delta 0000
+loop_filter_mode_deltas 0,0
+base_q_idx=33
+delta_q_y_dc=0
+delta_q_uv_dc=0
+delta_q_uv_ac=0
+segmentation_enabled=0
+segmentation_update_map=0
+segmentation_tree_probs 00000000000000
+segmentation_temporal_update=0
+segmentation_pred_prob 000000
+segmentation_update_data=0
+segmentation_abs_or_delta_update=0
+feature_enabled 0000000000000000000000000000000000000000000000000000000000000000
+feature_value 0000000000000000000000000000000000000000000000000000000000000000
+feature_sign 0000000000000000000000000000000000000000000000000000000000000000
+tile_cols_log2=0
+tile_rows_log2=0
+header_size_in_bytes=49
+CTX profile=0
+CTX mi_cols=8 mi_rows=6 sb64_cols=1 sb64_rows=1
+CTX frame_width=64 frame_height=48 subsampling_x=1 subsampling_y=1 bit_depth=8
+CTX loop_filter_ref_deltas 1,0,-1,-1
+CTX loop_filter_mode_deltas 0,0
+CTX segmentation_tree_probs 00000000000000
+CTX segmentation_pred_prob 000000
+CTX feature_enabled 0000000000000000000000000000000000000000000000000000000000000000
+CTX feature_value 0000000000000000000000000000000000000000000000000000000000000000
+CTX feature_sign 0000000000000000000000000000000000000000000000000000000000000000
+CTX ref[0] w=64 h=48 sx=1 sy=1 bd=8
+CTX ref[1] w=64 h=48 sx=1 sy=1 bd=8
+CTX ref[2] w=64 h=48 sx=1 sy=1 bd=8
+CTX ref[3] w=64 h=48 sx=1 sy=1 bd=8
+CTX ref[4] w=64 h=48 sx=1 sy=1 bd=8
+CTX ref[5] w=64 h=48 sx=1 sy=1 bd=8
+CTX ref[6] w=64 h=48 sx=1 sy=1 bd=8
+CTX ref[7] w=64 h=48 sx=1 sy=1 bd=8
+WRITE ret=0 size=20 md5=0a55f54b04b7901a
+CASE 24 size=30 read=0 units=1
+UNIT 0 type=0 data_size=30 data_md5=03a8d2d8b283a151
+FRAME 24 raw_size=30 data_size=12 data_md5=c2d3214f1638545d
+frame_marker=2
+profile_low_bit=0
+profile_high_bit=0
+show_existing_frame=0
+frame_to_show_map_idx=0
+frame_type=0
+show_frame=1
+error_resilient_mode=0
+ten_or_twelve_bit=0
+color_space=0
+color_range=0
+subsampling_x=1
+subsampling_y=1
+refresh_frame_flags=255
+intra_only=0
+reset_frame_context=0
+ref_frame_idx 000000
+ref_frame_sign_bias 00000000
+allow_high_precision_mv=0
+refresh_frame_context=1
+frame_parallel_decoding_mode=1
+frame_context_idx=0
+found_ref 000000
+frame_width_minus_1=63
+frame_height_minus_1=47
+render_and_frame_size_different=0
+render_width_minus_1=0
+render_height_minus_1=0
+is_filter_switchable=0
+raw_interpolation_filter_type=0
+loop_filter_level=2
+loop_filter_sharpness=0
+loop_filter_delta_enabled=1
+loop_filter_delta_update=1
+update_ref_delta 01000101
+loop_filter_ref_deltas 1,0,-1,-1
+update_mode_delta 0000
+loop_filter_mode_deltas 0,0
+base_q_idx=33
+delta_q_y_dc=0
+delta_q_uv_dc=0
+delta_q_uv_ac=0
+segmentation_enabled=0
+segmentation_update_map=0
+segmentation_tree_probs 00000000000000
+segmentation_temporal_update=0
+segmentation_pred_prob 000000
+segmentation_update_data=0
+segmentation_abs_or_delta_update=0
+feature_enabled 0000000000000000000000000000000000000000000000000000000000000000
+feature_value 0000000000000000000000000000000000000000000000000000000000000000
+feature_sign 0000000000000000000000000000000000000000000000000000000000000000
+tile_cols_log2=0
+tile_rows_log2=0
+header_size_in_bytes=49
+CTX profile=0
+CTX mi_cols=8 mi_rows=6 sb64_cols=1 sb64_rows=1
+CTX frame_width=64 frame_height=48 subsampling_x=1 subsampling_y=1 bit_depth=8
+CTX loop_filter_ref_deltas 1,0,-1,-1
+CTX loop_filter_mode_deltas 0,0
+CTX segmentation_tree_probs 00000000000000
+CTX segmentation_pred_prob 000000
+CTX feature_enabled 0000000000000000000000000000000000000000000000000000000000000000
+CTX feature_value 0000000000000000000000000000000000000000000000000000000000000000
+CTX feature_sign 0000000000000000000000000000000000000000000000000000000000000000
+CTX ref[0] w=64 h=48 sx=1 sy=1 bd=8
+CTX ref[1] w=64 h=48 sx=1 sy=1 bd=8
+CTX ref[2] w=64 h=48 sx=1 sy=1 bd=8
+CTX ref[3] w=64 h=48 sx=1 sy=1 bd=8
+CTX ref[4] w=64 h=48 sx=1 sy=1 bd=8
+CTX ref[5] w=64 h=48 sx=1 sy=1 bd=8
+CTX ref[6] w=64 h=48 sx=1 sy=1 bd=8
+CTX ref[7] w=64 h=48 sx=1 sy=1 bd=8
+WRITE ret=0 size=30 md5=03a8d2d8b283a151
+CASE 25 size=50 read=0 units=1
+UNIT 0 type=0 data_size=50 data_md5=adf612bcdf59099f
+FRAME 25 raw_size=50 data_size=32 data_md5=898543b4ed8b033b
+frame_marker=2
+profile_low_bit=0
+profile_high_bit=0
+show_existing_frame=0
+frame_to_show_map_idx=0
+frame_type=0
+show_frame=1
+error_resilient_mode=0
+ten_or_twelve_bit=0
+color_space=0
+color_range=0
+subsampling_x=1
+subsampling_y=1
+refresh_frame_flags=255
+intra_only=0
+reset_frame_context=0
+ref_frame_idx 000000
+ref_frame_sign_bias 00000000
+allow_high_precision_mv=0
+refresh_frame_context=1
+frame_parallel_decoding_mode=1
+frame_context_idx=0
+found_ref 000000
+frame_width_minus_1=63
+frame_height_minus_1=47
+render_and_frame_size_different=0
+render_width_minus_1=0
+render_height_minus_1=0
+is_filter_switchable=0
+raw_interpolation_filter_type=0
+loop_filter_level=2
+loop_filter_sharpness=0
+loop_filter_delta_enabled=1
+loop_filter_delta_update=1
+update_ref_delta 01000101
+loop_filter_ref_deltas 1,0,-1,-1
+update_mode_delta 0000
+loop_filter_mode_deltas 0,0
+base_q_idx=33
+delta_q_y_dc=0
+delta_q_uv_dc=0
+delta_q_uv_ac=0
+segmentation_enabled=0
+segmentation_update_map=0
+segmentation_tree_probs 00000000000000
+segmentation_temporal_update=0
+segmentation_pred_prob 000000
+segmentation_update_data=0
+segmentation_abs_or_delta_update=0
+feature_enabled 0000000000000000000000000000000000000000000000000000000000000000
+feature_value 0000000000000000000000000000000000000000000000000000000000000000
+feature_sign 0000000000000000000000000000000000000000000000000000000000000000
+tile_cols_log2=0
+tile_rows_log2=0
+header_size_in_bytes=49
+CTX profile=0
+CTX mi_cols=8 mi_rows=6 sb64_cols=1 sb64_rows=1
+CTX frame_width=64 frame_height=48 subsampling_x=1 subsampling_y=1 bit_depth=8
+CTX loop_filter_ref_deltas 1,0,-1,-1
+CTX loop_filter_mode_deltas 0,0
+CTX segmentation_tree_probs 00000000000000
+CTX segmentation_pred_prob 000000
+CTX feature_enabled 0000000000000000000000000000000000000000000000000000000000000000
+CTX feature_value 0000000000000000000000000000000000000000000000000000000000000000
+CTX feature_sign 0000000000000000000000000000000000000000000000000000000000000000
+CTX ref[0] w=64 h=48 sx=1 sy=1 bd=8
+CTX ref[1] w=64 h=48 sx=1 sy=1 bd=8
+CTX ref[2] w=64 h=48 sx=1 sy=1 bd=8
+CTX ref[3] w=64 h=48 sx=1 sy=1 bd=8
+CTX ref[4] w=64 h=48 sx=1 sy=1 bd=8
+CTX ref[5] w=64 h=48 sx=1 sy=1 bd=8
+CTX ref[6] w=64 h=48 sx=1 sy=1 bd=8
+CTX ref[7] w=64 h=48 sx=1 sy=1 bd=8
+WRITE ret=0 size=50 md5=adf612bcdf59099f
+CASE 26 size=100 read=0 units=1
+UNIT 0 type=0 data_size=100 data_md5=e188ac587943bd36
+FRAME 26 raw_size=100 data_size=82 data_md5=94b99ceb75c76c1a
+frame_marker=2
+profile_low_bit=0
+profile_high_bit=0
+show_existing_frame=0
+frame_to_show_map_idx=0
+frame_type=0
+show_frame=1
+error_resilient_mode=0
+ten_or_twelve_bit=0
+color_space=0
+color_range=0
+subsampling_x=1
+subsampling_y=1
+refresh_frame_flags=255
+intra_only=0
+reset_frame_context=0
+ref_frame_idx 000000
+ref_frame_sign_bias 00000000
+allow_high_precision_mv=0
+refresh_frame_context=1
+frame_parallel_decoding_mode=1
+frame_context_idx=0
+found_ref 000000
+frame_width_minus_1=63
+frame_height_minus_1=47
+render_and_frame_size_different=0
+render_width_minus_1=0
+render_height_minus_1=0
+is_filter_switchable=0
+raw_interpolation_filter_type=0
+loop_filter_level=2
+loop_filter_sharpness=0
+loop_filter_delta_enabled=1
+loop_filter_delta_update=1
+update_ref_delta 01000101
+loop_filter_ref_deltas 1,0,-1,-1
+update_mode_delta 0000
+loop_filter_mode_deltas 0,0
+base_q_idx=33
+delta_q_y_dc=0
+delta_q_uv_dc=0
+delta_q_uv_ac=0
+segmentation_enabled=0
+segmentation_update_map=0
+segmentation_tree_probs 00000000000000
+segmentation_temporal_update=0
+segmentation_pred_prob 000000
+segmentation_update_data=0
+segmentation_abs_or_delta_update=0
+feature_enabled 0000000000000000000000000000000000000000000000000000000000000000
+feature_value 0000000000000000000000000000000000000000000000000000000000000000
+feature_sign 0000000000000000000000000000000000000000000000000000000000000000
+tile_cols_log2=0
+tile_rows_log2=0
+header_size_in_bytes=49
+CTX profile=0
+CTX mi_cols=8 mi_rows=6 sb64_cols=1 sb64_rows=1
+CTX frame_width=64 frame_height=48 subsampling_x=1 subsampling_y=1 bit_depth=8
+CTX loop_filter_ref_deltas 1,0,-1,-1
+CTX loop_filter_mode_deltas 0,0
+CTX segmentation_tree_probs 00000000000000
+CTX segmentation_pred_prob 000000
+CTX feature_enabled 0000000000000000000000000000000000000000000000000000000000000000
+CTX feature_value 0000000000000000000000000000000000000000000000000000000000000000
+CTX feature_sign 0000000000000000000000000000000000000000000000000000000000000000
+CTX ref[0] w=64 h=48 sx=1 sy=1 bd=8
+CTX ref[1] w=64 h=48 sx=1 sy=1 bd=8
+CTX ref[2] w=64 h=48 sx=1 sy=1 bd=8
+CTX ref[3] w=64 h=48 sx=1 sy=1 bd=8
+CTX ref[4] w=64 h=48 sx=1 sy=1 bd=8
+CTX ref[5] w=64 h=48 sx=1 sy=1 bd=8
+CTX ref[6] w=64 h=48 sx=1 sy=1 bd=8
+CTX ref[7] w=64 h=48 sx=1 sy=1 bd=8
+WRITE ret=0 size=100 md5=e188ac587943bd36
+CASE 27 size=500 read=0 units=1
+UNIT 0 type=0 data_size=500 data_md5=8d47e01cee62a076
+FRAME 27 raw_size=500 data_size=482 data_md5=af50219fc53b37ea
+frame_marker=2
+profile_low_bit=0
+profile_high_bit=0
+show_existing_frame=0
+frame_to_show_map_idx=0
+frame_type=0
+show_frame=1
+error_resilient_mode=0
+ten_or_twelve_bit=0
+color_space=0
+color_range=0
+subsampling_x=1
+subsampling_y=1
+refresh_frame_flags=255
+intra_only=0
+reset_frame_context=0
+ref_frame_idx 000000
+ref_frame_sign_bias 00000000
+allow_high_precision_mv=0
+refresh_frame_context=1
+frame_parallel_decoding_mode=1
+frame_context_idx=0
+found_ref 000000
+frame_width_minus_1=63
+frame_height_minus_1=47
+render_and_frame_size_different=0
+render_width_minus_1=0
+render_height_minus_1=0
+is_filter_switchable=0
+raw_interpolation_filter_type=0
+loop_filter_level=2
+loop_filter_sharpness=0
+loop_filter_delta_enabled=1
+loop_filter_delta_update=1
+update_ref_delta 01000101
+loop_filter_ref_deltas 1,0,-1,-1
+update_mode_delta 0000
+loop_filter_mode_deltas 0,0
+base_q_idx=33
+delta_q_y_dc=0
+delta_q_uv_dc=0
+delta_q_uv_ac=0
+segmentation_enabled=0
+segmentation_update_map=0
+segmentation_tree_probs 00000000000000
+segmentation_temporal_update=0
+segmentation_pred_prob 000000
+segmentation_update_data=0
+segmentation_abs_or_delta_update=0
+feature_enabled 0000000000000000000000000000000000000000000000000000000000000000
+feature_value 0000000000000000000000000000000000000000000000000000000000000000
+feature_sign 0000000000000000000000000000000000000000000000000000000000000000
+tile_cols_log2=0
+tile_rows_log2=0
+header_size_in_bytes=49
+CTX profile=0
+CTX mi_cols=8 mi_rows=6 sb64_cols=1 sb64_rows=1
+CTX frame_width=64 frame_height=48 subsampling_x=1 subsampling_y=1 bit_depth=8
+CTX loop_filter_ref_deltas 1,0,-1,-1
+CTX loop_filter_mode_deltas 0,0
+CTX segmentation_tree_probs 00000000000000
+CTX segmentation_pred_prob 000000
+CTX feature_enabled 0000000000000000000000000000000000000000000000000000000000000000
+CTX feature_value 0000000000000000000000000000000000000000000000000000000000000000
+CTX feature_sign 0000000000000000000000000000000000000000000000000000000000000000
+CTX ref[0] w=64 h=48 sx=1 sy=1 bd=8
+CTX ref[1] w=64 h=48 sx=1 sy=1 bd=8
+CTX ref[2] w=64 h=48 sx=1 sy=1 bd=8
+CTX ref[3] w=64 h=48 sx=1 sy=1 bd=8
+CTX ref[4] w=64 h=48 sx=1 sy=1 bd=8
+CTX ref[5] w=64 h=48 sx=1 sy=1 bd=8
+CTX ref[6] w=64 h=48 sx=1 sy=1 bd=8
+CTX ref[7] w=64 h=48 sx=1 sy=1 bd=8
+WRITE ret=0 size=500 md5=8d47e01cee62a076
+CASE 28 size=596 read=0 units=1
+UNIT 0 type=0 data_size=596 data_md5=0e317ec5f1093a22
+FRAME 28 raw_size=596 data_size=578 data_md5=723eedade732e44e
+frame_marker=2
+profile_low_bit=0
+profile_high_bit=0
+show_existing_frame=0
+frame_to_show_map_idx=0
+frame_type=0
+show_frame=1
+error_resilient_mode=0
+ten_or_twelve_bit=0
+color_space=0
+color_range=0
+subsampling_x=1
+subsampling_y=1
+refresh_frame_flags=255
+intra_only=0
+reset_frame_context=0
+ref_frame_idx 000000
+ref_frame_sign_bias 00000000
+allow_high_precision_mv=0
+refresh_frame_context=1
+frame_parallel_decoding_mode=1
+frame_context_idx=0
+found_ref 000000
+frame_width_minus_1=63
+frame_height_minus_1=47
+render_and_frame_size_different=0
+render_width_minus_1=0
+render_height_minus_1=0
+is_filter_switchable=0
+raw_interpolation_filter_type=0
+loop_filter_level=2
+loop_filter_sharpness=0
+loop_filter_delta_enabled=1
+loop_filter_delta_update=1
+update_ref_delta 01000101
+loop_filter_ref_deltas 1,0,-1,-1
+update_mode_delta 0000
+loop_filter_mode_deltas 0,0
+base_q_idx=33
+delta_q_y_dc=0
+delta_q_uv_dc=0
+delta_q_uv_ac=0
+segmentation_enabled=0
+segmentation_update_map=0
+segmentation_tree_probs 00000000000000
+segmentation_temporal_update=0
+segmentation_pred_prob 000000
+segmentation_update_data=0
+segmentation_abs_or_delta_update=0
+feature_enabled 0000000000000000000000000000000000000000000000000000000000000000
+feature_value 0000000000000000000000000000000000000000000000000000000000000000
+feature_sign 0000000000000000000000000000000000000000000000000000000000000000
+tile_cols_log2=0
+tile_rows_log2=0
+header_size_in_bytes=49
+CTX profile=0
+CTX mi_cols=8 mi_rows=6 sb64_cols=1 sb64_rows=1
+CTX frame_width=64 frame_height=48 subsampling_x=1 subsampling_y=1 bit_depth=8
+CTX loop_filter_ref_deltas 1,0,-1,-1
+CTX loop_filter_mode_deltas 0,0
+CTX segmentation_tree_probs 00000000000000
+CTX segmentation_pred_prob 000000
+CTX feature_enabled 0000000000000000000000000000000000000000000000000000000000000000
+CTX feature_value 0000000000000000000000000000000000000000000000000000000000000000
+CTX feature_sign 0000000000000000000000000000000000000000000000000000000000000000
+CTX ref[0] w=64 h=48 sx=1 sy=1 bd=8
+CTX ref[1] w=64 h=48 sx=1 sy=1 bd=8
+CTX ref[2] w=64 h=48 sx=1 sy=1 bd=8
+CTX ref[3] w=64 h=48 sx=1 sy=1 bd=8
+CTX ref[4] w=64 h=48 sx=1 sy=1 bd=8
+CTX ref[5] w=64 h=48 sx=1 sy=1 bd=8
+CTX ref[6] w=64 h=48 sx=1 sy=1 bd=8
+CTX ref[7] w=64 h=48 sx=1 sy=1 bd=8
+WRITE ret=0 size=596 md5=0e317ec5f1093a22
+CASE 29 size=1191 read=0 units=1
+UNIT 0 type=0 data_size=1191 data_md5=9e2478bb0f277491
+FRAME 29 raw_size=1191 data_size=1173 data_md5=03b9daf02be5d8f5
+frame_marker=2
+profile_low_bit=0
+profile_high_bit=0
+show_existing_frame=0
+frame_to_show_map_idx=0
+frame_type=0
+show_frame=1
+error_resilient_mode=0
+ten_or_twelve_bit=0
+color_space=0
+color_range=0
+subsampling_x=1
+subsampling_y=1
+refresh_frame_flags=255
+intra_only=0
+reset_frame_context=0
+ref_frame_idx 000000
+ref_frame_sign_bias 00000000
+allow_high_precision_mv=0
+refresh_frame_context=1
+frame_parallel_decoding_mode=1
+frame_context_idx=0
+found_ref 000000
+frame_width_minus_1=63
+frame_height_minus_1=47
+render_and_frame_size_different=0
+render_width_minus_1=0
+render_height_minus_1=0
+is_filter_switchable=0
+raw_interpolation_filter_type=0
+loop_filter_level=2
+loop_filter_sharpness=0
+loop_filter_delta_enabled=1
+loop_filter_delta_update=1
+update_ref_delta 01000101
+loop_filter_ref_deltas 1,0,-1,-1
+update_mode_delta 0000
+loop_filter_mode_deltas 0,0
+base_q_idx=33
+delta_q_y_dc=0
+delta_q_uv_dc=0
+delta_q_uv_ac=0
+segmentation_enabled=0
+segmentation_update_map=0
+segmentation_tree_probs 00000000000000
+segmentation_temporal_update=0
+segmentation_pred_prob 000000
+segmentation_update_data=0
+segmentation_abs_or_delta_update=0
+feature_enabled 0000000000000000000000000000000000000000000000000000000000000000
+feature_value 0000000000000000000000000000000000000000000000000000000000000000
+feature_sign 0000000000000000000000000000000000000000000000000000000000000000
+tile_cols_log2=0
+tile_rows_log2=0
+header_size_in_bytes=49
+CTX profile=0
+CTX mi_cols=8 mi_rows=6 sb64_cols=1 sb64_rows=1
+CTX frame_width=64 frame_height=48 subsampling_x=1 subsampling_y=1 bit_depth=8
+CTX loop_filter_ref_deltas 1,0,-1,-1
+CTX loop_filter_mode_deltas 0,0
+CTX segmentation_tree_probs 00000000000000
+CTX segmentation_pred_prob 000000
+CTX feature_enabled 0000000000000000000000000000000000000000000000000000000000000000
+CTX feature_value 0000000000000000000000000000000000000000000000000000000000000000
+CTX feature_sign 0000000000000000000000000000000000000000000000000000000000000000
+CTX ref[0] w=64 h=48 sx=1 sy=1 bd=8
+CTX ref[1] w=64 h=48 sx=1 sy=1 bd=8
+CTX ref[2] w=64 h=48 sx=1 sy=1 bd=8
+CTX ref[3] w=64 h=48 sx=1 sy=1 bd=8
+CTX ref[4] w=64 h=48 sx=1 sy=1 bd=8
+CTX ref[5] w=64 h=48 sx=1 sy=1 bd=8
+CTX ref[6] w=64 h=48 sx=1 sy=1 bd=8
+CTX ref[7] w=64 h=48 sx=1 sy=1 bd=8
+WRITE ret=0 size=1191 md5=9e2478bb0f277491
+CASE 30 size=1192 read=-1094995529 units=1
+CASE 31 size=1192 read=-1094995529 units=1
+CASE 32 size=1192 read=-1094995529 units=1
+CASE 33 size=1192 read=-1094995529 units=1
+CASE 34 size=1192 read=0 units=1
+UNIT 0 type=0 data_size=1192 data_md5=477468fe516d7cb6
+FRAME 34 raw_size=1192 data_size=1174 data_md5=3aa7fb1a978fa84f
+frame_marker=2
+profile_low_bit=0
+profile_high_bit=0
+show_existing_frame=0
+frame_to_show_map_idx=0
+frame_type=0
+show_frame=1
+error_resilient_mode=0
+ten_or_twelve_bit=0
+color_space=5
+color_range=0
+subsampling_x=1
+subsampling_y=1
+refresh_frame_flags=255
+intra_only=0
+reset_frame_context=0
+ref_frame_idx 000000
+ref_frame_sign_bias 00000000
+allow_high_precision_mv=0
+refresh_frame_context=1
+frame_parallel_decoding_mode=1
+frame_context_idx=0
+found_ref 000000
+frame_width_minus_1=20543
+frame_height_minus_1=47
+render_and_frame_size_different=0
+render_width_minus_1=0
+render_height_minus_1=0
+is_filter_switchable=0
+raw_interpolation_filter_type=0
+loop_filter_level=2
+loop_filter_sharpness=0
+loop_filter_delta_enabled=1
+loop_filter_delta_update=1
+update_ref_delta 01000101
+loop_filter_ref_deltas 1,0,-1,-1
+update_mode_delta 0000
+loop_filter_mode_deltas 0,0
+base_q_idx=33
+delta_q_y_dc=0
+delta_q_uv_dc=0
+delta_q_uv_ac=0
+segmentation_enabled=0
+segmentation_update_map=0
+segmentation_tree_probs 00000000000000
+segmentation_temporal_update=0
+segmentation_pred_prob 000000
+segmentation_update_data=0
+segmentation_abs_or_delta_update=0
+feature_enabled 0000000000000000000000000000000000000000000000000000000000000000
+feature_value 0000000000000000000000000000000000000000000000000000000000000000
+feature_sign 0000000000000000000000000000000000000000000000000000000000000000
+tile_cols_log2=3
+tile_rows_log2=0
+header_size_in_bytes=98
+CTX profile=0
+CTX mi_cols=2568 mi_rows=6 sb64_cols=321 sb64_rows=1
+CTX frame_width=20544 frame_height=48 subsampling_x=1 subsampling_y=1 bit_depth=8
+CTX loop_filter_ref_deltas 1,0,-1,-1
+CTX loop_filter_mode_deltas 0,0
+CTX segmentation_tree_probs 00000000000000
+CTX segmentation_pred_prob 000000
+CTX feature_enabled 0000000000000000000000000000000000000000000000000000000000000000
+CTX feature_value 0000000000000000000000000000000000000000000000000000000000000000
+CTX feature_sign 0000000000000000000000000000000000000000000000000000000000000000
+CTX ref[0] w=20544 h=48 sx=1 sy=1 bd=8
+CTX ref[1] w=20544 h=48 sx=1 sy=1 bd=8
+CTX ref[2] w=20544 h=48 sx=1 sy=1 bd=8
+CTX ref[3] w=20544 h=48 sx=1 sy=1 bd=8
+CTX ref[4] w=20544 h=48 sx=1 sy=1 bd=8
+CTX ref[5] w=20544 h=48 sx=1 sy=1 bd=8
+CTX ref[6] w=20544 h=48 sx=1 sy=1 bd=8
+CTX ref[7] w=20544 h=48 sx=1 sy=1 bd=8
+WRITE ret=0 size=1192 md5=477468fe516d7cb6
+CASE 35 size=1192 read=0 units=1
+UNIT 0 type=0 data_size=1192 data_md5=689c17c44ea70e4c
+FRAME 35 raw_size=1192 data_size=1174 data_md5=3aa7fb1a978fa84f
+frame_marker=2
+profile_low_bit=0
+profile_high_bit=0
+show_existing_frame=0
+frame_to_show_map_idx=0
+frame_type=0
+show_frame=1
+error_resilient_mode=0
+ten_or_twelve_bit=0
+color_space=0
+color_range=0
+subsampling_x=1
+subsampling_y=1
+refresh_frame_flags=255
+intra_only=0
+reset_frame_context=0
+ref_frame_idx 000000
+ref_frame_sign_bias 00000000
+allow_high_precision_mv=0
+refresh_frame_context=1
+frame_parallel_decoding_mode=1
+frame_context_idx=0
+found_ref 000000
+frame_width_minus_1=2671
+frame_height_minus_1=47
+render_and_frame_size_different=0
+render_width_minus_1=0
+render_height_minus_1=0
+is_filter_switchable=0
+raw_interpolation_filter_type=0
+loop_filter_level=2
+loop_filter_sharpness=0
+loop_filter_delta_enabled=1
+loop_filter_delta_update=1
+update_ref_delta 01000101
+loop_filter_ref_deltas 1,0,-1,-1
+update_mode_delta 0000
+loop_filter_mode_deltas 0,0
+base_q_idx=33
+delta_q_y_dc=0
+delta_q_uv_dc=0
+delta_q_uv_ac=0
+segmentation_enabled=0
+segmentation_update_map=0
+segmentation_tree_probs 00000000000000
+segmentation_temporal_update=0
+segmentation_pred_prob 000000
+segmentation_update_data=0
+segmentation_abs_or_delta_update=0
+feature_enabled 0000000000000000000000000000000000000000000000000000000000000000
+feature_value 0000000000000000000000000000000000000000000000000000000000000000
+feature_sign 0000000000000000000000000000000000000000000000000000000000000000
+tile_cols_log2=0
+tile_rows_log2=0
+header_size_in_bytes=98
+CTX profile=0
+CTX mi_cols=334 mi_rows=6 sb64_cols=42 sb64_rows=1
+CTX frame_width=2672 frame_height=48 subsampling_x=1 subsampling_y=1 bit_depth=8
+CTX loop_filter_ref_deltas 1,0,-1,-1
+CTX loop_filter_mode_deltas 0,0
+CTX segmentation_tree_probs 00000000000000
+CTX segmentation_pred_prob 000000
+CTX feature_enabled 0000000000000000000000000000000000000000000000000000000000000000
+CTX feature_value 0000000000000000000000000000000000000000000000000000000000000000
+CTX feature_sign 0000000000000000000000000000000000000000000000000000000000000000
+CTX ref[0] w=2672 h=48 sx=1 sy=1 bd=8
+CTX ref[1] w=2672 h=48 sx=1 sy=1 bd=8
+CTX ref[2] w=2672 h=48 sx=1 sy=1 bd=8
+CTX ref[3] w=2672 h=48 sx=1 sy=1 bd=8
+CTX ref[4] w=2672 h=48 sx=1 sy=1 bd=8
+CTX ref[5] w=2672 h=48 sx=1 sy=1 bd=8
+CTX ref[6] w=2672 h=48 sx=1 sy=1 bd=8
+CTX ref[7] w=2672 h=48 sx=1 sy=1 bd=8
+WRITE ret=0 size=1192 md5=689c17c44ea70e4c
+CASE 36 size=1192 read=0 units=1
+UNIT 0 type=0 data_size=1192 data_md5=70b4c993397551de
+FRAME 36 raw_size=1192 data_size=1174 data_md5=3aa7fb1a978fa84f
+frame_marker=2
+profile_low_bit=0
+profile_high_bit=0
+show_existing_frame=0
+frame_to_show_map_idx=0
+frame_type=0
+show_frame=1
+error_resilient_mode=0
+ten_or_twelve_bit=0
+color_space=0
+color_range=0
+subsampling_x=1
+subsampling_y=1
+refresh_frame_flags=255
+intra_only=0
+reset_frame_context=0
+ref_frame_idx 000000
+ref_frame_sign_bias 00000000
+allow_high_precision_mv=0
+refresh_frame_context=1
+frame_parallel_decoding_mode=1
+frame_context_idx=0
+found_ref 000000
+frame_width_minus_1=53
+frame_height_minus_1=20527
+render_and_frame_size_different=0
+render_width_minus_1=0
+render_height_minus_1=0
+is_filter_switchable=0
+raw_interpolation_filter_type=0
+loop_filter_level=2
+loop_filter_sharpness=0
+loop_filter_delta_enabled=1
+loop_filter_delta_update=1
+update_ref_delta 01000101
+loop_filter_ref_deltas 1,0,-1,-1
+update_mode_delta 0000
+loop_filter_mode_deltas 0,0
+base_q_idx=33
+delta_q_y_dc=0
+delta_q_uv_dc=0
+delta_q_uv_ac=0
+segmentation_enabled=0
+segmentation_update_map=0
+segmentation_tree_probs 00000000000000
+segmentation_temporal_update=0
+segmentation_pred_prob 000000
+segmentation_update_data=0
+segmentation_abs_or_delta_update=0
+feature_enabled 0000000000000000000000000000000000000000000000000000000000000000
+feature_value 0000000000000000000000000000000000000000000000000000000000000000
+feature_sign 0000000000000000000000000000000000000000000000000000000000000000
+tile_cols_log2=0
+tile_rows_log2=0
+header_size_in_bytes=49
+CTX profile=0
+CTX mi_cols=7 mi_rows=2566 sb64_cols=1 sb64_rows=321
+CTX frame_width=54 frame_height=20528 subsampling_x=1 subsampling_y=1 bit_depth=8
+CTX loop_filter_ref_deltas 1,0,-1,-1
+CTX loop_filter_mode_deltas 0,0
+CTX segmentation_tree_probs 00000000000000
+CTX segmentation_pred_prob 000000
+CTX feature_enabled 0000000000000000000000000000000000000000000000000000000000000000
+CTX feature_value 0000000000000000000000000000000000000000000000000000000000000000
+CTX feature_sign 0000000000000000000000000000000000000000000000000000000000000000
+CTX ref[0] w=54 h=20528 sx=1 sy=1 bd=8
+CTX ref[1] w=54 h=20528 sx=1 sy=1 bd=8
+CTX ref[2] w=54 h=20528 sx=1 sy=1 bd=8
+CTX ref[3] w=54 h=20528 sx=1 sy=1 bd=8
+CTX ref[4] w=54 h=20528 sx=1 sy=1 bd=8
+CTX ref[5] w=54 h=20528 sx=1 sy=1 bd=8
+CTX ref[6] w=54 h=20528 sx=1 sy=1 bd=8
+CTX ref[7] w=54 h=20528 sx=1 sy=1 bd=8
+WRITE ret=0 size=1192 md5=70b4c993397551de
+CASE 37 size=1192 read=0 units=1
+UNIT 0 type=0 data_size=1192 data_md5=0e4c8158c7ba9724
+FRAME 37 raw_size=1192 data_size=1174 data_md5=3aa7fb1a978fa84f
+frame_marker=2
+profile_low_bit=0
+profile_high_bit=0
+show_existing_frame=0
+frame_to_show_map_idx=0
+frame_type=0
+show_frame=1
+error_resilient_mode=0
+ten_or_twelve_bit=0
+color_space=0
+color_range=0
+subsampling_x=1
+subsampling_y=1
+refresh_frame_flags=255
+intra_only=0
+reset_frame_context=0
+ref_frame_idx 000000
+ref_frame_sign_bias 00000000
+allow_high_precision_mv=0
+refresh_frame_context=1
+frame_parallel_decoding_mode=1
+frame_context_idx=0
+found_ref 000000
+frame_width_minus_1=63
+frame_height_minus_1=2687
+render_and_frame_size_different=0
+render_width_minus_1=0
+render_height_minus_1=0
+is_filter_switchable=0
+raw_interpolation_filter_type=0
+loop_filter_level=2
+loop_filter_sharpness=0
+loop_filter_delta_enabled=1
+loop_filter_delta_update=1
+update_ref_delta 01000101
+loop_filter_ref_deltas 1,0,-1,-1
+update_mode_delta 0000
+loop_filter_mode_deltas 0,0
+base_q_idx=33
+delta_q_y_dc=0
+delta_q_uv_dc=0
+delta_q_uv_ac=0
+segmentation_enabled=0
+segmentation_update_map=0
+segmentation_tree_probs 00000000000000
+segmentation_temporal_update=0
+segmentation_pred_prob 000000
+segmentation_update_data=0
+segmentation_abs_or_delta_update=0
+feature_enabled 0000000000000000000000000000000000000000000000000000000000000000
+feature_value 0000000000000000000000000000000000000000000000000000000000000000
+feature_sign 0000000000000000000000000000000000000000000000000000000000000000
+tile_cols_log2=0
+tile_rows_log2=0
+header_size_in_bytes=49
+CTX profile=0
+CTX mi_cols=8 mi_rows=336 sb64_cols=1 sb64_rows=42
+CTX frame_width=64 frame_height=2688 subsampling_x=1 subsampling_y=1 bit_depth=8
+CTX loop_filter_ref_deltas 1,0,-1,-1
+CTX loop_filter_mode_deltas 0,0
+CTX segmentation_tree_probs 00000000000000
+CTX segmentation_pred_prob 000000
+CTX feature_enabled 0000000000000000000000000000000000000000000000000000000000000000
+CTX feature_value 0000000000000000000000000000000000000000000000000000000000000000
+CTX feature_sign 0000000000000000000000000000000000000000000000000000000000000000
+CTX ref[0] w=64 h=2688 sx=1 sy=1 bd=8
+CTX ref[1] w=64 h=2688 sx=1 sy=1 bd=8
+CTX ref[2] w=64 h=2688 sx=1 sy=1 bd=8
+CTX ref[3] w=64 h=2688 sx=1 sy=1 bd=8
+CTX ref[4] w=64 h=2688 sx=1 sy=1 bd=8
+CTX ref[5] w=64 h=2688 sx=1 sy=1 bd=8
+CTX ref[6] w=64 h=2688 sx=1 sy=1 bd=8
+CTX ref[7] w=64 h=2688 sx=1 sy=1 bd=8
+WRITE ret=0 size=1192 md5=0e4c8158c7ba9724
+CASE 38 size=1192 read=0 units=1
+UNIT 0 type=0 data_size=1192 data_md5=0d072e2d767c761a
+FRAME 38 raw_size=1192 data_size=1174 data_md5=3aa7fb1a978fa84f
+frame_marker=2
+profile_low_bit=0
+profile_high_bit=0
+show_existing_frame=0
+frame_to_show_map_idx=0
+frame_type=0
+show_frame=1
+error_resilient_mode=0
+ten_or_twelve_bit=0
+color_space=0
+color_range=0
+subsampling_x=1
+subsampling_y=1
+refresh_frame_flags=255
+intra_only=0
+reset_frame_context=0
+ref_frame_idx 000000
+ref_frame_sign_bias 00000000
+allow_high_precision_mv=0
+refresh_frame_context=0
+frame_parallel_decoding_mode=1
+frame_context_idx=2
+found_ref 000000
+frame_width_minus_1=63
+frame_height_minus_1=37
+render_and_frame_size_different=0
+render_width_minus_1=0
+render_height_minus_1=0
+is_filter_switchable=0
+raw_interpolation_filter_type=0
+loop_filter_level=2
+loop_filter_sharpness=0
+loop_filter_delta_enabled=1
+loop_filter_delta_update=1
+update_ref_delta 01000101
+loop_filter_ref_deltas 1,0,-1,-1
+update_mode_delta 0000
+loop_filter_mode_deltas 0,0
+base_q_idx=33
+delta_q_y_dc=0
+delta_q_uv_dc=0
+delta_q_uv_ac=0
+segmentation_enabled=0
+segmentation_update_map=0
+segmentation_tree_probs 00000000000000
+segmentation_temporal_update=0
+segmentation_pred_prob 000000
+segmentation_update_data=0
+segmentation_abs_or_delta_update=0
+feature_enabled 0000000000000000000000000000000000000000000000000000000000000000
+feature_value 0000000000000000000000000000000000000000000000000000000000000000
+feature_sign 0000000000000000000000000000000000000000000000000000000000000000
+tile_cols_log2=0
+tile_rows_log2=0
+header_size_in_bytes=49
+CTX profile=0
+CTX mi_cols=8 mi_rows=5 sb64_cols=1 sb64_rows=1
+CTX frame_width=64 frame_height=38 subsampling_x=1 subsampling_y=1 bit_depth=8
+CTX loop_filter_ref_deltas 1,0,-1,-1
+CTX loop_filter_mode_deltas 0,0
+CTX segmentation_tree_probs 00000000000000
+CTX segmentation_pred_prob 000000
+CTX feature_enabled 0000000000000000000000000000000000000000000000000000000000000000
+CTX feature_value 0000000000000000000000000000000000000000000000000000000000000000
+CTX feature_sign 0000000000000000000000000000000000000000000000000000000000000000
+CTX ref[0] w=64 h=38 sx=1 sy=1 bd=8
+CTX ref[1] w=64 h=38 sx=1 sy=1 bd=8
+CTX ref[2] w=64 h=38 sx=1 sy=1 bd=8
+CTX ref[3] w=64 h=38 sx=1 sy=1 bd=8
+CTX ref[4] w=64 h=38 sx=1 sy=1 bd=8
+CTX ref[5] w=64 h=38 sx=1 sy=1 bd=8
+CTX ref[6] w=64 h=38 sx=1 sy=1 bd=8
+CTX ref[7] w=64 h=38 sx=1 sy=1 bd=8
+WRITE ret=0 size=1192 md5=0d072e2d767c761a
+CASE 39 size=1192 read=0 units=1
+UNIT 0 type=0 data_size=1192 data_md5=9a6397d0566e9d90
+FRAME 39 raw_size=1192 data_size=1174 data_md5=3aa7fb1a978fa84f
+frame_marker=2
+profile_low_bit=0
+profile_high_bit=0
+show_existing_frame=0
+frame_to_show_map_idx=0
+frame_type=0
+show_frame=1
+error_resilient_mode=0
+ten_or_twelve_bit=0
+color_space=0
+color_range=0
+subsampling_x=1
+subsampling_y=1
+refresh_frame_flags=255
+intra_only=0
+reset_frame_context=0
+ref_frame_idx 000000
+ref_frame_sign_bias 00000000
+allow_high_precision_mv=0
+refresh_frame_context=1
+frame_parallel_decoding_mode=1
+frame_context_idx=1
+found_ref 000000
+frame_width_minus_1=63
+frame_height_minus_1=47
+render_and_frame_size_different=0
+render_width_minus_1=0
+render_height_minus_1=0
+is_filter_switchable=0
+raw_interpolation_filter_type=0
+loop_filter_level=16
+loop_filter_sharpness=4
+loop_filter_delta_enabled=1
+loop_filter_delta_update=1
+update_ref_delta 01000101
+loop_filter_ref_deltas 1,0,-1,-1
+update_mode_delta 0000
+loop_filter_mode_deltas 0,0
+base_q_idx=33
+delta_q_y_dc=0
+delta_q_uv_dc=0
+delta_q_uv_ac=0
+segmentation_enabled=0
+segmentation_update_map=0
+segmentation_tree_probs 00000000000000
+segmentation_temporal_update=0
+segmentation_pred_prob 000000
+segmentation_update_data=0
+segmentation_abs_or_delta_update=0
+feature_enabled 0000000000000000000000000000000000000000000000000000000000000000
+feature_value 0000000000000000000000000000000000000000000000000000000000000000
+feature_sign 0000000000000000000000000000000000000000000000000000000000000000
+tile_cols_log2=0
+tile_rows_log2=0
+header_size_in_bytes=49
+CTX profile=0
+CTX mi_cols=8 mi_rows=6 sb64_cols=1 sb64_rows=1
+CTX frame_width=64 frame_height=48 subsampling_x=1 subsampling_y=1 bit_depth=8
+CTX loop_filter_ref_deltas 1,0,-1,-1
+CTX loop_filter_mode_deltas 0,0
+CTX segmentation_tree_probs 00000000000000
+CTX segmentation_pred_prob 000000
+CTX feature_enabled 0000000000000000000000000000000000000000000000000000000000000000
+CTX feature_value 0000000000000000000000000000000000000000000000000000000000000000
+CTX feature_sign 0000000000000000000000000000000000000000000000000000000000000000
+CTX ref[0] w=64 h=48 sx=1 sy=1 bd=8
+CTX ref[1] w=64 h=48 sx=1 sy=1 bd=8
+CTX ref[2] w=64 h=48 sx=1 sy=1 bd=8
+CTX ref[3] w=64 h=48 sx=1 sy=1 bd=8
+CTX ref[4] w=64 h=48 sx=1 sy=1 bd=8
+CTX ref[5] w=64 h=48 sx=1 sy=1 bd=8
+CTX ref[6] w=64 h=48 sx=1 sy=1 bd=8
+CTX ref[7] w=64 h=48 sx=1 sy=1 bd=8
+WRITE ret=0 size=1192 md5=9a6397d0566e9d90
+CASE 40 size=1192 read=0 units=1
+UNIT 0 type=0 data_size=1192 data_md5=08dc137af990d206
+FRAME 40 raw_size=1192 data_size=1174 data_md5=5fa6aec76343fa1a
+frame_marker=2
+profile_low_bit=0
+profile_high_bit=0
+show_existing_frame=0
+frame_to_show_map_idx=0
+frame_type=0
+show_frame=1
+error_resilient_mode=0
+ten_or_twelve_bit=0
+color_space=0
+color_range=0
+subsampling_x=1
+subsampling_y=1
+refresh_frame_flags=255
+intra_only=0
+reset_frame_context=0
+ref_frame_idx 000000
+ref_frame_sign_bias 00000000
+allow_high_precision_mv=0
+refresh_frame_context=1
+frame_parallel_decoding_mode=1
+frame_context_idx=0
+found_ref 000000
+frame_width_minus_1=63
+frame_height_minus_1=47
+render_and_frame_size_different=0
+render_width_minus_1=0
+render_height_minus_1=0
+is_filter_switchable=0
+raw_interpolation_filter_type=0
+loop_filter_level=2
+loop_filter_sharpness=0
+loop_filter_delta_enabled=1
+loop_filter_delta_update=1
+update_ref_delta 01000101
+loop_filter_ref_deltas 1,0,-1,-1
+update_mode_delta 0000
+loop_filter_mode_deltas 0,0
+base_q_idx=33
+delta_q_y_dc=0
+delta_q_uv_dc=0
+delta_q_uv_ac=0
+segmentation_enabled=0
+segmentation_update_map=0
+segmentation_tree_probs 00000000000000
+segmentation_temporal_update=0
+segmentation_pred_prob 000000
+segmentation_update_data=0
+segmentation_abs_or_delta_update=0
+feature_enabled 0000000000000000000000000000000000000000000000000000000000000000
+feature_value 0000000000000000000000000000000000000000000000000000000000000000
+feature_sign 0000000000000000000000000000000000000000000000000000000000000000
+tile_cols_log2=0
+tile_rows_log2=0
+header_size_in_bytes=49
+CTX profile=0
+CTX mi_cols=8 mi_rows=6 sb64_cols=1 sb64_rows=1
+CTX frame_width=64 frame_height=48 subsampling_x=1 subsampling_y=1 bit_depth=8
+CTX loop_filter_ref_deltas 1,0,-1,-1
+CTX loop_filter_mode_deltas 0,0
+CTX segmentation_tree_probs 00000000000000
+CTX segmentation_pred_prob 000000
+CTX feature_enabled 0000000000000000000000000000000000000000000000000000000000000000
+CTX feature_value 0000000000000000000000000000000000000000000000000000000000000000
+CTX feature_sign 0000000000000000000000000000000000000000000000000000000000000000
+CTX ref[0] w=64 h=48 sx=1 sy=1 bd=8
+CTX ref[1] w=64 h=48 sx=1 sy=1 bd=8
+CTX ref[2] w=64 h=48 sx=1 sy=1 bd=8
+CTX ref[3] w=64 h=48 sx=1 sy=1 bd=8
+CTX ref[4] w=64 h=48 sx=1 sy=1 bd=8
+CTX ref[5] w=64 h=48 sx=1 sy=1 bd=8
+CTX ref[6] w=64 h=48 sx=1 sy=1 bd=8
+CTX ref[7] w=64 h=48 sx=1 sy=1 bd=8
+WRITE ret=0 size=1192 md5=08dc137af990d206
+CASE 41 size=73 read=-1094995529 units=1
+CASE 42 size=73 read=0 units=1
+UNIT 0 type=0 data_size=73 data_md5=1c11cae324bc6b9a
+FRAME 42 raw_size=73 data_size=56 data_md5=7a00f90cb7791f49
+frame_marker=2
+profile_low_bit=0
+profile_high_bit=0
+show_existing_frame=0
+frame_to_show_map_idx=0
+frame_type=1
+show_frame=1
+error_resilient_mode=0
+ten_or_twelve_bit=0
+color_space=0
+color_range=0
+subsampling_x=0
+subsampling_y=0
+refresh_frame_flags=1
+intra_only=0
+reset_frame_context=0
+ref_frame_idx 000006
+ref_frame_sign_bias 00000001
+allow_high_precision_mv=0
+refresh_frame_context=0
+frame_parallel_decoding_mode=0
+frame_context_idx=0
+found_ref 010000
+frame_width_minus_1=0
+frame_height_minus_1=0
+render_and_frame_size_different=1
+render_width_minus_1=39960
+render_height_minus_1=18752
+is_filter_switchable=0
+raw_interpolation_filter_type=0
+loop_filter_level=0
+loop_filter_sharpness=6
+loop_filter_delta_enabled=1
+loop_filter_delta_update=1
+update_ref_delta 01000000
+loop_filter_ref_deltas 0,0,0,0
+update_mode_delta 0000
+loop_filter_mode_deltas 0,0
+base_q_idx=0
+delta_q_y_dc=0
+delta_q_uv_dc=-15
+delta_q_uv_ac=-10
+segmentation_enabled=0
+segmentation_update_map=0
+segmentation_tree_probs 00000000000000
+segmentation_temporal_update=0
+segmentation_pred_prob 000000
+segmentation_update_data=0
+segmentation_abs_or_delta_update=0
+feature_enabled 0000000000000000000000000000000000000000000000000000000000000000
+feature_value 0000000000000000000000000000000000000000000000000000000000000000
+feature_sign 0000000000000000000000000000000000000000000000000000000000000000
+tile_cols_log2=0
+tile_rows_log2=1
+header_size_in_bytes=50982
+CTX profile=0
+CTX mi_cols=0 mi_rows=0 sb64_cols=0 sb64_rows=0
+CTX frame_width=0 frame_height=0 subsampling_x=0 subsampling_y=0 bit_depth=0
+CTX loop_filter_ref_deltas 0,0,0,0
+CTX loop_filter_mode_deltas 0,0
+CTX segmentation_tree_probs 00000000000000
+CTX segmentation_pred_prob 000000
+CTX feature_enabled 0000000000000000000000000000000000000000000000000000000000000000
+CTX feature_value 0000000000000000000000000000000000000000000000000000000000000000
+CTX feature_sign 0000000000000000000000000000000000000000000000000000000000000000
+CTX ref[0] w=0 h=0 sx=0 sy=0 bd=0
+CTX ref[1] w=0 h=0 sx=0 sy=0 bd=0
+CTX ref[2] w=0 h=0 sx=0 sy=0 bd=0
+CTX ref[3] w=0 h=0 sx=0 sy=0 bd=0
+CTX ref[4] w=0 h=0 sx=0 sy=0 bd=0
+CTX ref[5] w=0 h=0 sx=0 sy=0 bd=0
+CTX ref[6] w=0 h=0 sx=0 sy=0 bd=0
+CTX ref[7] w=0 h=0 sx=0 sy=0 bd=0
+WRITE ret=0 size=73 md5=1c11cae324bc6b9a
+CASE 43 size=73 read=0 units=1
+UNIT 0 type=0 data_size=73 data_md5=6806be7a574040e8
+FRAME 43 raw_size=73 data_size=63 data_md5=53fa6e2c67a13f78
+frame_marker=2
+profile_low_bit=0
+profile_high_bit=0
+show_existing_frame=0
+frame_to_show_map_idx=0
+frame_type=1
+show_frame=1
+error_resilient_mode=0
+ten_or_twelve_bit=0
+color_space=0
+color_range=0
+subsampling_x=0
+subsampling_y=0
+refresh_frame_flags=1
+intra_only=0
+reset_frame_context=0
+ref_frame_idx 000102
+ref_frame_sign_bias 00000000
+allow_high_precision_mv=1
+refresh_frame_context=1
+frame_parallel_decoding_mode=1
+frame_context_idx=0
+found_ref 010000
+frame_width_minus_1=0
+frame_height_minus_1=0
+render_and_frame_size_different=0
+render_width_minus_1=0
+render_height_minus_1=0
+is_filter_switchable=0
+raw_interpolation_filter_type=1
+loop_filter_level=6
+loop_filter_sharpness=0
+loop_filter_delta_enabled=1
+loop_filter_delta_update=0
+update_ref_delta 00000000
+loop_filter_ref_deltas 0,0,0,0
+update_mode_delta 0000
+loop_filter_mode_deltas 0,0
+base_q_idx=74
+delta_q_y_dc=0
+delta_q_uv_dc=0
+delta_q_uv_ac=0
+segmentation_enabled=0
+segmentation_update_map=0
+segmentation_tree_probs 00000000000000
+segmentation_temporal_update=0
+segmentation_pred_prob 000000
+segmentation_update_data=0
+segmentation_abs_or_delta_update=0
+feature_enabled 0000000000000000000000000000000000000000000000000000000000000000
+feature_value 0000000000000000000000000000000000000000000000000000000000000000
+feature_sign 0000000000000000000000000000000000000000000000000000000000000000
+tile_cols_log2=0
+tile_rows_log2=0
+header_size_in_bytes=3
+CTX profile=0
+CTX mi_cols=0 mi_rows=0 sb64_cols=0 sb64_rows=0
+CTX frame_width=0 frame_height=0 subsampling_x=0 subsampling_y=0 bit_depth=0
+CTX loop_filter_ref_deltas 0,0,0,0
+CTX loop_filter_mode_deltas 0,0
+CTX segmentation_tree_probs 00000000000000
+CTX segmentation_pred_prob 000000
+CTX feature_enabled 0000000000000000000000000000000000000000000000000000000000000000
+CTX feature_value 0000000000000000000000000000000000000000000000000000000000000000
+CTX feature_sign 0000000000000000000000000000000000000000000000000000000000000000
+CTX ref[0] w=0 h=0 sx=0 sy=0 bd=0
+CTX ref[1] w=0 h=0 sx=0 sy=0 bd=0
+CTX ref[2] w=0 h=0 sx=0 sy=0 bd=0
+CTX ref[3] w=0 h=0 sx=0 sy=0 bd=0
+CTX ref[4] w=0 h=0 sx=0 sy=0 bd=0
+CTX ref[5] w=0 h=0 sx=0 sy=0 bd=0
+CTX ref[6] w=0 h=0 sx=0 sy=0 bd=0
+CTX ref[7] w=0 h=0 sx=0 sy=0 bd=0
+WRITE ret=0 size=73 md5=6806be7a574040e8
+CASE 44 size=1 read=-1094995529 units=1
+CASE 45 size=3 read=-1094995529 units=1
+CASE 46 size=5 read=-1094995529 units=1
+CASE 47 size=8 read=-1094995529 units=1
+CASE 48 size=12 read=-1094995529 units=1
+CASE 49 size=20 read=0 units=1
+UNIT 0 type=0 data_size=20 data_md5=01d21111e0f09b86
+FRAME 49 raw_size=20 data_size=2 data_md5=07c5c807b48f0acd
+frame_marker=2
+profile_low_bit=0
+profile_high_bit=0
+show_existing_frame=0
+frame_to_show_map_idx=0
+frame_type=0
+show_frame=1
+error_resilient_mode=0
+ten_or_twelve_bit=0
+color_space=0
+color_range=0
+subsampling_x=1
+subsampling_y=1
+refresh_frame_flags=255
+intra_only=0
+reset_frame_context=0
+ref_frame_idx 000000
+ref_frame_sign_bias 00000000
+allow_high_precision_mv=0
+refresh_frame_context=1
+frame_parallel_decoding_mode=1
+frame_context_idx=0
+found_ref 000000
+frame_width_minus_1=31
+frame_height_minus_1=15
+render_and_frame_size_different=0
+render_width_minus_1=0
+render_height_minus_1=0
+is_filter_switchable=0
+raw_interpolation_filter_type=0
+loop_filter_level=4
+loop_filter_sharpness=0
+loop_filter_delta_enabled=1
+loop_filter_delta_update=1
+update_ref_delta 01000101
+loop_filter_ref_deltas 1,0,-1,-1
+update_mode_delta 0000
+loop_filter_mode_deltas 0,0
+base_q_idx=33
+delta_q_y_dc=0
+delta_q_uv_dc=0
+delta_q_uv_ac=0
+segmentation_enabled=0
+segmentation_update_map=0
+segmentation_tree_probs 00000000000000
+segmentation_temporal_update=0
+segmentation_pred_prob 000000
+segmentation_update_data=0
+segmentation_abs_or_delta_update=0
+feature_enabled 0000000000000000000000000000000000000000000000000000000000000000
+feature_value 0000000000000000000000000000000000000000000000000000000000000000
+feature_sign 0000000000000000000000000000000000000000000000000000000000000000
+tile_cols_log2=0
+tile_rows_log2=0
+header_size_in_bytes=2
+CTX profile=0
+CTX mi_cols=4 mi_rows=2 sb64_cols=1 sb64_rows=1
+CTX frame_width=32 frame_height=16 subsampling_x=1 subsampling_y=1 bit_depth=8
+CTX loop_filter_ref_deltas 1,0,-1,-1
+CTX loop_filter_mode_deltas 0,0
+CTX segmentation_tree_probs 00000000000000
+CTX segmentation_pred_prob 000000
+CTX feature_enabled 0000000000000000000000000000000000000000000000000000000000000000
+CTX feature_value 0000000000000000000000000000000000000000000000000000000000000000
+CTX feature_sign 0000000000000000000000000000000000000000000000000000000000000000
+CTX ref[0] w=32 h=16 sx=1 sy=1 bd=8
+CTX ref[1] w=32 h=16 sx=1 sy=1 bd=8
+CTX ref[2] w=32 h=16 sx=1 sy=1 bd=8
+CTX ref[3] w=32 h=16 sx=1 sy=1 bd=8
+CTX ref[4] w=32 h=16 sx=1 sy=1 bd=8
+CTX ref[5] w=32 h=16 sx=1 sy=1 bd=8
+CTX ref[6] w=32 h=16 sx=1 sy=1 bd=8
+CTX ref[7] w=32 h=16 sx=1 sy=1 bd=8
+WRITE ret=0 size=20 md5=01d21111e0f09b86
+CASE 50 size=50 read=-1094995529 units=0
+CASE 51 size=523 read=0 units=1
+UNIT 0 type=0 data_size=523 data_md5=33e233a3a0983359
+FRAME 51 raw_size=523 data_size=505 data_md5=279c27b45a7190a0
+frame_marker=2
+profile_low_bit=0
+profile_high_bit=0
+show_existing_frame=0
+frame_to_show_map_idx=0
+frame_type=0
+show_frame=1
+error_resilient_mode=0
+ten_or_twelve_bit=0
+color_space=0
+color_range=0
+subsampling_x=1
+subsampling_y=1
+refresh_frame_flags=255
+intra_only=0
+reset_frame_context=0
+ref_frame_idx 000000
+ref_frame_sign_bias 00000000
+allow_high_precision_mv=0
+refresh_frame_context=1
+frame_parallel_decoding_mode=1
+frame_context_idx=0
+found_ref 000000
+frame_width_minus_1=31
+frame_height_minus_1=15
+render_and_frame_size_different=0
+render_width_minus_1=0
+render_height_minus_1=0
+is_filter_switchable=0
+raw_interpolation_filter_type=0
+loop_filter_level=4
+loop_filter_sharpness=0
+loop_filter_delta_enabled=1
+loop_filter_delta_update=1
+update_ref_delta 01000101
+loop_filter_ref_deltas 1,0,-1,-1
+update_mode_delta 0000
+loop_filter_mode_deltas 0,0
+base_q_idx=33
+delta_q_y_dc=0
+delta_q_uv_dc=0
+delta_q_uv_ac=0
+segmentation_enabled=0
+segmentation_update_map=0
+segmentation_tree_probs 00000000000000
+segmentation_temporal_update=0
+segmentation_pred_prob 000000
+segmentation_update_data=0
+segmentation_abs_or_delta_update=0
+feature_enabled 0000000000000000000000000000000000000000000000000000000000000000
+feature_value 0000000000000000000000000000000000000000000000000000000000000000
+feature_sign 0000000000000000000000000000000000000000000000000000000000000000
+tile_cols_log2=0
+tile_rows_log2=0
+header_size_in_bytes=2
+CTX profile=0
+CTX mi_cols=4 mi_rows=2 sb64_cols=1 sb64_rows=1
+CTX frame_width=32 frame_height=16 subsampling_x=1 subsampling_y=1 bit_depth=8
+CTX loop_filter_ref_deltas 1,0,-1,-1
+CTX loop_filter_mode_deltas 0,0
+CTX segmentation_tree_probs 00000000000000
+CTX segmentation_pred_prob 000000
+CTX feature_enabled 0000000000000000000000000000000000000000000000000000000000000000
+CTX feature_value 0000000000000000000000000000000000000000000000000000000000000000
+CTX feature_sign 0000000000000000000000000000000000000000000000000000000000000000
+CTX ref[0] w=32 h=16 sx=1 sy=1 bd=8
+CTX ref[1] w=32 h=16 sx=1 sy=1 bd=8
+CTX ref[2] w=32 h=16 sx=1 sy=1 bd=8
+CTX ref[3] w=32 h=16 sx=1 sy=1 bd=8
+CTX ref[4] w=32 h=16 sx=1 sy=1 bd=8
+CTX ref[5] w=32 h=16 sx=1 sy=1 bd=8
+CTX ref[6] w=32 h=16 sx=1 sy=1 bd=8
+CTX ref[7] w=32 h=16 sx=1 sy=1 bd=8
+WRITE ret=0 size=523 md5=33e233a3a0983359
+CASE 52 size=1 read=-1094995529 units=1
+CASE 53 size=3 read=-1094995529 units=1
+CASE 54 size=5 read=-1094995529 units=1
+CASE 55 size=8 read=-1094995529 units=1
+CASE 56 size=16 read=-1094995529 units=1
+CASE 57 size=28 read=0 units=1
+UNIT 0 type=0 data_size=28 data_md5=2dbe17df3989b189
+FRAME 57 raw_size=28 data_size=10 data_md5=64a3b4ecc6f9d73d
+frame_marker=2
+profile_low_bit=0
+profile_high_bit=0
+show_existing_frame=0
+frame_to_show_map_idx=0
+frame_type=0
+show_frame=1
+error_resilient_mode=0
+ten_or_twelve_bit=0
+color_space=0
+color_range=0
+subsampling_x=1
+subsampling_y=1
+refresh_frame_flags=255
+intra_only=0
+reset_frame_context=0
+ref_frame_idx 000000
+ref_frame_sign_bias 00000000
+allow_high_precision_mv=0
+refresh_frame_context=1
+frame_parallel_decoding_mode=1
+frame_context_idx=0
+found_ref 000000
+frame_width_minus_1=63
+frame_height_minus_1=47
+render_and_frame_size_different=0
+render_width_minus_1=0
+render_height_minus_1=0
+is_filter_switchable=0
+raw_interpolation_filter_type=0
+loop_filter_level=2
+loop_filter_sharpness=0
+loop_filter_delta_enabled=1
+loop_filter_delta_update=1
+update_ref_delta 01000101
+loop_filter_ref_deltas 1,0,-1,-1
+update_mode_delta 0000
+loop_filter_mode_deltas 0,0
+base_q_idx=33
+delta_q_y_dc=0
+delta_q_uv_dc=0
+delta_q_uv_ac=0
+segmentation_enabled=0
+segmentation_update_map=0
+segmentation_tree_probs 00000000000000
+segmentation_temporal_update=0
+segmentation_pred_prob 000000
+segmentation_update_data=0
+segmentation_abs_or_delta_update=0
+feature_enabled 0000000000000000000000000000000000000000000000000000000000000000
+feature_value 0000000000000000000000000000000000000000000000000000000000000000
+feature_sign 0000000000000000000000000000000000000000000000000000000000000000
+tile_cols_log2=0
+tile_rows_log2=0
+header_size_in_bytes=49
+CTX profile=0
+CTX mi_cols=8 mi_rows=6 sb64_cols=1 sb64_rows=1
+CTX frame_width=64 frame_height=48 subsampling_x=1 subsampling_y=1 bit_depth=8
+CTX loop_filter_ref_deltas 1,0,-1,-1
+CTX loop_filter_mode_deltas 0,0
+CTX segmentation_tree_probs 00000000000000
+CTX segmentation_pred_prob 000000
+CTX feature_enabled 0000000000000000000000000000000000000000000000000000000000000000
+CTX feature_value 0000000000000000000000000000000000000000000000000000000000000000
+CTX feature_sign 0000000000000000000000000000000000000000000000000000000000000000
+CTX ref[0] w=64 h=48 sx=1 sy=1 bd=8
+CTX ref[1] w=64 h=48 sx=1 sy=1 bd=8
+CTX ref[2] w=64 h=48 sx=1 sy=1 bd=8
+CTX ref[3] w=64 h=48 sx=1 sy=1 bd=8
+CTX ref[4] w=64 h=48 sx=1 sy=1 bd=8
+CTX ref[5] w=64 h=48 sx=1 sy=1 bd=8
+CTX ref[6] w=64 h=48 sx=1 sy=1 bd=8
+CTX ref[7] w=64 h=48 sx=1 sy=1 bd=8
+WRITE ret=0 size=28 md5=2dbe17df3989b189
+CASE 58 size=32 read=0 units=1
+UNIT 0 type=0 data_size=32 data_md5=46530d0692f41c34
+FRAME 58 raw_size=32 data_size=14 data_md5=1cdd5fcf2b9189d8
+frame_marker=2
+profile_low_bit=0
+profile_high_bit=0
+show_existing_frame=0
+frame_to_show_map_idx=0
+frame_type=0
+show_frame=1
+error_resilient_mode=0
+ten_or_twelve_bit=0
+color_space=0
+color_range=0
+subsampling_x=1
+subsampling_y=1
+refresh_frame_flags=255
+intra_only=0
+reset_frame_context=0
+ref_frame_idx 000000
+ref_frame_sign_bias 00000000
+allow_high_precision_mv=0
+refresh_frame_context=1
+frame_parallel_decoding_mode=1
+frame_context_idx=0
+found_ref 000000
+frame_width_minus_1=63
+frame_height_minus_1=47
+render_and_frame_size_different=0
+render_width_minus_1=0
+render_height_minus_1=0
+is_filter_switchable=0
+raw_interpolation_filter_type=0
+loop_filter_level=2
+loop_filter_sharpness=0
+loop_filter_delta_enabled=1
+loop_filter_delta_update=1
+update_ref_delta 01000101
+loop_filter_ref_deltas 1,0,-1,-1
+update_mode_delta 0000
+loop_filter_mode_deltas 0,0
+base_q_idx=33
+delta_q_y_dc=0
+delta_q_uv_dc=0
+delta_q_uv_ac=0
+segmentation_enabled=0
+segmentation_update_map=0
+segmentation_tree_probs 00000000000000
+segmentation_temporal_update=0
+segmentation_pred_prob 000000
+segmentation_update_data=0
+segmentation_abs_or_delta_update=0
+feature_enabled 0000000000000000000000000000000000000000000000000000000000000000
+feature_value 0000000000000000000000000000000000000000000000000000000000000000
+feature_sign 0000000000000000000000000000000000000000000000000000000000000000
+tile_cols_log2=0
+tile_rows_log2=0
+header_size_in_bytes=49
+CTX profile=0
+CTX mi_cols=8 mi_rows=6 sb64_cols=1 sb64_rows=1
+CTX frame_width=64 frame_height=48 subsampling_x=1 subsampling_y=1 bit_depth=8
+CTX loop_filter_ref_deltas 1,0,-1,-1
+CTX loop_filter_mode_deltas 0,0
+CTX segmentation_tree_probs 00000000000000
+CTX segmentation_pred_prob 000000
+CTX feature_enabled 0000000000000000000000000000000000000000000000000000000000000000
+CTX feature_value 0000000000000000000000000000000000000000000000000000000000000000
+CTX feature_sign 0000000000000000000000000000000000000000000000000000000000000000
+CTX ref[0] w=64 h=48 sx=1 sy=1 bd=8
+CTX ref[1] w=64 h=48 sx=1 sy=1 bd=8
+CTX ref[2] w=64 h=48 sx=1 sy=1 bd=8
+CTX ref[3] w=64 h=48 sx=1 sy=1 bd=8
+CTX ref[4] w=64 h=48 sx=1 sy=1 bd=8
+CTX ref[5] w=64 h=48 sx=1 sy=1 bd=8
+CTX ref[6] w=64 h=48 sx=1 sy=1 bd=8
+CTX ref[7] w=64 h=48 sx=1 sy=1 bd=8
+WRITE ret=0 size=32 md5=46530d0692f41c34
+CASE 59 size=635 read=-1094995529 units=0
+CASE 60 size=1270 read=0 units=1
+UNIT 0 type=0 data_size=1270 data_md5=6cae56b6a1c5399d
+FRAME 60 raw_size=1270 data_size=1252 data_md5=a31de8198b2fee21
+frame_marker=2
+profile_low_bit=0
+profile_high_bit=0
+show_existing_frame=0
+frame_to_show_map_idx=0
+frame_type=0
+show_frame=1
+error_resilient_mode=0
+ten_or_twelve_bit=0
+color_space=0
+color_range=0
+subsampling_x=1
+subsampling_y=1
+refresh_frame_flags=255
+intra_only=0
+reset_frame_context=0
+ref_frame_idx 000000
+ref_frame_sign_bias 00000000
+allow_high_precision_mv=0
+refresh_frame_context=1
+frame_parallel_decoding_mode=1
+frame_context_idx=0
+found_ref 000000
+frame_width_minus_1=63
+frame_height_minus_1=47
+render_and_frame_size_different=0
+render_width_minus_1=0
+render_height_minus_1=0
+is_filter_switchable=0
+raw_interpolation_filter_type=0
+loop_filter_level=2
+loop_filter_sharpness=0
+loop_filter_delta_enabled=1
+loop_filter_delta_update=1
+update_ref_delta 01000101
+loop_filter_ref_deltas 1,0,-1,-1
+update_mode_delta 0000
+loop_filter_mode_deltas 0,0
+base_q_idx=33
+delta_q_y_dc=0
+delta_q_uv_dc=0
+delta_q_uv_ac=0
+segmentation_enabled=0
+segmentation_update_map=0
+segmentation_tree_probs 00000000000000
+segmentation_temporal_update=0
+segmentation_pred_prob 000000
+segmentation_update_data=0
+segmentation_abs_or_delta_update=0
+feature_enabled 0000000000000000000000000000000000000000000000000000000000000000
+feature_value 0000000000000000000000000000000000000000000000000000000000000000
+feature_sign 0000000000000000000000000000000000000000000000000000000000000000
+tile_cols_log2=0
+tile_rows_log2=0
+header_size_in_bytes=49
+CTX profile=0
+CTX mi_cols=8 mi_rows=6 sb64_cols=1 sb64_rows=1
+CTX frame_width=64 frame_height=48 subsampling_x=1 subsampling_y=1 bit_depth=8
+CTX loop_filter_ref_deltas 1,0,-1,-1
+CTX loop_filter_mode_deltas 0,0
+CTX segmentation_tree_probs 00000000000000
+CTX segmentation_pred_prob 000000
+CTX feature_enabled 0000000000000000000000000000000000000000000000000000000000000000
+CTX feature_value 0000000000000000000000000000000000000000000000000000000000000000
+CTX feature_sign 0000000000000000000000000000000000000000000000000000000000000000
+CTX ref[0] w=64 h=48 sx=1 sy=1 bd=8
+CTX ref[1] w=64 h=48 sx=1 sy=1 bd=8
+CTX ref[2] w=64 h=48 sx=1 sy=1 bd=8
+CTX ref[3] w=64 h=48 sx=1 sy=1 bd=8
+CTX ref[4] w=64 h=48 sx=1 sy=1 bd=8
+CTX ref[5] w=64 h=48 sx=1 sy=1 bd=8
+CTX ref[6] w=64 h=48 sx=1 sy=1 bd=8
+CTX ref[7] w=64 h=48 sx=1 sy=1 bd=8
+WRITE ret=0 size=1270 md5=6cae56b6a1c5399d
+CASE 61 size=0 read=-1094995529 units=0
+CASE 62 size=11 read=0 units=1
+UNIT 0 type=0 data_size=11 data_md5=2c275572f9aa9a5a
+FRAME 62 raw_size=11 data_size=10 data_md5=cfc6b1d62701f34d
+frame_marker=2
+profile_low_bit=1
+profile_high_bit=0
+show_existing_frame=1
+frame_to_show_map_idx=7
+frame_type=0
+show_frame=0
+error_resilient_mode=0
+ten_or_twelve_bit=0
+color_space=0
+color_range=0
+subsampling_x=0
+subsampling_y=0
+refresh_frame_flags=0
+intra_only=0
+reset_frame_context=0
+ref_frame_idx 000000
+ref_frame_sign_bias 00000000
+allow_high_precision_mv=0
+refresh_frame_context=0
+frame_parallel_decoding_mode=0
+frame_context_idx=0
+found_ref 000000
+frame_width_minus_1=0
+frame_height_minus_1=0
+render_and_frame_size_different=0
+render_width_minus_1=0
+render_height_minus_1=0
+is_filter_switchable=0
+raw_interpolation_filter_type=0
+loop_filter_level=0
+loop_filter_sharpness=0
+loop_filter_delta_enabled=0
+loop_filter_delta_update=0
+update_ref_delta 00000000
+loop_filter_ref_deltas 0,0,0,0
+update_mode_delta 0000
+loop_filter_mode_deltas 0,0
+base_q_idx=0
+delta_q_y_dc=0
+delta_q_uv_dc=0
+delta_q_uv_ac=0
+segmentation_enabled=0
+segmentation_update_map=0
+segmentation_tree_probs 00000000000000
+segmentation_temporal_update=0
+segmentation_pred_prob 000000
+segmentation_update_data=0
+segmentation_abs_or_delta_update=0
+feature_enabled 0000000000000000000000000000000000000000000000000000000000000000
+feature_value 0000000000000000000000000000000000000000000000000000000000000000
+feature_sign 0000000000000000000000000000000000000000000000000000000000000000
+tile_cols_log2=0
+tile_rows_log2=0
+header_size_in_bytes=0
+CTX profile=1
+CTX mi_cols=0 mi_rows=0 sb64_cols=0 sb64_rows=0
+CTX frame_width=0 frame_height=0 subsampling_x=0 subsampling_y=0 bit_depth=0
+CTX loop_filter_ref_deltas 0,0,0,0
+CTX loop_filter_mode_deltas 0,0
+CTX segmentation_tree_probs 00000000000000
+CTX segmentation_pred_prob 000000
+CTX feature_enabled 0000000000000000000000000000000000000000000000000000000000000000
+CTX feature_value 0000000000000000000000000000000000000000000000000000000000000000
+CTX feature_sign 0000000000000000000000000000000000000000000000000000000000000000
+CTX ref[0] w=0 h=0 sx=0 sy=0 bd=0
+CTX ref[1] w=0 h=0 sx=0 sy=0 bd=0
+CTX ref[2] w=0 h=0 sx=0 sy=0 bd=0
+CTX ref[3] w=0 h=0 sx=0 sy=0 bd=0
+CTX ref[4] w=0 h=0 sx=0 sy=0 bd=0
+CTX ref[5] w=0 h=0 sx=0 sy=0 bd=0
+CTX ref[6] w=0 h=0 sx=0 sy=0 bd=0
+CTX ref[7] w=0 h=0 sx=0 sy=0 bd=0
+WRITE ret=0 size=11 md5=2c275572f9aa9a5a
+CASE 63 size=22 read=0 units=1
+UNIT 0 type=0 data_size=22 data_md5=d3e1a8feec175419
+FRAME 63 raw_size=22 data_size=8 data_md5=4d646bf267c6dbd6
+frame_marker=3
+profile_low_bit=0
+profile_high_bit=0
+show_existing_frame=0
+frame_to_show_map_idx=0
+frame_type=1
+show_frame=0
+error_resilient_mode=1
+ten_or_twelve_bit=0
+color_space=0
+color_range=0
+subsampling_x=0
+subsampling_y=0
+refresh_frame_flags=159
+intra_only=0
+reset_frame_context=0
+ref_frame_idx 040304
+ref_frame_sign_bias 00000101
+allow_high_precision_mv=1
+refresh_frame_context=0
+frame_parallel_decoding_mode=1
+frame_context_idx=2
+found_ref 000100
+frame_width_minus_1=0
+frame_height_minus_1=0
+render_and_frame_size_different=0
+render_width_minus_1=0
+render_height_minus_1=0
+is_filter_switchable=1
+raw_interpolation_filter_type=0
+loop_filter_level=50
+loop_filter_sharpness=5
+loop_filter_delta_enabled=1
+loop_filter_delta_update=1
+update_ref_delta 00010101
+loop_filter_ref_deltas 0,50,-31,-24
+update_mode_delta 0000
+loop_filter_mode_deltas 0,0
+base_q_idx=75
+delta_q_y_dc=0
+delta_q_uv_dc=-10
+delta_q_uv_ac=0
+segmentation_enabled=0
+segmentation_update_map=0
+segmentation_tree_probs 00000000000000
+segmentation_temporal_update=0
+segmentation_pred_prob 000000
+segmentation_update_data=0
+segmentation_abs_or_delta_update=0
+feature_enabled 0000000000000000000000000000000000000000000000000000000000000000
+feature_value 0000000000000000000000000000000000000000000000000000000000000000
+feature_sign 0000000000000000000000000000000000000000000000000000000000000000
+tile_cols_log2=0
+tile_rows_log2=2
+header_size_in_bytes=33043
+CTX profile=0
+CTX mi_cols=0 mi_rows=0 sb64_cols=0 sb64_rows=0
+CTX frame_width=0 frame_height=0 subsampling_x=0 subsampling_y=0 bit_depth=0
+CTX loop_filter_ref_deltas 1,50,-31,-24
+CTX loop_filter_mode_deltas 0,0
+CTX segmentation_tree_probs 00000000000000
+CTX segmentation_pred_prob 000000
+CTX feature_enabled 0000000000000000000000000000000000000000000000000000000000000000
+CTX feature_value 0000000000000000000000000000000000000000000000000000000000000000
+CTX feature_sign 0000000000000000000000000000000000000000000000000000000000000000
+CTX ref[0] w=0 h=0 sx=0 sy=0 bd=0
+CTX ref[1] w=0 h=0 sx=0 sy=0 bd=0
+CTX ref[2] w=0 h=0 sx=0 sy=0 bd=0
+CTX ref[3] w=0 h=0 sx=0 sy=0 bd=0
+CTX ref[4] w=0 h=0 sx=0 sy=0 bd=0
+CTX ref[5] w=0 h=0 sx=0 sy=0 bd=0
+CTX ref[6] w=0 h=0 sx=0 sy=0 bd=0
+CTX ref[7] w=0 h=0 sx=0 sy=0 bd=0
+WRITE ret=0 size=22 md5=d3e1a8feec175419
+CASE 64 size=33 read=0 units=1
+UNIT 0 type=0 data_size=33 data_md5=bf74e7788296f675
+FRAME 64 raw_size=33 data_size=32 data_md5=084aab7ed988a0c7
+frame_marker=3
+profile_low_bit=0
+profile_high_bit=1
+show_existing_frame=1
+frame_to_show_map_idx=4
+frame_type=0
+show_frame=0
+error_resilient_mode=0
+ten_or_twelve_bit=0
+color_space=0
+color_range=0
+subsampling_x=0
+subsampling_y=0
+refresh_frame_flags=0
+intra_only=0
+reset_frame_context=0
+ref_frame_idx 000000
+ref_frame_sign_bias 00000000
+allow_high_precision_mv=0
+refresh_frame_context=0
+frame_parallel_decoding_mode=0
+frame_context_idx=0
+found_ref 000000
+frame_width_minus_1=0
+frame_height_minus_1=0
+render_and_frame_size_different=0
+render_width_minus_1=0
+render_height_minus_1=0
+is_filter_switchable=0
+raw_interpolation_filter_type=0
+loop_filter_level=0
+loop_filter_sharpness=0
+loop_filter_delta_enabled=0
+loop_filter_delta_update=0
+update_ref_delta 00000000
+loop_filter_ref_deltas 0,0,0,0
+update_mode_delta 0000
+loop_filter_mode_deltas 0,0
+base_q_idx=0
+delta_q_y_dc=0
+delta_q_uv_dc=0
+delta_q_uv_ac=0
+segmentation_enabled=0
+segmentation_update_map=0
+segmentation_tree_probs 00000000000000
+segmentation_temporal_update=0
+segmentation_pred_prob 000000
+segmentation_update_data=0
+segmentation_abs_or_delta_update=0
+feature_enabled 0000000000000000000000000000000000000000000000000000000000000000
+feature_value 0000000000000000000000000000000000000000000000000000000000000000
+feature_sign 0000000000000000000000000000000000000000000000000000000000000000
+tile_cols_log2=0
+tile_rows_log2=0
+header_size_in_bytes=0
+CTX profile=2
+CTX mi_cols=0 mi_rows=0 sb64_cols=0 sb64_rows=0
+CTX frame_width=0 frame_height=0 subsampling_x=0 subsampling_y=0 bit_depth=0
+CTX loop_filter_ref_deltas 0,0,0,0
+CTX loop_filter_mode_deltas 0,0
+CTX segmentation_tree_probs 00000000000000
+CTX segmentation_pred_prob 000000
+CTX feature_enabled 0000000000000000000000000000000000000000000000000000000000000000
+CTX feature_value 0000000000000000000000000000000000000000000000000000000000000000
+CTX feature_sign 0000000000000000000000000000000000000000000000000000000000000000
+CTX ref[0] w=0 h=0 sx=0 sy=0 bd=0
+CTX ref[1] w=0 h=0 sx=0 sy=0 bd=0
+CTX ref[2] w=0 h=0 sx=0 sy=0 bd=0
+CTX ref[3] w=0 h=0 sx=0 sy=0 bd=0
+CTX ref[4] w=0 h=0 sx=0 sy=0 bd=0
+CTX ref[5] w=0 h=0 sx=0 sy=0 bd=0
+CTX ref[6] w=0 h=0 sx=0 sy=0 bd=0
+CTX ref[7] w=0 h=0 sx=0 sy=0 bd=0
+WRITE ret=0 size=33 md5=bf74e7788296f675
+CASE 65 size=44 read=-1094995529 units=1
+CASE 66 size=10 read=0 units=1
+UNIT 0 type=0 data_size=10 data_md5=1536812cdc3f56cf
+FRAME 66 raw_size=10 data_size=9 data_md5=fb97012cba389ab8
+frame_marker=0
+profile_low_bit=0
+profile_high_bit=0
+show_existing_frame=1
+frame_to_show_map_idx=1
+frame_type=0
+show_frame=0
+error_resilient_mode=0
+ten_or_twelve_bit=0
+color_space=0
+color_range=0
+subsampling_x=0
+subsampling_y=0
+refresh_frame_flags=0
+intra_only=0
+reset_frame_context=0
+ref_frame_idx 000000
+ref_frame_sign_bias 00000000
+allow_high_precision_mv=0
+refresh_frame_context=0
+frame_parallel_decoding_mode=0
+frame_context_idx=0
+found_ref 000000
+frame_width_minus_1=0
+frame_height_minus_1=0
+render_and_frame_size_different=0
+render_width_minus_1=0
+render_height_minus_1=0
+is_filter_switchable=0
+raw_interpolation_filter_type=0
+loop_filter_level=0
+loop_filter_sharpness=0
+loop_filter_delta_enabled=0
+loop_filter_delta_update=0
+update_ref_delta 00000000
+loop_filter_ref_deltas 0,0,0,0
+update_mode_delta 0000
+loop_filter_mode_deltas 0,0
+base_q_idx=0
+delta_q_y_dc=0
+delta_q_uv_dc=0
+delta_q_uv_ac=0
+segmentation_enabled=0
+segmentation_update_map=0
+segmentation_tree_probs 00000000000000
+segmentation_temporal_update=0
+segmentation_pred_prob 000000
+segmentation_update_data=0
+segmentation_abs_or_delta_update=0
+feature_enabled 0000000000000000000000000000000000000000000000000000000000000000
+feature_value 0000000000000000000000000000000000000000000000000000000000000000
+feature_sign 0000000000000000000000000000000000000000000000000000000000000000
+tile_cols_log2=0
+tile_rows_log2=0
+header_size_in_bytes=0
+CTX profile=0
+CTX mi_cols=0 mi_rows=0 sb64_cols=0 sb64_rows=0
+CTX frame_width=0 frame_height=0 subsampling_x=0 subsampling_y=0 bit_depth=0
+CTX loop_filter_ref_deltas 0,0,0,0
+CTX loop_filter_mode_deltas 0,0
+CTX segmentation_tree_probs 00000000000000
+CTX segmentation_pred_prob 000000
+CTX feature_enabled 0000000000000000000000000000000000000000000000000000000000000000
+CTX feature_value 0000000000000000000000000000000000000000000000000000000000000000
+CTX feature_sign 0000000000000000000000000000000000000000000000000000000000000000
+CTX ref[0] w=0 h=0 sx=0 sy=0 bd=0
+CTX ref[1] w=0 h=0 sx=0 sy=0 bd=0
+CTX ref[2] w=0 h=0 sx=0 sy=0 bd=0
+CTX ref[3] w=0 h=0 sx=0 sy=0 bd=0
+CTX ref[4] w=0 h=0 sx=0 sy=0 bd=0
+CTX ref[5] w=0 h=0 sx=0 sy=0 bd=0
+CTX ref[6] w=0 h=0 sx=0 sy=0 bd=0
+CTX ref[7] w=0 h=0 sx=0 sy=0 bd=0
+WRITE ret=0 size=10 md5=1536812cdc3f56cf
+CASE 67 size=21 read=-1094995529 units=1
+CASE 68 size=32 read=-1094995529 units=1
+CASE 69 size=43 read=0 units=1
+UNIT 0 type=0 data_size=43 data_md5=6e1e56fb8b74e1ea
+FRAME 69 raw_size=43 data_size=42 data_md5=5366b97387b3ea27
+frame_marker=1
+profile_low_bit=0
+profile_high_bit=0
+show_existing_frame=1
+frame_to_show_map_idx=5
+frame_type=0
+show_frame=0
+error_resilient_mode=0
+ten_or_twelve_bit=0
+color_space=0
+color_range=0
+subsampling_x=0
+subsampling_y=0
+refresh_frame_flags=0
+intra_only=0
+reset_frame_context=0
+ref_frame_idx 000000
+ref_frame_sign_bias 00000000
+allow_high_precision_mv=0
+refresh_frame_context=0
+frame_parallel_decoding_mode=0
+frame_context_idx=0
+found_ref 000000
+frame_width_minus_1=0
+frame_height_minus_1=0
+render_and_frame_size_different=0
+render_width_minus_1=0
+render_height_minus_1=0
+is_filter_switchable=0
+raw_interpolation_filter_type=0
+loop_filter_level=0
+loop_filter_sharpness=0
+loop_filter_delta_enabled=0
+loop_filter_delta_update=0
+update_ref_delta 00000000
+loop_filter_ref_deltas 0,0,0,0
+update_mode_delta 0000
+loop_filter_mode_deltas 0,0
+base_q_idx=0
+delta_q_y_dc=0
+delta_q_uv_dc=0
+delta_q_uv_ac=0
+segmentation_enabled=0
+segmentation_update_map=0
+segmentation_tree_probs 00000000000000
+segmentation_temporal_update=0
+segmentation_pred_prob 000000
+segmentation_update_data=0
+segmentation_abs_or_delta_update=0
+feature_enabled 0000000000000000000000000000000000000000000000000000000000000000
+feature_value 0000000000000000000000000000000000000000000000000000000000000000
+feature_sign 0000000000000000000000000000000000000000000000000000000000000000
+tile_cols_log2=0
+tile_rows_log2=0
+header_size_in_bytes=0
+CTX profile=0
+CTX mi_cols=0 mi_rows=0 sb64_cols=0 sb64_rows=0
+CTX frame_width=0 frame_height=0 subsampling_x=0 subsampling_y=0 bit_depth=0
+CTX loop_filter_ref_deltas 0,0,0,0
+CTX loop_filter_mode_deltas 0,0
+CTX segmentation_tree_probs 00000000000000
+CTX segmentation_pred_prob 000000
+CTX feature_enabled 0000000000000000000000000000000000000000000000000000000000000000
+CTX feature_value 0000000000000000000000000000000000000000000000000000000000000000
+CTX feature_sign 0000000000000000000000000000000000000000000000000000000000000000
+CTX ref[0] w=0 h=0 sx=0 sy=0 bd=0
+CTX ref[1] w=0 h=0 sx=0 sy=0 bd=0
+CTX ref[2] w=0 h=0 sx=0 sy=0 bd=0
+CTX ref[3] w=0 h=0 sx=0 sy=0 bd=0
+CTX ref[4] w=0 h=0 sx=0 sy=0 bd=0
+CTX ref[5] w=0 h=0 sx=0 sy=0 bd=0
+CTX ref[6] w=0 h=0 sx=0 sy=0 bd=0
+CTX ref[7] w=0 h=0 sx=0 sy=0 bd=0
+WRITE ret=0 size=43 md5=6e1e56fb8b74e1ea
+CASE 70 size=9 read=-1094995529 units=1
+CASE 71 size=20 read=-1094995529 units=1
+CASE 72 size=31 read=-1094995529 units=1
+CASE 73 size=42 read=-1094995529 units=0
+CASE 74 size=8 read=-1094995529 units=0
+CASE 75 size=19 read=-1094995529 units=1
+CASE 76 size=30 read=0 units=1
+UNIT 0 type=0 data_size=30 data_md5=440740f5eba4fefb
+FRAME 76 raw_size=30 data_size=29 data_md5=4f1e39d56f749241
+frame_marker=3
+profile_low_bit=1
+profile_high_bit=0
+show_existing_frame=1
+frame_to_show_map_idx=4
+frame_type=0
+show_frame=0
+error_resilient_mode=0
+ten_or_twelve_bit=0
+color_space=0
+color_range=0
+subsampling_x=0
+subsampling_y=0
+refresh_frame_flags=0
+intra_only=0
+reset_frame_context=0
+ref_frame_idx 000000
+ref_frame_sign_bias 00000000
+allow_high_precision_mv=0
+refresh_frame_context=0
+frame_parallel_decoding_mode=0
+frame_context_idx=0
+found_ref 000000
+frame_width_minus_1=0
+frame_height_minus_1=0
+render_and_frame_size_different=0
+render_width_minus_1=0
+render_height_minus_1=0
+is_filter_switchable=0
+raw_interpolation_filter_type=0
+loop_filter_level=0
+loop_filter_sharpness=0
+loop_filter_delta_enabled=0
+loop_filter_delta_update=0
+update_ref_delta 00000000
+loop_filter_ref_deltas 0,0,0,0
+update_mode_delta 0000
+loop_filter_mode_deltas 0,0
+base_q_idx=0
+delta_q_y_dc=0
+delta_q_uv_dc=0
+delta_q_uv_ac=0
+segmentation_enabled=0
+segmentation_update_map=0
+segmentation_tree_probs 00000000000000
+segmentation_temporal_update=0
+segmentation_pred_prob 000000
+segmentation_update_data=0
+segmentation_abs_or_delta_update=0
+feature_enabled 0000000000000000000000000000000000000000000000000000000000000000
+feature_value 0000000000000000000000000000000000000000000000000000000000000000
+feature_sign 0000000000000000000000000000000000000000000000000000000000000000
+tile_cols_log2=0
+tile_rows_log2=0
+header_size_in_bytes=0
+CTX profile=1
+CTX mi_cols=0 mi_rows=0 sb64_cols=0 sb64_rows=0
+CTX frame_width=0 frame_height=0 subsampling_x=0 subsampling_y=0 bit_depth=0
+CTX loop_filter_ref_deltas 0,0,0,0
+CTX loop_filter_mode_deltas 0,0
+CTX segmentation_tree_probs 00000000000000
+CTX segmentation_pred_prob 000000
+CTX feature_enabled 0000000000000000000000000000000000000000000000000000000000000000
+CTX feature_value 0000000000000000000000000000000000000000000000000000000000000000
+CTX feature_sign 0000000000000000000000000000000000000000000000000000000000000000
+CTX ref[0] w=0 h=0 sx=0 sy=0 bd=0
+CTX ref[1] w=0 h=0 sx=0 sy=0 bd=0
+CTX ref[2] w=0 h=0 sx=0 sy=0 bd=0
+CTX ref[3] w=0 h=0 sx=0 sy=0 bd=0
+CTX ref[4] w=0 h=0 sx=0 sy=0 bd=0
+CTX ref[5] w=0 h=0 sx=0 sy=0 bd=0
+CTX ref[6] w=0 h=0 sx=0 sy=0 bd=0
+CTX ref[7] w=0 h=0 sx=0 sy=0 bd=0
+WRITE ret=0 size=30 md5=440740f5eba4fefb
+CASE 77 size=41 read=-1094995529 units=1
+CASE 78 size=7 read=0 units=1
+UNIT 0 type=0 data_size=7 data_md5=0b437901f4531d94
+FRAME 78 raw_size=7 data_size=6 data_md5=e99dd9f10959aa6d
+frame_marker=0
+profile_low_bit=0
+profile_high_bit=1
+show_existing_frame=1
+frame_to_show_map_idx=1
+frame_type=0
+show_frame=0
+error_resilient_mode=0
+ten_or_twelve_bit=0
+color_space=0
+color_range=0
+subsampling_x=0
+subsampling_y=0
+refresh_frame_flags=0
+intra_only=0
+reset_frame_context=0
+ref_frame_idx 000000
+ref_frame_sign_bias 00000000
+allow_high_precision_mv=0
+refresh_frame_context=0
+frame_parallel_decoding_mode=0
+frame_context_idx=0
+found_ref 000000
+frame_width_minus_1=0
+frame_height_minus_1=0
+render_and_frame_size_different=0
+render_width_minus_1=0
+render_height_minus_1=0
+is_filter_switchable=0
+raw_interpolation_filter_type=0
+loop_filter_level=0
+loop_filter_sharpness=0
+loop_filter_delta_enabled=0
+loop_filter_delta_update=0
+update_ref_delta 00000000
+loop_filter_ref_deltas 0,0,0,0
+update_mode_delta 0000
+loop_filter_mode_deltas 0,0
+base_q_idx=0
+delta_q_y_dc=0
+delta_q_uv_dc=0
+delta_q_uv_ac=0
+segmentation_enabled=0
+segmentation_update_map=0
+segmentation_tree_probs 00000000000000
+segmentation_temporal_update=0
+segmentation_pred_prob 000000
+segmentation_update_data=0
+segmentation_abs_or_delta_update=0
+feature_enabled 0000000000000000000000000000000000000000000000000000000000000000
+feature_value 0000000000000000000000000000000000000000000000000000000000000000
+feature_sign 0000000000000000000000000000000000000000000000000000000000000000
+tile_cols_log2=0
+tile_rows_log2=0
+header_size_in_bytes=0
+CTX profile=2
+CTX mi_cols=0 mi_rows=0 sb64_cols=0 sb64_rows=0
+CTX frame_width=0 frame_height=0 subsampling_x=0 subsampling_y=0 bit_depth=0
+CTX loop_filter_ref_deltas 0,0,0,0
+CTX loop_filter_mode_deltas 0,0
+CTX segmentation_tree_probs 00000000000000
+CTX segmentation_pred_prob 000000
+CTX feature_enabled 0000000000000000000000000000000000000000000000000000000000000000
+CTX feature_value 0000000000000000000000000000000000000000000000000000000000000000
+CTX feature_sign 0000000000000000000000000000000000000000000000000000000000000000
+CTX ref[0] w=0 h=0 sx=0 sy=0 bd=0
+CTX ref[1] w=0 h=0 sx=0 sy=0 bd=0
+CTX ref[2] w=0 h=0 sx=0 sy=0 bd=0
+CTX ref[3] w=0 h=0 sx=0 sy=0 bd=0
+CTX ref[4] w=0 h=0 sx=0 sy=0 bd=0
+CTX ref[5] w=0 h=0 sx=0 sy=0 bd=0
+CTX ref[6] w=0 h=0 sx=0 sy=0 bd=0
+CTX ref[7] w=0 h=0 sx=0 sy=0 bd=0
+WRITE ret=0 size=7 md5=0b437901f4531d94
+CASE 79 size=18 read=-1094995529 units=1
+CASE 80 size=29 read=-1094995529 units=0
+CASE 81 size=1 read=0 units=1
+UNIT 0 type=0 data_size=1 data_md5=af64454c86029ef7
+FRAME 81 raw_size=1 data_size=0 data_md5=cbf29ce484222325
+frame_marker=2
+profile_low_bit=0
+profile_high_bit=0
+show_existing_frame=1
+frame_to_show_map_idx=0
+frame_type=0
+show_frame=0
+error_resilient_mode=0
+ten_or_twelve_bit=0
+color_space=0
+color_range=0
+subsampling_x=0
+subsampling_y=0
+refresh_frame_flags=0
+intra_only=0
+reset_frame_context=0
+ref_frame_idx 000000
+ref_frame_sign_bias 00000000
+allow_high_precision_mv=0
+refresh_frame_context=0
+frame_parallel_decoding_mode=0
+frame_context_idx=0
+found_ref 000000
+frame_width_minus_1=0
+frame_height_minus_1=0
+render_and_frame_size_different=0
+render_width_minus_1=0
+render_height_minus_1=0
+is_filter_switchable=0
+raw_interpolation_filter_type=0
+loop_filter_level=0
+loop_filter_sharpness=0
+loop_filter_delta_enabled=0
+loop_filter_delta_update=0
+update_ref_delta 00000000
+loop_filter_ref_deltas 0,0,0,0
+update_mode_delta 0000
+loop_filter_mode_deltas 0,0
+base_q_idx=0
+delta_q_y_dc=0
+delta_q_uv_dc=0
+delta_q_uv_ac=0
+segmentation_enabled=0
+segmentation_update_map=0
+segmentation_tree_probs 00000000000000
+segmentation_temporal_update=0
+segmentation_pred_prob 000000
+segmentation_update_data=0
+segmentation_abs_or_delta_update=0
+feature_enabled 0000000000000000000000000000000000000000000000000000000000000000
+feature_value 0000000000000000000000000000000000000000000000000000000000000000
+feature_sign 0000000000000000000000000000000000000000000000000000000000000000
+tile_cols_log2=0
+tile_rows_log2=0
+header_size_in_bytes=0
+CTX profile=0
+CTX mi_cols=0 mi_rows=0 sb64_cols=0 sb64_rows=0
+CTX frame_width=0 frame_height=0 subsampling_x=0 subsampling_y=0 bit_depth=0
+CTX loop_filter_ref_deltas 0,0,0,0
+CTX loop_filter_mode_deltas 0,0
+CTX segmentation_tree_probs 00000000000000
+CTX segmentation_pred_prob 000000
+CTX feature_enabled 0000000000000000000000000000000000000000000000000000000000000000
+CTX feature_value 0000000000000000000000000000000000000000000000000000000000000000
+CTX feature_sign 0000000000000000000000000000000000000000000000000000000000000000
+CTX ref[0] w=0 h=0 sx=0 sy=0 bd=0
+CTX ref[1] w=0 h=0 sx=0 sy=0 bd=0
+CTX ref[2] w=0 h=0 sx=0 sy=0 bd=0
+CTX ref[3] w=0 h=0 sx=0 sy=0 bd=0
+CTX ref[4] w=0 h=0 sx=0 sy=0 bd=0
+CTX ref[5] w=0 h=0 sx=0 sy=0 bd=0
+CTX ref[6] w=0 h=0 sx=0 sy=0 bd=0
+CTX ref[7] w=0 h=0 sx=0 sy=0 bd=0
+WRITE ret=0 size=1 md5=af64454c86029ef7
+CASE 82 size=2 read=0 units=1
+UNIT 0 type=0 data_size=2 data_md5=0a00b807b6741db5
+FRAME 82 raw_size=2 data_size=1 data_md5=af63bd4c8601b7df
+frame_marker=2
+profile_low_bit=0
+profile_high_bit=0
+show_existing_frame=1
+frame_to_show_map_idx=0
+frame_type=0
+show_frame=0
+error_resilient_mode=0
+ten_or_twelve_bit=0
+color_space=0
+color_range=0
+subsampling_x=0
+subsampling_y=0
+refresh_frame_flags=0
+intra_only=0
+reset_frame_context=0
+ref_frame_idx 000000
+ref_frame_sign_bias 00000000
+allow_high_precision_mv=0
+refresh_frame_context=0
+frame_parallel_decoding_mode=0
+frame_context_idx=0
+found_ref 000000
+frame_width_minus_1=0
+frame_height_minus_1=0
+render_and_frame_size_different=0
+render_width_minus_1=0
+render_height_minus_1=0
+is_filter_switchable=0
+raw_interpolation_filter_type=0
+loop_filter_level=0
+loop_filter_sharpness=0
+loop_filter_delta_enabled=0
+loop_filter_delta_update=0
+update_ref_delta 00000000
+loop_filter_ref_deltas 0,0,0,0
+update_mode_delta 0000
+loop_filter_mode_deltas 0,0
+base_q_idx=0
+delta_q_y_dc=0
+delta_q_uv_dc=0
+delta_q_uv_ac=0
+segmentation_enabled=0
+segmentation_update_map=0
+segmentation_tree_probs 00000000000000
+segmentation_temporal_update=0
+segmentation_pred_prob 000000
+segmentation_update_data=0
+segmentation_abs_or_delta_update=0
+feature_enabled 0000000000000000000000000000000000000000000000000000000000000000
+feature_value 0000000000000000000000000000000000000000000000000000000000000000
+feature_sign 0000000000000000000000000000000000000000000000000000000000000000
+tile_cols_log2=0
+tile_rows_log2=0
+header_size_in_bytes=0
+CTX profile=0
+CTX mi_cols=0 mi_rows=0 sb64_cols=0 sb64_rows=0
+CTX frame_width=0 frame_height=0 subsampling_x=0 subsampling_y=0 bit_depth=0
+CTX loop_filter_ref_deltas 0,0,0,0
+CTX loop_filter_mode_deltas 0,0
+CTX segmentation_tree_probs 00000000000000
+CTX segmentation_pred_prob 000000
+CTX feature_enabled 0000000000000000000000000000000000000000000000000000000000000000
+CTX feature_value 0000000000000000000000000000000000000000000000000000000000000000
+CTX feature_sign 0000000000000000000000000000000000000000000000000000000000000000
+CTX ref[0] w=0 h=0 sx=0 sy=0 bd=0
+CTX ref[1] w=0 h=0 sx=0 sy=0 bd=0
+CTX ref[2] w=0 h=0 sx=0 sy=0 bd=0
+CTX ref[3] w=0 h=0 sx=0 sy=0 bd=0
+CTX ref[4] w=0 h=0 sx=0 sy=0 bd=0
+CTX ref[5] w=0 h=0 sx=0 sy=0 bd=0
+CTX ref[6] w=0 h=0 sx=0 sy=0 bd=0
+CTX ref[7] w=0 h=0 sx=0 sy=0 bd=0
+WRITE ret=0 size=2 md5=0a00b807b6741db5
+CASE 83 size=1 read=0 units=1
+UNIT 0 type=0 data_size=1 data_md5=af64414c8602982b
+FRAME 83 raw_size=1 data_size=0 data_md5=cbf29ce484222325
+frame_marker=2
+profile_low_bit=0
+profile_high_bit=0
+show_existing_frame=1
+frame_to_show_map_idx=4
+frame_type=0
+show_frame=0
+error_resilient_mode=0
+ten_or_twelve_bit=0
+color_space=0
+color_range=0
+subsampling_x=0
+subsampling_y=0
+refresh_frame_flags=0
+intra_only=0
+reset_frame_context=0
+ref_frame_idx 000000
+ref_frame_sign_bias 00000000
+allow_high_precision_mv=0
+refresh_frame_context=0
+frame_parallel_decoding_mode=0
+frame_context_idx=0
+found_ref 000000
+frame_width_minus_1=0
+frame_height_minus_1=0
+render_and_frame_size_different=0
+render_width_minus_1=0
+render_height_minus_1=0
+is_filter_switchable=0
+raw_interpolation_filter_type=0
+loop_filter_level=0
+loop_filter_sharpness=0
+loop_filter_delta_enabled=0
+loop_filter_delta_update=0
+update_ref_delta 00000000
+loop_filter_ref_deltas 0,0,0,0
+update_mode_delta 0000
+loop_filter_mode_deltas 0,0
+base_q_idx=0
+delta_q_y_dc=0
+delta_q_uv_dc=0
+delta_q_uv_ac=0
+segmentation_enabled=0
+segmentation_update_map=0
+segmentation_tree_probs 00000000000000
+segmentation_temporal_update=0
+segmentation_pred_prob 000000
+segmentation_update_data=0
+segmentation_abs_or_delta_update=0
+feature_enabled 0000000000000000000000000000000000000000000000000000000000000000
+feature_value 0000000000000000000000000000000000000000000000000000000000000000
+feature_sign 0000000000000000000000000000000000000000000000000000000000000000
+tile_cols_log2=0
+tile_rows_log2=0
+header_size_in_bytes=0
+CTX profile=0
+CTX mi_cols=0 mi_rows=0 sb64_cols=0 sb64_rows=0
+CTX frame_width=0 frame_height=0 subsampling_x=0 subsampling_y=0 bit_depth=0
+CTX loop_filter_ref_deltas 0,0,0,0
+CTX loop_filter_mode_deltas 0,0
+CTX segmentation_tree_probs 00000000000000
+CTX segmentation_pred_prob 000000
+CTX feature_enabled 0000000000000000000000000000000000000000000000000000000000000000
+CTX feature_value 0000000000000000000000000000000000000000000000000000000000000000
+CTX feature_sign 0000000000000000000000000000000000000000000000000000000000000000
+CTX ref[0] w=0 h=0 sx=0 sy=0 bd=0
+CTX ref[1] w=0 h=0 sx=0 sy=0 bd=0
+CTX ref[2] w=0 h=0 sx=0 sy=0 bd=0
+CTX ref[3] w=0 h=0 sx=0 sy=0 bd=0
+CTX ref[4] w=0 h=0 sx=0 sy=0 bd=0
+CTX ref[5] w=0 h=0 sx=0 sy=0 bd=0
+CTX ref[6] w=0 h=0 sx=0 sy=0 bd=0
+CTX ref[7] w=0 h=0 sx=0 sy=0 bd=0
+WRITE ret=0 size=1 md5=af64414c8602982b
+CASE 84 size=1 read=-1094995529 units=1
+CASE 85 size=2 read=0 units=1
+UNIT 0 type=0 data_size=2 data_md5=0ad36c07b72721a3
+FRAME 85 raw_size=2 data_size=1 data_md5=af63bd4c8601b7df
+frame_marker=3
+profile_low_bit=0
+profile_high_bit=0
+show_existing_frame=1
+frame_to_show_map_idx=6
+frame_type=0
+show_frame=0
+error_resilient_mode=0
+ten_or_twelve_bit=0
+color_space=0
+color_range=0
+subsampling_x=0
+subsampling_y=0
+refresh_frame_flags=0
+intra_only=0
+reset_frame_context=0
+ref_frame_idx 000000
+ref_frame_sign_bias 00000000
+allow_high_precision_mv=0
+refresh_frame_context=0
+frame_parallel_decoding_mode=0
+frame_context_idx=0
+found_ref 000000
+frame_width_minus_1=0
+frame_height_minus_1=0
+render_and_frame_size_different=0
+render_width_minus_1=0
+render_height_minus_1=0
+is_filter_switchable=0
+raw_interpolation_filter_type=0
+loop_filter_level=0
+loop_filter_sharpness=0
+loop_filter_delta_enabled=0
+loop_filter_delta_update=0
+update_ref_delta 00000000
+loop_filter_ref_deltas 0,0,0,0
+update_mode_delta 0000
+loop_filter_mode_deltas 0,0
+base_q_idx=0
+delta_q_y_dc=0
+delta_q_uv_dc=0
+delta_q_uv_ac=0
+segmentation_enabled=0
+segmentation_update_map=0
+segmentation_tree_probs 00000000000000
+segmentation_temporal_update=0
+segmentation_pred_prob 000000
+segmentation_update_data=0
+segmentation_abs_or_delta_update=0
+feature_enabled 0000000000000000000000000000000000000000000000000000000000000000
+feature_value 0000000000000000000000000000000000000000000000000000000000000000
+feature_sign 0000000000000000000000000000000000000000000000000000000000000000
+tile_cols_log2=0
+tile_rows_log2=0
+header_size_in_bytes=0
+CTX profile=0
+CTX mi_cols=0 mi_rows=0 sb64_cols=0 sb64_rows=0
+CTX frame_width=0 frame_height=0 subsampling_x=0 subsampling_y=0 bit_depth=0
+CTX loop_filter_ref_deltas 0,0,0,0
+CTX loop_filter_mode_deltas 0,0
+CTX segmentation_tree_probs 00000000000000
+CTX segmentation_pred_prob 000000
+CTX feature_enabled 0000000000000000000000000000000000000000000000000000000000000000
+CTX feature_value 0000000000000000000000000000000000000000000000000000000000000000
+CTX feature_sign 0000000000000000000000000000000000000000000000000000000000000000
+CTX ref[0] w=0 h=0 sx=0 sy=0 bd=0
+CTX ref[1] w=0 h=0 sx=0 sy=0 bd=0
+CTX ref[2] w=0 h=0 sx=0 sy=0 bd=0
+CTX ref[3] w=0 h=0 sx=0 sy=0 bd=0
+CTX ref[4] w=0 h=0 sx=0 sy=0 bd=0
+CTX ref[5] w=0 h=0 sx=0 sy=0 bd=0
+CTX ref[6] w=0 h=0 sx=0 sy=0 bd=0
+CTX ref[7] w=0 h=0 sx=0 sy=0 bd=0
+WRITE ret=0 size=2 md5=0ad36c07b72721a3
+CASE 86 size=2 read=0 units=1
+UNIT 0 type=0 data_size=2 data_md5=09a19007b6234539
+FRAME 86 raw_size=2 data_size=0 data_md5=cbf29ce484222325
+frame_marker=2
+profile_low_bit=1
+profile_high_bit=1
+show_existing_frame=1
+frame_to_show_map_idx=0
+frame_type=0
+show_frame=0
+error_resilient_mode=0
+ten_or_twelve_bit=0
+color_space=0
+color_range=0
+subsampling_x=0
+subsampling_y=0
+refresh_frame_flags=0
+intra_only=0
+reset_frame_context=0
+ref_frame_idx 000000
+ref_frame_sign_bias 00000000
+allow_high_precision_mv=0
+refresh_frame_context=0
+frame_parallel_decoding_mode=0
+frame_context_idx=0
+found_ref 000000
+frame_width_minus_1=0
+frame_height_minus_1=0
+render_and_frame_size_different=0
+render_width_minus_1=0
+render_height_minus_1=0
+is_filter_switchable=0
+raw_interpolation_filter_type=0
+loop_filter_level=0
+loop_filter_sharpness=0
+loop_filter_delta_enabled=0
+loop_filter_delta_update=0
+update_ref_delta 00000000
+loop_filter_ref_deltas 0,0,0,0
+update_mode_delta 0000
+loop_filter_mode_deltas 0,0
+base_q_idx=0
+delta_q_y_dc=0
+delta_q_uv_dc=0
+delta_q_uv_ac=0
+segmentation_enabled=0
+segmentation_update_map=0
+segmentation_tree_probs 00000000000000
+segmentation_temporal_update=0
+segmentation_pred_prob 000000
+segmentation_update_data=0
+segmentation_abs_or_delta_update=0
+feature_enabled 0000000000000000000000000000000000000000000000000000000000000000
+feature_value 0000000000000000000000000000000000000000000000000000000000000000
+feature_sign 0000000000000000000000000000000000000000000000000000000000000000
+tile_cols_log2=0
+tile_rows_log2=0
+header_size_in_bytes=0
+CTX profile=3
+CTX mi_cols=0 mi_rows=0 sb64_cols=0 sb64_rows=0
+CTX frame_width=0 frame_height=0 subsampling_x=0 subsampling_y=0 bit_depth=0
+CTX loop_filter_ref_deltas 0,0,0,0
+CTX loop_filter_mode_deltas 0,0
+CTX segmentation_tree_probs 00000000000000
+CTX segmentation_pred_prob 000000
+CTX feature_enabled 0000000000000000000000000000000000000000000000000000000000000000
+CTX feature_value 0000000000000000000000000000000000000000000000000000000000000000
+CTX feature_sign 0000000000000000000000000000000000000000000000000000000000000000
+CTX ref[0] w=0 h=0 sx=0 sy=0 bd=0
+CTX ref[1] w=0 h=0 sx=0 sy=0 bd=0
+CTX ref[2] w=0 h=0 sx=0 sy=0 bd=0
+CTX ref[3] w=0 h=0 sx=0 sy=0 bd=0
+CTX ref[4] w=0 h=0 sx=0 sy=0 bd=0
+CTX ref[5] w=0 h=0 sx=0 sy=0 bd=0
+CTX ref[6] w=0 h=0 sx=0 sy=0 bd=0
+CTX ref[7] w=0 h=0 sx=0 sy=0 bd=0
+WRITE ret=0 size=2 md5=09a19007b6234539
+CASE 87 size=2 read=0 units=1
+UNIT 0 type=0 data_size=2 data_md5=09a21007b6241eb9
+FRAME 87 raw_size=2 data_size=0 data_md5=cbf29ce484222325
+frame_marker=2
+profile_low_bit=1
+profile_high_bit=1
+show_existing_frame=1
+frame_to_show_map_idx=1
+frame_type=0
+show_frame=0
+error_resilient_mode=0
+ten_or_twelve_bit=0
+color_space=0
+color_range=0
+subsampling_x=0
+subsampling_y=0
+refresh_frame_flags=0
+intra_only=0
+reset_frame_context=0
+ref_frame_idx 000000
+ref_frame_sign_bias 00000000
+allow_high_precision_mv=0
+refresh_frame_context=0
+frame_parallel_decoding_mode=0
+frame_context_idx=0
+found_ref 000000
+frame_width_minus_1=0
+frame_height_minus_1=0
+render_and_frame_size_different=0
+render_width_minus_1=0
+render_height_minus_1=0
+is_filter_switchable=0
+raw_interpolation_filter_type=0
+loop_filter_level=0
+loop_filter_sharpness=0
+loop_filter_delta_enabled=0
+loop_filter_delta_update=0
+update_ref_delta 00000000
+loop_filter_ref_deltas 0,0,0,0
+update_mode_delta 0000
+loop_filter_mode_deltas 0,0
+base_q_idx=0
+delta_q_y_dc=0
+delta_q_uv_dc=0
+delta_q_uv_ac=0
+segmentation_enabled=0
+segmentation_update_map=0
+segmentation_tree_probs 00000000000000
+segmentation_temporal_update=0
+segmentation_pred_prob 000000
+segmentation_update_data=0
+segmentation_abs_or_delta_update=0
+feature_enabled 0000000000000000000000000000000000000000000000000000000000000000
+feature_value 0000000000000000000000000000000000000000000000000000000000000000
+feature_sign 0000000000000000000000000000000000000000000000000000000000000000
+tile_cols_log2=0
+tile_rows_log2=0
+header_size_in_bytes=0
+CTX profile=3
+CTX mi_cols=0 mi_rows=0 sb64_cols=0 sb64_rows=0
+CTX frame_width=0 frame_height=0 subsampling_x=0 subsampling_y=0 bit_depth=0
+CTX loop_filter_ref_deltas 0,0,0,0
+CTX loop_filter_mode_deltas 0,0
+CTX segmentation_tree_probs 00000000000000
+CTX segmentation_pred_prob 000000
+CTX feature_enabled 0000000000000000000000000000000000000000000000000000000000000000
+CTX feature_value 0000000000000000000000000000000000000000000000000000000000000000
+CTX feature_sign 0000000000000000000000000000000000000000000000000000000000000000
+CTX ref[0] w=0 h=0 sx=0 sy=0 bd=0
+CTX ref[1] w=0 h=0 sx=0 sy=0 bd=0
+CTX ref[2] w=0 h=0 sx=0 sy=0 bd=0
+CTX ref[3] w=0 h=0 sx=0 sy=0 bd=0
+CTX ref[4] w=0 h=0 sx=0 sy=0 bd=0
+CTX ref[5] w=0 h=0 sx=0 sy=0 bd=0
+CTX ref[6] w=0 h=0 sx=0 sy=0 bd=0
+CTX ref[7] w=0 h=0 sx=0 sy=0 bd=0
+WRITE ret=0 size=2 md5=09a21007b6241eb9
