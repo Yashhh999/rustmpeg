@@ -1,9 +1,11 @@
 //! libavformat/webvttdec.c + webvttenc.c - WebVTT.
 //!
 //! Scope notes:
-//! - The `kind` demuxer option (disposition flags) is not modelled: this
-//!   crate has no option system, so `kind` is 0 (`subtitles`), exactly the
-//!   upstream default.
+//! - The `kind` demuxer AVOption (disposition flags) lives on
+//!   [`WebVttDemuxer::kind`], default `0` (`subtitles`); upstream values are
+//!   `0`, `AV_DISPOSITION_CAPTIONS` (0x10000),
+//!   `AV_DISPOSITION_DESCRIPTIONS` (0x20000) and `AV_DISPOSITION_METADATA`
+//!   (0x40000).
 //! - Cue identifiers and cue settings travel as
 //!   `AV_PKT_DATA_WEBVTT_IDENTIFIER` / `AV_PKT_DATA_WEBVTT_SETTINGS` packet
 //!   side data, matching upstream.
@@ -138,8 +140,8 @@ fn read_ts(s: &[u8]) -> i64 {
 #[derive(Debug, Default)]
 pub struct WebVttDemuxer {
     q: SubQueue,
-    /// `kind` option (AV_DISPOSITION_*): default 0.
-    kind: i32,
+    /// `kind` AVOption (AV_DISPOSITION_*): default 0 (`subtitles`).
+    pub kind: i32,
 }
 
 impl WebVttDemuxer {

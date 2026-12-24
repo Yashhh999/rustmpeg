@@ -16,6 +16,7 @@ pub mod mpsub;
 pub mod pjs;
 pub mod realtext;
 pub mod sami;
+pub mod sbg;
 pub mod scc;
 pub mod srt;
 pub mod stl;

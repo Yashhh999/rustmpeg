@@ -456,7 +456,8 @@ fn c_str_eq(a: &[u8], b: &[u8]) -> bool {
 #[derive(Debug, Default)]
 pub struct MicroDvdDemuxer {
     q: SubQueue,
-    /// `MicroDVDContext.frame_rate` (user fallback, never set here).
+    /// `MicroDVDContext.frame_rate` (`subfps` AVOption, default 0/1): used as
+    /// the fallback frame rate when the file has no leading fps line.
     frame_rate: AVRational,
 }
 
@@ -464,6 +465,18 @@ impl MicroDvdDemuxer {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// The `subfps` option: movie frame rate fallback (default 0/1).
+    #[must_use]
+    pub fn with_frame_rate(mut self, frame_rate: AVRational) -> Self {
+        self.frame_rate = frame_rate;
+        self
+    }
+
+    /// Set the `subfps` option in place.
+    pub fn set_frame_rate(&mut self, frame_rate: AVRational) {
+        self.frame_rate = frame_rate;
     }
 
     /// `microdvd_probe`: three consecutive lines must look like MicroDVD

@@ -22094,7 +22094,7 @@
    "rust_module": "rustmpeg-formats-subs/src/ass.rs",
    "status": "DONE",
    "oracle": "PASS",
-   "notes": "wave-58: ASS/SSA muxer: header/extradata emission split at the Format line with trailer on write_trailer, Dialogue rewriting with %d-hours/%02d mm/ss/ms, ReadOrder sorting with forced trailer flush for gaps, line-ending normalization. Oracle: 2/2 fixtures remux BYTE-IDENTICAL; muxer edge tests cover synthetic [Events] header and out-of-order ReadOrder."
+   "notes": "wave-58: ASS/SSA muxer: header/extradata emission split at the Format line with trailer on write_trailer, Dialogue rewriting with %d-hours/%02d mm/ss/ms, ReadOrder sorting with forced trailer flush for gaps, line-ending normalization. Oracle: 2/2 fixtures remux BYTE-IDENTICAL; muxer edge tests cover synthetic [Events] header and out-of-order ReadOrder. wave-306: AssMuxer::ignore_readorder option added (default sorted by ReadOrder; ignore_readorder=1 emits in arrival order) - oracle verifies ffmpeg 9.1 output is byte-identical in both modes for out-of-order ASS packets."
   },
   {
    "c_file": "libavformat/ast.c",
@@ -24182,7 +24182,7 @@
    "rust_module": "rustmpeg-formats-subs/src/microdvd.rs",
    "status": "DONE",
    "oracle": "PASS",
-   "notes": "wave-58: MicroDVD demuxer: probe, fps line {1}{1}23.976 -> time_base 125/2997, {DEFAULT}{} extradata, frame-number PTS + duration from next event, queue sorted by PTS with duration fill and duplicate-drop (same PTS+payload), open-ended {40}{} -> duration -1, no start_time. Oracle: 4 fixtures (fps, style/extradata, open-ended, duplicates) probe/codecpar/packets exact vs ffprobe 9.1; corrupt never panics; remux byte-identical."
+   "notes": "wave-58: MicroDVD demuxer: probe, fps line {1}{1}23.976 -> time_base 125/2997, {DEFAULT}{} extradata, frame-number PTS + duration from next event, queue sorted by PTS with duration fill and duplicate-drop (same PTS+payload), open-ended {40}{} -> duration -1, no start_time. Oracle: 4 fixtures (fps, style/extradata, open-ended, duplicates) probe/codecpar/packets exact vs ffprobe 9.1; corrupt never panics; remux byte-identical. wave-306: MicroDvdDemuxer subfps option (with_frame_rate/set_frame_rate) - time bases 125/2997 default, 1001/30000, 1/25, 1/10 match ffprobe; ignored when the file has a leading fps line."
   },
   {
    "c_file": "libavformat/microdvdenc.c",
@@ -25944,9 +25944,9 @@
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
    "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-306: sbg.rs (formats-subs) - full literal port of SBG (SBaGen binaural beats): script lexer/parser, all options (-S/-E/-i/-p/-F/-L/-T/-m/-q/-r + sample_rate/frame_size/max_file_size), tone-set/block definitions and recursive expansion, cyclic 24h interval generation, synthesis descriptors, extradata, 12-byte LE64 ts + LE32 duration packets, ffwavesynth stream, seek/seek2. Oracle: 5 script fixtures match ffprobe 9.1 exactly (probe 33, codec ffwavesynth, 8000 Hz stereo, tb 1/8000, pts_wrap_bits 64, extradata lengths/CRC32, all 60 packet payload CRC32s) and options (16000 Hz, frame_size 1000, max_file_size EFBIG) verified. Limit: mixed absolute/relative timestamps use UTC SystemTime as NOW (no localtime_r); options are fields because the crate has no AVOption system. Scratch deleted."
   },
   {
    "c_file": "libavformat/sccdec.c",
@@ -27143,7 +27143,7 @@
    "rust_module": "rustmpeg-formats-subs/src/webvtt.rs",
    "status": "DONE",
    "oracle": "PASS",
-   "notes": "wave-58: WebVTT demuxer: WEBVTT probe (delimiter or EOF required), NOTE/STYLE/REGION blocks, cue ids, timestamps incl. '-' and '.5'->5ms, settings, packet pos = offset after consumed chunk, time_base 1/1000. Oracle: 3 fixtures (basic from srt, NOTE/STYLE/REGION+ids+settings+numeric id+hour stamps, UTF-8 BOM) packets exact."
+   "notes": "wave-58: WebVTT demuxer: WEBVTT probe (delimiter or EOF required), NOTE/STYLE/REGION blocks, cue ids, timestamps incl. '-' and '.5'->5ms, settings, packet pos = offset after consumed chunk, time_base 1/1000. Oracle: 3 fixtures (basic from srt, NOTE/STYLE/REGION+ids+settings+numeric id+hour stamps, UTF-8 BOM) packets exact. wave-306: WebVttDemuxer::kind option (subtitles/captions/descriptions/metadata -> dispositions 0/0x10000/0x20000/0x40000) matching ffprobe."
   },
   {
    "c_file": "libavformat/webvttenc.c",

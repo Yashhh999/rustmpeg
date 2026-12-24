@@ -1,8 +1,9 @@
 //! libavformat/assdec.c + assenc.c - ASS/SSA.
 //!
 //! Scope notes:
-//! - The `ignore_readorder` muxer option is not modelled (no option system
-//!   here); the upstream default (0) is used, so out-of-order Dialogue
+//! - The `ignore_readorder` muxer AVOption lives on [`AssMuxer::ignore_readorder`]
+//!   (default `false`, like upstream): when set, each Dialogue event is
+//!   flushed immediately even if its ReadOrder is out of order; otherwise
 //!   events are cached and emitted in ReadOrder order.
 //! - Extradata is exactly the C `AVBPrint header`: every line that is not a
 //!   Dialogue packet (including `[Script Info]`, style sections, comments,
@@ -358,6 +359,9 @@ pub struct AssMuxer {
     cache: Vec<DialogueLine>,
     ssa_mode: bool,
     trailer: Option<Vec<u8>>,
+    /// `ignore_readorder` AVOption (default `false`): write events immediately,
+    /// even if they are out of order.
+    pub ignore_readorder: bool,
 }
 
 impl AssMuxer {
@@ -508,7 +512,7 @@ impl OutputFormat for AssMuxer {
             .cache
             .partition_point(|d| d.readorder <= dialogue.readorder);
         self.cache.insert(idx, dialogue);
-        self.purge(io, false)
+        self.purge(io, self.ignore_readorder)
     }
 
     fn write_trailer(
