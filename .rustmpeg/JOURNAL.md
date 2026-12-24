@@ -4295,3 +4295,9 @@
 - AIFF: case-insensitive AIFC fourcc fallback (SOWT), exact-bps audio frame duration, full bits-per-sample table, ReplayGain export, corrected MONO/CHAN tag mappings, first-case-insensitive put_meta lookup. All new AIFC/ADPCM/5.0/ReplayGain/APIC fixtures match ffprobe and remux byte-identically.
 - Filters 68: bandpass, lowshelf, highshelf, tiltshelf, biquad -> the af_biquads.c family is now complete (88 oracle tests + 6 unit tests).
 - FLAC: full ID3v2 payload parsing with zlib-compressed frames, APIC/CHAP/PRIV, legacy COMM flag and the open_input merge rule; 4 new real fixtures match ffprobe in tag order (75 lib + 39 integration tests).
+
+## wave-329 - codec-core batch 8: blockdsp/bswapdsp/videodsp (2026-12-24)
+- [DONE] libavcodec/blockdsp.c, bswapdsp.c, videodsp.c -> rustmpeg-codec-core (oracle_core8, 8 tests; whole crate exit 0). Scratch deleted.
+- Oracle: gcc-compiled verbatim release/9.1 C harnesses (block/bswap/videodsp incl. 16-bit template) with embedded FNV transcripts.
+- Traps: fill_block_tab[0] is 16-wide and [1] 8-wide, h<=0 writes nothing; bswap is unconditional (not host-endian) and negative len does nothing, in-place needs *_in_place; emulated_edge_mc takes the full picture at (0,0) plus signed src_x/src_y and clamps per pixel; videodsp 8-bit for bpc<=8, 16-bit for bpc>=9, 16-bit dims in pixels but strides in bytes.
+- Limits: C reference callbacks only (no arch SIMD init overrides); negative row offsets panic instead of addressing before a slice.

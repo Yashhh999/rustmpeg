@@ -10,7 +10,9 @@ pub mod ac3;
 pub mod audio_frame_queue;
 pub mod audiodsp;
 pub mod avcodec;
+pub mod blockdsp;
 pub mod bsf;
+pub mod bswapdsp;
 pub mod cabac;
 pub mod canopus;
 pub mod codec_desc;
@@ -33,6 +35,7 @@ pub mod rl;
 pub mod traits;
 pub mod utils;
 pub mod version;
+pub mod videodsp;
 
 pub use codec_desc::{
     avcodec_descriptor_get, avcodec_descriptor_get_by_name, avcodec_descriptor_next,
