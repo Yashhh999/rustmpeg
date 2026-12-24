@@ -20,6 +20,7 @@ pub mod sbg;
 pub mod scc;
 pub mod srt;
 pub mod stl;
+pub mod subfile;
 pub mod subviewer;
 pub mod subviewer1;
 pub mod ttml;

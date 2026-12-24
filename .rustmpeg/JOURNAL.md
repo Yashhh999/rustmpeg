@@ -4215,3 +4215,9 @@
 - Oracle: new ffmpeg-generated itunes_hex.mp3 (iTunSMPB=" -0x0 +0x840 0X1C0 0x1F40") matches ffprobe (start_pts 675840, duration_ts 2560000, initial_padding 0x840); the option table output is compared byte-for-byte with `ffmpeg -h demuxer=mp3`, and usetoc=1 yields the 100-entry TOC and the reference seek pts 1006387.
 - Traps: %16llx width counts the sign and 0x prefix (leaving 14 hex digits); sscanf("0x") fails rather than yielding 0; av_opt_get for BOOL returns "true"/"false"; out-of-range BOOL set returns EINVAL, not ERANGE; offset 0 means not found.
 - Remaining limits: free-format packet splitting, whole-frame vs 1024-byte packet model, mp3_seek -1 generic fallback. Scratch deleted.
+
+## wave-314 - Subtitles: subfile protocol (2026-12-24)
+- [DONE] libavformat/subfile.c (+ the subfile, option-string parser from avio.c) -> formats-subs/src/subfile.rs (SubfileContext implementing AvioRead over a real format-core URLContext slave). 8 unit + 6 integration tests; the full crate exits 0.
+- Oracle: real ffmpeg 9.1 SRT/WebVTT files with subfile windows (start/end, end-only, reversed options, seek, size) match ffprobe packets and produce BYTE-IDENTICAL muxed SRT/WebVTT; error codes match ffmpeg (-22 for bad options or end<=start, -2 for a missing slave).
+- Traps: the separator is the byte after the first comma and parsing stops when key == p; end==0 becomes INT64_MAX and end<=start is rejected before opening the slave; av_opt_set accepts 0x14 and 10+0; the whitelist is checked against subfile before the default file whitelist for the slave; read returns EOF at the window end.
+- Limits: not registered in UrlProtocolRegistry (closed URLPrivData enum) - exposed as SubfileContext like data_uri; log output omitted.

@@ -26276,10 +26276,10 @@
    "c_file": "libavformat/subfile.c",
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-formats-subs/src/subfile.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-314: libavformat/subfile.c -> formats-subs/src/subfile.rs: the subfile protocol (SubfileOptions start/end, option string parse with the C memmove rewrite, SubfileContext open/read/seek/close implementing AvioRead, free functions) fed by a real rustmpeg-format-core URLContext slave opened with ffurl_open_whitelist. Oracle: ffmpeg-generated base.srt/base.vtt windows (start/end, end-only, reversed option order, seek, size, webvtt) match ffprobe 9.1 packets and the SRT/WebVTT mux output is BYTE-IDENTICAL; error cases match ffmpeg (-22 for bad/negative/unknown options or end<=start, -2 for a missing slave). 8 unit + 6 integration tests; full crate exit 0 (112 lib + all oracle suites). Traps: the separator is the byte after the first comma and parsing stops when key == p; end==0 becomes INT64_MAX and end<=start is checked BEFORE opening the slave; av_opt_set accepts 0x14 and expressions like 10+0; whitelist is checked against subfile before installing the default \"file\" for the slave; read returns AVERROR_EOF at the window end (adapter maps to Ok(0)). Limit: not registered in UrlProtocolRegistry (URLPrivData is a closed enum) - exposed as SubfileContext like data_uri; log output omitted."
   },
   {
    "c_file": "libavformat/subtitles.c",
