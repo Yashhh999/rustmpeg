@@ -66,10 +66,10 @@
 //! | `wav_deinit` | — | n/a (Rust drops the buffers) |
 //! | `peak_init_writer` | `WavMuxer::peak_init_writer` | yes |
 //! | `peak_write_frame` | `WavMuxer::peak_write_frame` | yes |
-//! | `peak_write_chunk` | `WavMuxer::peak_write_chunk` | yes (non-bitexact timestamp uses UTC, see below) |
-//! | `wav_write_header` | `WavMuxer::write_header` | yes for the local model (RIFF/RF64, ds64, fmt, `JUNK` for `RF64_AUTO`, fact, bext, peak init, LIST/INFO, data, `avpriv_set_pts_info`) |
+//! | `peak_write_chunk` | `WavMuxer::peak_write_chunk` | yes (non-bitexact timestamp uses UTC, see below; sets `wav->data = peak` when unset) |
+//! | `wav_write_header` | `WavMuxer::write_header` | yes for the local model (RIFF/RF64, ds64, fmt, `JUNK` for `RF64_AUTO`, fact, bext, peak init, LIST/INFO, data, `avpriv_set_pts_info`; every `ff_put_wav_header` failure maps to `AVERROR(ENOSYS)`) |
 //! | `wav_write_packet` | `WavMuxer::write_packet` | yes (payload, peak accumulation, min/max pts) |
-//! | `wav_write_trailer` | `WavMuxer::patch_trailer` (+ flush in `write_trailer`) | yes for the seekable model (data/RIFF size, fact, ds64 + fmt rewrite, peak chunk) |
+//! | `wav_write_trailer` | `WavMuxer::patch_trailer` (+ flush in `write_trailer`) | yes for the seekable model (data/RIFF size, fact, ds64 + fmt rewrite, peak chunk only when `peak_output` was allocated) |
 //! | muxer options (`write_bext`, `rf64`, peak) | `set_write_bext`, `set_rf64`, `set_write_peak`, `set_peak_block_size`, `set_peak_format`, `set_peak_ppv` | partial (setters instead of AVOptions) |
 //! | `start_guid`, `end_guid`, `w64_write_header`, `w64_write_trailer` | `rustmpeg-formats-w64` | elsewhere |
 //!

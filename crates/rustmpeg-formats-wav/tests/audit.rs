@@ -13,7 +13,21 @@
 //! ffmpeg ... -write_peak on   peak_on.wav
 //! ffmpeg ... -write_peak only peak_only.wav
 //! ffmpeg ... -write_peak on -peak_format 1 -peak_ppv 1 -peak_block_size 100 peak_on8.wav
+//! ffmpeg -f lavfi -i sine=frequency=440:sample_rate=8000:duration=0.01 \
+//!        -c:a pcm_s16le -fflags +bitexact -write_peak on   peak_on_80.wav
+//! ffmpeg -f lavfi -i sine=frequency=440:sample_rate=8000:duration=0.01 \
+//!        -c:a pcm_s16le -fflags +bitexact -write_peak only peak_only_80.wav
+//! ffmpeg -f lavfi -i sine=frequency=440:sample_rate=8000:duration=0.032 \
+//!        -c:a pcm_s16le -fflags +bitexact -write_peak on   peak_on_256.wav
 //! ```
+//!
+//! `peak_on_80.wav` (80 samples, less than the 256-sample peak block size) has
+//! no `levl` chunk at all, and `peak_only_80.wav` is just the 12-byte
+//! `RIFF`/`WAVE` header: upstream only calls `peak_write_chunk()` when
+//! `wav->peak_output` is non-NULL, and that buffer is allocated by the first
+//! complete `peak_write_frame()` during packet writing. `peak_on_256.wav`
+//! (exactly one peak block) checks that the chunk is written with no
+//! trailing partial frame.
 //!
 //! The `h_*` files are handcrafted RIFF headers: `h_f16le` (S32LE extradata
 //! 1), `h_f24le` (S24LE in 4-byte blocks), `h_xma1`, `h_heaac`
@@ -622,6 +636,97 @@ fn mux_peak_byte_identical_to_ffmpeg() {
             "peak mode {mode}: muxed WAV is not byte-identical to ffmpeg 9.1"
         );
     }
+}
+
+/// Peak envelope layout edge cases: upstream `wav_write_trailer()` writes the
+/// `levl` chunk only if `peak_output` was allocated (a complete peak frame
+/// was collected during `wav_write_packet`). With fewer samples than
+/// `peak_block_size`, `-write_peak on` emits no `levl` chunk and `-write_peak
+/// only` emits only the 12-byte RIFF/WAVE header; both must match ffmpeg 9.1
+/// byte for byte.
+#[test]
+fn mux_peak_incomplete_block_matches_ffmpeg() {
+    use rustmpeg_formats_wav::mux::{PEAK_FORMAT_UINT16, PEAK_ON, PEAK_ONLY};
+
+    let on_80 = include_bytes!("audit/peak_on_80.wav");
+    let only_80 = include_bytes!("audit/peak_only_80.wav");
+    let (data_off, data_len) = find_chunk(on_80, b"data").unwrap();
+    let payload_80 = &on_80[data_off..data_off + data_len];
+    let (dctx, _, _) = demux(on_80);
+    let par = dctx.streams[0].codecpar.clone();
+    let tb = AVRational::new(1, 8000);
+
+    // PEAK_ON with 80 samples (< 256): no levl chunk; output is the regular
+    // 44-byte header + 160-byte data payload.
+    for (mode, oracle) in [
+        (PEAK_ON, on_80.as_slice()),
+        (PEAK_ONLY, only_80.as_slice()),
+    ] {
+        let mut ctx = AVFormatContext::new("out.wav");
+        {
+            let st = ctx.new_stream();
+            st.codecpar = par.clone();
+            st.time_base = tb;
+        }
+        ctx.flags |= rustmpeg_format_core::context::flags::BITEXACT;
+        let mut mux = WavMuxer::new();
+        mux.set_write_peak(mode);
+        mux.set_peak_format(PEAK_FORMAT_UINT16);
+        mux.set_peak_ppv(2);
+        mux.set_peak_block_size(256);
+        let mut io = MemoryIo::new_writable();
+        mux.write_header(&mut ctx, &mut io).expect("write_header");
+        let mut pkt = AVPacket::new(payload_80);
+        pkt.pts = 0;
+        pkt.dts = 0;
+        pkt.duration = 80;
+        pkt.time_base = tb;
+        mux.write_packet(&mut ctx, &mut io, &pkt).expect("write_packet");
+        mux.write_trailer(&mut ctx, &mut io).expect("write_trailer");
+        let mut out = io.into_bytes();
+        mux.patch_trailer(&mut out, &par, tb).expect("patch_trailer");
+        assert!(
+            !out.windows(4).any(|w| w == b"levl"),
+            "peak mode {mode} with no complete peak block must not write levl"
+        );
+        assert_eq!(
+            out, oracle,
+            "peak mode {mode} with 80 samples is not byte-identical to ffmpeg 9.1"
+        );
+    }
+
+    // Exactly one peak block (256 samples): levl is written with one frame.
+    let oracle_256 = include_bytes!("audit/peak_on_256.wav");
+    let (data_off, data_len) = find_chunk(oracle_256, b"data").unwrap();
+    let payload_256 = &oracle_256[data_off..data_off + data_len];
+    let mut ctx = AVFormatContext::new("out.wav");
+    {
+        let st = ctx.new_stream();
+        st.codecpar = par.clone();
+        st.time_base = tb;
+    }
+    ctx.flags |= rustmpeg_format_core::context::flags::BITEXACT;
+    let mut mux = WavMuxer::new();
+    mux.set_write_peak(PEAK_ON);
+    let mut io = MemoryIo::new_writable();
+    mux.write_header(&mut ctx, &mut io).expect("write_header");
+    let mut pkt = AVPacket::new(payload_256);
+    pkt.pts = 0;
+    pkt.dts = 0;
+    pkt.duration = 256;
+    pkt.time_base = tb;
+    mux.write_packet(&mut ctx, &mut io, &pkt).expect("write_packet");
+    mux.write_trailer(&mut ctx, &mut io).expect("write_trailer");
+    let mut out = io.into_bytes();
+    mux.patch_trailer(&mut out, &par, tb).expect("patch_trailer");
+    assert!(
+        out.windows(4).any(|w| w == b"levl"),
+        "one complete peak block must write levl"
+    );
+    assert_eq!(
+        out, oracle_256,
+        "peak_on_256.wav is not byte-identical to ffmpeg 9.1"
+    );
 }
 
 /// `ff_pcm_read_seek()` oracle values: for `h_adpcm_ms_4ch` (block_align

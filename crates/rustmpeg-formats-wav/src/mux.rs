@@ -62,6 +62,12 @@ pub struct WavMuxState {
     pub peak_num_frames: u32,
     /// Serialized peak frames (the `levl` payload after its fixed fields).
     pub peak_outbuf: Vec<u8>,
+    /// Whether upstream's `peak_output` buffer has been allocated. In
+    /// `peak_write_frame()` the buffer is allocated by `av_fast_realloc()`;
+    /// `wav_write_trailer()` only calls `peak_write_chunk()` when
+    /// `wav_write_peak && wav->peak_output`, so no `levl` chunk is written
+    /// when no complete peak frame was collected during packets.
+    pub peak_output_allocated: bool,
     /// Bytes contributed by one peak frame (`channels * bps * ppv`).
     pub size_increment: u32,
     /// Samples accumulated into the current peak frame.
@@ -99,6 +105,7 @@ impl Default for WavMuxState {
             peak_maxneg: Vec::new(),
             peak_num_frames: 0,
             peak_outbuf: Vec::new(),
+            peak_output_allocated: false,
             size_increment: 0,
             peak_block_pos: 0,
             peak_channel: 0,
@@ -392,6 +399,8 @@ impl WavMuxer {
             self.state.write_peak = PEAK_OFF;
             return Err(averror(34)); // AVERROR(ERANGE)
         }
+        // av_fast_realloc() has now allocated wav->peak_output (non-NULL).
+        self.state.peak_output_allocated = true;
         for c in 0..self.state.peak_maxpos.len() {
             self.state.peak_maxneg[c] = self.state.peak_maxneg[c].wrapping_neg();
             if self.state.peak_bps == 2 && self.state.peak_format == PEAK_FORMAT_UINT8 {
@@ -473,6 +482,8 @@ impl WavMuxer {
         } else {
             peak_timestamp()
         };
+        // ff_start_tag(pb, "levl") returns the position after tag + size.
+        let peak_payload_pos = AvioWrite::avio_tell(io) + 8;
         let mut scratch = MemoryIo::new_writable();
         scratch.avio_write(b"levl")?;
         wl32(&mut scratch, u32::MAX)?;
@@ -490,6 +501,10 @@ impl WavMuxer {
         scratch.avio_write(&self.state.peak_outbuf)?;
         end_tag(&mut scratch, start)?;
         io.avio_write(scratch.as_bytes())?;
+        // if (!wav->data) wav->data = peak;
+        if self.state.data_pos == 0 {
+            self.state.data_pos = peak_payload_pos;
+        }
         Ok(())
     }
 
@@ -521,7 +536,7 @@ impl WavMuxer {
         if self.state.write_peak != PEAK_ONLY && data_size < i64::from(u32::MAX) {
             end_tag(&mut io, self.state.data_pos)?;
         }
-        if self.state.write_peak != PEAK_OFF {
+        if self.state.write_peak != PEAK_OFF && self.state.peak_output_allocated {
             if let Err(e) = self.peak_write_chunk(&mut io) {
                 ret = Err(e);
             }
@@ -751,11 +766,11 @@ impl OutputFormat for WavMuxer {
             // into a scratch buffer first so the size precedes it (identical
             // bytes to upstream's seek-back patching).
             let mut scratch = MemoryIo::new_writable();
-            // wav_write_header maps a failed ff_put_wav_header to AVERROR(ENOSYS).
+            // wav_write_header maps any failed ff_put_wav_header (< 0) to
+            // AVERROR(ENOSYS), discarding the specific error code.
             let put_len = match self.put_wav_header(&mut scratch, &par_snapshot) {
                 Ok(n) => n,
-                Err(-1) => return Err(averror(38)),
-                Err(e) => return Err(e),
+                Err(_) => return Err(averror(38)),
             };
             Self::write_fourcc(io, b"fmt ")?;
             let fmt_size = put_len as u32;
@@ -1121,6 +1136,85 @@ mod tests {
             mux.write_header(&mut ctx, &mut io).unwrap_err(),
             rustmpeg_util::averror(22)
         );
+    }
+
+    #[test]
+    fn write_header_maps_put_wav_header_error_to_enosys() {
+        // wav_write_header maps every negative ff_put_wav_header result to
+        // AVERROR(ENOSYS), even when ff_put_wav_header returned EINVAL.
+        let mut ctx = AVFormatContext::new("out.wav");
+        {
+            let st = ctx.new_stream();
+            st.codecpar = AVCodecParameters::new(AVMEDIA_TYPE_AUDIO, AV_CODEC_ID_ADPCM_SWF);
+            st.codecpar.codec_tag = 0x5346;
+            st.codecpar.sample_rate = 8000;
+            st.codecpar.ch_layout = ChannelLayout {
+                mask: 0,
+                nb_channels: 1,
+            };
+            st.codecpar.block_align = 0;
+        }
+        let mut io = MemoryIo::new_writable();
+        let mut mux = WavMuxer::new();
+        assert_eq!(
+            mux.write_header(&mut ctx, &mut io).unwrap_err(),
+            averror(38)
+        );
+    }
+
+    #[test]
+    fn peak_chunk_requires_complete_peak_frame() {
+        let par = {
+            let mut par = AVCodecParameters::new(AVMEDIA_TYPE_AUDIO, AV_CODEC_ID_PCM_S16LE);
+            par.codec_tag = 0x0001;
+            par.sample_rate = 8000;
+            par.block_align = 2;
+            par.ch_layout = ChannelLayout {
+                mask: 0,
+                nb_channels: 1,
+            };
+            par
+        };
+        let tb = AVRational::new(1, 8000);
+        let run = |mode: i32, samples: usize| -> Vec<u8> {
+            let mut ctx = AVFormatContext::new("out.wav");
+            {
+                let st = ctx.new_stream();
+                st.codecpar = par.clone();
+                st.time_base = tb;
+            }
+            ctx.flags |= rustmpeg_format_core::context::flags::BITEXACT;
+            let mut mux = WavMuxer::new();
+            mux.set_write_peak(mode);
+            let mut io = MemoryIo::new_writable();
+            mux.write_header(&mut ctx, &mut io).unwrap();
+            let payload = vec![0u8; samples * 2];
+            let mut pkt = AVPacket::new(&payload);
+            pkt.pts = 0;
+            pkt.dts = 0;
+            pkt.duration = samples as i64;
+            pkt.time_base = tb;
+            mux.write_packet(&mut ctx, &mut io, &pkt).unwrap();
+            mux.write_trailer(&mut ctx, &mut io).unwrap();
+            let mut out = io.into_bytes();
+            mux.patch_trailer(&mut out, &par, tb).unwrap();
+            out
+        };
+        // 80 samples < peak_block_size 256: no peak frame was written during
+        // packets, so peak_output is still NULL and no levl chunk is emitted.
+        let on80 = run(PEAK_ON, 80);
+        assert_eq!(on80.len(), 44 + 160);
+        assert!(!on80.windows(4).any(|w| w == b"levl"));
+        // PEAK_ONLY with 80 samples: only the 12-byte RIFF/WAVE header;
+        // wav->data is then set to the peak position by peak_write_chunk,
+        // but no chunk exists here because peak_output was never allocated.
+        let only80 = run(PEAK_ONLY, 80);
+        assert_eq!(only80.len(), 12);
+        assert_eq!(&only80[0..4], b"RIFF");
+        assert_eq!(&only80[8..12], b"WAVE");
+        // 256 samples fills one peak block during write_packet.
+        let on256 = run(PEAK_ON, 256);
+        assert!(on256.windows(4).any(|w| w == b"levl"));
     }
 
     #[test]
