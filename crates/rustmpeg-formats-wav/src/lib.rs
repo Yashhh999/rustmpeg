@@ -70,7 +70,7 @@
 //! | `wav_write_header` | `WavMuxer::write_header` | yes for the local model (RIFF/RF64, ds64, fmt, `JUNK` for `RF64_AUTO`, fact, bext, peak init, LIST/INFO, data, `avpriv_set_pts_info`; every `ff_put_wav_header` failure maps to `AVERROR(ENOSYS)`) |
 //! | `wav_write_packet` | `WavMuxer::write_packet` | yes (payload, peak accumulation, min/max pts) |
 //! | `wav_write_trailer` | `WavMuxer::patch_trailer` (+ flush in `write_trailer`) | yes for the seekable model (data/RIFF size, fact, ds64 + fmt rewrite, peak chunk only when `peak_output` was allocated) |
-//! | muxer options (`write_bext`, `rf64`, peak) | `set_write_bext`, `set_rf64`, `set_write_peak`, `set_peak_block_size`, `set_peak_format`, `set_peak_ppv` | partial (setters instead of AVOptions) |
+//! | muxer options (`write_bext`, `rf64`, peak) | `set_write_bext`, `set_rf64`, `set_write_peak`, `set_peak_block_size`, `set_peak_format`, `set_peak_ppv`, `set_strict_std_compliance` | partial (setters instead of AVOptions) |
 //! | `start_guid`, `end_guid`, `w64_write_header`, `w64_write_trailer` | `rustmpeg-formats-w64` | elsewhere |
 //!
 //! ## riffdec.c
@@ -92,7 +92,7 @@
 //! |---|---|---|
 //! | `ff_start_tag` | `mux::start_tag` (and inline in `riff_info`/`bext`) | yes |
 //! | `ff_end_tag` | `mux::end_tag` (and inline in `riff_info`/`bext`) | yes |
-//! | `ff_put_wav_header` | `WavMuxer::put_wav_header` | yes for the local parameter model (`HEAAC`, G.723.1, GSM_MS/ADPCM_IMA_WAV extradata, ADPCM byte rates, extensible mask rules, EAC3/DFPWM GUID, ADTS tag check; `flags`/strict-compliance arguments not modelled) |
+//! | `ff_put_wav_header` | `WavMuxer::put_wav_header_with_flags` (`put_wav_header` = flags 0) | yes (`HEAAC`, G.723.1, GSM_MS/ADPCM_IMA_WAV extradata, ADPCM byte rates, EAC3/DFPWM GUID, ADTS tag check, `FF_PUT_WAV_HEADER_FORCE_WAVEFORMATEX` / `FF_PUT_WAV_HEADER_SKIP_CHANNELMASK`, and the `s->strict_std_compliance < FF_COMPLIANCE_NORMAL` channel-mask rule via `WavMuxer::set_strict_std_compliance`) |
 //! | `ff_put_bmp_header` | `rustmpeg-formats-avi`, `rustmpeg-formats-asf` | elsewhere (video BITMAPINFOHEADER) |
 //! | `ff_parse_specific_params` | `rustmpeg-formats-nut`, `rustmpeg-formats-avi` | elsewhere (not used by WAV) |
 //! | `ff_riff_write_info_tag` | `riff_info::riff_write_info_tag` | yes |
@@ -127,8 +127,13 @@
 //! * `AVChannelLayout` is [`rustmpeg_codec_core::codec_par::ChannelLayout`]
 //!   (mask + channel count, no `order`): mono/stereo detection in
 //!   `put_wav_header` treats mask 0 as the default native layout.
-// * No AVOption system: demuxer/muxer options are setters on the contexts.
-// * `AvioRead` is always seekable, so wavdec's non-seekable branches are
+//! * No AVOption system: demuxer/muxer options are setters on the contexts.
+//! * `AVFormatContext.strict_std_compliance` is not a field of the local
+//!   context, so [`WavMuxer::set_strict_std_compliance`] carries it (default
+//!   `FF_COMPLIANCE_NORMAL` = 0). `ff_put_wav_header`'s `flags` argument is
+//!   exposed through [`WavMuxer::put_wav_header_with_flags`]
+//!   (`put_wav_header` passes 0, like `wavenc.c`).
+//! * `AvioRead` is always seekable, so wavdec's non-seekable branches are
 //!   unreachable; `AvioWrite` cannot seek, so the seekable half of
 //!   `wav_write_trailer` lives in [`WavMuxer::patch_trailer`].
 //! * `AVStreamInternal` fields (`request_probe`, `need_parsing`, `cur_dts`)

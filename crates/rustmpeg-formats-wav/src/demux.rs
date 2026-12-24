@@ -1003,10 +1003,14 @@ impl InputFormat for WavDemuxer {
                 if self.state.smv_block_size == 0 {
                     return Err(AVERROR_INVALIDDATA);
                 }
-                // avpriv_set_pts_info(vst, 32, 1, avio_rl24(pb))
+                // avpriv_set_pts_info(vst, 32, 1, avio_rl24(pb)): an invalid
+                // timebase (rate 0) is ignored and leaves the stream's
+                // default time_base and pts_wrap_bits untouched.
                 let rate = Self::read_u24_le(io) as i32;
-                ctx.streams[vst].time_base = AVRational::new(1, rate);
-                ctx.streams[vst].pts_wrap_bits = 32;
+                if rate > 0 {
+                    ctx.streams[vst].time_base = AVRational::new(1, rate);
+                    ctx.streams[vst].pts_wrap_bits = 32;
+                }
                 ctx.streams[vst].duration = i64::from(Self::read_u24_le(io));
                 let _ = Self::read_u24_le(io);
                 let _ = Self::read_u24_le(io);
@@ -1903,6 +1907,42 @@ mod tests {
             demux.read_header(&mut ctx, &mut io).unwrap_err(),
             AVERROR_INVALIDDATA
         );
+    }
+
+    #[test]
+    fn smv0_zero_frame_rate_is_ignored() {
+        // avpriv_set_pts_info(vst, 32, 1, 0) logs an error and leaves the
+        // stream's time_base and pts_wrap_bits at their defaults.
+        let fmt = fmt_payload(1, 1, 16, 16000, 2);
+        let data = [0u8; 16];
+        let mut smv = Vec::new();
+        smv.push(0); // version
+        for v in [320u32, 240, 12, 0, 32, 0, 100, 0, 0, 2] {
+            smv.extend_from_slice(&v.to_le_bytes()[..3]);
+        }
+        let mut payload = smv;
+        payload.resize(payload.len() + 32, 0);
+        let mut body = Vec::new();
+        body.extend_from_slice(b"WAVE");
+        for (tag, p) in [(&b"fmt "[..], &fmt[..]), (&b"data"[..], &data[..])] {
+            body.extend_from_slice(tag);
+            body.extend_from_slice(&(p.len() as u32).to_le_bytes());
+            body.extend_from_slice(p);
+        }
+        body.extend_from_slice(b"SMV0");
+        body.extend_from_slice(&mktag(b'0', b'2', b'0', b'0').to_le_bytes());
+        body.extend_from_slice(&payload);
+        let mut wav = Vec::new();
+        wav.extend_from_slice(b"RIFF");
+        wav.extend_from_slice(&(body.len() as u32).to_le_bytes());
+        wav.extend_from_slice(&body);
+
+        let (ctx, _, _) = header_of(&wav);
+        let vst = &ctx.streams[1];
+        assert_eq!(vst.codecpar.codec_id, AV_CODEC_ID_SMVJPEG);
+        assert_eq!(vst.time_base, AVRational::new(0, 1));
+        assert_eq!(vst.pts_wrap_bits, 33); // avformat_new_stream default
+        assert_eq!(vst.duration, 100);
     }
 
     #[test]

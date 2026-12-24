@@ -104,12 +104,88 @@
 //! Stream durations are wavdec.c's `sample_count` (`ffprobe duration_ts`);
 //! `meta_generic.wav` is also the byte-exact mux oracle: our muxer + the
 //! seekable size patch must reproduce the file ffmpeg wrote.
+//!
+//! # RF64_AUTO / peak / HEAAC / strict-compliance oracle fixtures
+//!
+//! All of these were written by the system ffmpeg 9.1 with the same 0.05 s
+//! (or 0.3 s) 440 Hz 8 kHz sine and `-fflags +bitexact` so the peak chunk's
+//! ASCII timestamp is zeroed:
+//!
+//! ```text
+//! ffmpeg -f lavfi -i sine=frequency=440:sample_rate=8000:duration=0.3 \
+//!   -af "asetpts=if(gt(N,0),PTS+4294967296,PTS)" -c:a pcm_alaw -ac 1 \
+//!   -fflags +bitexact -rf64 auto rf64/rf64_auto_fact.wav
+//! ffmpeg ... -c:a pcm_s16le -ac 1 -fflags +bitexact -write_peak on \
+//!   -rf64 auto rf64/rf64_auto_peak.wav
+//! ffmpeg ... -c:a pcm_s16le -ac 1 -fflags +bitexact -write_peak on \
+//!   -rf64 always rf64/rf64_always_peak.wav
+//! ffmpeg ... -c:a pcm_u8 -ac 1 -fflags +bitexact -write_peak on \
+//!   -peak_format 1 -peak_ppv 2 -rf64 auto rf64/rf64_auto_8bitpeak.wav
+//! ffmpeg ... -c:a pcm_s16le -ac 1 -fflags +bitexact -write_peak only \
+//!   -rf64 auto rf64/rf64_auto_peakonly.wav
+//! ffmpeg ... -c:a aac -ac 2 -fflags +bitexact -tag:a 0x1610 \
+//!   heaac/heaac_1610.wav
+//! ffmpeg ... -c:a pcm_s16le -channel_layout downmix -strict 0 \
+//!   -fflags +bitexact strict/layout_downmix_normal.wav
+//! ffmpeg ... -c:a pcm_s16le -channel_layout downmix -strict -2 \
+//!   -fflags +bitexact strict/layout_downmix_unofficial.wav
+//! ffmpeg ... -c:a pcm_s16le -ac 2 -fflags +bitexact -write_peak on \
+//!   peak/peak_stereo.wav
+//! ffmpeg ... -c:a pcm_u8 -ac 1 -fflags +bitexact -write_peak on \
+//!   -peak_format 1 -peak_ppv 1 peak/peak_u8.wav
+//! ffmpeg ... -c:a pcm_s16le -ac 1 -fflags +bitexact -write_peak on \
+//!   -peak_format 1 -peak_ppv 2 peak/peak_s16_fmt1_ppv2.wav
+//! ffmpeg ... -c:a pcm_s16le -ac 1 -fflags +bitexact -write_peak on \
+//!   -peak_ppv 1 -peak_block_size 100 peak/peak_ppv1.wav
+//! ```
+//!
+//! ffprobe 9.1 values and what each file exercises:
+//!
+//! * `rf64/rf64_auto_fact.wav` (`pcm_alaw`, 8000 Hz, 1 ch, `duration_ts`
+//!   2400, size 2494): `RF64_AUTO` with a `fact` count above `UINT32_MAX`.
+//!   The tiny file is still written as RF64 because ds64 sample count is
+//!   `4294969696` (0x100000960) > `UINT32_MAX`; `fact` and the on-disk `data`
+//!   size are `0xFFFFFFFF`, ds64 data size is 2400. This is the
+//!   `wav_write_trailer` fact-overflow branch that rewrites `fmt`+`JUNK`
+//!   into `ds64`+`fmt`.
+//! * `rf64/rf64_auto_peak.wav` (s16le, 8000 Hz, 1 ch, `duration_ts` 400,
+//!   size 1016): `-rf64 auto -write_peak on` stays plain RIFF with the
+//!   36-byte `JUNK` reservation after `fmt ` and the `levl` chunk after
+//!   `data`.
+//! * `rf64/rf64_always_peak.wav` (same stream, size 1016): `-rf64 always
+//!   -write_peak on`, ds64 riff/data/sample sizes 1008/800/400, `levl`
+//!   chunk after `data`, data size field `0xFFFFFFFF`.
+//! * `rf64/rf64_auto_8bitpeak.wav` (`pcm_u8`, 8000 Hz, 1 ch,
+//!   `duration_ts` 400, size 612): `RF64_AUTO` + 8-bit peak (`peak_format 1`,
+//!   `peak_ppv 2`), stays RIFF with `JUNK`.
+//! * `rf64/rf64_auto_peakonly.wav` (size 148): `-rf64 auto -write_peak only`;
+//!   `wav_init` downgrades `RF64_AUTO` to `NEVER`, so there is no fmt/data
+//!   and the file is `RIFF`/`WAVE` + `levl` only.
+//! * `heaac/heaac_1610.wav` (codec aac, tag 0x1610, 48000 Hz, 2 ch,
+//!   `duration_ts` 3424, size 454): HEAACWAVEFORMAT mux oracle (`cbSize` =
+//!   extradata + 12, `wPayloadType` 0 for raw).
+//! * `strict/layout_downmix_normal.wav` and
+//!   `strict/layout_downmix_unofficial.wav` (pcm_s16le, 8000 Hz, 2 ch,
+//!   `duration_ts` 400, size 1668): `-strict 0` writes `dwChannelMask = 0`
+//!   for the 0x60000000 "downmix" layout; `-strict -2` writes
+//!   0x60000000. ffprobe reports `channel_layout=downmix` only for the
+//!   latter. ffmpeg's `ff_put_wav_header` writes a mask >= 0x40000 only when
+//!   `strict_std_compliance < FF_COMPLIANCE_NORMAL` (or with
+//!   `FF_PUT_WAV_HEADER_SKIP_CHANNELMASK` unset).
+//! * `peak/peak_stereo.wav`, `peak/peak_u8.wav`,
+//!   `peak/peak_s16_fmt1_ppv2.wav`, `peak/peak_ppv1.wav`: peak envelope
+//!   variants (stereo accumulation, 8-bit PCM peak, uint8/ppv2 on 16-bit
+//!   audio with `/256`, uint16/ppv1 with block size 100).
 
 use rustmpeg_codec_core::codec_id::*;
 use rustmpeg_codec_core::codec_par::{AVCodecParameters, ChannelLayout};
 use rustmpeg_format_core::avio::MemoryIo;
 use rustmpeg_format_core::context::{disposition, AVFormatContext, InputFormat, OutputFormat};
-use rustmpeg_formats_wav::mux::patch_sizes;
+use rustmpeg_formats_wav::mux::{
+    patch_sizes, FF_COMPLIANCE_EXPERIMENTAL, FF_COMPLIANCE_NORMAL, FF_COMPLIANCE_STRICT,
+    FF_COMPLIANCE_UNOFFICIAL, PEAK_FORMAT_UINT16, PEAK_FORMAT_UINT8, PEAK_ON, PEAK_ONLY,
+    RF64_ALWAYS, RF64_AUTO,
+};
 use rustmpeg_formats_wav::{WavDemuxer, WavMuxer};
 use rustmpeg_util::opt::{av_dict_set, AVDictionary};
 use rustmpeg_util::{AVERROR_EOF, AVERROR_INVALIDDATA, AVPacket, AVRational, AV_NOPTS_VALUE, AV_SAMPLE_FMT_S16};
@@ -900,4 +976,362 @@ fn demux_id3_v23_and_lowercase_chunk_matches_ffprobe() {
             vec![(128, 0, 0, 64, 44)]
         );
     }
+}
+
+/// `(riff_size, data_size, sample_count)` from a `ds64` chunk payload.
+fn ds64_fields(bytes: &[u8]) -> Option<(u64, u64, u64)> {
+    find_chunk(bytes, b"ds64").map(|(o, _)| {
+        (
+            u64::from_le_bytes(bytes[o..o + 8].try_into().unwrap()),
+            u64::from_le_bytes(bytes[o + 8..o + 16].try_into().unwrap()),
+            u64::from_le_bytes(bytes[o + 16..o + 24].try_into().unwrap()),
+        )
+    })
+}
+
+/// Demux an ffmpeg-produced WAV/RF64 fixture and remux it with the given muxer
+/// configuration. The packet duration is taken from the `fact` chunk (or the
+/// `ds64` sample count when `fact` is the RF64 `-1` placeholder, else the
+/// demuxed stream duration), exactly like the muxer's input.
+fn remux_fixture(bytes: &[u8], configure: impl FnOnce(&mut WavMuxer)) -> Vec<u8> {
+    let (ctx, _, _) = demux(bytes);
+    let par = ctx.streams[0].codecpar.clone();
+    let tb = ctx.streams[0].time_base;
+    let (data_off, data_size_on_disk) = find_chunk(bytes, b"data").expect("data chunk");
+    let data_size = if data_size_on_disk == u32::MAX as usize {
+        ds64_fields(bytes).expect("ds64").1 as usize
+    } else {
+        data_size_on_disk
+    };
+    let payload = &bytes[data_off..data_off + data_size];
+    let fact = find_chunk(bytes, b"fact").map(|(o, _)| {
+        u64::from_le_bytes([bytes[o], bytes[o + 1], bytes[o + 2], bytes[o + 3], 0, 0, 0, 0])
+    });
+    let duration = match fact {
+        Some(v) if v != u64::from(u32::MAX) => v as i64,
+        Some(_) => ds64_fields(bytes).expect("ds64 sample count").2 as i64,
+        None => match ds64_fields(bytes) {
+            Some((_, _, sc)) => sc as i64,
+            None => ctx.streams[0].duration,
+        },
+    };
+
+    let mut c2 = AVFormatContext::new("out.wav");
+    c2.metadata = ctx.metadata.clone();
+    {
+        let st = c2.new_stream();
+        st.codecpar = par.clone();
+        st.time_base = tb;
+    }
+    c2.flags |= rustmpeg_format_core::context::flags::BITEXACT;
+    let mut mux = WavMuxer::new();
+    configure(&mut mux);
+    let mut io = MemoryIo::new_writable();
+    mux.write_header(&mut c2, &mut io).expect("write_header");
+    let mut pkt = AVPacket::new(payload);
+    pkt.pts = 0;
+    pkt.dts = 0;
+    pkt.duration = duration;
+    pkt.time_base = tb;
+    mux.write_packet(&mut c2, &mut io, &pkt).expect("write_packet");
+    mux.write_trailer(&mut c2, &mut io).expect("write_trailer");
+    let mut out = io.into_bytes();
+    mux.patch_trailer(&mut out, &par, tb).expect("patch_trailer");
+    out
+}
+
+/// `rf64/rf64_auto_fact.wav`: `-rf64 auto` with a `fact` sample count above
+/// `UINT32_MAX` forces the RF64 rewrite even though the file is tiny; the
+/// rewritten header is `RF64` + 28-byte `ds64` and the `fmt ` chunk moves
+/// after `ds64` (overwriting the reserved `JUNK`).
+#[test]
+fn mux_rf64_auto_fact_overflow_byte_identical_to_ffmpeg() {
+    let oracle = include_bytes!("rf64/rf64_auto_fact.wav");
+    assert_eq!(&oracle[0..4], b"RF64");
+    assert_eq!(&oracle[8..12], b"WAVE");
+    assert_eq!(&oracle[12..16], b"ds64");
+    let (riff, data, samples) = ds64_fields(oracle).expect("ds64");
+    assert_eq!(riff, oracle.len() as u64 - 8);
+    assert_eq!(data, 2400);
+    assert_eq!(samples, 4_294_969_696);
+    assert!(samples > u64::from(u32::MAX));
+    let (fact_off, fact_size) = find_chunk(oracle, b"fact").expect("fact");
+    assert_eq!(fact_size, 4);
+    assert_eq!(&oracle[fact_off..fact_off + 4], &u32::MAX.to_le_bytes());
+    let (data_off, data_size) = find_chunk(oracle, b"data").expect("data");
+    assert_eq!(data_size as u32, u32::MAX);
+    assert_eq!(data_off as u64 + data, oracle.len() as u64);
+
+    let (ctx, _, _) = demux(oracle);
+    assert_eq!(ctx.streams[0].codecpar.codec_id, AV_CODEC_ID_PCM_ALAW);
+    assert_eq!(ctx.streams[0].codecpar.sample_rate, 8000);
+    assert_eq!(ctx.streams[0].codecpar.ch_layout.nb_channels, 1);
+    // wavdec recomputes the exact-bit PCM count from data size: 2400*8/8.
+    assert_eq!(ctx.streams[0].duration, 2400);
+
+    let out = remux_fixture(oracle, |mux| mux.set_rf64(RF64_AUTO));
+    assert_eq!(
+        out, oracle,
+        "RF64_AUTO fact-overflow WAV is not byte-identical to ffmpeg 9.1"
+    );
+
+    // Without RF64_AUTO (default RF64_NEVER) the same input stays RIFF and
+    // only keeps the first u32 of the sample count in `fact`.
+    let out = remux_fixture(oracle, |_| {});
+    assert_eq!(&out[0..4], b"RIFF");
+}
+
+/// `rf64/rf64_auto_peak.wav`: `-rf64 auto -write_peak on` on a small file
+/// stays RIFF, keeps the 36-byte `JUNK` reservation and appends `levl` after
+/// `data`.
+#[test]
+fn mux_rf64_auto_peak_byte_identical_to_ffmpeg() {
+    let oracle = include_bytes!("rf64/rf64_auto_peak.wav");
+    assert_eq!(&oracle[0..4], b"RIFF");
+    assert!(find_chunk(oracle, b"JUNK").is_some());
+    assert!(find_chunk(oracle, b"levl").is_some());
+    let (ctx, _, _) = demux(oracle);
+    assert_eq!(ctx.streams[0].duration, 400);
+    let out = remux_fixture(oracle, |mux| {
+        mux.set_rf64(RF64_AUTO);
+        mux.set_write_peak(PEAK_ON);
+    });
+    assert_eq!(
+        out, oracle,
+        "RF64_AUTO peak WAV is not byte-identical to ffmpeg 9.1"
+    );
+}
+
+/// `rf64/rf64_always_peak.wav`: ds64 + `fmt ` rewrite in the trailer with a
+/// `levl` chunk after the data.
+#[test]
+fn mux_rf64_always_peak_byte_identical_to_ffmpeg() {
+    let oracle = include_bytes!("rf64/rf64_always_peak.wav");
+    assert_eq!(&oracle[0..4], b"RF64");
+    let (riff, data, samples) = ds64_fields(oracle).expect("ds64");
+    assert_eq!(riff, oracle.len() as u64 - 8);
+    assert_eq!(data, 800);
+    assert_eq!(samples, 400);
+    // `find_chunk` cannot walk past a 0xFFFFFFFF data size, so scan raw.
+    assert!(oracle.windows(4).any(|w| w == b"levl"));
+    let out = remux_fixture(oracle, |mux| {
+        mux.set_rf64(RF64_ALWAYS);
+        mux.set_write_peak(PEAK_ON);
+    });
+    assert_eq!(
+        out, oracle,
+        "RF64_ALWAYS peak WAV is not byte-identical to ffmpeg 9.1"
+    );
+}
+
+/// `rf64/rf64_auto_8bitpeak.wav`: `RF64_AUTO` + `peak_format 1` + `peak_ppv
+/// 2` on 8-bit PCM (`peak_bps == 1`, no `/256` scaling).
+#[test]
+fn mux_rf64_auto_8bit_peak_byte_identical_to_ffmpeg() {
+    let oracle = include_bytes!("rf64/rf64_auto_8bitpeak.wav");
+    assert_eq!(&oracle[0..4], b"RIFF");
+    assert!(find_chunk(oracle, b"JUNK").is_some());
+    let (ctx, _, _) = demux(oracle);
+    assert_eq!(ctx.streams[0].codecpar.codec_id, AV_CODEC_ID_PCM_U8);
+    let out = remux_fixture(oracle, |mux| {
+        mux.set_rf64(RF64_AUTO);
+        mux.set_write_peak(PEAK_ON);
+        mux.set_peak_format(PEAK_FORMAT_UINT8);
+        mux.set_peak_ppv(2);
+    });
+    assert_eq!(
+        out, oracle,
+        "RF64_AUTO 8-bit peak WAV is not byte-identical to ffmpeg 9.1"
+    );
+}
+
+/// `rf64/rf64_auto_peakonly.wav`: `wav_init` silently turns `RF64_AUTO` into
+/// `RF64_NEVER` for peak-only output, so the file is `RIFF`/`WAVE` followed
+/// by the `levl` chunk only (no `fmt `, no `data`).
+#[test]
+fn mux_rf64_auto_peakonly_byte_identical_to_ffmpeg() {
+    let oracle = include_bytes!("rf64/rf64_auto_peakonly.wav");
+    assert_eq!(&oracle[0..4], b"RIFF");
+    assert_eq!(&oracle[8..12], b"WAVE");
+    assert_eq!(&oracle[12..16], b"levl");
+    assert!(find_chunk(oracle, b"fmt ").is_none());
+    assert!(find_chunk(oracle, b"data").is_none());
+    // The audio payload is not stored in a peak-only file; the same 0.05 s
+    // sine samples are in rf64_auto_peak.wav's data chunk.
+    let peak_on = include_bytes!("rf64/rf64_auto_peak.wav");
+    let (data_off, data_len) = find_chunk(peak_on, b"data").expect("data");
+    let payload = &peak_on[data_off..data_off + data_len];
+    assert_eq!(payload.len(), 800);
+
+    let mut par = AVCodecParameters::new(AVMEDIA_TYPE_AUDIO, AV_CODEC_ID_PCM_S16LE);
+    par.codec_tag = 0x0001;
+    par.sample_rate = 8000;
+    par.ch_layout = ChannelLayout {
+        mask: 0,
+        nb_channels: 1,
+    };
+    par.block_align = 2;
+    par.format = AV_SAMPLE_FMT_S16;
+    let tb = AVRational::new(1, 8000);
+    let mut ctx = AVFormatContext::new("out.wav");
+    {
+        let st = ctx.new_stream();
+        st.codecpar = par.clone();
+        st.time_base = tb;
+    }
+    ctx.flags |= rustmpeg_format_core::context::flags::BITEXACT;
+    let mut mux = WavMuxer::new();
+    mux.set_rf64(RF64_AUTO);
+    mux.set_write_peak(PEAK_ONLY);
+    let mut io = MemoryIo::new_writable();
+    mux.write_header(&mut ctx, &mut io).expect("write_header");
+    let mut pkt = AVPacket::new(payload);
+    pkt.pts = 0;
+    pkt.dts = 0;
+    pkt.duration = 400;
+    pkt.time_base = tb;
+    mux.write_packet(&mut ctx, &mut io, &pkt).expect("write_packet");
+    mux.write_trailer(&mut ctx, &mut io).expect("write_trailer");
+    let mut out = io.into_bytes();
+    mux.patch_trailer(&mut out, &par, tb).expect("patch_trailer");
+    assert_eq!(
+        out, oracle,
+        "RF64_AUTO peak-only WAV is not byte-identical to ffmpeg 9.1"
+    );
+}
+
+/// `heaac/heaac_1610.wav`: HEAACWAVEFORMAT (`codec_tag 0x1610`) mux oracle.
+/// The demuxer and muxer both keep the raw AAC extradata (wPayloadType 0).
+#[test]
+fn mux_heaac_tag_1610_byte_identical_to_ffmpeg() {
+    let oracle = include_bytes!("heaac/heaac_1610.wav");
+    let (ctx, _, _) = demux(oracle);
+    let par = &ctx.streams[0].codecpar;
+    assert_eq!(par.codec_id, AV_CODEC_ID_AAC);
+    assert_eq!(par.codec_tag, 0x1610);
+    assert_eq!(par.sample_rate, 48000);
+    assert_eq!(par.ch_layout.nb_channels, 2);
+    assert!(!par.extradata.is_empty());
+    // fmt chunk: tag 0x1610, cbSize = extradata_size + 12, wPayloadType = 0.
+    let (fmt_off, _) = find_chunk(oracle, b"fmt ").expect("fmt");
+    assert_eq!(&oracle[fmt_off..fmt_off + 2], &0x1610u16.to_le_bytes());
+    let cb_size = u16::from_le_bytes([oracle[fmt_off + 16], oracle[fmt_off + 17]]);
+    assert_eq!(i32::from(cb_size), par.extradata.len() as i32 + 12);
+    assert_eq!(&oracle[fmt_off + 18..fmt_off + 20], &0u16.to_le_bytes());
+
+    let out = remux_fixture(oracle, |_| {});
+    assert_eq!(
+        out, oracle,
+        "HEAAC 0x1610 WAV is not byte-identical to ffmpeg 9.1"
+    );
+}
+
+/// `peak/peak_*.wav`: peak envelope variants (stereo, 8-bit PCM, uint8 on
+/// 16-bit audio, uint16/ppv1 with block size 100) byte-identical to ffmpeg
+/// 9.1.
+#[test]
+fn mux_peak_variants_byte_identical_to_ffmpeg() {
+    let cases: &[(&[u8], i32, i32, i32)] = &[
+        (
+            include_bytes!("peak/peak_stereo.wav"),
+            PEAK_FORMAT_UINT16,
+            2,
+            256,
+        ),
+        (
+            include_bytes!("peak/peak_u8.wav"),
+            PEAK_FORMAT_UINT8,
+            1,
+            256,
+        ),
+        (
+            include_bytes!("peak/peak_s16_fmt1_ppv2.wav"),
+            PEAK_FORMAT_UINT8,
+            2,
+            256,
+        ),
+        (
+            include_bytes!("peak/peak_ppv1.wav"),
+            PEAK_FORMAT_UINT16,
+            1,
+            100,
+        ),
+    ];
+    for &(oracle, format, ppv, block) in cases {
+        assert!(find_chunk(oracle, b"levl").is_some());
+        let out = remux_fixture(oracle, |mux| {
+            mux.set_write_peak(PEAK_ON);
+            mux.set_peak_format(format);
+            mux.set_peak_ppv(ppv);
+            mux.set_peak_block_size(block);
+        });
+        assert_eq!(
+            out, oracle,
+            "peak format {format} ppv {ppv} block {block} WAV is not byte-identical to ffmpeg 9.1"
+        );
+    }
+}
+
+/// `strict/layout_downmix_*.wav`: `ff_put_wav_header` writes the 32-bit
+/// channel mask in WAVEFORMATEXTENSIBLE only when it fits in 18 bits, unless
+/// `s->strict_std_compliance < FF_COMPLIANCE_NORMAL` (`-strict -1` / `-2`).
+/// The 2-channel "downmix" layout has mask 0x60000000 (bits 29|30).
+#[test]
+fn mux_strict_compliance_channelmask_byte_identical_to_ffmpeg() {
+    let normal = include_bytes!("strict/layout_downmix_normal.wav");
+    let unofficial = include_bytes!("strict/layout_downmix_unofficial.wav");
+    assert_eq!(normal.len(), unofficial.len());
+
+    // Demux sees the mask only in the unofficial fixture.
+    let (ctx_n, _, _) = demux(normal);
+    assert_eq!(ctx_n.streams[0].codecpar.ch_layout.nb_channels, 2);
+    assert_eq!(ctx_n.streams[0].codecpar.ch_layout.mask, 0);
+    let (ctx_u, _, _) = demux(unofficial);
+    assert_eq!(ctx_u.streams[0].codecpar.ch_layout.nb_channels, 2);
+    assert_eq!(ctx_u.streams[0].codecpar.ch_layout.mask, 0x6000_0000);
+
+    // The two ffmpeg files differ only in byte 43 (dwChannelMask = 0 vs
+    // 0x60000000 at fmt payload offset 8 -> file offset 40..44).
+    let diffs: Vec<usize> = (0..normal.len())
+        .filter(|&i| normal[i] != unofficial[i])
+        .collect();
+    assert_eq!(diffs, vec![43]);
+    assert_eq!(&normal[40..44], &0u32.to_le_bytes());
+    assert_eq!(&unofficial[40..44], &0x6000_0000u32.to_le_bytes());
+
+    // Default (FF_COMPLIANCE_NORMAL) writes a zero mask and reproduces the
+    // -strict 0 file byte for byte.
+    let out = remux_fixture(unofficial, |_| {});
+    assert_eq!(
+        out, normal,
+        "strict 0 downmix WAV is not byte-identical to ffmpeg 9.1"
+    );
+    // A stricter setting still zeroes the mask (same bytes).
+    let out = remux_fixture(unofficial, |mux| mux.set_strict_std_compliance(FF_COMPLIANCE_STRICT));
+    assert_eq!(out, normal);
+
+    // UNOFFICIAL / EXPERIMENTAL write the raw 0x60000000 mask and reproduce
+    // the -strict -2 file byte for byte.
+    for compliance in [FF_COMPLIANCE_UNOFFICIAL, FF_COMPLIANCE_EXPERIMENTAL] {
+        let out =
+            remux_fixture(unofficial, |mux| mux.set_strict_std_compliance(compliance));
+        assert_eq!(
+            out, unofficial,
+            "strict {compliance} downmix WAV is not byte-identical to ffmpeg 9.1"
+        );
+        // The mask lives at fmt payload offset 8 (file offset 40).
+        assert_eq!(&out[40..44], &0x6000_0000u32.to_le_bytes());
+    }
+
+    // Demuxing the -strict 0 file loses the native mask (upstream
+    // av_channel_layout_from_mask(0) fails and leaves UNSPEC), so remuxing it
+    // as plain PCMWAVEFORMAT matches `ffmpeg -i normal.wav -c:a copy` which
+    // also drops WAVEFORMATEXTENSIBLE.
+    let out = remux_fixture(normal, |mux| {
+        mux.set_strict_std_compliance(FF_COMPLIANCE_NORMAL)
+    });
+    assert_eq!(&out[12..16], b"fmt ");
+    assert_eq!(&out[16..20], &16u32.to_le_bytes());
+    assert_eq!(&out[20..22], &1u16.to_le_bytes());
+    assert_eq!(out.len(), normal.len() - 24);
 }

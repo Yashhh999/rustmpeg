@@ -31,6 +31,26 @@ pub const PEAK_FORMAT_UINT8: i32 = 1;
 /// `PEAK_FORMAT_UINT16` peak envelope sample format.
 pub const PEAK_FORMAT_UINT16: i32 = 2;
 
+/// `FF_PUT_WAV_HEADER_FORCE_WAVEFORMATEX` (`libavformat/riff.h`).
+/// Forces the WAVEFORMATEX tail (`cbSize` + extradata) even for PCM with no
+/// extradata.
+pub const FF_PUT_WAV_HEADER_FORCE_WAVEFORMATEX: i32 = 0x0000_0001;
+/// `FF_PUT_WAV_HEADER_SKIP_CHANNELMASK` (`libavformat/riff.h`). Writes
+/// `dwChannelMask = 0` in WAVEFORMATEXTENSIBLE.
+pub const FF_PUT_WAV_HEADER_SKIP_CHANNELMASK: i32 = 0x0000_0002;
+
+/// `FF_COMPLIANCE_VERY_STRICT` (`libavcodec/defs.h`).
+pub const FF_COMPLIANCE_VERY_STRICT: i32 = 2;
+/// `FF_COMPLIANCE_STRICT` (`libavcodec/defs.h`).
+pub const FF_COMPLIANCE_STRICT: i32 = 1;
+/// `FF_COMPLIANCE_NORMAL` (`libavcodec/defs.h`), the `AVFormatContext`
+/// default.
+pub const FF_COMPLIANCE_NORMAL: i32 = 0;
+/// `FF_COMPLIANCE_UNOFFICIAL` (`libavcodec/defs.h`).
+pub const FF_COMPLIANCE_UNOFFICIAL: i32 = -1;
+/// `FF_COMPLIANCE_EXPERIMENTAL` (`libavcodec/defs.h`).
+pub const FF_COMPLIANCE_EXPERIMENTAL: i32 = -2;
+
 /// `WAVMuxContext` subset.
 #[derive(Debug)]
 pub struct WavMuxState {
@@ -52,6 +72,11 @@ pub struct WavMuxState {
     pub peak_format: i32,
     /// `peak_ppv` muxer option (1 or 2, default 2).
     pub peak_ppv: i32,
+    /// `AVFormatContext.strict_std_compliance` (default
+    /// [`FF_COMPLIANCE_NORMAL`]). Only `ff_put_wav_header` reads it: when it
+    /// is below `FF_COMPLIANCE_NORMAL` the 32-bit channel mask is written in
+    /// WAVEFORMATEXTENSIBLE even if it does not fit in 18 bits.
+    pub strict_std_compliance: i32,
     /// `peak_bps`: bytes per sample of the audio codec.
     pub peak_bps: i32,
     /// Running maximum per channel for the current peak frame.
@@ -100,6 +125,7 @@ impl Default for WavMuxState {
             peak_block_size: 256,
             peak_format: PEAK_FORMAT_UINT16,
             peak_ppv: 2,
+            strict_std_compliance: FF_COMPLIANCE_NORMAL,
             peak_bps: 0,
             peak_maxpos: Vec::new(),
             peak_maxneg: Vec::new(),
@@ -182,16 +208,38 @@ impl WavMuxer {
         self.state.peak_ppv = ppv;
     }
 
-    /// `ff_put_wav_header` (riffenc.c): WAVEFORMATEX header.
+    /// Set `AVFormatContext.strict_std_compliance`
+    /// (`FF_COMPLIANCE_NORMAL` = 0 by default). Values below
+    /// `FF_COMPLIANCE_NORMAL` make `ff_put_wav_header` write the channel mask
+    /// even when it does not fit in 18 bits (`-strict -1` / `-strict -2`).
+    pub fn set_strict_std_compliance(&mut self, compliance: i32) {
+        self.state.strict_std_compliance = compliance;
+    }
+
+    /// `ff_put_wav_header` (riffenc.c): WAVEFORMATEX header with no
+    /// `FF_PUT_WAV_HEADER_*` flags (what `wavenc.c` always passes). Uses the
+    /// configured `strict_std_compliance`.
     ///
-    /// The C `AVFormatContext`/`flags` arguments are not part of the local
-    /// API: default (`NORMAL`) strict compliance and no
-    /// `FF_PUT_WAV_HEADER_*` flags are assumed. Returns the header size
-    /// (including the pad byte) or `-1` for an unsupported codec tag.
+    /// Returns the header size (including the pad byte) or `-1` for an
+    /// unsupported codec tag.
     pub fn put_wav_header(
         &self,
         io: &mut dyn AvioWrite,
         par: &rustmpeg_codec_core::codec_par::AVCodecParameters,
+    ) -> Result<i64, i32> {
+        self.put_wav_header_with_flags(io, par, 0)
+    }
+
+    /// `ff_put_wav_header(s, pb, par, flags)` (riffenc.c) with the
+    /// `FF_PUT_WAV_HEADER_FORCE_WAVEFORMATEX` /
+    /// `FF_PUT_WAV_HEADER_SKIP_CHANNELMASK` flags and
+    /// `s->strict_std_compliance`. Returns the header size (including the pad
+    /// byte) or `-1` for an unsupported codec tag.
+    pub fn put_wav_header_with_flags(
+        &self,
+        io: &mut dyn AvioWrite,
+        par: &rustmpeg_codec_core::codec_par::AVCodecParameters,
+        flags: i32,
     ) -> Result<i64, i32> {
         let start = io.avio_tell();
         if par.codec_tag == 0 || par.codec_tag > 0xffff {
@@ -315,8 +363,11 @@ impl WavMuxer {
             Self::write_u16(io, (extra.len() + 22) as u16)?;
             // ValidBitsPerSample || SamplesPerBlock || Reserved
             Self::write_u16(io, bps as u16)?;
-            // dwChannelMask: strict compliance NORMAL writes it only < 0x40000
-            let write_channel_mask = par.ch_layout.mask < 0x40000;
+            // dwChannelMask: written unless SKIP_CHANNELMASK; under the
+            // default FF_COMPLIANCE_NORMAL only masks < 0x40000 fit.
+            let write_channel_mask = flags & FF_PUT_WAV_HEADER_SKIP_CHANNELMASK == 0
+                && (self.state.strict_std_compliance < FF_COMPLIANCE_NORMAL
+                    || par.ch_layout.mask < 0x40000);
             Self::write_u32(
                 io,
                 if write_channel_mask {
@@ -335,7 +386,10 @@ impl WavMuxer {
                 Self::write_u32(io, 0xAA00_0080)?;
                 Self::write_u32(io, 0x719B_3800)?;
             }
-        } else if par.codec_tag != 0x0001 || !extra.is_empty() {
+        } else if flags & FF_PUT_WAV_HEADER_FORCE_WAVEFORMATEX != 0
+            || par.codec_tag != 0x0001
+            || !extra.is_empty()
+        {
             if par.codec_tag == 0x1610 {
                 // HEAACWAVEFORMAT
                 Self::write_u16(io, (par.extradata.len() + 12) as u16)?; // cbSize
@@ -1253,5 +1307,98 @@ mod tests {
         assert_eq!(&buf[4..8], &32u32.to_le_bytes(), "RIFF size = file size - 8");
         assert_eq!(&buf[20..24], &8u32.to_le_bytes(), "fact sample count");
         assert_eq!(&buf[28..32], &8u32.to_le_bytes(), "data size");
+    }
+
+    fn pcm_s16_par(channels: i32, mask: u64, sample_rate: i32) -> AVCodecParameters {
+        let mut par = AVCodecParameters::new(AVMEDIA_TYPE_AUDIO, AV_CODEC_ID_PCM_S16LE);
+        par.codec_tag = 0x0001;
+        par.sample_rate = sample_rate;
+        par.ch_layout = ChannelLayout {
+            mask,
+            nb_channels: channels,
+        };
+        par.block_align = channels * 2;
+        par
+    }
+
+    #[test]
+    fn put_header_force_waveformatex_adds_cbsize() {
+        let mux = WavMuxer::new();
+        let par = pcm_s16_par(1, 0x4, 8000);
+        // Default: plain 16-byte PCMWAVEFORMAT (no cbSize).
+        let mut io = MemoryIo::new_writable();
+        assert_eq!(mux.put_wav_header(&mut io, &par).unwrap(), 16);
+        // FORCE_WAVEFORMATEX: WAVEFORMATEX with cbSize = 0 (18 bytes).
+        let mut io = MemoryIo::new_writable();
+        let n = mux
+            .put_wav_header_with_flags(&mut io, &par, FF_PUT_WAV_HEADER_FORCE_WAVEFORMATEX)
+            .unwrap();
+        assert_eq!(n, 18);
+        assert_eq!(io.as_bytes().len(), 18);
+        assert_eq!(&io.as_bytes()[16..18], &0u16.to_le_bytes());
+        // The flag only adds the tail for PCM; non-PCM already has cbSize.
+        let mut mp3 = AVCodecParameters::new(AVMEDIA_TYPE_AUDIO, AV_CODEC_ID_MP3);
+        mp3.codec_tag = 0x0055;
+        mp3.sample_rate = 8000;
+        mp3.ch_layout = ChannelLayout {
+            mask: 0x3,
+            nb_channels: 2,
+        };
+        let mut a = MemoryIo::new_writable();
+        let mut b = MemoryIo::new_writable();
+        let na = mux.put_wav_header(&mut a, &mp3).unwrap();
+        let nb = mux
+            .put_wav_header_with_flags(&mut b, &mp3, FF_PUT_WAV_HEADER_FORCE_WAVEFORMATEX)
+            .unwrap();
+        assert_eq!(na, nb);
+        assert_eq!(a.as_bytes(), b.as_bytes());
+    }
+
+    #[test]
+    fn put_header_skip_channelmask_zeroes_extensible_mask() {
+        let mux = WavMuxer::new();
+        let par = pcm_s16_par(6, 0x3F, 48000);
+        let mut io = MemoryIo::new_writable();
+        mux.put_wav_header(&mut io, &par).unwrap();
+        assert_eq!(&io.as_bytes()[20..24], &0x3Fu32.to_le_bytes());
+        let mut io = MemoryIo::new_writable();
+        mux.put_wav_header_with_flags(&mut io, &par, FF_PUT_WAV_HEADER_SKIP_CHANNELMASK)
+            .unwrap();
+        assert_eq!(&io.as_bytes()[0..2], &0xFFFEu16.to_le_bytes());
+        assert_eq!(&io.as_bytes()[20..24], &0u32.to_le_bytes());
+    }
+
+    #[test]
+    fn put_header_strict_compliance_controls_channel_mask() {
+        // 2-channel "downmix" layout (mask bits 29|30 = 0x60000000) cannot
+        // be represented in 18 bits, so with FF_COMPLIANCE_NORMAL (and
+        // stricter) the mask is written as 0; with UNOFFICIAL/EXPERIMENTAL
+        // the raw mask is written.
+        let par = pcm_s16_par(2, 0x6000_0000, 8000);
+        for compliance in [FF_COMPLIANCE_NORMAL, FF_COMPLIANCE_STRICT, FF_COMPLIANCE_VERY_STRICT] {
+            let mut mux = WavMuxer::new();
+            mux.set_strict_std_compliance(compliance);
+            let mut io = MemoryIo::new_writable();
+            mux.put_wav_header(&mut io, &par).unwrap();
+            assert_eq!(&io.as_bytes()[20..24], &0u32.to_le_bytes(), "compliance {compliance}");
+        }
+        for compliance in [FF_COMPLIANCE_UNOFFICIAL, FF_COMPLIANCE_EXPERIMENTAL, -3] {
+            let mut mux = WavMuxer::new();
+            mux.set_strict_std_compliance(compliance);
+            let mut io = MemoryIo::new_writable();
+            mux.put_wav_header(&mut io, &par).unwrap();
+            assert_eq!(
+                &io.as_bytes()[20..24],
+                &0x6000_0000u32.to_le_bytes(),
+                "compliance {compliance}"
+            );
+        }
+        // SKIP_CHANNELMASK still wins over low compliance.
+        let mut mux = WavMuxer::new();
+        mux.set_strict_std_compliance(FF_COMPLIANCE_EXPERIMENTAL);
+        let mut io = MemoryIo::new_writable();
+        mux.put_wav_header_with_flags(&mut io, &par, FF_PUT_WAV_HEADER_SKIP_CHANNELMASK)
+            .unwrap();
+        assert_eq!(&io.as_bytes()[20..24], &0u32.to_le_bytes());
     }
 }
