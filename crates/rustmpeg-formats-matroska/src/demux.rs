@@ -14,10 +14,13 @@
 //! [`crate::riff`] (`ff_codec_bmp_tags`/`ff_codec_movvideo_tags`/
 //! `ff_codec_wav_tags` and `ff_get_wav_header`).
 //!
+//! The `webm_dash_manifest` demuxer mode is implemented by
+//! [`MatroskaDemuxer::webm_dash_manifest_read_header`] and the wrapper
+//! [`crate::webmdashdemux::WebmDashManifestDemuxer`].
+//!
 //! Documented limits (see `AUDIT.md`): no coded side data in the local
 //! `AVStream` (colour mastering, projection, stereo3d, DoVi), no LZO/BZLIB
-//! content encodings, no RealAudio reassembly, no `webm_dash_manifest`
-//! demuxer.
+//! content encodings, no RealAudio reassembly.
 
 use crate::attachments::{self, MatroskaAttachment};
 use crate::codec_tags::mkv_codec_id_from_string;
@@ -33,7 +36,10 @@ use rustmpeg_codec_core::mpeg4audio::FF_MPEG4AUDIO_SAMPLE_RATES;
 use rustmpeg_format_core::avformat::AVChapter;
 use rustmpeg_format_core::avio::AvioRead;
 use rustmpeg_format_core::context::{disposition, AVFormatContext, InputFormat};
-use rustmpeg_util::opt::av_dict_set;
+use rustmpeg_format_core::seek::{
+    ff_add_index_entry, ff_index_search_timestamp, AVIndexEntry, AVINDEX_KEYFRAME,
+};
+use rustmpeg_util::opt::{av_dict_set, format_g};
 use rustmpeg_util::{AVRational, AVERROR_EOF, AVERROR_INVALIDDATA, AV_NOPTS_VALUE, AVPacket};
 
 pub const AVPROBE_SCORE_MAX: i32 = 100;
@@ -435,6 +441,17 @@ pub struct CueEntry {
     pub positions: Vec<(u64, u64)>,
 }
 
+/// `CueDesc` (matroskadec.c `webm_dash_manifest` demuxer): the byte range
+/// and timestamp range covered by one index entry. All fields are -1 on the
+/// error sentinel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct CueDesc {
+    pub start_time_ns: i64,
+    pub end_time_ns: i64,
+    pub start_offset: i64,
+    pub end_offset: i64,
+}
+
 /// One `MatroskaChapter` (matroskadec.c): a ChapterAtom inside an
 /// EditionEntry. `start`/`end` keep the C `uint64_t` fields together with
 /// their `AV_NOPTS_VALUE` default; `title` is the last ChapterDisplay's
@@ -477,6 +494,12 @@ pub struct MatroskaDemuxer {
     pub cues: Vec<CueEntry>,
     /// Offset of the Segment element (SeekPosition/CueClusterPosition base).
     pub segment_start: usize,
+    /// SeekHead entries `(element id, segment-relative position)` from the
+    /// last `read_header()`, used by the `webm_dash_manifest` demuxer mode.
+    pub seekhead: Vec<(u32, u64)>,
+    /// Absolute offset of the first Cluster element id, used by the
+    /// `webm_dash_manifest` demuxer mode to compute the initialization range.
+    pub first_cluster_pos: Option<usize>,
     /// `FormatContextInternal.chapter_ids_monotonic`, used by the
     /// `avpriv_new_chapter()` emulation when chapters are materialized.
     chapter_ids_monotonic: bool,
@@ -516,6 +539,8 @@ impl MatroskaDemuxer {
             is_webm: false,
             cues: Vec::new(),
             segment_start: 0,
+            seekhead: Vec::new(),
+            first_cluster_pos: None,
             chapter_ids_monotonic: false,
             cluster_timecode: 0,
             pending: std::collections::VecDeque::new(),
@@ -3249,6 +3274,7 @@ impl InputFormat for MatroskaDemuxer {
         // skipped by size) and use the SeekHead for anything not seen.
         let mut seekhead: Vec<(u32, u64)> = Vec::new();
         let mut seen: Vec<u32> = Vec::new();
+        let mut first_cluster_pos: Option<usize> = None;
         let mut q = sds;
         while q < seg_end {
             let (id, size, _hl, ds) = match Self::elem(&data, q) {
@@ -3284,6 +3310,11 @@ impl InputFormat for MatroskaDemuxer {
                 ID_SEEKHEAD => {
                     Self::parse_seekhead(&mut seekhead, &data, ds, elem_end);
                 }
+                ID_CLUSTER => {
+                    if first_cluster_pos.is_none() {
+                        first_cluster_pos = Some(q);
+                    }
+                }
                 _ => {}
             }
             q = elem_end;
@@ -3291,9 +3322,11 @@ impl InputFormat for MatroskaDemuxer {
                 break;
             }
         }
+        self.seekhead = seekhead.clone();
+        self.first_cluster_pos = first_cluster_pos;
         // matroska_execute_seekhead(): parse referenced level-1 elements
         // that the linear scan did not reach.
-        for (id, pos) in seekhead {
+        for &(id, pos) in &seekhead {
             if pos == u64::MAX || pos > i64::MAX as u64 {
                 continue;
             }
@@ -3485,6 +3518,522 @@ impl InputFormat for MatroskaDemuxer {
         self.skip_to_timecode = cue_time as i64;
         for t in &mut self.tracks {
             t.end_timecode = 0;
+        }
+        Ok(())
+    }
+}
+
+/// The `webm_dash_manifest` demuxer mode of `matroskadec.c`: the same
+/// Matroska header parsing plus the DASH metadata written to stream 0.
+impl MatroskaDemuxer {
+    /// `matroska_add_index_entries()` restricted to stream 0: the CuePoint
+    /// positions for the track backing stream 0, as `AVIndexEntry` values.
+    fn webm_dash_manifest_index_entries(&self) -> Vec<AVIndexEntry> {
+        let mut entries: Vec<AVIndexEntry> = Vec::new();
+        let Some(track_num) = self
+            .tracks
+            .iter()
+            .find(|t| t.stream_index == Some(0))
+            .map(|t| t.track_number as u64)
+        else {
+            return entries;
+        };
+        if self.cues.len() < 2 {
+            return entries;
+        }
+        if self.cues[1].time as f64 > 1e14 / self.timestamp_scale_ns as f64 {
+            return entries;
+        }
+        let mut nb_entries: i32 = 0;
+        let mut allocated_size: u32 = 0;
+        for cue in &self.cues {
+            for &(track, pos) in &cue.positions {
+                if track != track_num {
+                    continue;
+                }
+                let abs_pos = (pos + self.segment_start as u64) as i64;
+                ff_add_index_entry(
+                    &mut entries,
+                    &mut nb_entries,
+                    &mut allocated_size,
+                    abs_pos,
+                    cue.time as i64,
+                    0,
+                    0,
+                    AVINDEX_KEYFRAME,
+                );
+            }
+        }
+        entries.truncate(nb_entries.max(0) as usize);
+        entries
+    }
+
+    /// `get_cue_desc()`: find the index entry range containing `ts` (ns).
+    fn get_cue_desc(&self, entries: &[AVIndexEntry], ts: i64, cues_start: i64) -> CueDesc {
+        const INVALID: CueDesc = CueDesc {
+            start_time_ns: -1,
+            end_time_ns: -1,
+            start_offset: -1,
+            end_offset: -1,
+        };
+        let time_scale = self.timestamp_scale_ns;
+        let duration_ns = (self.duration * time_scale as f64) as i64;
+        if ts >= duration_ns || entries.is_empty() {
+            return INVALID;
+        }
+        let nb = entries.len();
+        let mut i = 1usize;
+        while i < nb {
+            if entries[i - 1].timestamp.wrapping_mul(time_scale) <= ts
+                && entries[i].timestamp.wrapping_mul(time_scale) > ts
+            {
+                break;
+            }
+            i += 1;
+        }
+        i -= 1;
+        if entries[i].timestamp as f64 > self.duration {
+            return INVALID;
+        }
+        let end_pos = if i != nb - 1 {
+            entries[i + 1].pos
+        } else {
+            cues_start
+        };
+        if entries[i].pos < self.segment_start as i64 || end_pos < self.segment_start as i64 {
+            return INVALID;
+        }
+        let start_time_ns = entries[i].timestamp.wrapping_mul(time_scale);
+        let start_offset = entries[i].pos - self.segment_start as i64;
+        let (end_time_ns, end_offset) = if i != nb - 1 {
+            (
+                entries[i + 1].timestamp.wrapping_mul(time_scale),
+                entries[i + 1].pos - self.segment_start as i64,
+            )
+        } else {
+            (
+                (self.duration * time_scale as f64) as i64,
+                cues_start - self.segment_start as i64,
+            )
+        };
+        if end_time_ns < start_time_ns
+            || (end_time_ns as u64).wrapping_sub(start_time_ns as u64) > i64::MAX as u64
+        {
+            return INVALID;
+        }
+        CueDesc {
+            start_time_ns,
+            end_time_ns,
+            start_offset,
+            end_offset,
+        }
+    }
+
+    /// `webm_clusters_start_with_keyframe()`.
+    fn webm_clusters_start_with_keyframe(
+        &mut self,
+        ctx: &AVFormatContext,
+        entries: &[AVIndexEntry],
+    ) -> i32 {
+        if entries.is_empty() {
+            return 0;
+        }
+        let index = ff_index_search_timestamp(entries, entries.len() as i32, 0, 0);
+        if index < 0 {
+            return 0;
+        }
+        let mut cluster_pos = entries[index as usize].pos;
+        let mut rv = 1;
+        let data = std::mem::take(&mut self.data);
+        loop {
+            if cluster_pos < 0 || cluster_pos as usize >= data.len() {
+                break;
+            }
+            let Ok((cluster_id, id_len)) = read_id(&data, cluster_pos as usize) else {
+                break;
+            };
+            if cluster_id != ID_CLUSTER {
+                break;
+            }
+            let Ok((cluster_length, len_len)) = read_size(&data, cluster_pos as usize + id_len)
+            else {
+                break;
+            };
+            if cluster_length < 0 {
+                break;
+            }
+            let ds = cluster_pos as usize + id_len + len_len;
+            let end = Self::master_end(cluster_length, ds, data.len());
+            self.pending.clear();
+            if self.parse_cluster(ctx, &data, ds, end, false).is_err()
+                || self.pending.is_empty()
+            {
+                break;
+            }
+            // 4 + read is the length of the cluster id and the cluster length field.
+            cluster_pos += 4 + len_len as i64 + cluster_length;
+            let key = self
+                .pending
+                .front()
+                .is_some_and(|pkt| pkt.flags & rustmpeg_util::pkt_flag::KEY != 0);
+            if !key {
+                rv = 0;
+                break;
+            }
+        }
+        self.data = data;
+        rv
+    }
+
+    /// `buffer_size_after_time_downloaded()`.
+    #[allow(clippy::too_many_arguments)]
+    fn buffer_size_after_time_downloaded(
+        &self,
+        entries: &[AVIndexEntry],
+        time_ns: i64,
+        search_sec: f64,
+        bps: i64,
+        min_buffer: f64,
+        buffer: &mut f64,
+        sec_to_download: &mut f64,
+        cues_start: i64,
+    ) -> i32 {
+        let nano_seconds_per_second = 1_000_000_000.0f64;
+        let time_sec = time_ns as f64 / nano_seconds_per_second;
+        let mut rv = 0;
+        let time_to_search_ns = (search_sec * nano_seconds_per_second) as i64;
+        let end_time_ns = time_ns + time_to_search_ns;
+        let mut sec_downloaded = 0.0f64;
+        let mut desc_curr = self.get_cue_desc(entries, time_ns, cues_start);
+        if desc_curr.start_time_ns == -1 {
+            return -1;
+        }
+        *sec_to_download = 0.0;
+
+        // Check for non cue start time.
+        if time_ns > desc_curr.start_time_ns {
+            let cue_nano = desc_curr.end_time_ns - time_ns;
+            let percent = cue_nano as f64
+                / (desc_curr.end_time_ns - desc_curr.start_time_ns) as f64;
+            let cue_bytes = (desc_curr.end_offset - desc_curr.start_offset) as f64 * percent;
+            let time_to_download = (cue_bytes * 8.0) / bps as f64;
+
+            sec_downloaded += (cue_nano as f64 / nano_seconds_per_second) - time_to_download;
+            *sec_to_download += time_to_download;
+
+            // Check if the search ends within the first cue.
+            if desc_curr.end_time_ns >= end_time_ns {
+                let desc_end_time_sec = desc_curr.end_time_ns as f64 / nano_seconds_per_second;
+                let percent_to_sub = search_sec / (desc_end_time_sec - time_sec);
+                sec_downloaded = percent_to_sub * sec_downloaded;
+                *sec_to_download = percent_to_sub * *sec_to_download;
+            }
+
+            if (sec_downloaded + *buffer) <= min_buffer {
+                return 1;
+            }
+
+            // Get the next Cue.
+            desc_curr = self.get_cue_desc(entries, desc_curr.end_time_ns, cues_start);
+        }
+
+        while desc_curr.start_time_ns != -1 {
+            let desc_bytes = desc_curr.end_offset - desc_curr.start_offset;
+            let desc_ns = desc_curr.end_time_ns - desc_curr.start_time_ns;
+            let desc_sec = desc_ns as f64 / nano_seconds_per_second;
+            let bits = desc_bytes as f64 * 8.0;
+            let time_to_download = bits / bps as f64;
+
+            sec_downloaded += desc_sec - time_to_download;
+            *sec_to_download += time_to_download;
+
+            if desc_curr.end_time_ns >= end_time_ns {
+                let desc_end_time_sec = desc_curr.end_time_ns as f64 / nano_seconds_per_second;
+                let percent_to_sub = search_sec / (desc_end_time_sec - time_sec);
+                sec_downloaded = percent_to_sub * sec_downloaded;
+                *sec_to_download = percent_to_sub * *sec_to_download;
+
+                if (sec_downloaded + *buffer) <= min_buffer {
+                    rv = 1;
+                }
+                break;
+            }
+
+            if (sec_downloaded + *buffer) <= min_buffer {
+                rv = 1;
+                break;
+            }
+
+            desc_curr = self.get_cue_desc(entries, desc_curr.end_time_ns, cues_start);
+        }
+        *buffer += sec_downloaded;
+        rv
+    }
+
+    /// `webm_dash_manifest_compute_bandwidth()`: returns -1 on error.
+    fn webm_dash_manifest_compute_bandwidth(
+        &self,
+        entries: &[AVIndexEntry],
+        cues_start: i64,
+    ) -> i64 {
+        let mut bandwidth = 0.0f64;
+        let nano_seconds_per_second = 1_000_000_000.0f64;
+        for entry in entries {
+            let prebuffer_ns: i64 = 1_000_000_000;
+            let time_ns = entry.timestamp.wrapping_mul(self.timestamp_scale_ns);
+            let mut prebuffer_bytes = 0.0f64;
+            let mut temp_prebuffer_ns = prebuffer_ns;
+            let desc_beg = self.get_cue_desc(entries, time_ns, cues_start);
+            let mut desc_end = desc_beg;
+
+            if time_ns > i64::MAX - prebuffer_ns {
+                return -1;
+            }
+            let prebuffered_ns = time_ns + prebuffer_ns;
+
+            // Figure out how much data we have downloaded for the prebuffer.
+            while desc_end.start_time_ns != -1 && desc_end.end_time_ns < prebuffered_ns {
+                prebuffer_bytes += (desc_end.end_offset - desc_end.start_offset) as f64;
+                temp_prebuffer_ns -= desc_end.end_time_ns - desc_end.start_time_ns;
+                desc_end = self.get_cue_desc(entries, desc_end.end_time_ns, cues_start);
+            }
+            let mut bits_per_second: f64;
+            if desc_end.start_time_ns == -1 {
+                // The prebuffer is larger than the duration.
+                if self.duration * self.timestamp_scale_ns as f64 >= prebuffered_ns as f64 {
+                    return -1;
+                }
+                bits_per_second = 0.0;
+            } else {
+                // The prebuffer ends in the last Cue. Estimate how much data was
+                // prebuffered.
+                let pre_bytes = desc_end.end_offset - desc_end.start_offset;
+                if desc_end.end_time_ns <= desc_end.start_time_ns
+                    || (desc_end.end_time_ns as u64)
+                        .wrapping_sub(desc_end.start_time_ns as u64)
+                        > i64::MAX as u64
+                {
+                    return -1;
+                }
+                let pre_ns = desc_end.end_time_ns - desc_end.start_time_ns;
+                let pre_sec = pre_ns as f64 / nano_seconds_per_second;
+                prebuffer_bytes += pre_bytes as f64
+                    * ((temp_prebuffer_ns as f64 / nano_seconds_per_second) / pre_sec);
+
+                let prebuffer = prebuffer_ns as f64 / nano_seconds_per_second;
+
+                // Set this to 0.0 in case our prebuffer buffers the entire video.
+                bits_per_second = 0.0;
+                loop {
+                    let desc_bytes = desc_end.end_offset - desc_beg.start_offset;
+                    if desc_bytes <= 0 || desc_bytes > i64::MAX / 8 {
+                        return -1;
+                    }
+                    if desc_end.end_time_ns <= desc_beg.start_time_ns
+                        || (desc_end.end_time_ns as u64)
+                            .wrapping_sub(desc_beg.start_time_ns as u64)
+                            > i64::MAX as u64
+                    {
+                        return -1;
+                    }
+
+                    let desc_ns = desc_end.end_time_ns - desc_beg.start_time_ns;
+                    let desc_sec = desc_ns as f64 / nano_seconds_per_second;
+                    let calc_bits_per_second = (desc_bytes * 8) as f64 / desc_sec;
+
+                    // Drop the bps by the percentage of bytes buffered.
+                    let percent = (desc_bytes as f64 - prebuffer_bytes) / desc_bytes as f64;
+                    let mod_bits_per_second = calc_bits_per_second * percent;
+
+                    if prebuffer < desc_sec {
+                        let search_sec = (self.duration * self.timestamp_scale_ns as f64)
+                            / nano_seconds_per_second;
+
+                        // Add 1 so the bits per second should be a little bit greater than file
+                        // datarate.
+                        let bps = mod_bits_per_second as i64 + 1;
+                        let min_buffer = 0.0;
+                        let mut buffer = prebuffer;
+                        let mut sec_to_download = 0.0;
+                        let rv = self.buffer_size_after_time_downloaded(
+                            entries,
+                            prebuffered_ns,
+                            search_sec,
+                            bps,
+                            min_buffer,
+                            &mut buffer,
+                            &mut sec_to_download,
+                            cues_start,
+                        );
+                        if rv < 0 {
+                            return -1;
+                        } else if rv == 0 {
+                            bits_per_second = bps as f64;
+                            break;
+                        }
+                    }
+
+                    desc_end = self.get_cue_desc(entries, desc_end.end_time_ns, cues_start);
+                    if desc_end.start_time_ns == -1 {
+                        break;
+                    }
+                }
+            }
+            if bandwidth < bits_per_second {
+                bandwidth = bits_per_second;
+            }
+        }
+        bandwidth as i64
+    }
+
+    /// `webm_dash_manifest_cues()`.
+    fn webm_dash_manifest_cues(
+        &mut self,
+        ctx: &mut AVFormatContext,
+        init_range: i64,
+    ) -> Result<(), i32> {
+        const CUES_START: &str = "webm_dash_manifest_cues_start";
+        const CUES_END: &str = "webm_dash_manifest_cues_end";
+        const INITIALIZATION_RANGE: &str = "webm_dash_manifest_initialization_range";
+        const BANDWIDTH: &str = "webm_dash_manifest_bandwidth";
+        const CLUSTER_KEYFRAME: &str = "webm_dash_manifest_cluster_keyframe";
+        const CUE_TIMESTAMPS: &str = "webm_dash_manifest_cue_timestamps";
+
+        let Some(&(_, cues_pos)) = self.seekhead.iter().find(|(id, _)| *id == ID_CUES) else {
+            return Err(-1);
+        };
+        let cues_start = cues_pos as i64 + self.segment_start as i64;
+        if cues_start < 0 || cues_start as usize >= self.data.len() {
+            // avio_seek() fails: cues_end stays -1, so the function returns -1.
+            return Err(-1);
+        }
+        let (cues_id, cues_size, _hl, cues_ds) = match Self::elem(&self.data, cues_start as usize)
+        {
+            Ok(v) => v,
+            Err(e) => return Err(e),
+        };
+        if cues_id != ID_CUES {
+            return Err(AVERROR_INVALIDDATA);
+        }
+        // cues_end is inclusive: cues_start + 4 + length-size + cues_length - 1.
+        let cues_payload_end = Self::master_end(cues_size, cues_ds, self.data.len());
+        let cues_end = cues_payload_end as i64 - 1;
+
+        // parse the cues
+        let entries = self.webm_dash_manifest_index_entries();
+        if entries.is_empty() {
+            return Err(AVERROR_INVALIDDATA);
+        }
+
+        list_set(&mut ctx.streams[0].metadata, CUES_START, Some(&cues_start.to_string()));
+        list_set(&mut ctx.streams[0].metadata, CUES_END, Some(&cues_end.to_string()));
+
+        // if the file has cues at the start, fix up the init range so that
+        // it does not include it
+        if cues_start <= init_range {
+            list_set(
+                &mut ctx.streams[0].metadata,
+                INITIALIZATION_RANGE,
+                Some(&(cues_start - 1).to_string()),
+            );
+        }
+
+        // bandwidth
+        let bandwidth = self.webm_dash_manifest_compute_bandwidth(&entries, cues_start);
+        if bandwidth < 0 {
+            return Err(-1);
+        }
+        list_set(
+            &mut ctx.streams[0].metadata,
+            BANDWIDTH,
+            Some(&bandwidth.to_string()),
+        );
+
+        // check if all clusters start with key frames
+        let cluster_keyframe = self.webm_clusters_start_with_keyframe(ctx, &entries);
+        list_set(
+            &mut ctx.streams[0].metadata,
+            CLUSTER_KEYFRAME,
+            Some(&cluster_keyframe.to_string()),
+        );
+
+        // Store cue point timestamps as a comma separated list
+        // for checking subsegment alignment in the muxer.
+        let mut timestamps = String::new();
+        for e in &entries {
+            timestamps.push_str(&e.timestamp.to_string());
+            timestamps.push(',');
+        }
+        timestamps.pop();
+        list_set(
+            &mut ctx.streams[0].metadata,
+            CUE_TIMESTAMPS,
+            Some(&timestamps),
+        );
+        Ok(())
+    }
+
+    /// `webm_dash_manifest_read_header()`: `matroska_read_header()` plus the
+    /// DASH metadata on stream 0.
+    pub fn webm_dash_manifest_read_header(
+        &mut self,
+        ctx: &mut AVFormatContext,
+        io: &mut dyn AvioRead,
+        is_live: bool,
+        bandwidth_opt: i32,
+    ) -> Result<(), i32> {
+        const DURATION: &str = "webm_dash_manifest_duration";
+        const INITIALIZATION_RANGE: &str = "webm_dash_manifest_initialization_range";
+        const FILENAME: &str = "webm_dash_manifest_file_name";
+        const TRACK_NUMBER: &str = "webm_dash_manifest_track_number";
+        const BANDWIDTH: &str = "webm_dash_manifest_bandwidth";
+
+        <Self as InputFormat>::read_header(self, ctx, io)?;
+        if self.tracks.is_empty() || ctx.streams.is_empty() {
+            return Err(AVERROR_INVALIDDATA);
+        }
+
+        let mut init_range = 0i64;
+        if !is_live {
+            let duration_str = format_g(self.duration);
+            list_set(&mut ctx.streams[0].metadata, DURATION, Some(&duration_str));
+
+            // initialization range; 5 is the offset of Cluster ID.
+            init_range = match self.first_cluster_pos {
+                Some(p) => p as i64 - 1,
+                None => self.data.len() as i64 - 5,
+            };
+            list_set(
+                &mut ctx.streams[0].metadata,
+                INITIALIZATION_RANGE,
+                Some(&init_range.to_string()),
+            );
+        }
+
+        // basename of the file
+        let filename = ctx
+            .url
+            .rsplit_once('/')
+            .map(|(_, base)| base.to_string())
+            .unwrap_or_else(|| ctx.url.clone());
+        list_set(&mut ctx.streams[0].metadata, FILENAME, Some(&filename));
+
+        // track number
+        let track_number = self.tracks[0].track_number.to_string();
+        list_set(&mut ctx.streams[0].metadata, TRACK_NUMBER, Some(&track_number));
+
+        // parse the cues and populate Cue related fields
+        if !is_live {
+            self.webm_dash_manifest_cues(ctx, init_range)?;
+        }
+
+        // use the bandwidth from the command line if it was provided
+        if bandwidth_opt > 0 {
+            list_set(
+                &mut ctx.streams[0].metadata,
+                BANDWIDTH,
+                Some(&bandwidth_opt.to_string()),
+            );
         }
         Ok(())
     }

@@ -20,6 +20,10 @@
 
 use crate::attachments;
 use crate::codec_tags::mkv_string_for_codec;
+use crate::riff::{
+    ff_codec_get_id, ff_codec_get_tag, ff_put_bmp_header, ff_put_wav_header, BMP_TAGS,
+    FF_PUT_WAV_HEADER_FORCE_WAVEFORMATEX, MOV_VIDEO_TAGS, WAV_TAGS,
+};
 use crate::demux::{ID_ATTACHMENTS, ID_CHAPTERS, ID_CUES, ID_DATEUTC, ID_DURATION, ID_CLUSTER, ID_EBML_HEADER, ID_INFO, ID_SEGMENT, ID_SEEKHEAD, ID_TRACKS};
 use crate::language::{ff_convert_lang_to, AV_LANG_ISO639_2_BIBL};
 use crate::tags::{
@@ -38,6 +42,8 @@ use rustmpeg_util::{AVERROR_INVALIDDATA, AVRational, AVPacket};
 
 /// `EINVAL` (matroskaenc error paths).
 const EINVAL: i32 = 22;
+/// `ENOSYS` (matroskaenc error paths).
+const ENOSYS: i32 = 38;
 
 struct ElemWriter {
     buf: Vec<u8>,
@@ -235,6 +241,8 @@ pub struct MatroskaMuxer {
     /// output position; applied by [`finish_buffer`] because the output is
     /// not seekable.
     duration_patches: Vec<(usize, [u8; DURATION_SIMPLETAG_SIZE])>,
+    /// `mkv->flipped_raw_rgb` option (matroskaenc.c, default 0).
+    flipped_raw_rgb: bool,
 }
 
 impl MatroskaMuxer {
@@ -256,6 +264,12 @@ impl MatroskaMuxer {
     /// Live output mode - matroskaenc `is_live`.
     pub fn set_live(&mut self, live: bool) {
         self.live = live;
+    }
+
+    /// Store raw RGB bitmaps bottom-up in VFW mode - matroskaenc
+    /// `flipped_raw_rgb`.
+    pub fn set_flipped_raw_rgb(&mut self, flipped: bool) {
+        self.flipped_raw_rgb = flipped;
     }
 
     /// `cluster_time_limit` in milliseconds (matroskaenc option, capped
@@ -479,7 +493,10 @@ impl MatroskaMuxer {
             }
             nb_tracks += 1;
             self.track_numbers.push(nb_tracks);
-            let par = &st.codecpar;
+            // matroskaenc's `par` is mutable: `codec_tag` is filled in from
+            // the codec tag tables when unset.
+            let mut par_owned = st.codecpar.clone();
+            let par = &mut par_owned;
             let webm = self.webm;
             let mut te = ElemWriter::new();
             te.uint_elem(0xD7, nb_tracks); // TrackNumber
@@ -526,7 +543,9 @@ impl MatroskaMuxer {
                 AVMEDIA_TYPE_SUBTITLE => 0x11,
                 _ => 0x21,
             };
-            let codec_str_owned: String = if webm {
+            let mut native_id = false;
+            let mut qt_id = false;
+            let mut codec_str_owned: String = if webm {
                 if par.codec_id == AV_CODEC_ID_WEBVTT {
                     let (codec_id, ttype) = if st.disposition & disposition::CAPTIONS != 0 {
                         ("D_WEBVTT/CAPTIONS", 0x11u64)
@@ -538,24 +557,75 @@ impl MatroskaMuxer {
                         ("D_WEBVTT/SUBTITLES", 0x11)
                     };
                     track_type = ttype;
+                    native_id = true;
                     codec_id.to_string()
                 } else {
                     match crate::codec_tags::webm_string_for_codec(par.codec_id) {
-                        Some(s) => s.to_string(),
+                        Some(s) => {
+                            native_id = true;
+                            s.to_string()
+                        }
                         // "Only VP8 or VP9 or AV1 video and Vorbis or Opus
                         // audio and WebVTT subtitles are supported for WebM."
                         None => return Err(averror(EINVAL)),
                     }
                 }
-            } else if par.codec_id == AV_CODEC_ID_RAWVIDEO {
-                // matroskaenc keeps rawvideo native (V_UNCOMPRESSED) unless a
-                // codec_tag is set, which needs ff_codec_bmp_tags.
-                "V_UNCOMPRESSED".to_string()
             } else {
-                mkv_string_for_codec(par.codec_id)
-                    .unwrap_or("V_UNCOMPRESSED")
-                    .to_string()
+                // "look for a codec ID string specific to mkv to use, if none
+                // are found, use AVI codes"
+                if par.codec_id == AV_CODEC_ID_JPEG2000 {
+                    // JPEG2000 is actually supported natively in Matroska,
+                    // yet upstream uses the VfW way to mux it for compatibility
+                    // with old demuxers.
+                    String::new()
+                } else if par.codec_id != AV_CODEC_ID_RAWVIDEO || par.codec_tag != 0 {
+                    match mkv_string_for_codec(par.codec_id) {
+                        Some(s) => {
+                            native_id = true;
+                            s.to_string()
+                        }
+                        None => String::new(),
+                    }
+                } else {
+                    // Local behaviour kept from the existing muxer:
+                    // allow_raw_vfw is off upstream, but this crate has
+                    // always written rawvideo as native V_UNCOMPRESSED.
+                    native_id = true;
+                    "V_UNCOMPRESSED".to_string()
+                }
             };
+            if !webm && !native_id {
+                match par.codec_type {
+                    AVMEDIA_TYPE_VIDEO => {
+                        // matroskaenc.c: `qt_id` selection for QuickTime-only
+                        // codecs (SVQ1, SVQ3, Cinepak, or mov-only tags).
+                        if ff_codec_get_tag(MOV_VIDEO_TAGS, par.codec_id) != 0
+                            && ((ff_codec_get_tag(BMP_TAGS, par.codec_id) == 0
+                                && par.codec_id != AV_CODEC_ID_RAWVIDEO)
+                                || par.codec_id == AV_CODEC_ID_SVQ1
+                                || par.codec_id == AV_CODEC_ID_SVQ3
+                                || par.codec_id == AV_CODEC_ID_CINEPAK)
+                        {
+                            qt_id = true;
+                        }
+                        if qt_id {
+                            codec_str_owned = "V_QUICKTIME".to_string();
+                        } else {
+                            // if there is no mkv-specific codec ID, use VFW mode
+                            codec_str_owned = "V_MS/VFW/FOURCC".to_string();
+                        }
+                    }
+                    AVMEDIA_TYPE_AUDIO => {
+                        // no mkv-specific ID, use ACM mode
+                        codec_str_owned = "A_MS/ACM".to_string();
+                    }
+                    AVMEDIA_TYPE_SUBTITLE => {
+                        // "Subtitle codec %s (%d) is not supported."
+                        return Err(averror(ENOSYS));
+                    }
+                    _ => {}
+                }
+            }
             te.str_elem(0x86, &codec_str_owned); // CodecID
             match par.codec_type {
                 AVMEDIA_TYPE_VIDEO => {
@@ -669,7 +739,8 @@ impl MatroskaMuxer {
                 }
             }
             // mkv_assemble_codecprivate / mkv_put_codecprivate.
-            let private = Self::assemble_codecprivate(par)?;
+            let private =
+                Self::mkv_assemble_codecprivate(par, native_id, qt_id, self.flipped_raw_rgb)?;
             if !private.is_empty() {
                 te.bytes_elem(0x63A2, &private); // CodecPrivate
             }
@@ -1199,8 +1270,81 @@ impl MatroskaMuxer {
         }
     }
 
-    /// `mkv_assemble_native_codecprivate()` for the native-id path.
+    /// `mkv_assemble_codecprivate()` (matroskaenc.c): dispatch on the native
+    /// id / QuickTime id flags, otherwise build a VFW BITMAPINFOHEADER for
+    /// video or a WAVEFORMATEX for audio.
+    fn mkv_assemble_codecprivate(
+        par: &mut rustmpeg_codec_core::codec_par::AVCodecParameters,
+        native_id: bool,
+        qt_id: bool,
+        flipped_raw_rgb: bool,
+    ) -> Result<Vec<u8>, i32> {
+        if native_id {
+            return Self::assemble_native_codecprivate(par);
+        }
+        let mut out = Vec::new();
+        match par.codec_type {
+            AVMEDIA_TYPE_VIDEO => {
+                let ex = &par.extradata;
+                if qt_id {
+                    if par.codec_tag == 0 {
+                        par.codec_tag = ff_codec_get_tag(MOV_VIDEO_TAGS, par.codec_id);
+                    }
+                    let ex_fourcc = if ex.len() >= 8 {
+                        u32::from_le_bytes([ex[4], ex[5], ex[6], ex[7]])
+                    } else {
+                        0
+                    };
+                    if ff_codec_get_id(MOV_VIDEO_TAGS, par.codec_tag) == par.codec_id
+                        && (ex.is_empty()
+                            || ff_codec_get_id(MOV_VIDEO_TAGS, ex_fourcc) != par.codec_id)
+                    {
+                        out.extend_from_slice(&(0x5au32 + ex.len() as u32).to_be_bytes());
+                        out.extend_from_slice(&par.codec_tag.to_le_bytes());
+                        out.resize(out.len() + (0x5a - 8), 0);
+                    }
+                    out.extend_from_slice(ex);
+                } else {
+                    // "codec %s is not supported by this format" (warning
+                    // only) when ff_codec_get_tag(ff_codec_bmp_tags, ...) is 0.
+                    let _has_bmp_tag = ff_codec_get_tag(BMP_TAGS, par.codec_id) != 0;
+                    if par.codec_tag == 0 {
+                        par.codec_tag = ff_codec_get_tag(BMP_TAGS, par.codec_id);
+                    }
+                    if par.codec_tag == 0 && par.codec_id != AV_CODEC_ID_RAWVIDEO {
+                        // "No bmp codec tag found for codec %s"
+                        return Err(averror(EINVAL));
+                    }
+                    ff_put_bmp_header(&mut out, par, false, false, flipped_raw_rgb);
+                }
+            }
+            AVMEDIA_TYPE_AUDIO => {
+                let tag = ff_codec_get_tag(WAV_TAGS, par.codec_id);
+                if tag == 0 {
+                    // "No wav codec tag found for codec %s"
+                    return Err(averror(EINVAL));
+                }
+                if par.codec_tag == 0 {
+                    par.codec_tag = tag;
+                }
+                ff_put_wav_header(par, &mut out, FF_PUT_WAV_HEADER_FORCE_WAVEFORMATEX)?;
+            }
+            _ => {}
+        }
+        Ok(out)
+    }
+
+    /// `mkv_assemble_native_codecprivate()` for the native-id path (kept as
+    /// the entry point used by the existing unit tests).
+    #[cfg(test)]
     fn assemble_codecprivate(
+        par: &rustmpeg_codec_core::codec_par::AVCodecParameters,
+    ) -> Result<Vec<u8>, i32> {
+        Self::assemble_native_codecprivate(par)
+    }
+
+    /// `mkv_assemble_native_codecprivate()`.
+    fn assemble_native_codecprivate(
         par: &rustmpeg_codec_core::codec_par::AVCodecParameters,
     ) -> Result<Vec<u8>, i32> {
         let ex = &par.extradata;
@@ -1794,5 +1938,67 @@ mod tests {
             rustmpeg_format_core::context::disposition::FORCED
         );
         assert_eq!(dctx.streams[0].codecpar.extradata, vec![0x12, 0x10]);
+    }
+
+    #[test]
+    fn codecprivate_vfw_and_acm_assembly() {
+        // msvideo1 is not in ff_mkv_codec_tags: mkv_assemble_codecprivate
+        // takes the VFW branch and writes a 40-byte BITMAPINFOHEADER.
+        let mut par = params(AV_CODEC_ID_MSVIDEO1);
+        par.codec_type = AVMEDIA_TYPE_VIDEO;
+        par.width = 64;
+        par.height = 48;
+        par.bits_per_coded_sample = 16;
+        par.codec_tag = 0;
+        let out = MatroskaMuxer::mkv_assemble_codecprivate(&mut par, false, false, false).unwrap();
+        assert_eq!(par.codec_tag, u32::from_le_bytes(*b"MSVC"));
+        assert_eq!(out.len(), 40);
+        assert_eq!(&out[..4], &40u32.to_le_bytes());
+        assert_eq!(
+            &out[16..20],
+            &u32::from_le_bytes(*b"MSVC").to_le_bytes()
+        );
+
+        // A video codec with no BMP tag is rejected with EINVAL.
+        let mut par = params(AV_CODEC_ID_NONE);
+        par.codec_type = AVMEDIA_TYPE_VIDEO;
+        assert_eq!(
+            MatroskaMuxer::mkv_assemble_codecprivate(&mut par, false, false, false),
+            Err(averror(EINVAL))
+        );
+
+        // wmav2 takes the ACM branch with FORCE_WAVEFORMATEX.
+        let mut par = params(AV_CODEC_ID_WMAV2);
+        par.codec_type = AVMEDIA_TYPE_AUDIO;
+        par.sample_rate = 44100;
+        par.ch_layout = ChannelLayout { mask: 0, nb_channels: 2 };
+        par.block_align = 743;
+        par.bit_rate = 128_000;
+        par.bits_per_coded_sample = 16;
+        par.extradata = vec![0u8; 10];
+        let out = MatroskaMuxer::mkv_assemble_codecprivate(&mut par, false, false, false).unwrap();
+        assert_eq!(par.codec_tag, 0x0161);
+        assert_eq!(out.len(), 18 + 10);
+        assert_eq!(&out[0..2], &0x0161u16.to_le_bytes());
+        assert_eq!(&out[16..18], &10u16.to_le_bytes());
+
+        // An audio codec with no WAV tag is rejected with EINVAL.
+        let mut par = params(AV_CODEC_ID_NONE);
+        par.codec_type = AVMEDIA_TYPE_AUDIO;
+        assert_eq!(
+            MatroskaMuxer::mkv_assemble_codecprivate(&mut par, false, false, false),
+            Err(averror(EINVAL))
+        );
+
+        // The QuickTime path prepends a 0x5a-byte record with a big-endian
+        // size and the little-endian fourcc.
+        let mut par = params(AV_CODEC_ID_SVQ1);
+        par.codec_type = AVMEDIA_TYPE_VIDEO;
+        par.codec_tag = 0;
+        let out = MatroskaMuxer::mkv_assemble_codecprivate(&mut par, false, true, false).unwrap();
+        assert_eq!(out.len(), 0x5a);
+        assert_eq!(&out[0..4], &0x5au32.to_be_bytes());
+        assert_eq!(&out[4..8], b"SVQ1");
+        assert!(out[8..].iter().all(|&b| b == 0));
     }
 }

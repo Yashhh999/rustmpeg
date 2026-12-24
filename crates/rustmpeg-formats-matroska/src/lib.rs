@@ -22,11 +22,15 @@
 //! `mkv_write_attachments`), see [`attachments`].
 //!
 //! Additional libavformat pieces ported from release/9.1:
-//! - [`riff`]: `riff.c`/`riffdec.c`/`isom_tags.c` codec-tag tables and
-//!   `ff_get_wav_header` used by the `V_MS/VFW/FOURCC` and `A_MS/ACM`
-//!   demuxer paths.
+//! - [`riff`]: `riff.c`/`riffdec.c`/`riffenc.c`/`isom_tags.c` codec-tag
+//!   tables, `ff_get_wav_header`, `ff_codec_get_tag`, `ff_put_bmp_header`
+//!   and `ff_put_wav_header` used by the `V_MS/VFW/FOURCC` and `A_MS/ACM`
+//!   demuxer and muxer paths.
 //! - [`webm_chunk`]: `webm_chunk.c`, the DASH chunk muxer (header chunk +
 //!   one file per chunk over the crate's Matroska/WebM muxer).
+//! - [`webmdashdemux`]: the `webm_dash_manifest` demuxer mode of
+//!   `matroskadec.c`, filling the `webm_dash_manifest_*` stream metadata
+//!   (cues, bandwidth, cluster keyframe check, cue timestamps).
 //! - [`webmdashenc`]: `webmdashenc.c`, the WebM DASH Manifest XML muxer
 //!   consuming `webm_dash_manifest_*` stream metadata.
 //!
@@ -34,7 +38,7 @@
 //! `matroskadec.c`, `matroskaenc.c`, `matroska.c`, `webm_chunk.c` and
 //! `webmdashenc.c` against release/9.1, including the documented limits
 //! (no coded side data in the local `AVStream`, no LZO/BZLIB, no
-//! RealAudio reassembly, no `webm_dash_manifest` demuxer, ...).
+//! RealAudio reassembly, ...).
 
 #![forbid(unsafe_code)]
 
@@ -48,10 +52,12 @@ pub mod mux;
 pub mod riff;
 pub mod tags;
 pub mod webm_chunk;
+pub mod webmdashdemux;
 pub mod webmdashenc;
 
 pub use demux::MatroskaDemuxer;
 pub use mux::MatroskaMuxer;
 pub use attachments::MatroskaAttachment;
 pub use webm_chunk::{ChunkIo, FileChunkIo, MemoryChunkIo, WebmChunkMuxer};
+pub use webmdashdemux::WebmDashManifestDemuxer;
 pub use webmdashenc::WebmDashManifestMuxer;

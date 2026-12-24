@@ -93,13 +93,13 @@ The crate is a clean-room Rust port with safe code only (`#![forbid(unsafe_code)
 | `matroska_read_packet` | yes | linear cluster scan with resync. |
 | `matroska_read_seek` | partial | Cues-based cluster seek plus skip-to-keyframe (trait `read_seek` has no stream index / flags; `ts` is AV_TIME_BASE unless `by_bytes`). No per-stream index entries. |
 | `matroska_read_close` | yes | Rust drop. |
-| `get_cue_desc` | no | helper of the `webm_dash_manifest` demuxer. |
-| `webm_clusters_start_with_keyframe` | no | `webm_dash_manifest` demuxer. |
-| `buffer_size_after_time_downloaded` | no | `webm_dash_manifest` demuxer. |
-| `webm_dash_manifest_compute_bandwidth` | no | `webm_dash_manifest` demuxer. |
-| `webm_dash_manifest_cues` | no | `webm_dash_manifest` demuxer. |
-| `webm_dash_manifest_read_header` | no | `webm_dash_manifest` demuxer: reads a WebM header from a DASH stream and fills `webm_dash_manifest_*` metadata. The muxing half of those metadata keys is ported in `webmdashenc`. |
-| `webm_dash_manifest_read_packet` | no | same demuxer. |
+| `get_cue_desc` | yes | `MatroskaDemuxer::get_cue_desc` (demux.rs), using the `AVIndexEntry` list derived from the Cues for stream 0 (`webm_dash_manifest_index_entries` = `matroska_add_index_entries` restricted to stream 0). |
+| `webm_clusters_start_with_keyframe` | yes | `MatroskaDemuxer::webm_clusters_start_with_keyframe` (parses each cluster from stream 0's first index position and checks the first queued packet's key flag). |
+| `buffer_size_after_time_downloaded` | yes | `MatroskaDemuxer::buffer_size_after_time_downloaded`. |
+| `webm_dash_manifest_compute_bandwidth` | yes | `MatroskaDemuxer::webm_dash_manifest_compute_bandwidth`. |
+| `webm_dash_manifest_cues` | yes | `MatroskaDemuxer::webm_dash_manifest_cues` (CUES_START/CUES_END, INITIALIZATION_RANGE fixup, BANDWIDTH, CLUSTER_KEYFRAME, CUE_TIMESTAMPS). |
+| `webm_dash_manifest_read_header` | yes | `WebmDashManifestDemuxer` (`src/webmdashdemux.rs`, registered in `lib.rs`) + `MatroskaDemuxer::webm_dash_manifest_read_header` (DURATION via `format_g`, INITIALIZATION_RANGE, FILENAME, TRACK_NUMBER, cues metadata, optional explicit BANDWIDTH). Options `live` and `bandwidth` with upstream defaults. Covered by `tests/oracle_webm_dash_demux.rs` against `ffprobe -f webm_dash_manifest` on `tests/fixtures/av12.webm`. |
+| `webm_dash_manifest_read_packet` | yes | `WebmDashManifestDemuxer::read_packet` returns `AVERROR_EOF` always, like upstream. |
 
 ## matroskaenc.c
 
@@ -136,7 +136,7 @@ The crate is a clean-room Rust port with safe code only (`#![forbid(unsafe_code)
 | `put_flac_codecpriv` | partial | `fLaC`+STREAMINFO and the channel-mask Vorbis comment are written; the vendor string is `rustmpeg` instead of `Lavf...`. |
 | `get_aac_sample_rates` | no | needs the MPEG-4 AudioSpecificConfig fields in `mkv_write_track`; the demuxer side does parse AAC extradata-free configs. |
 | `mkv_assemble_native_codecprivate` | partial | Vorbis/Theora, AV1, FLAC, WavPack, H.264, ALAC, AAC, ARIB caption, ProRes and the default extradata path are ported. HEVC (`hvcC`) and VVC (`vvcC`) writers are not in `rustmpeg-format-core`; their extradata is written raw. |
-| `mkv_assemble_codecprivate` | partial | only the native-id path; the VFW (`ff_put_bmp_header`) and ACM (`ff_put_wav_header`) paths are not ported. |
+| `mkv_assemble_codecprivate` | yes | `MatroskaMuxer::mkv_assemble_codecprivate`: native-id path (`mkv_assemble_native_codecprivate`), VFW video path (`ff_put_bmp_header`, with `ff_codec_get_tag(ff_codec_bmp_tags, ...)` fallback and `EINVAL` when no tag), ACM audio path (`ff_codec_get_tag(ff_codec_wav_tags, ...)` fallback + `ff_put_wav_header(..., FF_PUT_WAV_HEADER_FORCE_WAVEFORMATEX)`), and the QuickTime `V_QUICKTIME` path (0x5a-byte size/fourcc prefix). Byte-identical to the ffmpeg 9.1 fixtures for msvideo1, adpcm_ms and wmav2 (`tests/oracle_mkv_riff.rs`). |
 | `mkv_put_codecprivate` | partial | writes CodecPrivate when non-empty; no reserved-size Void padding for later updates. |
 | `mkv_update_codecprivate` | no | no in-place CodecPrivate update (the muxer API has no seekable output context). |
 | `mkv_write_video_color` | partial | colour transfer/matrix/primaries/range are written. Mastering display and content light side data are not expressible; ChromaLocation is not written. |
@@ -149,7 +149,7 @@ The crate is a clean-room Rust port with safe code only (`#![forbid(unsafe_code)
 | `codec_has_blockadditional_alpha` | no | depends on the block-additional mapping path. |
 | `mkv_write_track_video` | partial | pixel dimensions, field order, display size/DAR, colour and raw fourcc are written. Cropping, projection and stereo mode are not. |
 | `mkv_write_default_duration` | yes | `TrackDefaultDuration` from the frame rate. |
-| `mkv_write_track` | partial | numbers/UIDs/lacing/name/language/flags/codec id/type/audio/video/CodecPrivate are written. `default_mode` inference, VFW/ACM ids, block-addition mappings and reserved CodecPrivate space are not. |
+| `mkv_write_track` | partial | numbers/UIDs/lacing/name/language/flags/codec id/type/audio/video/CodecPrivate are written, including the native-id lookup in `ff_mkv_codec_tags` and the fallback CodecIDs `V_MS/VFW/FOURCC`, `V_QUICKTIME`, `A_MS/ACM` plus codec-tag table fallback (`V_QUICKTIME` for mov-only video tags, `ff_codec_get_tag` in `mkv_assemble_codecprivate`). Subtitle codecs without a native id return `ENOSYS`. `default_mode` inference, block-addition mappings and reserved CodecPrivate space are not. |
 | `mkv_write_tracks` | yes | Tracks element (none for attachments-only files). |
 | `mkv_write_simpletag` | yes | `MatroskaMuxer::write_simpletag`. |
 | `mkv_write_tag_targets` | yes | `write_tag`. |
@@ -211,7 +211,9 @@ The crate is a clean-room Rust port with safe code only (`#![forbid(unsafe_code)
 | `compute_bitrate` | yes | `riff::compute_bitrate` (PCM family via block align; ADPCM_MS/ADPCM_IMA_WAV via `av_get_audio_frame_duration2`). |
 | `ff_get_wav_header` | yes | `riff::ff_get_wav_header` (14-byte WAVEFORMAT, WAVEFORMATEX, HEAACWAVEFORMAT, XMA, G.726/Rhetorex fixups, bitrate consistency override). |
 | `ff_get_bmp_header` | no | not used by matroskadec (the VFW demux path reads biBitCount/biCompression directly). |
-| `ff_put_bmp_header` / `ff_put_wav_header` | no | the muxer's VFW/ACM CodecPrivate paths (`mkv_assemble_codecprivate`) are still not ported. |
+| `ff_codec_get_tag` | yes | `riff::ff_codec_get_tag` (first tag for a codec id, 0 when absent). |
+| `ff_put_bmp_header` | yes | `riff::ff_put_bmp_header` (VFW BITMAPINFOHEADER, MSRLE/`BottomUp` quirks, PAL8 color table, odd-length padding). |
+| `ff_put_wav_header` | yes | `riff::ff_put_wav_header` with `FF_PUT_WAV_HEADER_FORCE_WAVEFORMATEX` / `FF_PUT_WAV_HEADER_SKIP_CHANNELMASK` (WAVEFORMATEX, WAVEFORMATEXTENSIBLE, HEAACWAVEFORMAT, MP2/MP3/G723/G728/GSM generated extradata). `s->strict_std_compliance` is assumed to be the default `FF_COMPLIANCE_NORMAL` because the local `AVFormatContext` has no such field. |
 
 ## webm_chunk.c
 
@@ -240,7 +242,14 @@ are byte-identical to the oracle in `tests/dash_manifest_oracle.rs`.
 * `cargo test -p rustmpeg-formats-matroska` - unit tests plus the oracle
   suites (`oracle_mkv`, `oracle_mkv_extra`, `oracle_mkv_tags`,
   `oracle_mkv_attachments`, `oracle_mkv_audit`, `oracle_mkv_riff`,
-  `webm_chunk_oracle`, `dash_manifest_oracle`).
+  `webm_chunk_oracle`, `dash_manifest_oracle`, `oracle_webm_dash_demux`).
+* `oracle_mkv_riff` additionally re-muxes the ffmpeg 9.1 VFW/ACM fixtures
+  (`tests/riff/*.mkv`) through `MatroskaMuxer` and checks the emitted
+  `CodecPrivate` is byte-identical to the fixture and that system `ffprobe`
+  reports identical stream fields.
+* `oracle_webm_dash_demux` compares the metadata written by
+  `WebmDashManifestDemuxer` (default, `live`, explicit `bandwidth`) with
+  `ffprobe -f webm_dash_manifest` on `tests/fixtures/av12.webm`.
 * Oracle fixtures under `tests/` were produced by ffmpeg/ffprobe 9.1 and
   are compared field by field (see each test's module docs for the exact
   command lines and what is compared).

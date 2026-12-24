@@ -32,9 +32,10 @@ use std::process::Command;
 
 use rustmpeg_codec_core::codec_id::*;
 use rustmpeg_format_core::avio::MemoryIo;
-use rustmpeg_format_core::context::{AVFormatContext, InputFormat};
+use rustmpeg_format_core::context::{AVFormatContext, InputFormat, OutputFormat};
 use rustmpeg_formats_matroska::demux::TrackState;
-use rustmpeg_formats_matroska::MatroskaDemuxer;
+use rustmpeg_formats_matroska::mux::finish_buffer;
+use rustmpeg_formats_matroska::{MatroskaDemuxer, MatroskaMuxer};
 use rustmpeg_util::{AVERROR_EOF, AV_NOPTS_VALUE, AVRational, AVPacket};
 
 const VFW_MSVIDEO1: &str = "tests/riff/vfw_msvideo1.mkv";
@@ -276,6 +277,146 @@ fn stream_fields_match_live_ffprobe() {
             assert_eq!(name, want["codec_name"], "{path}: codec_name");
         }
     }
+}
+
+/// Re-mux a fixture's first stream (all packets included) through our
+/// Matroska muxer, then demux the result back with our demuxer.
+fn remux_fixture(path: &str) -> (Vec<u8>, MatroskaDemuxer, AVFormatContext) {
+    let data = std::fs::read(path).unwrap_or_else(|e| panic!("fixture {path}: {e}"));
+    let mut src_demux = MatroskaDemuxer::new();
+    let mut src_ctx = AVFormatContext::new(path);
+    let mut src_io = MemoryIo::from_slice(&data);
+    src_demux.read_header(&mut src_ctx, &mut src_io).expect("read_header");
+
+    let src_st = &src_ctx.streams[0];
+    let mut io = MemoryIo::new_writable();
+    let mut mux = MatroskaMuxer::new();
+    let mut ctx = AVFormatContext::new("remux.mkv");
+    {
+        let st = ctx.new_stream();
+        st.codecpar = src_st.codecpar.clone();
+        st.time_base = src_st.time_base;
+        st.avg_frame_rate = src_st.avg_frame_rate;
+        st.r_frame_rate = src_st.r_frame_rate;
+    }
+    mux.write_header(&mut ctx, &mut io).expect("mux header");
+    loop {
+        match src_demux.read_packet(&mut src_ctx, &mut src_io) {
+            Ok(pkt) => mux.write_packet(&mut ctx, &mut io, &pkt).expect("mux packet"),
+            Err(e) => {
+                assert_eq!(e, AVERROR_EOF);
+                break;
+            }
+        }
+    }
+    mux.write_trailer(&mut ctx, &mut io).expect("mux trailer");
+    let mut bytes = io.into_bytes();
+    finish_buffer(&mut bytes, &mux, 0.0);
+
+    let mut demux = MatroskaDemuxer::new();
+    let mut dctx = AVFormatContext::new("remux.mkv");
+    let mut rio = MemoryIo::from_slice(&bytes);
+    demux.read_header(&mut dctx, &mut rio).expect("read_header remux");
+    (bytes, demux, dctx)
+}
+
+#[test]
+fn mux_vfw_acm_codec_private_matches_ffmpeg_fixtures() {
+    // (fixture, expected CodecID string)
+    let cases = [
+        (VFW_MSVIDEO1, "V_MS/VFW/FOURCC"),
+        (ACM_ADPCM_MS, "A_MS/ACM"),
+        (ACM_WMAV2, "A_MS/ACM"),
+    ];
+    for (path, expected_codec_id) in cases {
+        let (src_demux, src_ctx, _io) = read_header(path);
+        let expected_priv = src_demux.tracks[0].codec_priv.clone();
+        let (_bytes, remux_demux, remux_ctx) = remux_fixture(path);
+
+        assert_eq!(remux_demux.tracks.len(), 1, "{path}: tracks");
+        assert_eq!(
+            remux_demux.tracks[0].codec_id_str, expected_codec_id,
+            "{path}: CodecID"
+        );
+        // Byte-identical CodecPrivate to the file produced by ffmpeg 9.1.
+        assert_eq!(
+            remux_demux.tracks[0].codec_priv, expected_priv,
+            "{path}: CodecPrivate"
+        );
+        assert_eq!(
+            remux_demux.tracks[0].ms_compat,
+            src_demux.tracks[0].ms_compat,
+            "{path}: ms_compat"
+        );
+
+        let a = &src_ctx.streams[0].codecpar;
+        let b = &remux_ctx.streams[0].codecpar;
+        assert_eq!(b.codec_id, a.codec_id, "{path}: codec_id");
+        assert_eq!(b.codec_type, a.codec_type, "{path}: codec_type");
+        assert_eq!(b.codec_tag, a.codec_tag, "{path}: codec_tag");
+        assert_eq!(b.width, a.width, "{path}: width");
+        assert_eq!(b.height, a.height, "{path}: height");
+        assert_eq!(b.sample_rate, a.sample_rate, "{path}: sample_rate");
+        assert_eq!(b.ch_layout, a.ch_layout, "{path}: ch_layout");
+        assert_eq!(
+            b.bits_per_coded_sample, a.bits_per_coded_sample,
+            "{path}: bits_per_coded_sample"
+        );
+        assert_eq!(b.block_align, a.block_align, "{path}: block_align");
+        assert_eq!(b.bit_rate, a.bit_rate, "{path}: bit_rate");
+        assert_eq!(b.extradata, a.extradata, "{path}: extradata");
+        assert_eq!(b.initial_padding, a.initial_padding, "{path}: initial_padding");
+    }
+}
+
+#[test]
+fn mux_vfw_acm_read_back_by_ffprobe() {
+    let Some(ffprobe) = system_ffprobe() else {
+        eprintln!("no system ffprobe on PATH: skipping mux read-back oracle");
+        return;
+    };
+    let entries = "stream=codec_name,codec_type,codec_tag,width,height,sample_rate,channels,channel_layout,extradata_size,bit_rate,block_align,bits_per_raw_sample,initial_padding";
+    for (i, path) in [VFW_MSVIDEO1, ACM_ADPCM_MS, ACM_WMAV2].iter().enumerate() {
+        let (bytes, _demux, _ctx) = remux_fixture(path);
+        let tmp = std::env::temp_dir().join(format!(
+            "rustmpeg_mkv_riff_remux_{}_{i}.mkv",
+            std::process::id()
+        ));
+        std::fs::write(&tmp, &bytes).expect("write temp mux");
+        let ours = run_ffprobe_fields(&ffprobe, &tmp, entries);
+        let theirs = run_ffprobe_fields(&ffprobe, std::path::Path::new(path), entries);
+        let _ = std::fs::remove_file(&tmp);
+        assert_eq!(ours, theirs, "{path}: ffprobe stream fields after re-mux");
+    }
+}
+
+fn run_ffprobe_fields(
+    ffprobe: &std::path::Path,
+    path: &std::path::Path,
+    entries: &str,
+) -> Vec<String> {
+    let out = Command::new(ffprobe)
+        .args([
+            "-v",
+            "error",
+            "-show_entries",
+            entries,
+            "-of",
+            "default=noprint_wrappers=1",
+        ])
+        .arg(path)
+        .output()
+        .expect("spawn ffprobe");
+    assert!(
+        out.status.success(),
+        "ffprobe {} failed: {}",
+        path.display(),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .map(str::to_string)
+        .collect()
 }
 
 // ------------------------------------------------------------- ffprobe side

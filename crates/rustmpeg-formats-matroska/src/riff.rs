@@ -10,10 +10,11 @@
 //! - `ff_wav_codec_get_id`, `parse_waveformatex`, `compute_bitrate`,
 //!   `ff_get_wav_header` (libavformat/riffdec.c).
 
+use rustmpeg_codec_core::avcodec::av_get_bits_per_sample;
 use rustmpeg_codec_core::codec_id::*;
 use rustmpeg_codec_core::codec_par::{AVCodecParameters, ChannelLayout};
 use rustmpeg_codec_core::utils::av_get_audio_frame_duration2;
-use rustmpeg_util::{AVERROR_INVALIDDATA, AVERROR_PATCHWELCOME};
+use rustmpeg_util::{averror, AVERROR_INVALIDDATA, AVERROR_PATCHWELCOME};
 
 /// `AVCodecTag { id, tag }`.
 pub type CodecTag = (i32, u32);
@@ -954,6 +955,318 @@ pub fn ff_codec_get_id(tags: &[CodecTag], tag: u32) -> i32 {
     AV_CODEC_ID_NONE
 }
 
+/// `ff_codec_get_tag()` (libavformat/utils.c): first tag for a codec id,
+/// 0 when the codec has no tag in `tags`.
+#[must_use]
+pub fn ff_codec_get_tag(tags: &[CodecTag], id: i32) -> u32 {
+    for &(tid, tag) in tags {
+        if tid == id {
+            return tag;
+        }
+    }
+    0
+}
+
+/// `FF_PUT_WAV_HEADER_FORCE_WAVEFORMATEX` (libavformat/riff.h).
+pub const FF_PUT_WAV_HEADER_FORCE_WAVEFORMATEX: i32 = 1;
+/// `FF_PUT_WAV_HEADER_SKIP_CHANNELMASK` (libavformat/riff.h).
+pub const FF_PUT_WAV_HEADER_SKIP_CHANNELMASK: i32 = 2;
+
+/// `ff_put_wav_header()` (libavformat/riffenc.c).
+///
+/// Returns the header size in bytes (including the even-byte padding) or a
+/// negative error code. `s->strict_std_compliance` is not part of the local
+/// `AVFormatContext`, so the default `FF_COMPLIANCE_NORMAL` is assumed.
+pub fn ff_put_wav_header(
+    par: &AVCodecParameters,
+    out: &mut Vec<u8>,
+    flags: i32,
+) -> Result<i32, i32> {
+    const EINVAL: i32 = 22;
+    let hdrstart = out.len();
+
+    if par.codec_tag == 0 || par.codec_tag > 0xffff {
+        return Err(-1);
+    }
+    if par.codec_id == AV_CODEC_ID_ADPCM_SWF && par.block_align == 0 {
+        return Err(averror(EINVAL));
+    }
+
+    // /* We use the known constant frame size for the codec if known, ... */
+    let frame_size = av_get_audio_frame_duration2(par, par.block_align);
+
+    let mono_mask: u64 = 0x4; // AV_CH_LAYOUT_MONO
+    let stereo_mask: u64 = 0x3; // AV_CH_LAYOUT_STEREO
+    let layout_native = par.ch_layout.mask != 0;
+    let waveformatextensible = (layout_native
+        && par.ch_layout.mask != mono_mask
+        && par.ch_layout.mask != stereo_mask)
+        || par.sample_rate > 48000
+        || par.codec_id == AV_CODEC_ID_EAC3
+        || par.codec_id == AV_CODEC_ID_DFPWM
+        || (av_get_bits_per_sample(par.codec_id) > 16 && par.codec_tag != 0x0003);
+
+    if waveformatextensible {
+        out.extend_from_slice(&0xfffeu16.to_le_bytes());
+    } else {
+        out.extend_from_slice(&(par.codec_tag as u16).to_le_bytes());
+    }
+    out.extend_from_slice(&(par.ch_layout.nb_channels as u16).to_le_bytes());
+    out.extend_from_slice(&(par.sample_rate as u32).to_le_bytes());
+
+    let mut bps: i32;
+    if par.codec_id == AV_CODEC_ID_ATRAC3
+        || par.codec_id == AV_CODEC_ID_G723_1
+        || par.codec_id == AV_CODEC_ID_G728
+        || par.codec_id == AV_CODEC_ID_MP2
+        || par.codec_id == AV_CODEC_ID_MP3
+        || par.codec_id == AV_CODEC_ID_GSM_MS
+    {
+        bps = 0;
+    } else {
+        bps = av_get_bits_per_sample(par.codec_id);
+        if bps == 0 {
+            if par.bits_per_coded_sample != 0 {
+                bps = par.bits_per_coded_sample;
+            } else {
+                bps = 16; // default to 16
+            }
+        }
+    }
+    let blkalign: i32;
+    if par.codec_id == AV_CODEC_ID_MP2 {
+        blkalign = if par.sample_rate != 0 {
+            ((144 * par.bit_rate - 1) / i64::from(par.sample_rate) + 1) as i32
+        } else {
+            0
+        };
+    } else if par.codec_id == AV_CODEC_ID_MP3 {
+        blkalign = 576 * if par.sample_rate <= (24000 + 32000) / 2 { 1 } else { 2 };
+    } else if par.codec_id == AV_CODEC_ID_AC3 {
+        blkalign = 3840;
+    } else if par.codec_id == AV_CODEC_ID_AAC {
+        blkalign = 768 * par.ch_layout.nb_channels;
+    } else if par.codec_id == AV_CODEC_ID_G723_1 {
+        blkalign = 24;
+    } else if par.block_align != 0 {
+        blkalign = par.block_align;
+    } else {
+        blkalign = bps * par.ch_layout.nb_channels / rustmpeg_util::av_gcd(8, i64::from(bps)) as i32;
+    }
+
+    let bytespersec: i32;
+    if par.codec_id == AV_CODEC_ID_PCM_U8
+        || par.codec_id == AV_CODEC_ID_PCM_S24LE
+        || par.codec_id == AV_CODEC_ID_PCM_S32LE
+        || par.codec_id == AV_CODEC_ID_PCM_F32LE
+        || par.codec_id == AV_CODEC_ID_PCM_F64LE
+        || par.codec_id == AV_CODEC_ID_PCM_S16LE
+    {
+        bytespersec = par.sample_rate.wrapping_mul(blkalign);
+    } else if par.codec_id == AV_CODEC_ID_G723_1 {
+        bytespersec = 800;
+    } else if par.codec_id == AV_CODEC_ID_ADPCM_MS
+        || par.codec_id == AV_CODEC_ID_ADPCM_IMA_WAV
+    {
+        if frame_size <= 0 {
+            return Err(averror(EINVAL));
+        }
+        bytespersec = (i64::from(par.sample_rate) * i64::from(blkalign) / i64::from(frame_size)) as i32;
+    } else {
+        bytespersec = (par.bit_rate / 8) as i32;
+    }
+    out.extend_from_slice(&(bytespersec as u32).to_le_bytes());
+    out.extend_from_slice(&(blkalign as u16).to_le_bytes());
+    out.extend_from_slice(&(bps as u16).to_le_bytes());
+
+    // Generated WAVEFORMATEX extension data.
+    let mut riff_extradata: Vec<u8> = Vec::new();
+    let mut use_par_extradata = false;
+    if par.codec_id == AV_CODEC_ID_MP3 {
+        riff_extradata.extend_from_slice(&1u16.to_le_bytes()); // wID
+        riff_extradata.extend_from_slice(&2u32.to_le_bytes()); // fdwFlags
+        riff_extradata.extend_from_slice(&1152u16.to_le_bytes()); // nBlockSize
+        riff_extradata.extend_from_slice(&1u16.to_le_bytes()); // nFramesPerBlock
+        riff_extradata.extend_from_slice(&1393u16.to_le_bytes()); // nCodecDelay
+    } else if par.codec_id == AV_CODEC_ID_MP2 {
+        riff_extradata.extend_from_slice(&2u16.to_le_bytes()); // fwHeadLayer
+        riff_extradata.extend_from_slice(&(par.bit_rate as u32).to_le_bytes()); // dwHeadBitrate
+        riff_extradata.extend_from_slice(
+            &(if par.ch_layout.nb_channels == 2 { 1u16 } else { 8u16 }).to_le_bytes(),
+        ); // fwHeadMode
+        riff_extradata.extend_from_slice(&0u16.to_le_bytes()); // fwHeadModeExt
+        riff_extradata.extend_from_slice(&1u16.to_le_bytes()); // wHeadEmphasis
+        riff_extradata.extend_from_slice(&16u16.to_le_bytes()); // fwHeadFlags
+        riff_extradata.extend_from_slice(&0u32.to_le_bytes()); // dwPTSLow
+        riff_extradata.extend_from_slice(&0u32.to_le_bytes()); // dwPTSHigh
+    } else if par.codec_id == AV_CODEC_ID_G723_1 {
+        riff_extradata.extend_from_slice(&0x9ace0002u32.to_le_bytes());
+        riff_extradata.extend_from_slice(&0xaea2f732u32.to_le_bytes());
+        riff_extradata.extend_from_slice(&0xacdeu16.to_le_bytes());
+    } else if par.codec_id == AV_CODEC_ID_GSM_MS
+        || par.codec_id == AV_CODEC_ID_ADPCM_IMA_WAV
+    {
+        riff_extradata.extend_from_slice(&(frame_size as u16).to_le_bytes());
+    } else if !par.extradata.is_empty() {
+        use_par_extradata = true;
+    }
+
+    let extradata: &[u8] = if use_par_extradata {
+        &par.extradata
+    } else {
+        &riff_extradata
+    };
+
+    if waveformatextensible {
+        // s->strict_std_compliance is FF_COMPLIANCE_NORMAL (0) by default in
+        // the local model, so the first disjunct is false and the mask is
+        // written only when it fits in 18 bits.
+        let write_channel_mask = flags & FF_PUT_WAV_HEADER_SKIP_CHANNELMASK == 0
+            && par.ch_layout.mask < 0x40000;
+        // 22 is WAVEFORMATEXTENSIBLE size.
+        out.extend_from_slice(&((extradata.len() + 22) as u16).to_le_bytes());
+        out.extend_from_slice(&(bps as u16).to_le_bytes());
+        let mask = if write_channel_mask {
+            par.ch_layout.mask as u32
+        } else {
+            0
+        };
+        out.extend_from_slice(&mask.to_le_bytes());
+        if par.codec_id == AV_CODEC_ID_EAC3 || par.codec_id == AV_CODEC_ID_DFPWM {
+            if let Some((_, guid)) = WAV_GUIDS.iter().find(|(id, _)| *id == par.codec_id) {
+                out.extend_from_slice(guid);
+            } else {
+                out.extend_from_slice(&[0u8; 16]);
+            }
+        } else {
+            out.extend_from_slice(&par.codec_tag.to_le_bytes());
+            out.extend_from_slice(&0x00100000u32.to_le_bytes());
+            out.extend_from_slice(&0xAA000080u32.to_le_bytes());
+            out.extend_from_slice(&0x719B3800u32.to_le_bytes());
+        }
+    } else if flags & FF_PUT_WAV_HEADER_FORCE_WAVEFORMATEX != 0
+        || par.codec_tag != 0x0001
+        || !extradata.is_empty()
+    {
+        // WAVEFORMATEX
+        if par.codec_tag == 0x1610 {
+            // HEAACWAVEFORMAT
+            out.extend_from_slice(&((par.extradata.len() + 12) as u16).to_le_bytes());
+            out.extend_from_slice(&(if par.extradata.is_empty() { 1u16 } else { 0u16 }).to_le_bytes());
+            out.extend_from_slice(&0xFEu16.to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(&0u32.to_le_bytes());
+        } else if par.codec_tag == 0xFF && par.extradata.is_empty() {
+            return Err(averror(EINVAL));
+        } else {
+            out.extend_from_slice(&(extradata.len() as u16).to_le_bytes()); // cbSize
+        }
+    }
+    out.extend_from_slice(extradata);
+    let mut hdrsize = (out.len() - hdrstart) as i32;
+    if hdrsize & 1 != 0 {
+        hdrsize += 1;
+        out.push(0);
+    }
+    Ok(hdrsize)
+}
+
+/// `ff_put_bmp_header()` (libavformat/riffenc.c).
+pub fn ff_put_bmp_header(
+    out: &mut Vec<u8>,
+    par: &AVCodecParameters,
+    for_asf: bool,
+    ignore_extradata: bool,
+    rgb_frame_is_flipped: bool,
+) {
+    use rustmpeg_util::pixfmt::{
+        AV_PIX_FMT_MONOBLACK, AV_PIX_FMT_MONOWHITE, AV_PIX_FMT_NONE, AV_PIX_FMT_PAL8,
+    };
+    // Upstream compares 9 bytes against the string literal "BottomUp"
+    // (8 characters plus the NUL terminator).
+    let flipped_extradata = par.extradata.len() >= 9
+        && &par.extradata[par.extradata.len() - 9..] == b"BottomUp\0";
+    let keep_height = flipped_extradata || rgb_frame_is_flipped;
+    let extradata_size = par.extradata.len() - 9 * usize::from(flipped_extradata);
+    let mut pix_fmt = par.format;
+    if pix_fmt == AV_PIX_FMT_NONE && par.bits_per_coded_sample == 1 {
+        pix_fmt = AV_PIX_FMT_MONOWHITE;
+    }
+    let pal_avi = !for_asf
+        && (pix_fmt == AV_PIX_FMT_PAL8
+            || pix_fmt == AV_PIX_FMT_MONOWHITE
+            || pix_fmt == AV_PIX_FMT_MONOBLACK);
+
+    // Size (not including the size of the color table or color masks)
+    let hdr_size = 40i32 + if ignore_extradata || pal_avi {
+        0
+    } else {
+        extradata_size as i32
+    };
+    out.extend_from_slice(&(hdr_size as u32).to_le_bytes());
+    out.extend_from_slice(&(par.width as u32).to_le_bytes());
+    // We always store RGB TopDown
+    let height = if par.codec_tag != 0 || keep_height {
+        par.height
+    } else {
+        -par.height
+    };
+    out.extend_from_slice(&(height as u32).to_le_bytes());
+    // planes
+    out.extend_from_slice(&1u16.to_le_bytes());
+    let bpp = if par.bits_per_coded_sample != 0 {
+        par.bits_per_coded_sample
+    } else {
+        24
+    };
+    // depth
+    out.extend_from_slice(&(bpp as u16).to_le_bytes());
+    // compression type
+    let compression = if par.codec_id == AV_CODEC_ID_MSRLE {
+        1u32
+    } else {
+        par.codec_tag
+    };
+    out.extend_from_slice(&compression.to_le_bytes());
+    let size_image = par
+        .width
+        .wrapping_mul(par.height)
+        .wrapping_mul(bpp)
+        .wrapping_add(7)
+        / 8;
+    out.extend_from_slice(&(size_image as u32).to_le_bytes());
+    out.extend_from_slice(&0u32.to_le_bytes());
+    out.extend_from_slice(&0u32.to_le_bytes());
+    let clrused = if pal_avi && par.codec_id != AV_CODEC_ID_MSRLE {
+        1i32.wrapping_shl(par.bits_per_coded_sample as u32)
+    } else {
+        0
+    };
+    out.extend_from_slice(&(clrused as u32).to_le_bytes());
+    out.extend_from_slice(&0u32.to_le_bytes());
+
+    if !ignore_extradata {
+        if !par.extradata.is_empty() {
+            out.extend_from_slice(&par.extradata[..extradata_size]);
+            if !for_asf && extradata_size & 1 != 0 {
+                out.push(0);
+            }
+        } else if pal_avi {
+            for i in 0..1i32.wrapping_shl(par.bits_per_coded_sample as u32) {
+                let pal = if (i == 0 && pix_fmt == AV_PIX_FMT_MONOWHITE)
+                    || (i == 1 && pix_fmt == AV_PIX_FMT_MONOBLACK)
+                {
+                    0xffffffu32
+                } else {
+                    0
+                };
+                out.extend_from_slice(&pal.to_le_bytes());
+            }
+        }
+    }
+}
+
 /// `ff_codec_guid_get_id()` (riffdec.c).
 #[must_use]
 pub fn ff_codec_guid_get_id(guids: &[(i32, [u8; 16])], guid: &[u8; 16]) -> i32 {
@@ -1531,5 +1844,216 @@ mod tests {
             ff_get_wav_header(&mut par, &buf, buf.len() as i32, true),
             Err(AVERROR_PATCHWELCOME)
         );
+    }
+
+    #[test]
+    fn ff_codec_get_tag_returns_first_match() {
+        assert_eq!(ff_codec_get_tag(BMP_TAGS, AV_CODEC_ID_H264), mktag(b'H', b'2', b'6', b'4'));
+        assert_eq!(ff_codec_get_tag(BMP_TAGS, AV_CODEC_ID_MSVIDEO1), mktag(b'M', b'S', b'V', b'C'));
+        assert_eq!(ff_codec_get_tag(WAV_TAGS, AV_CODEC_ID_WMAV2), 0x0161);
+        assert_eq!(ff_codec_get_tag(WAV_TAGS, AV_CODEC_ID_ADPCM_MS), 0x0002);
+        // First match in table order (PCM_S16LE -> 0x0001).
+        assert_eq!(ff_codec_get_tag(WAV_TAGS, AV_CODEC_ID_PCM_S16LE), 0x0001);
+        assert_eq!(ff_codec_get_tag(BMP_TAGS, AV_CODEC_ID_NONE), 0);
+        assert_eq!(ff_codec_get_tag(MOV_VIDEO_TAGS, AV_CODEC_ID_PRORES), mktag(b'a', b'p', b'c', b'h'));
+        // AV_CODEC_ID_PRORES has a mov tag but no bmp tag; SVQ1 has both.
+        assert_eq!(ff_codec_get_tag(BMP_TAGS, AV_CODEC_ID_PRORES), 0);
+        assert_ne!(ff_codec_get_tag(BMP_TAGS, AV_CODEC_ID_SVQ1), 0);
+        assert_ne!(ff_codec_get_tag(MOV_VIDEO_TAGS, AV_CODEC_ID_SVQ1), 0);
+    }
+
+    #[test]
+    fn put_bmp_header_msvideo1_exact_bytes() {
+        // Oracle fixture tests/riff/vfw_msvideo1.mkv CodecPrivate (BITMAPINFOHEADER).
+        let expected = [
+            0x28, 0x00, 0x00, 0x00, // biSize
+            0x40, 0x00, 0x00, 0x00, // biWidth = 64
+            0x30, 0x00, 0x00, 0x00, // biHeight = 48
+            0x01, 0x00, // biPlanes
+            0x10, 0x00, // biBitCount = 16
+            0x4d, 0x53, 0x56, 0x43, // biCompression = 'MSVC'
+            0x00, 0x18, 0x00, 0x00, // biSizeImage = 64*48*16/8
+            0x00, 0x00, 0x00, 0x00, // biXPelsPerMeter
+            0x00, 0x00, 0x00, 0x00, // biYPelsPerMeter
+            0x00, 0x00, 0x00, 0x00, // biClrUsed
+            0x00, 0x00, 0x00, 0x00, // biClrImportant
+        ];
+        let mut par = par_none();
+        par.codec_id = AV_CODEC_ID_MSVIDEO1;
+        par.codec_tag = mktag(b'M', b'S', b'V', b'C');
+        par.width = 64;
+        par.height = 48;
+        par.bits_per_coded_sample = 16;
+        let mut out = Vec::new();
+        ff_put_bmp_header(&mut out, &par, false, false, false);
+        assert_eq!(out, expected);
+    }
+
+    #[test]
+    fn put_bmp_header_height_and_extra_data() {
+        let mut par = par_none();
+        par.codec_id = AV_CODEC_ID_MSVIDEO1;
+        par.codec_tag = 0;
+        par.width = 8;
+        par.height = 4;
+        par.bits_per_coded_sample = 24;
+        // rgb_frame_is_flipped keeps the height positive.
+        let mut out = Vec::new();
+        ff_put_bmp_header(&mut out, &par, false, false, true);
+        assert_eq!(&out[8..12], &4i32.to_le_bytes());
+        // Without flipping or a codec tag the height is stored top-down (negative).
+        let mut out = Vec::new();
+        ff_put_bmp_header(&mut out, &par, false, false, false);
+        assert_eq!(&out[8..12], &(-4i32).to_le_bytes());
+        // Upstream compares 9 bytes against the C string literal "BottomUp"
+        // (8 characters plus the NUL terminator); that 9-byte marker is
+        // removed from the extradata and keeps the height positive.
+        par.extradata = b"ABCDEBottomUp\0".to_vec();
+        let mut out = Vec::new();
+        ff_put_bmp_header(&mut out, &par, false, false, false);
+        assert_eq!(&out[8..12], &4i32.to_le_bytes());
+        assert_eq!(u32::from_le_bytes(out[0..4].try_into().unwrap()), 45);
+        // biSize field is 40 + extradata_size, the header itself is always 40 bytes.
+        assert_eq!(out.len(), 40 + 5 + 1); // header + extradata + odd-length pad
+        assert_eq!(&out[40..45], b"ABCDE");
+        assert_eq!(out[45], 0);
+        // PAL8 with no extradata writes a 256-entry color table.
+        let mut pal = par_none();
+        pal.codec_id = AV_CODEC_ID_MSVIDEO1;
+        pal.codec_tag = mktag(b'M', b'S', b'V', b'C');
+        pal.format = rustmpeg_util::pixfmt::AV_PIX_FMT_PAL8;
+        pal.bits_per_coded_sample = 8;
+        pal.width = 4;
+        pal.height = 4;
+        let mut out = Vec::new();
+        ff_put_bmp_header(&mut out, &pal, false, false, false);
+        assert_eq!(u32::from_le_bytes(out[0..4].try_into().unwrap()), 40);
+        assert_eq!(u32::from_le_bytes(out[32..36].try_into().unwrap()), 1 << 8);
+        assert_eq!(out.len(), 40 + 256 * 4);
+    }
+
+    #[test]
+    fn put_wav_header_adpcm_ms_exact_bytes() {
+        // Oracle fixture tests/riff/acm_adpcm_ms.mkv CodecPrivate.
+        let extra = [
+            0xf4, 0x07, 0x07, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x02, 0x00, 0xff, 0x00, 0x00,
+            0x00, 0x00, 0xc0, 0x00, 0x40, 0x00, 0xf0, 0x00, 0x00, 0x00, 0xcc, 0x01, 0x30, 0xff,
+            0x88, 0x01, 0x18, 0xff,
+        ];
+        let expected = [
+            0x02, 0x00, // wFormatTag = 2
+            0x01, 0x00, // nChannels = 1
+            0x40, 0x1f, 0x00, 0x00, // nSamplesPerSec = 8000
+            0xb7, 0x0f, 0x00, 0x00, // nAvgBytesPerSec = 4023
+            0x00, 0x04, // nBlockAlign = 1024
+            0x04, 0x00, // wBitsPerSample = 4
+            0x20, 0x00, // cbSize = 32
+        ];
+        let mut par = par_none();
+        par.codec_id = AV_CODEC_ID_ADPCM_MS;
+        par.codec_tag = 0x0002;
+        par.sample_rate = 8000;
+        par.ch_layout = ChannelLayout { mask: 0, nb_channels: 1 };
+        par.bits_per_coded_sample = 4;
+        par.block_align = 1024;
+        par.extradata = extra.to_vec();
+        let mut out = Vec::new();
+        let n = ff_put_wav_header(&par, &mut out, FF_PUT_WAV_HEADER_FORCE_WAVEFORMATEX).unwrap();
+        assert_eq!(n as usize, out.len());
+        assert_eq!(&out[..18], &expected);
+        assert_eq!(&out[18..], &extra);
+    }
+
+    #[test]
+    fn put_wav_header_waveformatextensible_and_channelmask_flag() {
+        let mut par = par_none();
+        par.codec_id = AV_CODEC_ID_PCM_S16LE;
+        par.codec_tag = 0x0001;
+        par.sample_rate = 48000;
+        par.ch_layout = ChannelLayout { mask: 0x3f, nb_channels: 6 };
+        par.bits_per_coded_sample = 16;
+        let mut out = Vec::new();
+        let n = ff_put_wav_header(&par, &mut out, FF_PUT_WAV_HEADER_FORCE_WAVEFORMATEX).unwrap();
+        assert_eq!(n as usize, out.len());
+        assert_eq!(out.len(), 40);
+        assert_eq!(out[0..2], 0xfffeu16.to_le_bytes());
+        assert_eq!(out[2..4], 6u16.to_le_bytes());
+        assert_eq!(out[4..8], 48000u32.to_le_bytes());
+        // sample_rate * block_align, block_align = 16 * 6 / gcd(8,16) = 12
+        assert_eq!(out[8..12], (48000u32 * 12).to_le_bytes());
+        assert_eq!(out[12..14], 12u16.to_le_bytes());
+        assert_eq!(out[14..16], 16u16.to_le_bytes());
+        assert_eq!(out[16..18], 22u16.to_le_bytes()); // cbSize
+        assert_eq!(out[18..20], 16u16.to_le_bytes()); // valid bits
+        assert_eq!(out[20..24], 0x3fu32.to_le_bytes()); // channel mask
+        assert_eq!(out[24..28], 1u32.to_le_bytes()); // subformat tag
+        assert_eq!(out[28..32], 0x00100000u32.to_le_bytes());
+        assert_eq!(out[32..36], 0xAA000080u32.to_le_bytes());
+        assert_eq!(out[36..40], 0x719B3800u32.to_le_bytes());
+
+        // SKIP_CHANNELMASK zeroes dwChannelMask only.
+        let mut out = Vec::new();
+        ff_put_wav_header(
+            &par,
+            &mut out,
+            FF_PUT_WAV_HEADER_FORCE_WAVEFORMATEX | FF_PUT_WAV_HEADER_SKIP_CHANNELMASK,
+        )
+        .unwrap();
+        assert_eq!(out[20..24], 0u32.to_le_bytes());
+        assert_eq!(out[24..28], 1u32.to_le_bytes());
+    }
+
+    #[test]
+    fn put_wav_header_errors() {
+        let mut par = par_none();
+        par.codec_id = AV_CODEC_ID_PCM_S16LE;
+        par.codec_tag = 0x10000; // > 0xffff
+        let mut out = Vec::new();
+        assert_eq!(ff_put_wav_header(&par, &mut out, 0), Err(-1));
+
+        let mut par = par_none();
+        par.codec_id = AV_CODEC_ID_ADPCM_SWF;
+        par.codec_tag = 0x1234;
+        par.block_align = 0;
+        let mut out = Vec::new();
+        assert_eq!(ff_put_wav_header(&par, &mut out, 0), Err(averror(22)));
+
+        // ADTS with tag 0xff and no extradata is rejected.
+        let mut par = par_none();
+        par.codec_id = AV_CODEC_ID_AAC;
+        par.codec_tag = 0xFF;
+        let mut out = Vec::new();
+        assert_eq!(ff_put_wav_header(&par, &mut out, 0), Err(averror(22)));
+    }
+
+    #[test]
+    fn put_wav_header_generated_extradata_mp3_gsm() {
+        // MP3: 12 bytes of generated extradata, cbSize = 12.
+        let mut par = par_none();
+        par.codec_id = AV_CODEC_ID_MP3;
+        par.codec_tag = 0x0055;
+        par.sample_rate = 44100;
+        par.ch_layout = ChannelLayout { mask: 0, nb_channels: 2 };
+        let mut out = Vec::new();
+        ff_put_wav_header(&par, &mut out, FF_PUT_WAV_HEADER_FORCE_WAVEFORMATEX).unwrap();
+        assert_eq!(u16::from_le_bytes(out[16..18].try_into().unwrap()), 12);
+        assert_eq!(out.len(), 18 + 12); // even total, no padding
+        assert_eq!(&out[18..22], &[
+            1, 0, 2, 0,
+        ]); // wID = 1, fdwFlags = 2 (low half)
+        assert_eq!(&out[24..26], &1152u16.to_le_bytes()); // nBlockSize
+
+        // GSM_MS: generated wSamplesPerBlock from av_get_audio_frame_duration2.
+        let mut par = par_none();
+        par.codec_id = AV_CODEC_ID_GSM_MS;
+        par.codec_tag = 0x0031;
+        par.sample_rate = 8000;
+        par.ch_layout = ChannelLayout { mask: 0, nb_channels: 1 };
+        par.block_align = 65;
+        let mut out = Vec::new();
+        ff_put_wav_header(&par, &mut out, FF_PUT_WAV_HEADER_FORCE_WAVEFORMATEX).unwrap();
+        assert_eq!(u16::from_le_bytes(out[16..18].try_into().unwrap()), 2);
+        let samples = u16::from_le_bytes(out[18..20].try_into().unwrap());
+        assert!(samples > 0);
     }
 }
