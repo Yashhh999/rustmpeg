@@ -40,7 +40,7 @@
 //! | `ChapterContext` | [`nutdec::NutChapter`] | Adapted: the time base lives on the chapter |
 //! | `NUTContext` | [`nut::NutContext`] | Adapted: `AVTreeNode *syncpoints` is a sorted `Vec` |
 //! | `ff_nut_subtitle_tags`, `ff_nut_data_tags`, `ff_nut_video_tags`, `ff_nut_audio_extra_tags`, `ff_nut_audio_tags` | [`nut::NUT_SUBTITLE_TAGS`], [`nut::NUT_DATA_TAGS`], [`nut::NUT_VIDEO_TAGS`], [`nut::NUT_AUDIO_EXTRA_TAGS`], [`nut::NUT_AUDIO_TAGS`] | Ported |
-//! | `ff_nut_codec_tags` | [`nut::nut_video_get_id`] / [`nut::nut_audio_get_id`] / [`nut::nut_codec_get_tag`] over those tables plus [`nut::BMP_TAGS`] / [`nut::WAV_TAGS`] | Adapted: only the codec tables the workspace implements |
+//! | `ff_nut_codec_tags` | [`nut::nut_video_get_id`] / [`nut::nut_audio_get_id`] / [`nut::nut_codec_get_tag`] over those tables plus the complete [`nut::BMP_TAGS`] (`ff_codec_bmp_tags`) and [`nut::WAV_TAGS`] (`ff_codec_wav_tags`) | Ported |
 //! | `ff_nut_reset_ts` | [`nut::NutContext::reset_ts`] | Ported |
 //! | `ff_lsb2full` | [`nut::NutContext::lsb2full`] | Ported |
 //! | `ff_nut_sp_pos_cmp` / `ff_nut_sp_pts_cmp` | [`nut::NutContext::sp_pos_cmp`] / [`nut::NutContext::sp_pts_cmp`] | Ported |
@@ -76,7 +76,7 @@
 //! | `decode_frame` | `NutDemuxer::decode_frame` | Adapted: `dts` is derived locally, `last_IP_pts` is not modelled |
 //! | `nut_read_packet` | `NutDemuxer::read_packet_impl` | Ported |
 //! | `nut_read_timestamp` | `NutDemuxer::read_timestamp` | Ported |
-//! | `read_seek` | `NutDemuxer::read_seek_impl` + `NutDemuxer::read_seek_flags` | Adapted: no `stream_index`; the trait method passes flags 0 / `AVSEEK_FLAG_BYTE` |
+//! | `read_seek` | `NutDemuxer::read_seek_impl` + `NutDemuxer::read_seek_stream` / `NutDemuxer::read_seek_flags` | Ported: `stream_index` selects the stream's time base and index entries; the trait method defaults to stream 0 and passes flags 0 / `AVSEEK_FLAG_BYTE` |
 //! | `ff_nut_demuxer` | [`NutDemuxer`] + `InputFormat` impl | Adapted: `AVFMT_SEEK_TO_PTS` is not represented |
 //!
 //! ## nutenc.c
@@ -124,17 +124,16 @@
 //! - `FFStream.last_IP_pts` (maintained by `compute_pkt_fields`) is not
 //!   modelled, so the `AVDISCARD_BIDIR` branch of `decode_frame` can never
 //!   trigger. `AVStream.discard` itself is honoured.
-//! - `read_seek` receives no `stream_index`: the seek target is interpreted
-//!   in stream 0's time base. `InputFormat::read_seek` passes flags 0 or
-//!   `AVSEEK_FLAG_BYTE`; [`nutdec::NutDemuxer::read_seek_flags`] exposes the
-//!   full `AVSEEK_FLAG_*` word. A failed final `find_startcode` is reported
-//!   as an error instead of being ignored like upstream's unchecked
-//!   `avio_seek`.
+//! - `InputFormat::read_seek` has no `stream_index` or flags argument; it
+//!   seeks stream 0 with flags 0 or `AVSEEK_FLAG_BYTE`.
+//!   [`nutdec::NutDemuxer::read_seek_stream`] exposes upstream's full
+//!   `(stream_index, ts, flags)` signature and
+//!   [`nutdec::NutDemuxer::read_seek_flags`] is the stream-0 shorthand. A
+//!   failed final `find_startcode` is reported as an error instead of being
+//!   ignored like upstream's unchecked `avio_seek`.
 //! - The syncpoint search by PTS walks the position-sorted vector; upstream
 //!   searches an AVL tree ordered by position with a PTS comparator, whose
 //!   result can depend on the tree shape for non-monotonic timestamps.
-//! - Codec tag coverage is the subset of `ff_codec_movvideo_tags` /
-//!   `ff_codec_bmp_tags` / `ff_codec_wav_tags` the workspace knows.
 //! - Metadata is `String`; upstream keeps arbitrary bytes, so invalid UTF-8
 //!   is replaced lossily.
 //! - `max_streams` is the upstream default (1000); the workspace context has

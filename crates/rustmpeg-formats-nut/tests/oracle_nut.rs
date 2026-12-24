@@ -9,10 +9,13 @@
 //! | `a.nut`      | `sine`, 0.2 s, pcm_s16le                                           | `ref_a.nut`            |
 //! | `long.nut`   | same as av.nut, 2 s (several sync points + index entries)          | `ref_long.nut`         |
 //! | `multi.nut`  | same as av.nut, 0.5 s (3 streams: keyframe-0 escape frame codes)   | `ref_multi.nut`        |
+//! | `tags_src.nut` | testsrc2 x3 + sine, 0.04 s, png + flv1 + targa + pcm_s16le      | `tags_ref.nut`         |
 //!
 //! Every `ref_*.nut` is `ffmpeg -i <fixture> -c copy -fflags +bitexact -f nut`
 //! and must be reproduced byte-identically by demuxing the fixture and
-//! muxing the packets back with [`NutMuxer`].
+//! muxing the packets back with [`NutMuxer`]. `tags_ref.nut` is the same
+//! command applied to `tags_src.nut`; it exercises codec tags from
+//! `ff_codec_bmp_tags` that the crate previously did not carry.
 
 use rustmpeg_format_core::avio::MemoryIo;
 use rustmpeg_format_core::context::AVFormatContext;
@@ -26,6 +29,8 @@ const AV_NUT: &[u8] = include_bytes!("fixtures/av.nut");
 const A_NUT: &[u8] = include_bytes!("fixtures/a.nut");
 const LONG_NUT: &[u8] = include_bytes!("fixtures/long.nut");
 const MULTI_NUT: &[u8] = include_bytes!("fixtures/multi.nut");
+const TAGS_SRC: &[u8] = include_bytes!("fixtures/tags_src.nut");
+const TAGS_REF: &[u8] = include_bytes!("fixtures/tags_ref.nut");
 const REF_AV_NUT: &[u8] = include_bytes!("fixtures/ref_av.nut");
 const REF_A_NUT: &[u8] = include_bytes!("fixtures/ref_a.nut");
 const REF_LONG_NUT: &[u8] = include_bytes!("fixtures/ref_long.nut");
@@ -609,6 +614,170 @@ fn seek_syncpoint_path() {
     let p = d.read_packet(&mut ctx, &mut io).unwrap();
     assert_eq!(p.pts, 0);
     assert_eq!(p.pos, 435);
+}
+
+#[test]
+fn seek_uses_requested_stream_index() {
+    // multi.nut (ffprobe 9.1):
+    //   stream 0 (mpeg4, 1/51200): index entries [(pos 1824, pts 559)]
+    //   stream 1 (mp2,   1/44100): index entries [(560,0),(3936,1152),(36000,11520)]
+    //   stream 2 (pcm,   1/44100): index entries [(3936,481),(36000,10721),(68128,20961)]
+    //
+    // Seeking stream 0 to 11520 (its own time base) has only a backward
+    // entry, so upstream's `flags ^ AVSEEK_FLAG_BACKWARD` fallback lands on
+    // the syncpoint at 1827: first packet is video pts 559 pos 1849.
+    let mut d0 = NutDemuxer::new();
+    let mut ctx0 = AVFormatContext::new("multi.nut");
+    let mut io0 = MemoryIo::from_slice(MULTI_NUT);
+    d0.read_header(&mut ctx0, &mut io0).unwrap();
+    d0.read_seek_stream(&mut ctx0, &mut io0, 0, 11520, 0)
+        .unwrap();
+    let p0 = d0.read_packet(&mut ctx0, &mut io0).unwrap();
+    assert_eq!((p0.stream_index, p0.pts, p0.pos), (0, 559, 1849));
+
+    // The same numeric timestamp in stream 1's time base (1/44100) selects
+    // stream 1's index entry at pos 36000 -> syncpoint at 36005. ffprobe
+    // reports the packets from there: stream 2 pts 10721 pos 36028, stream 0
+    // pts 12847 pos 38081 (non-key, dropped by skip_until_key_frame), stream
+    // 1 pts 11520 pos 38146.
+    let mut d1 = NutDemuxer::new();
+    let mut ctx1 = AVFormatContext::new("multi.nut");
+    let mut io1 = MemoryIo::from_slice(MULTI_NUT);
+    d1.read_header(&mut ctx1, &mut io1).unwrap();
+    d1.read_seek_stream(&mut ctx1, &mut io1, 1, 11520, 0)
+        .unwrap();
+    let p1 = d1.read_packet(&mut ctx1, &mut io1).unwrap();
+    assert_eq!((p1.stream_index, p1.pts, p1.pos), (2, 10721, 36028));
+    let p2 = d1.read_packet(&mut ctx1, &mut io1).unwrap();
+    assert_eq!((p2.stream_index, p2.pts, p2.pos), (1, 11520, 38146));
+
+    // Without AVSEEK_FLAG_BACKWARD, stream 1 target 2304 rounds forward to
+    // its entry at pts 11520 (pos 36000 -> syncpoint 36005). With
+    // AVSEEK_FLAG_BACKWARD it picks the entry at pts 1152 (pos 3936 ->
+    // syncpoint 3939), whose first packet is stream 2 pts 481 pos 3961.
+    let mut d2 = NutDemuxer::new();
+    let mut ctx2 = AVFormatContext::new("multi.nut");
+    let mut io2 = MemoryIo::from_slice(MULTI_NUT);
+    d2.read_header(&mut ctx2, &mut io2).unwrap();
+    d2.read_seek_stream(&mut ctx2, &mut io2, 1, 2304, 0)
+        .unwrap();
+    let pf = d2.read_packet(&mut ctx2, &mut io2).unwrap();
+    assert_eq!((pf.stream_index, pf.pts, pf.pos), (2, 10721, 36028));
+
+    let mut d3 = NutDemuxer::new();
+    let mut ctx3 = AVFormatContext::new("multi.nut");
+    let mut io3 = MemoryIo::from_slice(MULTI_NUT);
+    d3.read_header(&mut ctx3, &mut io3).unwrap();
+    d3.read_seek_stream(
+        &mut ctx3,
+        &mut io3,
+        1,
+        2304,
+        rustmpeg_format_core::avio::AVSEEK_FLAG_BACKWARD,
+    )
+    .unwrap();
+    let pb = d3.read_packet(&mut ctx3, &mut io3).unwrap();
+    assert_eq!((pb.stream_index, pb.pts, pb.pos), (2, 481, 3961));
+
+    // stream_index 2 uses its own entries: target 20961 -> pos 68128 ->
+    // syncpoint 68134, first packet stream 2 pts 20961 pos 68157.
+    let mut d4 = NutDemuxer::new();
+    let mut ctx4 = AVFormatContext::new("multi.nut");
+    let mut io4 = MemoryIo::from_slice(MULTI_NUT);
+    d4.read_header(&mut ctx4, &mut io4).unwrap();
+    d4.read_seek_stream(&mut ctx4, &mut io4, 2, 20961, 0)
+        .unwrap();
+    let p4 = d4.read_packet(&mut ctx4, &mut io4).unwrap();
+    assert_eq!((p4.stream_index, p4.pts, p4.pos), (2, 20961, 68157));
+
+    // Out-of-range stream index is reported as EINVAL instead of indexing
+    // out of bounds (upstream dereferences s->streams[stream_index]).
+    assert_eq!(
+        d4.read_seek_stream(&mut ctx4, &mut io4, 3, 0, 0)
+            .unwrap_err(),
+        -22
+    );
+    assert_eq!(
+        d4.read_seek_stream(&mut ctx4, &mut io4, -1, 0, 0)
+            .unwrap_err(),
+        -22
+    );
+}
+
+#[test]
+fn codec_tags_cover_bmp_table() {
+    // Previously missing ff_codec_bmp_tags entries now map like upstream.
+    assert_eq!(nut::nut_video_get_id(u32::from_le_bytes(*b"MPNG")), 61); // png
+    assert_eq!(nut::nut_video_get_id(u32::from_le_bytes(*b"FLV1")), 21); // flv1
+    assert_eq!(nut::nut_video_get_id(u32::from_le_bytes(*b"tga ")), 93); // targa
+    assert_eq!(nut::nut_video_get_id(u32::from_le_bytes(*b"LJPG")), 7); // mjpeg wins over ljpeg
+    assert_eq!(nut::nut_video_get_id(u32::from_le_bytes(*b"JPGL")), 7); // mjpeg
+    assert_eq!(nut::nut_video_get_id(u32::from_le_bytes(*b"ZMBV")), 81); // zmbv
+    // First matching tag for each codec id (ff_codec_bmp_tags order).
+    assert_eq!(nut::nut_codec_get_tag(61), u32::from_le_bytes(*b"MPNG"));
+    assert_eq!(nut::nut_codec_get_tag(21), u32::from_le_bytes(*b"FLV1"));
+    assert_eq!(nut::nut_codec_get_tag(93), u32::from_le_bytes(*b"tga "));
+}
+
+#[test]
+fn demux_codec_tags_from_ffmpeg_nut() {
+    // tags_src.nut:
+    //   ffmpeg -f lavfi -i testsrc2=64x48:rate=25 \
+    //          -f lavfi -i testsrc2=32x32:rate=25 \
+    //          -f lavfi -i testsrc2=16x16:rate=25 \
+    //          -f lavfi -i sine=frequency=440:sample_rate=44100 \
+    //          -map 0 -map 1 -map 2 -map 3 -t 0.04 \
+    //          -c:v:0 png -c:v:1 flv1 -c:v:2 targa -c:a pcm_s16le \
+    //          -fflags +bitexact -f nut tags_src.nut
+    // ffprobe 9.1 reports codec tags MPNG, FLV1, "tga ", PSD[16].
+    let (ctx, _, pkts) = demux_all(TAGS_SRC);
+    assert_eq!(ctx.streams.len(), 4);
+    let expected = [
+        (0, 61, u32::from_le_bytes(*b"MPNG"), 64, 48),
+        (0, 21, u32::from_le_bytes(*b"FLV1"), 32, 32),
+        (0, 93, u32::from_le_bytes(*b"tga "), 16, 16),
+    ];
+    for (i, &(ty, id, tag, w, h)) in expected.iter().enumerate() {
+        let st = &ctx.streams[i];
+        assert_eq!(st.codecpar.codec_type, ty, "stream {i} type");
+        assert_eq!(st.codecpar.codec_id, id, "stream {i} codec_id");
+        assert_eq!(st.codecpar.codec_tag, tag, "stream {i} codec_tag");
+        assert_eq!((st.codecpar.width, st.codecpar.height), (w, h));
+    }
+    let a = &ctx.streams[3];
+    assert_eq!(a.codecpar.codec_type, 1);
+    assert_eq!(a.codecpar.codec_id, 278);
+    assert_eq!(
+        a.codecpar.codec_tag,
+        u32::from_le_bytes([b'P', b'S', b'D', 16])
+    );
+    assert_eq!(a.codecpar.sample_rate, 44100);
+    // ffprobe:
+    //   0,pts=0,size=1038,pos=566,K__
+    //   1,pts=0,size=1056,pos=1623,K__
+    //   2,pts=0,size=494,pos=2699,K__
+    //   3,pts=0,size=2048,pos=3213,K__
+    //   3,pts=1024,size=1480,pos=5266,K__
+    let got: Vec<(i32, i64, usize, i64, i32)> = pkts
+        .iter()
+        .map(|p| (p.stream_index, p.pts, p.size(), p.pos, p.flags & 1))
+        .collect();
+    assert_eq!(
+        got,
+        vec![
+            (0, 0, 1038, 566, 1),
+            (1, 0, 1056, 1623, 1),
+            (2, 0, 494, 2699, 1),
+            (3, 0, 2048, 3213, 1),
+            (3, 1024, 1480, 5266, 1),
+        ]
+    );
+}
+
+#[test]
+fn remux_tagged_codecs_byte_identical() {
+    // tags_ref.nut = ffmpeg -i tags_src.nut -map 0 -c copy -fflags +bitexact -f nut
+    assert_remux(TAGS_SRC, &[0, 0, 0, 705_600], TAGS_REF);
 }
 
 // ---------------------------------------------------------------------------

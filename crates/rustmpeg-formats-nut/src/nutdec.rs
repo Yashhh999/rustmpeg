@@ -1620,12 +1620,15 @@ impl NutDemuxer {
         }
     }
 
-    /// `read_seek`. `ts` is a timestamp in stream 0's time base (workspace
-    /// convention, see the AVI demuxer); `flags` is the `AVSEEK_FLAG_*` word.
+    /// `read_seek`. `stream_index` selects the stream whose time base and
+    /// index entries are used (upstream: `st = s->streams[stream_index]`);
+    /// `ts` is a timestamp in that stream's time base and `flags` is the
+    /// `AVSEEK_FLAG_*` word.
     fn read_seek_impl(
         &mut self,
         ctx: &mut AVFormatContext,
         r: &mut NutReader,
+        stream_index: i32,
         ts: i64,
         flags: i32,
     ) -> Result<(), i32> {
@@ -1636,10 +1639,18 @@ impl NutDemuxer {
             r.seek(pos, 0)?;
             return Ok(());
         }
+        if stream_index < 0 {
+            return Err(AVERROR_EINVAL);
+        }
+        let stream_index = stream_index as usize;
+        let st_tb = ctx
+            .streams
+            .get(stream_index)
+            .ok_or(AVERROR_EINVAL)?
+            .time_base;
         if self.nut.flags & NUT_PIPE != 0 {
             return Err(AVERROR_ENOSYS);
         }
-        let st_tb = ctx.streams.first().ok_or(AVERROR_EINVAL)?.time_base;
         let dummy_ts = (ts as f64 * st_tb.q2d() * AV_TIME_BASE) as i64;
         let nopts_sp = Syncpoint {
             pos: 0,
@@ -1649,9 +1660,9 @@ impl NutDemuxer {
         };
         let pos2;
 
-        let stream0 = self.nut.stream.first().ok_or(AVERROR_EINVAL)?;
-        if !stream0.index_entries.is_empty() {
-            let entries = &stream0.index_entries;
+        let stc = self.nut.stream.get(stream_index).ok_or(AVERROR_EINVAL)?;
+        if !stc.index_entries.is_empty() {
+            let entries = &stc.index_entries;
             let mut index = index_search_timestamp(entries, ts, flags);
             if index < 0 {
                 index = index_search_timestamp(entries, ts, flags ^ AVSEEK_FLAG_BACKWARD);
@@ -1718,9 +1729,9 @@ impl NutDemuxer {
     }
 
     /// `read_seek` with the full `AVSEEK_FLAG_*` word (`AVSEEK_FLAG_BACKWARD`,
-    /// `AVSEEK_FLAG_ANY`, `AVSEEK_FLAG_BYTE`). `InputFormat::read_seek` passes
-    /// only 0 / `AVSEEK_FLAG_BYTE` because the workspace trait has no flags
-    /// argument.
+    /// `AVSEEK_FLAG_ANY`, `AVSEEK_FLAG_BYTE`) for stream 0. `InputFormat::read_seek`
+    /// passes only 0 / `AVSEEK_FLAG_BYTE` because the workspace trait has no
+    /// flags argument. Use [`Self::read_seek_stream`] to target another stream.
     pub fn read_seek_flags(
         &mut self,
         ctx: &mut AVFormatContext,
@@ -1728,8 +1739,25 @@ impl NutDemuxer {
         ts: i64,
         flags: i32,
     ) -> Result<(), i32> {
+        self.read_seek_stream(ctx, io, 0, ts, flags)
+    }
+
+    /// `read_seek` for an explicit `stream_index` and the full
+    /// `AVSEEK_FLAG_*` word, mirroring upstream
+    /// `read_seek(AVFormatContext *s, int stream_index, int64_t pts, int flags)`.
+    /// `ts` is in `ctx.streams[stream_index].time_base`; the stream's own
+    /// index entries are searched (or its time base converts the timestamp to
+    /// microseconds for the syncpoint search when it has no index).
+    pub fn read_seek_stream(
+        &mut self,
+        ctx: &mut AVFormatContext,
+        io: &mut dyn AvioRead,
+        stream_index: i32,
+        ts: i64,
+        flags: i32,
+    ) -> Result<(), i32> {
         let mut r = NutReader::new(io);
-        self.read_seek_impl(ctx, &mut r, ts, flags)
+        self.read_seek_impl(ctx, &mut r, stream_index, ts, flags)
     }
 
     fn read_header_impl(
@@ -2071,7 +2099,7 @@ impl rustmpeg_format_core::context::InputFormat for NutDemuxer {
     ) -> Result<(), i32> {
         let flags = if by_bytes { AVSEEK_FLAG_BYTE } else { 0 };
         let mut r = NutReader::new(io);
-        self.read_seek_impl(ctx, &mut r, ts, flags)
+        self.read_seek_impl(ctx, &mut r, 0, ts, flags)
     }
 }
 
