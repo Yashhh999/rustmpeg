@@ -185,6 +185,9 @@ pub mod latm_parser;
 pub mod sipr_parser;
 pub mod ahx_parser;
 pub mod xma_parser;
+pub mod hca;
+pub mod dcaenc;
+pub mod mlpenc;
 
 pub use pcm::{pcm_desc, PcmDecoder, PcmEncoder, PCM_TABLE};
 pub use pcm_bluray::{PcmBlurayDecoder, PcmPamfDecoder};
@@ -260,6 +263,10 @@ pub use latm_parser::LatmParser;
 pub use aac::AacDecoder;
 
 pub use opus::OpusDecoder;
+
+pub use hca::HcaDecoder;
+pub use dcaenc::DcaEncoder;
+pub use mlpenc::MlpEncoder;
 
 pub use dca::{DcaDecoder, DcaParser};
 
