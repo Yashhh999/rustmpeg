@@ -28,17 +28,23 @@
 //!
 //! The same framework also carries literal ports of `fftools/textformat/
 //! tf_json.c` ([`JsonContext`]), `tf_compact.c` ([`CompactContext`], used by
-//! both the `compact` and the `csv` formatter exactly like upstream) and
-//! `tf_ini.c` ([`IniContext`]).
+//! both the `compact` and the `csv` formatter exactly like upstream),
+//! `tf_ini.c` ([`IniContext`]), `tf_default.c` ([`DefaultContext`]) and
+//! `tf_xml.c` ([`XmlContext`]).
 //!
 //! Not ported (documented limits): AVClass/AVOption logging, the hash
 //! context for `-show_data_hash` (avtext_print_data_hash is a no-op without
-//! one, as upstream), `tf_default.c`/`tf_xml.c`/the mermaid formatters
-//! (their `-of` names keep the hand-written ffprobe writers), and the
-//! `av_get_token()` quoting of formatter args (a backslash-escaped
-//! separator is not honoured; plain `key=value:key=value` is).
+//! one, as upstream), the mermaid formatters (upstream ffprobe rejects those
+//! as diagram formatters before opening the context; the local ffprobe keeps
+//! its unknown-format fallback), and the `av_get_token()` quoting of
+//! formatter args (a backslash-escaped separator is not honoured; plain
+//! `key=value:key=value` is).
 
-use rustmpeg_util::{av_base64_encode, av_utf8_decode, AVRational, AV_NOPTS_VALUE};
+use rustmpeg_util::{
+    av_base64_encode, av_escape, av_utf8_decode, AVEscapeMode, AVRational,
+    AV_ESCAPE_FLAG_XML_DOUBLE_QUOTES, AV_NOPTS_VALUE,
+    AV_UTF8_FLAG_EXCLUDE_XML_INVALID_CONTROL_CODES,
+};
 
 pub const SECTION_MAX_NB_LEVELS: usize = 12;
 pub const SECTION_MAX_NB_SECTIONS: usize = 100;
@@ -393,6 +399,287 @@ fn parse_opt_entries(args: &str) -> Vec<(String, String)> {
 
 fn opt_set_error(key: &str, value: &str) -> String {
     format!("Failed to set option '{key}' with value '{value}' provided to textformat context")
+}
+
+// --------------------------------------------------------------- default
+
+/// `DefaultContext` from tf_default.c.
+#[derive(Debug, Clone, Default)]
+pub struct DefaultContext {
+    pub nokey: bool,
+    pub noprint_wrappers: bool,
+}
+
+impl DefaultContext {
+    /// `default_options[]`: `noprint_wrappers`/`nw`, `nokey`/`nk`.
+    pub fn from_args(args: &str) -> Result<Self, String> {
+        let mut ctx = Self::default();
+        for (key, value) in parse_opt_entries(args) {
+            match key.as_str() {
+                "noprint_wrappers" | "nw" => {
+                    ctx.noprint_wrappers = parse_opt_bool(&value)
+                        .map_err(|_| opt_set_error(&key, &value))?
+                }
+                "nokey" | "nk" => {
+                    ctx.nokey = parse_opt_bool(&value).map_err(|_| opt_set_error(&key, &value))?
+                }
+                _ => return Err(opt_set_error(&key, &value)),
+            }
+        }
+        Ok(ctx)
+    }
+
+    /// `upcase_string()`: upper-case the first dst_size-1 bytes.
+    fn upcase_string(src: &str) -> String {
+        src.bytes()
+            .take(31)
+            .map(|b| (b as char).to_ascii_uppercase())
+            .collect()
+    }
+
+    /// `default_is_nested()`: parent is neither wrapper nor array.
+    fn is_nested(&self, ctx: &TextFormatContext) -> bool {
+        ctx.parent_section_at(ctx.level)
+            .is_some_and(|p| p.flags & (SECTION_FLAG_IS_WRAPPER | SECTION_FLAG_IS_ARRAY) == 0)
+    }
+
+    fn print_section_header(&mut self, ctx: &mut TextFormatContext) {
+        let level = ctx.level as usize;
+        let Some(section) = ctx.section_at(ctx.level) else {
+            return;
+        };
+        let nested = self.is_nested(ctx);
+
+        ctx.section_pbuf[level].clear();
+        if nested {
+            let parent_buf = ctx.section_pbuf[level - 1].clone();
+            let name = section.element_name.unwrap_or(section.name);
+            ctx.section_pbuf[level] =
+                format!("{parent_buf}{}:", Self::upcase_string(name));
+        }
+
+        if self.noprint_wrappers || nested {
+            return;
+        }
+        if section.flags
+            & (SECTION_FLAG_IS_WRAPPER | SECTION_FLAG_IS_ARRAY)
+            == 0
+        {
+            ctx.output
+                .push_str(&format!("[{}]\n", Self::upcase_string(section.name)));
+        }
+    }
+
+    fn print_section_footer(&mut self, ctx: &mut TextFormatContext) {
+        let Some(section) = ctx.section_at(ctx.level) else {
+            return;
+        };
+        if self.noprint_wrappers || self.is_nested(ctx) {
+            return;
+        }
+        if section.flags
+            & (SECTION_FLAG_IS_WRAPPER | SECTION_FLAG_IS_ARRAY)
+            == 0
+        {
+            ctx.output
+                .push_str(&format!("[/{}]\n", Self::upcase_string(section.name)));
+        }
+    }
+
+    fn print_str(&mut self, ctx: &mut TextFormatContext, key: &str, value: &str) {
+        if !self.nokey {
+            ctx.output.push_str(&ctx.section_pbuf[ctx.level as usize]);
+            ctx.output.push_str(key);
+            ctx.output.push('=');
+        }
+        ctx.output.push_str(value);
+        ctx.output.push('\n');
+    }
+
+    fn print_int(&mut self, ctx: &mut TextFormatContext, key: &str, value: i64) {
+        self.print_str(ctx, key, &value.to_string());
+    }
+}
+
+// -------------------------------------------------------------------- xml
+
+/// `XMLContext` from tf_xml.c.
+#[derive(Debug, Clone, Default)]
+pub struct XmlContext {
+    pub within_tag: bool,
+    pub indent_level: i32,
+    pub fully_qualified: bool,
+    pub xsd_strict: bool,
+}
+
+impl XmlContext {
+    /// `xml_options[]`: `fully_qualified`/`q`, `xsd_strict`/`x`.
+    pub fn from_args(args: &str) -> Result<Self, String> {
+        let mut ctx = Self::default();
+        for (key, value) in parse_opt_entries(args) {
+            match key.as_str() {
+                "fully_qualified" | "q" => {
+                    ctx.fully_qualified = parse_opt_bool(&value)
+                        .map_err(|_| opt_set_error(&key, &value))?
+                }
+                "xsd_strict" | "x" => {
+                    ctx.xsd_strict = parse_opt_bool(&value)
+                        .map_err(|_| opt_set_error(&key, &value))?
+                }
+                _ => return Err(opt_set_error(&key, &value)),
+            }
+        }
+        Ok(ctx)
+    }
+
+    /// `xml_init()`: XSD strict implies fully qualified and refuses the
+    /// value-display options that would make the output non-compliant.
+    pub fn init(&mut self, opts: &Options) -> Result<(), String> {
+        if self.xsd_strict {
+            self.fully_qualified = true;
+            if opts.show_value_unit {
+                return Err(
+                    "XSD-compliant output selected but option 'unit' was selected, XML output may be non-compliant.\nYou need to disable such option with '-nounit'"
+                        .to_string(),
+                );
+            }
+            if opts.use_value_prefix {
+                return Err(
+                    "XSD-compliant output selected but option 'prefix' was selected, XML output may be non-compliant.\nYou need to disable such option with '-noprefix'"
+                        .to_string(),
+                );
+            }
+        }
+        Ok(())
+    }
+
+    fn indent(&self, out: &mut String) {
+        for _ in 0..self.indent_level * 4 {
+            out.push(' ');
+        }
+    }
+
+    fn escape(s: &str) -> String {
+        // av_bprint_escape(buf, s, NULL, AV_ESCAPE_MODE_XML,
+        //                   AV_ESCAPE_FLAG_XML_DOUBLE_QUOTES)
+        av_escape(s, None, AVEscapeMode::Xml, AV_ESCAPE_FLAG_XML_DOUBLE_QUOTES)
+    }
+
+    fn print_section_header(&mut self, ctx: &mut TextFormatContext, type_str: Option<&str>) {
+        let Some(section) = ctx.section_at(ctx.level) else {
+            return;
+        };
+        let parent = ctx.parent_section_at(ctx.level);
+
+        if ctx.level == 0 {
+            ctx.output
+                .push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
+            if self.fully_qualified {
+                ctx.output.push_str(
+                    "<ffprobe:ffprobe xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" \
+                     xmlns:ffprobe=\"http://www.ffmpeg.org/schema/ffprobe\" \
+                     xsi:schemaLocation=\"http://www.ffmpeg.org/schema/ffprobe ffprobe.xsd\">\n",
+                );
+            } else {
+                ctx.output.push_str("<ffprobe>\n");
+            }
+            return;
+        }
+
+        if self.within_tag {
+            self.within_tag = false;
+            ctx.output.push_str(">\n");
+        }
+
+        if let Some(p) = parent {
+            if p.flags & SECTION_FLAG_IS_WRAPPER != 0 && ctx.nb_item[(ctx.level - 1) as usize] != 0
+            {
+                ctx.output.push('\n');
+            }
+        }
+        self.indent_level += 1;
+
+        if section.flags & (SECTION_FLAG_IS_ARRAY | SECTION_FLAG_HAS_VARIABLE_FIELDS) != 0 {
+            self.indent(&mut ctx.output);
+            ctx.output.push_str(&format!("<{}", section.name));
+            if section.flags & SECTION_FLAG_HAS_TYPE != 0 {
+                let escaped = Self::escape(type_str.unwrap_or(""));
+                ctx.output.push_str(&format!(" type=\"{escaped}\""));
+            }
+            ctx.output.push_str(">\n");
+        } else {
+            self.indent(&mut ctx.output);
+            ctx.output.push_str(&format!("<{} ", section.name));
+            self.within_tag = true;
+        }
+    }
+
+    fn print_section_footer(&mut self, ctx: &mut TextFormatContext) {
+        let Some(section) = ctx.section_at(ctx.level) else {
+            return;
+        };
+        if ctx.level == 0 {
+            if self.fully_qualified {
+                ctx.output.push_str("</ffprobe:ffprobe>\n");
+            } else {
+                ctx.output.push_str("</ffprobe>\n");
+            }
+        } else if self.within_tag {
+            self.within_tag = false;
+            ctx.output.push_str("/>\n");
+            self.indent_level -= 1;
+        } else {
+            self.indent(&mut ctx.output);
+            ctx.output.push_str(&format!("</{}>\n", section.name));
+            self.indent_level -= 1;
+        }
+    }
+
+    fn print_value(
+        &mut self,
+        ctx: &mut TextFormatContext,
+        key: &str,
+        str_val: Option<&str>,
+        num: i64,
+        is_int: bool,
+    ) {
+        let Some(section) = ctx.section_at(ctx.level) else {
+            return;
+        };
+
+        if section.flags & SECTION_FLAG_HAS_VARIABLE_FIELDS != 0 {
+            self.indent_level += 1;
+            self.indent(&mut ctx.output);
+            let kesc = Self::escape(key);
+            let element_name = section.element_name.unwrap_or(section.name);
+            ctx.output.push_str(&format!("<{element_name} key=\"{kesc}\""));
+            if is_int {
+                ctx.output.push_str(&format!(" value=\"{num}\"/>\n"));
+            } else {
+                let vesc = Self::escape(str_val.unwrap_or(""));
+                ctx.output.push_str(&format!(" value=\"{vesc}\"/>\n"));
+            }
+            self.indent_level -= 1;
+        } else {
+            if ctx.nb_item[ctx.level as usize] != 0 {
+                ctx.output.push(' ');
+            }
+            if is_int {
+                ctx.output.push_str(&format!("{key}=\"{num}\""));
+            } else {
+                let vesc = Self::escape(str_val.unwrap_or(""));
+                ctx.output.push_str(&format!("{key}=\"{vesc}\""));
+            }
+        }
+    }
+
+    fn print_str(&mut self, ctx: &mut TextFormatContext, key: &str, value: &str) {
+        self.print_value(ctx, key, Some(value), 0, false);
+    }
+
+    fn print_int(&mut self, ctx: &mut TextFormatContext, key: &str, value: i64) {
+        self.print_value(ctx, key, None, value, true);
+    }
 }
 
 // ------------------------------------------------------------------ json
@@ -924,20 +1211,23 @@ pub fn ini_escape_str(src: &str) -> String {
     dst
 }
 
-/// The formatters registered in this port (`registered_formatters[]` subset:
-/// default/xml/mermaid keep the hand-written ffprobe writers).
+/// The formatters registered in this port (`registered_formatters[]` subset).
 #[derive(Debug, Clone)]
 pub enum Formatter {
+    Default(DefaultContext),
     Flat(FlatContext),
     Json(JsonContext),
     Compact(CompactContext),
     Csv(CompactContext),
     Ini(IniContext),
+    Xml(XmlContext),
 }
 
 impl Formatter {
     pub fn flags(&self) -> i32 {
         match self {
+            // tf_default.c: SUPPORTS_OPTIONAL_FIELDS
+            Self::Default(_) => FORMATTER_FLAG_SUPPORTS_OPTIONAL_FIELDS,
             // tf_flat.c: SUPPORTS_OPTIONAL_FIELDS | SUPPORTS_MIXED_ARRAY_CONTENT
             Self::Flat(_) => {
                 FORMATTER_FLAG_SUPPORTS_OPTIONAL_FIELDS | FORMATTER_FLAG_SUPPORTS_MIXED_ARRAY_CONTENT
@@ -950,18 +1240,21 @@ impl Formatter {
             Self::Ini(_) => {
                 FORMATTER_FLAG_SUPPORTS_OPTIONAL_FIELDS | FORMATTER_FLAG_SUPPORTS_MIXED_ARRAY_CONTENT
             }
+            // tf_xml.c: SUPPORTS_MIXED_ARRAY_CONTENT
+            Self::Xml(_) => FORMATTER_FLAG_SUPPORTS_MIXED_ARRAY_CONTENT,
         }
     }
 
     /// `avtext_context_open()`: parse the `name[=args]` spec, apply the
     /// formatter's AVOption defaults and the args dictionary, then run
     /// its init().
-    pub fn from_spec(spec: &str) -> Result<Self, String> {
+    pub fn from_spec(spec: &str, opts: &Options) -> Result<Self, String> {
         let (name, args) = match spec.split_once('=') {
             Some((n, a)) => (n, a),
             None => (spec, ""),
         };
         match name {
+            "default" => Ok(Self::Default(DefaultContext::from_args(args)?)),
             "flat" => {
                 let mut c = FlatContext::from_args(args)?;
                 c.init()?;
@@ -983,16 +1276,23 @@ impl Formatter {
                 Ok(Self::Csv(c))
             }
             "ini" => Ok(Self::Ini(IniContext::from_args(args)?)),
+            "xml" => {
+                let mut c = XmlContext::from_args(args)?;
+                c.init(opts)?;
+                Ok(Self::Xml(c))
+            }
             _ => Err(format!("Unknown output format with name '{name}'")),
         }
     }
 
     fn print_section_header(&mut self, ctx: &mut TextFormatContext, type_str: Option<&str>) {
         match self {
+            Self::Default(d) => d.print_section_header(ctx),
             Self::Flat(f) => f.print_section_header(ctx),
             Self::Json(j) => j.print_section_header(ctx),
             Self::Compact(c) | Self::Csv(c) => c.print_section_header(ctx, type_str),
             Self::Ini(i) => i.print_section_header(ctx),
+            Self::Xml(x) => x.print_section_header(ctx, type_str),
         }
     }
 
@@ -1000,27 +1300,33 @@ impl Formatter {
     /// and ini formatters define no footer.
     fn print_section_footer(&mut self, ctx: &mut TextFormatContext) {
         match self {
+            Self::Default(d) => d.print_section_footer(ctx),
             Self::Flat(_) | Self::Ini(_) => {}
             Self::Json(j) => j.print_section_footer(ctx),
             Self::Compact(c) | Self::Csv(c) => c.print_section_footer(ctx),
+            Self::Xml(x) => x.print_section_footer(ctx),
         }
     }
 
     fn print_integer(&mut self, ctx: &mut TextFormatContext, key: &str, value: i64) {
         match self {
+            Self::Default(d) => d.print_int(ctx, key, value),
             Self::Flat(f) => f.print_int(ctx, key, value),
             Self::Json(j) => j.print_int(ctx, key, value),
             Self::Compact(c) | Self::Csv(c) => c.print_int(ctx, key, value),
             Self::Ini(i) => i.print_int(ctx, key, value),
+            Self::Xml(x) => x.print_int(ctx, key, value),
         }
     }
 
     fn print_string(&mut self, ctx: &mut TextFormatContext, key: &str, value: &str) {
         match self {
+            Self::Default(d) => d.print_str(ctx, key, value),
             Self::Flat(f) => f.print_str(ctx, key, value),
             Self::Json(j) => j.print_str(ctx, key, value),
             Self::Compact(c) | Self::Csv(c) => c.print_str(ctx, key, value),
             Self::Ini(i) => i.print_str(ctx, key, value),
+            Self::Xml(x) => x.print_str(ctx, key, value),
         }
     }
 }
@@ -1031,9 +1337,11 @@ pub fn get_formatter_by_name(name: &str) -> Option<Formatter> {
     match n {
         "compact" => Some(Formatter::Compact(CompactContext::compact_default())),
         "csv" => Some(Formatter::Csv(CompactContext::csv_default())),
+        "default" => Some(Formatter::Default(DefaultContext::default())),
         "flat" => Some(Formatter::Flat(FlatContext::default())),
         "ini" => Some(Formatter::Ini(IniContext::default())),
         "json" => Some(Formatter::Json(JsonContext::default())),
+        "xml" => Some(Formatter::Xml(XmlContext::default())),
         _ => None,
     }
 }
@@ -1047,8 +1355,15 @@ pub struct TextFormat<'a> {
 impl<'a> TextFormat<'a> {
     /// `avtext_context_open()`: open `spec` (`name[=args]`) on `sections`.
     pub fn open(sections: &'a [Section], spec: &str, opts: Options) -> Result<Self, String> {
-        let formatter = Formatter::from_spec(spec)?;
-        Ok(Self { ctx: TextFormatContext::new(sections, opts), formatter })
+        let formatter = Formatter::from_spec(spec, &opts)?;
+        let mut ctx = TextFormatContext::new(sections, opts);
+        // ffprobe.c: if (f == &avtextformatter_xml)
+        //     tctx->string_validation_utf8_flags |=
+        //         AV_UTF8_FLAG_EXCLUDE_XML_INVALID_CONTROL_CODES;
+        if matches!(&formatter, Formatter::Xml(_)) {
+            ctx.string_validation_utf8_flags |= AV_UTF8_FLAG_EXCLUDE_XML_INVALID_CONTROL_CODES;
+        }
+        Ok(Self { ctx, formatter })
     }
 
     pub fn formatter_flags(&self) -> i32 {
@@ -1751,13 +2066,198 @@ mod tests {
 
     #[test]
     fn formatter_registry_names() {
+        assert!(matches!(get_formatter_by_name("default"), Some(Formatter::Default(_))));
         assert!(matches!(get_formatter_by_name("json"), Some(Formatter::Json(_))));
         assert!(matches!(get_formatter_by_name("json=c=1"), Some(Formatter::Json(_))));
         assert!(matches!(get_formatter_by_name("compact"), Some(Formatter::Compact(_))));
         assert!(matches!(get_formatter_by_name("csv"), Some(Formatter::Csv(_))));
         assert!(matches!(get_formatter_by_name("ini"), Some(Formatter::Ini(_))));
         assert!(matches!(get_formatter_by_name("flat"), Some(Formatter::Flat(_))));
-        assert!(get_formatter_by_name("xml").is_none());
+        assert!(matches!(get_formatter_by_name("xml"), Some(Formatter::Xml(_))));
+        assert!(matches!(get_formatter_by_name("xml=q=1"), Some(Formatter::Xml(_))));
         assert!(get_formatter_by_name("jsonx").is_none());
+        assert!(get_formatter_by_name("mermaid").is_none());
+    }
+
+    // ------------------------------------------------- default/xml formatters
+
+    #[test]
+    fn default_formatter_matches_upstream_layout() {
+        let secs = sections();
+        let mut tf = TextFormat::open(&secs, "default", Options::default()).unwrap();
+        fill_simple(&mut tf);
+        // items is an array (no header); tags is nested under item so it
+        // prints no header and prefixes its fields with its element name.
+        assert_eq!(tf.finish(), "[ITEM]\nindex=7\nname=a b\nTAG:k=v\n[/ITEM]\n");
+    }
+
+    #[test]
+    fn default_formatter_nesting_and_options() {
+        let secs = sections();
+        // nested non-wrapper/non-array parent prefixes keys with ELEMENT:
+        let mut tf = TextFormat::open(&secs, "default", Options::default()).unwrap();
+        tf.print_section_header(ROOT, None);
+        tf.print_section_header(ITEMS, None);
+        tf.print_section_header(ITEM, None);
+        tf.print_section_header(TAGS, None);
+        tf.print_string("k", "v", 0).unwrap();
+        tf.print_section_footer();
+        tf.print_section_footer();
+        tf.print_section_footer();
+        tf.print_section_footer();
+        assert_eq!(tf.finish(), "[ITEM]\nTAG:k=v\n[/ITEM]\n");
+
+        // noprint_wrappers: no headers/footers
+        let mut tf = TextFormat::open(&secs, "default=nw=1", Options::default()).unwrap();
+        fill_simple(&mut tf);
+        assert_eq!(tf.finish(), "index=7\nname=a b\nTAG:k=v\n");
+        // nokey: no keys, only values (also suppresses the nested prefix)
+        let mut tf = TextFormat::open(&secs, "default=nk=1", Options::default()).unwrap();
+        fill_simple(&mut tf);
+        assert_eq!(tf.finish(), "[ITEM]\n7\na b\nv\n[/ITEM]\n");
+        // noprint_wrappers+nokey together
+        let mut tf = TextFormat::open(&secs, "default=nw=1:nk=1", Options::default()).unwrap();
+        fill_simple(&mut tf);
+        assert_eq!(tf.finish(), "7\na b\nv\n");
+        // unknown option / bad bool
+        assert!(TextFormat::open(&secs, "default=bogus=1", Options::default()).is_err());
+        assert!(TextFormat::open(&secs, "default=nw=maybe", Options::default()).is_err());
+    }
+
+    #[test]
+    fn default_formatter_supports_optional_fields() {
+        let secs = sections();
+        let mut tf = TextFormat::open(&secs, "default", Options::default()).unwrap();
+        tf.print_section_header(ROOT, None);
+        tf.print_section_header(ITEMS, None);
+        tf.print_section_header(ITEM, None);
+        tf.print_string("opt", "N/A", PRINT_STRING_OPTIONAL).unwrap();
+        tf.print_section_footer();
+        tf.print_section_footer();
+        tf.print_section_footer();
+        assert_eq!(tf.finish(), "[ITEM]\nopt=N/A\n[/ITEM]\n");
+    }
+
+    #[test]
+    fn xml_formatter_matches_upstream_layout() {
+        let secs = sections();
+        let mut tf = TextFormat::open(&secs, "xml", Options::default()).unwrap();
+        fill_simple(&mut tf);
+        assert_eq!(
+            tf.finish(),
+            concat!(
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n",
+                "<ffprobe>\n",
+                "    <items>\n",
+                "        <item index=\"7\" name=\"a b\">\n",
+                "            <tags>\n",
+                "                <tag key=\"k\" value=\"v\"/>\n",
+                "            </tags>\n",
+                "        </item>\n",
+                "    </items>\n",
+                "</ffprobe>\n",
+            )
+        );
+    }
+
+    #[test]
+    fn xml_fully_qualified_and_xsd_strict() {
+        let secs = sections();
+        let fq = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+                  <ffprobe:ffprobe xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" \
+                  xmlns:ffprobe=\"http://www.ffmpeg.org/schema/ffprobe\" \
+                  xsi:schemaLocation=\"http://www.ffmpeg.org/schema/ffprobe ffprobe.xsd\">\n\
+                  </ffprobe:ffprobe>\n";
+        for spec in ["xml=fully_qualified=1", "xml=q=1", "xml=xsd_strict=1", "xml=x=1"] {
+            let mut tf = TextFormat::open(&secs, spec, Options::default()).unwrap();
+            tf.print_section_header(ROOT, None);
+            tf.print_section_footer();
+            assert_eq!(tf.finish(), fq, "spec {spec}");
+        }
+        let mut tf = TextFormat::open(&secs, "xml=fully_qualified=0", Options::default()).unwrap();
+        tf.print_section_header(ROOT, None);
+        tf.print_section_footer();
+        assert_eq!(tf.finish(), "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<ffprobe>\n</ffprobe>\n");
+
+        // xsd_strict rejects value-display options (xml_init CHECK_COMPLIANCE)
+        let mut opts = Options::default();
+        opts.show_value_unit = true;
+        let err = TextFormat::open(&secs, "xml=xsd_strict=1", opts).err().unwrap();
+        assert!(err.contains("option 'unit' was selected"), "{err}");
+        let mut opts = Options::default();
+        opts.use_value_prefix = true;
+        let err = TextFormat::open(&secs, "xml=xsd_strict=1", opts).err().unwrap();
+        assert!(err.contains("option 'prefix' was selected"), "{err}");
+        // without xsd_strict the same options are accepted
+        let mut opts = Options::default();
+        opts.show_value_unit = true;
+        assert!(TextFormat::open(&secs, "xml", opts).is_ok());
+
+        assert!(TextFormat::open(&secs, "xml=bogus=1", Options::default()).is_err());
+        assert!(TextFormat::open(&secs, "xml=q=maybe", Options::default()).is_err());
+    }
+
+    #[test]
+    fn xml_formatter_escaping_and_variable_fields() {
+        let secs = sections();
+        let mut tf = TextFormat::open(&secs, "xml", Options::default()).unwrap();
+        tf.print_section_header(ROOT, None);
+        tf.print_section_header(ITEMS, None);
+        tf.print_section_header(ITEM, None);
+        tf.print_string("name", "a&b<c>d\"e'f", 0).unwrap();
+        tf.print_section_header(TAGS, None);
+        tf.print_string("k&\"", "v<&'", 0).unwrap();
+        tf.print_section_footer();
+        tf.print_section_footer();
+        tf.print_section_footer();
+        tf.print_section_footer();
+        // av_bprint_escape XML with XML_DOUBLE_QUOTES escapes & < > " but not '
+        assert_eq!(
+            tf.finish(),
+            concat!(
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n",
+                "<ffprobe>\n",
+                "    <items>\n",
+                "        <item name=\"a&amp;b&lt;c&gt;d&quot;e'f\">\n",
+                "            <tags>\n",
+                "                <tag key=\"k&amp;&quot;\" value=\"v&lt;&amp;'\"/>\n",
+                "            </tags>\n",
+                "        </item>\n",
+                "    </items>\n",
+                "</ffprobe>\n",
+            )
+        );
+    }
+
+    #[test]
+    fn xml_formatter_drops_optional_fields_and_keeps_trailing_empty_tag() {
+        let secs = sections();
+        let mut tf = TextFormat::open(&secs, "xml", Options::default()).unwrap();
+        tf.print_section_header(ROOT, None);
+        tf.print_section_header(ITEMS, None);
+        tf.print_section_header(ITEM, None);
+        tf.print_string("opt", "N/A", PRINT_STRING_OPTIONAL).unwrap();
+        tf.print_integer("x", 1, 0);
+        tf.print_section_footer();
+        tf.print_section_footer();
+        tf.print_section_footer();
+        // xml has no SUPPORTS_OPTIONAL_FIELDS -> AUTO drops opt
+        assert_eq!(
+            tf.finish(),
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<ffprobe>\n    <items>\n        <item x=\"1\"/>\n    </items>\n</ffprobe>\n"
+        );
+
+        // A section with no fields closes as a self-closing tag.
+        let mut tf = TextFormat::open(&secs, "xml", Options::default()).unwrap();
+        tf.print_section_header(ROOT, None);
+        tf.print_section_header(ITEMS, None);
+        tf.print_section_header(ITEM, None);
+        tf.print_section_footer();
+        tf.print_section_footer();
+        tf.print_section_footer();
+        assert_eq!(
+            tf.finish(),
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<ffprobe>\n    <items>\n        <item />\n    </items>\n</ffprobe>\n"
+        );
     }
 }

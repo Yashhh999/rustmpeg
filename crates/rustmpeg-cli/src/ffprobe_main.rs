@@ -14,9 +14,11 @@
 //! `-show_pixel_formats`, `-show_optional_fields`, `-pretty`, `-sections`
 //! and the unit/prefix/sexagesimal display options.
 //!
-//! `flat`, `json`, `compact`, `csv` and `ini` are rendered by the literal
-//! `textformat` port (`avtextformat.c` + `tf_flat.c`/`tf_json.c`/
-//! `tf_compact.c`/`tf_ini.c`), including `-of name=...` formatter options.
+//! `default`, `flat`, `json`, `compact`, `csv`, `ini` and `xml` are rendered
+//! by the literal `textformat` port (`avtextformat.c` + `tf_default.c`/
+//! `tf_flat.c`/`tf_json.c`/`tf_compact.c`/`tf_ini.c`/`tf_xml.c`), including
+//! `-of name=...` formatter options (`default=nw=1:nk=1`,
+//! `xml=fully_qualified=1:xsd_strict=1`, ...).
 //!
 //! There is no FLAC demuxer crate in this workspace, so the minimal
 //! native-FLAC header/frame scan needed for probing lives here.
@@ -829,20 +831,19 @@ fn emit_output(path: Option<&str>, text: &str) {
 
 /// `show_error()` (ffprobe.c) for the locally supported writers.
 fn render_error_section(of: &str, err: i32) -> String {
-    let s = av_err2str(err);
     match OutFormat::parse(of) {
         OutFormat::Json { args } => {
             ffprobe_fmt::render_error_textformat(&format!("json={args}"), err)
         }
-        OutFormat::Xml => format!(
-            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<ffprobe>\n    <error code=\"{}\" string=\"{}\"/>\n</ffprobe>\n",
-            err,
-            ffprobe_fmt::xml_escape(&s)
-        ),
+        OutFormat::Xml { args } => {
+            ffprobe_fmt::render_error_textformat(&format!("xml={args}"), err)
+        }
         OutFormat::Csv { args } => {
             ffprobe_fmt::render_error_textformat(&format!("csv={args}"), err)
         }
-        OutFormat::Default { .. } => format!("[ERROR]\ncode={}\nstring={}\n[/ERROR]\n", err, s),
+        OutFormat::Default { args } => {
+            ffprobe_fmt::render_error_textformat(&format!("default={args}"), err)
+        }
         OutFormat::Flat { .. } => ffprobe_fmt::render_error_flat(err),
         OutFormat::Compact { args } => {
             ffprobe_fmt::render_error_textformat(&format!("compact={args}"), err)

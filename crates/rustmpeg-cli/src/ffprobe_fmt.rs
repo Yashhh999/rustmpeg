@@ -108,13 +108,17 @@ pub enum Section {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OutFormat {
-    Default { noprint_wrappers: bool },
+    /// `default[=<formatter args>]`: the args tail is parsed by the
+    /// `textformat` port (`noprint_wrappers`/`nw`, `nokey`/`nk`).
+    Default { args: String },
     /// `csv[=<formatter args>]`: `textformat` port options of tf_compact.c
     /// (`item_sep`/`s`, `nokey`/`nk`, `escape`/`e`, `print_section`/`p`).
     Csv { args: String },
     /// `json[=<formatter args>]`: `textformat` port option (`compact`/`c`).
     Json { args: String },
-    Xml,
+    /// `xml[=<formatter args>]`: `textformat` port options of tf_xml.c
+    /// (`fully_qualified`/`q`, `xsd_strict`/`x`).
+    Xml { args: String },
     /// `flat[=<formatter args>]`: the args tail is parsed by the
     /// `textformat` port (`sep_char`/`s`, `hierarchical`/`h`).
     Flat { args: String },
@@ -134,19 +138,12 @@ impl OutFormat {
         match name {
             "csv" => Self::Csv { args: args() },
             "json" => Self::Json { args: args() },
-            "xml" => Self::Xml,
+            "xml" => Self::Xml { args: args() },
             "flat" => Self::Flat { args: args() },
             "compact" => Self::Compact { args: args() },
             "ini" => Self::Ini { args: args() },
-            "default" => {
-                let noprint = spec
-                    .split(['=', ':'])
-                    .collect::<Vec<_>>()
-                    .windows(2)
-                    .any(|w| w[0] == "noprint_wrappers" && w[1] == "1");
-                Self::Default { noprint_wrappers: noprint }
-            }
-            _ => Self::Default { noprint_wrappers: false },
+            "default" => Self::Default { args: args() },
+            _ => Self::Default { args: String::new() },
         }
     }
 }
@@ -249,11 +246,6 @@ impl Field {
     /// String-typed numeric field (upstream prints many numbers as strings).
     fn sn(name: &str, v: impl Into<String>) -> Self {
         Self::s(name, v)
-    }
-    fn omit_json_xml(&self) -> bool {
-        let t = self.val.text();
-        t == "N/A" || t == "unknown" || t == "unspecified"
-            || (self.name == "level" && matches!(self.val, Val::I(-99)))
     }
 }
 
@@ -1570,33 +1562,6 @@ fn build_model(ctx: &AVFormatContext, packets: &[PacketInfo], extras: &ProbeExtr
     }
 }
 
-// ---------------------------------------------------------------- filtering
-
-fn filtered<'a>(fields: &'a [Field], entries: Option<&Entries>, section: &str) -> Vec<Field> {
-    let Some(entries) = entries else {
-        return fields.to_vec();
-    };
-    let Some(want) = entries.filter_for(section) else {
-        return fields.to_vec();
-    };
-    fields
-        .iter()
-        .filter(|f| want.iter().any(|w| w == &f.name))
-        .cloned()
-        .collect()
-}
-
-fn is_filtered(entries: Option<&Entries>, section: &str) -> bool {
-    entries.is_some_and(|e| e.filter_for(section).is_some())
-}
-
-fn wants(entries: Option<&Entries>, section: &str, key: &str) -> bool {
-    match entries.and_then(|e| e.filter_for(section)) {
-        None => true,
-        Some(w) => w.iter().any(|x| x == key),
-    }
-}
-
 // ---------------------------------------------------------------- render
 
 /// Render the probe model in the requested output format.
@@ -1609,285 +1574,18 @@ pub fn render(
     entries: Option<&Entries>,
 ) -> Result<String, String> {
     let model = build_model(ctx, packets, extras);
+    // Every formatter (default/csv/flat/compact/ini/json/xml) goes through
+    // the literal avtextformat.c driver; only the formatter spec differs
+    // (avtext_get_formatter_by_name + args).
     Ok(match out {
-        OutFormat::Xml => render_xml(&model, sections, entries),
-        OutFormat::Default { noprint_wrappers } => render_default(&model, sections, entries, *noprint_wrappers),
-        // The textformat-backed writers share one section driver; only the
-        // formatter spec differs (avtext_get_formatter_by_name + args).
+        OutFormat::Default { args } => render_textformat(&model, sections, entries, &format!("default={args}"))?,
+        OutFormat::Xml { args } => render_textformat(&model, sections, entries, &format!("xml={args}"))?,
         OutFormat::Json { args } => render_textformat(&model, sections, entries, &format!("json={args}"))?,
         OutFormat::Csv { args } => render_textformat(&model, sections, entries, &format!("csv={args}"))?,
         OutFormat::Flat { args } => render_textformat(&model, sections, entries, &format!("flat={args}"))?,
         OutFormat::Compact { args } => render_textformat(&model, sections, entries, &format!("compact={args}"))?,
         OutFormat::Ini { args } => render_textformat(&model, sections, entries, &format!("ini={args}"))?,
     })
-}
-
-fn render_default(model: &Model, sections: &[Section], entries: Option<&Entries>, noprint_wrappers: bool) -> String {
-    let mut out = String::new();
-    let wrap = |out: &mut String, s: &str| {
-        if !noprint_wrappers {
-            out.push_str(s);
-        }
-    };
-    let print_streams = |out: &mut String| {
-        for sm in &model.streams {
-            wrap(out, "[STREAM]\n");
-            for fl in filtered(&sm.fields, entries, "stream") {
-                out.push_str(&format!("{}={}\n", fl.name, fl.val.text()));
-            }
-            if !is_filtered(entries, "stream") {
-                for (n, v) in &sm.disposition {
-                    out.push_str(&format!("DISPOSITION:{n}={v}\n"));
-                }
-                for (k, v) in &sm.tags {
-                    out.push_str(&format!("TAG:{k}={v}\n"));
-                }
-            }
-            wrap(out, "[/STREAM]\n");
-        }
-    };
-    let want_streams = sections.contains(&Section::Streams);
-    let want_packets = sections.contains(&Section::Packets);
-    let want_frames = sections.contains(&Section::Frames);
-    if want_streams && !model.defer_streams {
-        print_streams(&mut out);
-    }
-    // packets and frames interleave in demux order (frame after its packet)
-    let print_frame = |out: &mut String, fm: &PacketModel| {
-        if !noprint_wrappers { out.push_str("[FRAME]\n"); }
-        for fl in filtered(&fm.fields, entries, "frame") {
-            out.push_str(&format!("{}={}\n", fl.name, fl.val.text()));
-        }
-        if !noprint_wrappers { out.push_str("[/FRAME]\n"); }
-    };
-    if want_packets || want_frames {
-        let mut frames_by_seq: std::collections::BTreeMap<usize, Vec<&PacketModel>> =
-            std::collections::BTreeMap::new();
-        if want_frames {
-            for fm in &model.frames {
-                frames_by_seq.entry(fm.seq).or_default().push(fm);
-            }
-        }
-        if want_packets {
-            for pm in &model.packets {
-                wrap(&mut out, "[PACKET]\n");
-                for fl in filtered(&pm.fields, entries, "packet") {
-                    out.push_str(&format!("{}={}\n", fl.name, fl.val.text()));
-                }
-                if !is_filtered(entries, "packet") {
-                    for (skip, discard) in &pm.side_data {
-                        wrap(&mut out, "[SIDE_DATA]\n");
-                        out.push_str("side_data_type=Skip Samples\n");
-                        out.push_str(&format!("skip_samples={skip}\n"));
-                        out.push_str(&format!("discard_padding={discard}\n"));
-                        out.push_str("skip_reason=0\n");
-                        out.push_str("discard_reason=0\n");
-                        wrap(&mut out, "[/SIDE_DATA]\n");
-                    }
-                }
-                wrap(&mut out, "[/PACKET]\n");
-                if let Some(fms) = frames_by_seq.remove(&pm.seq) {
-                    for fm in fms {
-                        print_frame(&mut out, fm);
-                    }
-                }
-            }
-        }
-        // frames without a preceding printed packet (no packets section or flush tail)
-        for (_, fms) in frames_by_seq {
-            for fm in fms {
-                print_frame(&mut out, fm);
-            }
-        }
-    }
-    if want_streams && model.defer_streams {
-        print_streams(&mut out);
-    }
-    if sections.contains(&Section::Format) {
-        wrap(&mut out, "[FORMAT]\n");
-        for fl in filtered(&model.format_fields, entries, "format") {
-            out.push_str(&format!("{}={}\n", fl.name, fl.val.text()));
-        }
-        if !is_filtered(entries, "format") {
-            for (k, v) in &model.format_tags {
-                out.push_str(&format!("TAG:{k}={v}\n"));
-            }
-        }
-        wrap(&mut out, "[/FORMAT]\n");
-    }
-    out
-}
-
-fn xml_attrs(fields: &[Field]) -> String {
-    fields
-        .iter()
-        .filter(|f| !f.omit_json_xml())
-        .map(|f| format!(" {}=\"{}\"", xml_escape(&f.name), xml_escape(&f.val.text())))
-        .collect()
-}
-
-fn render_xml(model: &Model, sections: &[Section], entries: Option<&Entries>) -> String {
-    let mut out = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<ffprobe>\n");
-    let want_streams = sections.contains(&Section::Streams) && !model.streams.is_empty();
-    let want_packets = sections.contains(&Section::Packets) && !model.packets.is_empty();
-    let want_frames = sections.contains(&Section::Frames) && !model.frames.is_empty();
-    let both_pf = want_packets && want_frames;
-
-    let mut streams_block = |out: &mut String| {
-        out.push_str("    <streams>\n");
-        for sm in &model.streams {
-            let owned = filtered(&sm.fields, entries, "stream");
-            let attrs = xml_attrs(&owned);
-            let show_disp = wants(entries, "stream", "disposition")
-                || entries.is_some_and(|e| e.has_section("stream_disposition"));
-            let show_tags = wants(entries, "stream", "tags") && !sm.tags.is_empty();
-            if show_disp || show_tags {
-                out.push_str(&format!("        <stream{attrs}>\n"));
-                if show_disp {
-                    let dattrs: String = sm
-                        .disposition
-                        .iter()
-                        .map(|(n, v)| format!(" {}=\"{v}\"", xml_escape(n)))
-                        .collect();
-                    out.push_str(&format!("            <disposition{dattrs}/>\n"));
-                }
-                if show_tags {
-                    out.push_str("            <tags>\n");
-                    for (k, v) in &sm.tags {
-                        out.push_str(&format!(
-                            "                <tag key=\"{}\" value=\"{}\"/>\n",
-                            xml_escape(k),
-                            xml_escape(v)
-                        ));
-                    }
-                    out.push_str("            </tags>\n");
-                }
-                out.push_str("        </stream>\n");
-            } else {
-                out.push_str(&format!("        <stream{attrs}/>\n"));
-            }
-        }
-        out.push_str("    </streams>\n");
-    };
-
-    let mut packets_block = |out: &mut String| {
-        if both_pf {
-            out.push_str("    <packets_and_frames>\n");
-        } else if want_packets {
-            out.push_str("    <packets>\n");
-        } else {
-            out.push_str("    <frames>\n");
-        }
-        let mut frames_by_seq: std::collections::BTreeMap<usize, Vec<&PacketModel>> =
-            std::collections::BTreeMap::new();
-        if want_frames {
-            for fm in &model.frames {
-                frames_by_seq.entry(fm.seq).or_default().push(fm);
-            }
-        }
-        let print_packet = |out: &mut String, pm: &PacketModel| {
-            let owned = filtered(&pm.fields, entries, "packet");
-            let attrs = xml_attrs(&owned);
-            if !pm.side_data.is_empty() && !is_filtered(entries, "packet") {
-                out.push_str(&format!("        <packet{attrs}>\n"));
-                out.push_str("            <side_data_list>\n");
-                for (skip, discard) in &pm.side_data {
-                    out.push_str("                <side_data type=\"Skip Samples\">\n");
-                    out.push_str("                    <side_datum key=\"side_data_type\" value=\"Skip Samples\"/>\n");
-                    out.push_str(&format!("                    <side_datum key=\"skip_samples\" value=\"{skip}\"/>\n"));
-                    out.push_str(&format!("                    <side_datum key=\"discard_padding\" value=\"{discard}\"/>\n"));
-                    out.push_str("                    <side_datum key=\"skip_reason\" value=\"0\"/>\n");
-                    out.push_str("                    <side_datum key=\"discard_reason\" value=\"0\"/>\n");
-                    out.push_str("                </side_data>\n");
-                }
-                out.push_str("            </side_data_list>\n");
-                out.push_str("        </packet>\n");
-            } else {
-                out.push_str(&format!("        <packet{attrs}/>\n"));
-            }
-        };
-        let print_frame = |out: &mut String, fm: &PacketModel| {
-            let owned = filtered(&fm.fields, entries, "frame");
-            let attrs = xml_attrs(&owned);
-            out.push_str(&format!("        <frame{attrs}/>\n"));
-        };
-        if want_packets {
-            for pm in &model.packets {
-                print_packet(out, pm);
-                if both_pf {
-                    if let Some(fms) = frames_by_seq.remove(&pm.seq) {
-                        for fm in fms {
-                            print_frame(out, fm);
-                        }
-                    }
-                }
-            }
-        }
-        if want_frames {
-            if both_pf {
-                for (_, fms) in frames_by_seq {
-                    for fm in fms {
-                        print_frame(out, fm);
-                    }
-                }
-            } else {
-                for fm in &model.frames {
-                    print_frame(out, fm);
-                }
-            }
-        }
-        if both_pf {
-            out.push_str("    </packets_and_frames>\n");
-        } else if want_packets {
-            out.push_str("    </packets>\n");
-        } else {
-            out.push_str("    </frames>\n");
-        }
-    };
-
-    let mut emitted_any = false;
-    if want_streams && !model.defer_streams {
-        streams_block(&mut out);
-        emitted_any = true;
-    }
-    if want_packets || want_frames {
-        if emitted_any {
-            out.push('\n');
-        }
-        packets_block(&mut out);
-        emitted_any = true;
-    }
-    if want_streams && model.defer_streams {
-        if emitted_any {
-            out.push('\n');
-        }
-        streams_block(&mut out);
-        emitted_any = true;
-    }
-    if sections.contains(&Section::Format) {
-        if emitted_any {
-            out.push('\n');
-        }
-        let owned = filtered(&model.format_fields, entries, "format");
-        let attrs = xml_attrs(&owned);
-        if wants(entries, "format", "tags") && !model.format_tags.is_empty() {
-            out.push_str(&format!("    <format{attrs}>\n"));
-            out.push_str("        <tags>\n");
-            for (k, v) in &model.format_tags {
-                out.push_str(&format!(
-                    "            <tag key=\"{}\" value=\"{}\"/>\n",
-                    xml_escape(k),
-                    xml_escape(v)
-                ));
-            }
-            out.push_str("        </tags>\n");
-            out.push_str("    </format>\n");
-        } else {
-            out.push_str(&format!("    <format{attrs}/>\n"));
-        }
-    }
-    out.push_str("</ffprobe>\n");
-    out
 }
 
 // ------------------------------------------------- flat (textformat port)
