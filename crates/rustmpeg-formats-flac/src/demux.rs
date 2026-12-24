@@ -34,16 +34,18 @@
 //!   `AV_PKT_DATA_REPLAYGAIN` coded side data.
 //! * `AVFormatContext.event_flags` (`AVFMT_EVENT_FLAG_METADATA_UPDATED`) is
 //!   not modelled.
-//! * Leading ID3v2 tags are stripped like `FF_INFMT_FLAG_ID3V2_AUTO`
+//! * Leading ID3v2 tags are handled like `FF_INFMT_FLAG_ID3V2_AUTO`
 //!   (`avformat_open_input` runs `ff_id3v2_read_dict()` before
-//!   `flac_read_header`): the tag-detection/skip helpers of
-//!   `libavformat/id3v2.c` (`ff_id3v2_match`, `ff_id3v2_tag_len`) come from
-//!   `rustmpeg-format-core`. The ID3v2 *payload* parsing into
-//!   `si->id3v2_meta` (text frames, APIC/chapter extra metadata) is
-//!   `id3v2.c`'s job and is not ported here; only the
-//!   `avformat_open_input()` merge rule is (a caller that has parsed the tags
-//!   can pre-fill `AVFormatContext.id3v2_meta` and the demuxer consumes it
-//!   exactly like upstream).
+//!   `flac_read_header`): the prefix is parsed by [`crate::id3v2`] into
+//!   `AVFormatContext.id3v2_meta` (text frames, TXXX, COMM/USLT, date
+//!   merge, metadata conversions) and the extra meta (`APIC`/`CHAP`/`GEOB`/
+//!   `PRIV`) is collected. After `read_header` the `avformat_open_input()`
+//!   merge rule runs (the ID3v2 tags are used only when the FLAC produced no
+//!   metadata itself), followed by `ff_id3v2_parse_apic()`,
+//!   `ff_id3v2_parse_chapters()` and `ff_id3v2_parse_priv()`. A caller may
+//!   also pre-fill `AVFormatContext.id3v2_meta`; the parsed tags are merged
+//!   into it (`AV_DICT_DONT_OVERWRITE`). The ID3v2 prefix bytes stay in the
+//!   demuxer buffer so packet positions remain absolute file positions.
 //! * A file without the `fLaC` marker sets the `sr_table` time base of
 //!   `flac_read_header` and is then handled by peeking its first frame
 //!   header (upstream leaves codecpar to the FLAC parser).
@@ -59,7 +61,7 @@ use rustmpeg_codec_core::parser::{
     av_parser_init, av_parser_parse2, PARSER_FLAG_USE_CODEC_TS,
 };
 use rustmpeg_format_core::avformat::avpriv_set_pts_info;
-use rustmpeg_format_core::avio::{AvioRead, AVSEEK_FLAG_BYTE};
+use rustmpeg_format_core::avio::{AvioRead, MemoryIo, AVSEEK_FLAG_BYTE};
 use rustmpeg_format_core::context::{flags, InputFormat, AVFormatContext};
 use rustmpeg_format_core::format::{
     ff_id3v2_match, ff_id3v2_tag_len, AVPROBE_SCORE_EXTENSION, AVPROBE_SCORE_MAX,
@@ -736,10 +738,23 @@ impl InputFormat for FlacDemuxer {
 
         // avformat_open_input(): for FF_INFMT_FLAG_ID3V2_AUTO formats
         // ff_id3v2_read_dict() consumes leading ID3v2 tags from the IO
-        // context before read_header. The bytes stay in `data` (the C
+        // context into si->id3v2_meta before read_header, collecting the
+        // extra meta (APIC/CHAP/GEOB/PRIV). The bytes stay in `data` (the C
         // context keeps its absolute position after the strip) and parsing
         // starts at `start`.
         let start = id3v2_strip_len(&self.data);
+        let extra_meta = if start > 0 {
+            let mut id3v2_io = MemoryIo::from_slice(&self.data);
+            crate::id3v2::id3v2_read_with_flags(
+                &mut id3v2_io,
+                ID3V2_DEFAULT_MAGIC,
+                &mut ctx.id3v2_meta,
+                0,
+                ctx.flags,
+            )
+        } else {
+            Vec::new()
+        };
 
         let has_marker =
             self.data.len().saturating_sub(start) >= 4 && self.data[start..start + 4] == *b"fLaC";
@@ -824,14 +839,19 @@ impl InputFormat for FlacDemuxer {
         }
         // avformat_open_input() after read_header: the ID3v2 tags are used
         // only when the demuxer produced no metadata of its own, otherwise
-        // they are discarded (av_dict_free). The ID3v2 payload parser
-        // (id3v2.c) is not part of this crate: a caller that has one fills
-        // ctx.id3v2_meta before read_header.
+        // they are discarded (av_dict_free).
         if ctx.metadata.is_none() {
             ctx.metadata = ctx.id3v2_meta.take();
         } else {
             ctx.id3v2_meta = None;
         }
+        // avformat_open_input() then processes the extra meta collected by
+        // ff_id3v2_read_dict(): ff_id3v2_parse_apic(), ff_id3v2_parse_chapters()
+        // and ff_id3v2_parse_priv() (in that order, regardless of whether the
+        // ID3v2 metadata itself was discarded).
+        crate::id3v2::parse_apic(ctx, &extra_meta)?;
+        crate::id3v2::parse_chapters_with_state(ctx, &mut self.chapter_state, &extra_meta)?;
+        crate::id3v2::parse_priv(ctx, &extra_meta);
         ctx.format_name = "flac".to_string();
         ctx.start_time = 0;
         // avformat_open_input(): s->data_offset = avio_tell(s->pb) after

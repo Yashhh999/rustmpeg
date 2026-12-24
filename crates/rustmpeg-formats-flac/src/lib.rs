@@ -2,8 +2,14 @@
 //! `libavformat/flacenc.c` + `flacenc_header.c` (mux) and
 //! `libavformat/flac_picture.c` (METADATA_BLOCK_PICTURE).
 //!
-//! * [`demux`]: ID3v2 pre-stripping, `fLaC` marker, metadata blocks,
+//! * [`demux`]: ID3v2 prefix parsing + merge, `fLaC` marker, metadata blocks,
 //!   `flac_probe`, frame walking, `flac_read_timestamp`.
+//! * [`id3v2`]: literal port of the `libavformat/id3v2.c` subset behind
+//!   `ff_id3v2_read_dict()` (tag/frame parsing, text decoding, TCON/TXXX/
+//!   COMM/USLT, merge_date, APIC/CHAP/GEOB/PRIV extra meta,
+//!   `ff_id3v2_parse_apic`, `ff_id3v2_parse_chapters`,
+//!   `ff_id3v2_parse_priv`) and [`inflate`]: zlib/DEFLATE for compressed
+//!   frames.
 //! * [`flac_parser`]: literal port of `libavcodec/flac_parser.c` (the FLAC
 //!   parser driven by `flac_read_timestamp`) and its `ff_flac_parser`
 //!   descriptor.
@@ -39,8 +45,9 @@
 //! | `ff_flac_demuxer` registration | yes | `FlacDemuxer` implements `InputFormat` (name `flac`, long name `raw FLAC`, probe, read_header, read_packet, read_seek). `AVFMT_GENERIC_INDEX`/`FF_INFMT_FLAG_ID3V2_AUTO` are modelled by the probe/ID3 strip and [`seek::FlacSeekFormat`]; `raw_codec_id = FLAC` by the stream created in `read_header`. |
 //!
 //! `flac_read_header()` adaptations: the `fLaC` marker and metadata loop are
-//! literal; the ID3v2 prefix is stripped by `id3v2_strip_len()` (the payload
-//! parser `id3v2.c` is outside this crate); the STREAMINFO extradata is the
+//! literal; the ID3v2 prefix is parsed by [`id3v2`] (the `ff_id3v2_read_dict()`
+//! subset of `id3v2.c`), its length is `demux::id3v2_strip_len()`; the
+//! STREAMINFO extradata is the
 //! bare 34-byte body exactly like upstream; stream parameters that upstream
 //! leaves to the FLAC parser are filled from STREAMINFO or the first frame
 //! header; `AVFormatContext.event_flags` is not modelled (the update count is
@@ -125,7 +132,11 @@
 //! | `ff_flac_set_channel_layout()` (libavcodec/flac.c) | `demux::default_mask` (parser sets `FlacParser::channels`) |
 //! | `ff_replaygain_export()` (replaygain.c) | `rustmpeg_format_core::replaygain` |
 //! | `ff_id3v2_mime_tags[]`, `ff_id3v2_picture_types[]` (id3v2.c) | `picture::ID3V2_MIME_TAGS`, `picture::ID3V2_PICTURE_TYPES` |
-//! | `ff_id3v2_read_dict()`, `ff_id3v2_match()`, `ff_id3v2_tag_len()` | format-core ID3v2 helpers + `demux::id3v2_strip_len` (payload parsing is outside this crate) |
+//! | `ff_id3v2_read_dict()`, `ff_id3v2_match()`, `ff_id3v2_tag_len()` | `id3v2::id3v2_read_with_flags`; format-core ID3v2 helpers + `demux::id3v2_strip_len` |
+//! | `id3v2_parse()`, `read_ttag()`, `read_lang_descr_tag()`, `decode_str()`, `read_apic()`, `read_geobtag()`, `read_chapter()`, `read_priv()`, `check_tag()`, `merge_date()` (id3v2.c) | `id3v2` module (literal port; `AVFMT_FLAG_LEGACY_ID3V2_COMM_KEYS` passed through) |
+//! | `ff_id3v2_34_metadata_conv[]`, `id3v2_2_metadata_conv[]`, `ff_id3v2_4_metadata_conv[]`, `ff_id3v1_genre_str[]` | `id3v2::ID3V2_34_METADATA_CONV`, `ID3V2_2_METADATA_CONV`, `ID3V2_4_METADATA_CONV`, `ID3V1_GENRE_STR` |
+//! | `ff_id3v2_parse_apic()`, `ff_id3v2_parse_chapters()`, `ff_id3v2_parse_priv()` | `id3v2::parse_apic`, `id3v2::parse_chapters_with_state`, `id3v2::parse_priv` (applied by `FlacDemuxer::read_header` after the metadata merge, like `avformat_open_input()`) |
+//! | zlib `uncompress()` (CONFIG_ZLIB) | `inflate::uncompress` |
 //! | `ff_add_attached_pic()`, `avformat_queue_attached_pictures()` (demux_utils.c) | `picture::parse_picture_with_options` fills `AVStream::attached_pic`; queueing is `rustmpeg_format_core::seek::avformat_queue_attached_pictures` |
 //! | `ff_raw_read_partial_packet()` + FLAC parser | `demux::FlacDemuxer::read_partial_packet` for `flac_read_timestamp`; regular packets use the local frame walker in [`demux`] (`parse_header`, `walk_subframe`, `frame_len`), verified against ffprobe |
 //! | `av_parser_init()`, `av_parser_parse2()` (libavcodec/parser.c) | `rustmpeg_codec_core::parser` + `flac_parser::flac_parser_registry` |
@@ -143,7 +154,10 @@
 //! * The regular `read_packet` path still uses the local frame walker
 //!   instead of `ff_raw_read_partial_packet` + parser relayering; packet
 //!   boundaries are verified against ffprobe.
-//! * The ID3v2 tag payload parser and the logging system are outside this
+//! * ID3v2 parsing is the FLAC crate's local port of the `id3v2.c` subset
+//!   (`id3v2` module, `ff_id3v2_read_dict()` path): `av_log` output is
+//!   omitted, `AV_FDEBUG_ID3V2` only logs, and `ID3v2ExtraMeta` is kept as
+//!   local structs (APIC/CHAP/GEOB/PRIV). The logging system is outside this
 //!   crate.
 
 #![forbid(unsafe_code)]
@@ -152,6 +166,8 @@ mod dict;
 
 pub mod demux;
 pub mod flac_parser;
+pub mod id3v2;
+pub mod inflate;
 pub mod metadata;
 pub mod mux;
 pub mod picture;
