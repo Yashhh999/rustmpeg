@@ -1,4 +1,4 @@
-//! MS Expression Encoder Screen (`mts2`) decoder - literal port of
+﻿//! MS Expression Encoder Screen (`mts2`) decoder - literal port of
 //! `libavcodec/mss4.c`, together with the `mss34dsp` helpers it calls
 //! (`ff_mss34_gen_quant_mat`, `ff_mss34_dct_put`).
 //!
@@ -9,10 +9,7 @@
 //! decoder keeps the picture between packets, so P frames patch the previous
 //! output in place exactly like the C context (`ff_reget_buffer`).
 
-use crate::jpegquanttables::{
-    FF_MJPEG_STD_CHROMINANCE_QUANT_TBL as STD_CHROMINANCE_QUANT,
-    FF_MJPEG_STD_LUMINANCE_QUANT_TBL as STD_LUMINANCE_QUANT,
-};
+use crate::mss34dsp::{ff_mss34_dct_put, ff_mss34_gen_quant_mat};
 use rustmpeg_bitstream::reader::GetBitContext;
 use rustmpeg_bitstream::vlc::VlcTable;
 use rustmpeg_codec_core::codec_id::AV_CODEC_ID_MTS2;
@@ -89,130 +86,6 @@ const MJPEG_VAL_AC_CHROMINANCE: [i32; 162] = [
     0xe2, 0xe3, 0xe4, 0xe5, 0xe6, 0xe7, 0xe8, 0xe9, 0xea, 0xf2, 0xf3, 0xf4, 0xf5, 0xf6, 0xf7, 0xf8,
     0xf9, 0xfa,
 ];
-
-fn av_clip_uint8(a: i32) -> u8 {
-    if a < 0 {
-        0
-    } else if a > 255 {
-        255
-    } else {
-        a as u8
-    }
-}
-
-/// `ff_mss34_gen_quant_mat()`.
-fn gen_quant_mat(qmat: &mut [u16; 64], quality: i32, luma: bool) {
-    let qsrc = if luma {
-        &STD_LUMINANCE_QUANT
-    } else {
-        &STD_CHROMINANCE_QUANT
-    };
-    if quality >= 50 {
-        let scale = 200 - 2 * quality;
-        for i in 0..64 {
-            qmat[i] = ((qsrc[i] as i32 * scale + 50) / 100) as u16;
-        }
-    } else {
-        for i in 0..64 {
-            qmat[i] = ((5000 * qsrc[i] as i32 / quality + 50) / 100) as u16;
-        }
-    }
-}
-
-/// The `DCT_TEMPLATE` macro: all arithmetic is on `unsigned` in C, so it is
-/// reproduced with wrapping `u32` operations and reinterpreted as `i32`
-/// before the arithmetic right shift.
-fn dct_template(blk: &mut [i32], step: usize, sop_row: bool, shift: u32) {
-    let b = |i: usize| blk[i * step] as u32;
-    let t0 = 39409u32
-        .wrapping_neg()
-        .wrapping_mul(b(7))
-        .wrapping_sub(58980u32.wrapping_mul(b(1)));
-    let t1 = 39410u32
-        .wrapping_mul(b(1))
-        .wrapping_sub(58980u32.wrapping_mul(b(7)));
-    let t2 = 33410u32
-        .wrapping_neg()
-        .wrapping_mul(b(5))
-        .wrapping_sub(167963u32.wrapping_mul(b(3)));
-    let t3 = 33410u32
-        .wrapping_mul(b(3))
-        .wrapping_sub(167963u32.wrapping_mul(b(5)));
-    let t4 = b(3).wrapping_add(b(7));
-    let t5 = b(1).wrapping_add(b(5));
-    let t6 = 77062u32
-        .wrapping_mul(t4)
-        .wrapping_add(51491u32.wrapping_mul(t5));
-    let t7 = 77062u32
-        .wrapping_mul(t5)
-        .wrapping_sub(51491u32.wrapping_mul(t4));
-    let t8 = 35470u32
-        .wrapping_mul(b(2))
-        .wrapping_sub(85623u32.wrapping_mul(b(6)));
-    let t9 = 35470u32
-        .wrapping_mul(b(6))
-        .wrapping_add(85623u32.wrapping_mul(b(2)));
-    let sop = |a: u32| {
-        if sop_row {
-            a.wrapping_mul(1 << 16).wrapping_add(0x2000)
-        } else {
-            a.wrapping_add(32).wrapping_mul(1 << 16)
-        }
-    };
-    let ta = sop(b(0).wrapping_sub(b(4)));
-    let tb = sop(b(0).wrapping_add(b(4)));
-
-    let mut out = [0i32; 8];
-    out[0] = (t1.wrapping_add(t6).wrapping_add(t9).wrapping_add(tb) as i32) >> shift;
-    out[1] = (t3.wrapping_add(t7).wrapping_add(t8).wrapping_add(ta) as i32) >> shift;
-    out[2] = (t2.wrapping_add(t6).wrapping_sub(t8).wrapping_add(ta) as i32) >> shift;
-    out[3] = (t0.wrapping_add(t7).wrapping_sub(t9).wrapping_add(tb) as i32) >> shift;
-    out[4] = (t0
-        .wrapping_add(t7)
-        .wrapping_neg()
-        .wrapping_sub(t9)
-        .wrapping_add(tb) as i32)
-        >> shift;
-    out[5] = (t2
-        .wrapping_add(t6)
-        .wrapping_neg()
-        .wrapping_sub(t8)
-        .wrapping_add(ta) as i32)
-        >> shift;
-    out[6] = (t3
-        .wrapping_add(t7)
-        .wrapping_neg()
-        .wrapping_add(t8)
-        .wrapping_add(ta) as i32)
-        >> shift;
-    out[7] = (t1
-        .wrapping_add(t6)
-        .wrapping_neg()
-        .wrapping_add(t9)
-        .wrapping_add(tb) as i32)
-        >> shift;
-    for i in 0..8 {
-        blk[i * step] = out[i];
-    }
-}
-
-/// `ff_mss34_dct_put()`.
-fn mss34_dct_put(dst: &mut [u8], stride: usize, block: &mut [i32; 64]) {
-    for i in 0..8 {
-        dct_template(&mut block[i * 8..], 1, true, 13);
-    }
-    for i in 0..8 {
-        dct_template(&mut block[i..], 8, false, 22);
-    }
-    for j in 0..8 {
-        for i in 0..8 {
-            let v = block[j * 8 + i].wrapping_add(128);
-            if let Some(s) = dst.get_mut(j * stride + i) {
-                *s = av_clip_uint8(v);
-            }
-        }
-    }
-}
 
 /// `mss4_init_vlc()`: flatten the length histogram and build a table with
 /// first-level bits capped at 9.
@@ -459,7 +332,7 @@ impl Mss4Decoder {
                 let mut block = self.block;
                 if off < self.pic[0].len() {
                     let end = (off + 8 * stride).min(self.pic[0].len());
-                    mss34_dct_put(&mut self.pic[0][off..end], stride, &mut block);
+                    ff_mss34_dct_put(&mut self.pic[0][off..end], stride, &mut block);
                 }
             }
         }
@@ -483,7 +356,7 @@ impl Mss4Decoder {
             self.prev_dc[i][mb_x] = self.dc_cache[i + 1][LEFT];
 
             let mut block = self.block;
-            mss34_dct_put(&mut self.imgbuf[i], 8, &mut block);
+            ff_mss34_dct_put(&mut self.imgbuf[i], 8, &mut block);
             let stride = self.stride;
             let mut off = dst_off[i] + mb_x * 16;
             for j in 0..16 {
@@ -774,7 +647,7 @@ impl Mss4Decoder {
         if self.quality != quality {
             self.quality = quality;
             for i in 0..2 {
-                gen_quant_mat(&mut self.quant_mat[i], quality, i == 0);
+                ff_mss34_gen_quant_mat(&mut self.quant_mat[i], quality, i == 0);
             }
         }
 

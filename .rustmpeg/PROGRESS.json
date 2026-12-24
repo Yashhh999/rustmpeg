@@ -4334,10 +4334,10 @@
    "c_file": "libavcodec/dirac_parser.c",
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-codecs-image/src/dirac_parser.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-320: dirac_parser.rs - find_frame_end, unpack_parse_unit, dirac_combine_frame, dirac_parse and timing/picture-type state plus a Parser trait adapter. Oracle: compiled upstream C differential over 67 scenarios using a real ffmpeg 9.1 VC-2 stream (chunk sizes 1/7/13/37/100/full, 4 timestamp inits, complete-frames mode, truncated prefixes, synthetic parse units, random BBCD garbage). Traps: find_frame_end sets state -1 and re-feeds the last prefix byte; invalid parse units set *buf_size = next-9 which dirac_parse returns; the overread_index fast path reads buffer[4] even for short data; output may be input, internal buffer or none."
   },
   {
    "c_file": "libavcodec/dirac_vlc.c",
@@ -9716,10 +9716,10 @@
    "c_file": "libavcodec/mss34dsp.c",
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-codecs-image/src/mss34dsp.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-320: mss34dsp.rs (codecs-image) - ff_mss34_gen_quant_mat and ff_mss34_dct_put incl. the DCT_TEMPLATE unsigned 32-bit wrapping arithmetic; mss4.rs now calls this module. Oracle: compiled upstream C (mss34dsp.c + jpegquanttables.c) differential fixture - 18 quant-matrix cases + 160 DCT cases; the existing MSS4 FATE oracle stays pixel-exact. Traps: C DCT_TEMPLATE arithmetic is unsigned and casts signed only before arithmetic right shifts; SOP_ROW (0x2000 offset) differs from SOP_COL ((a+32)<<16). Limits: quality 0 (SIGFPE in C) is treated as 1; short-destination writes are dropped instead of faulting."
   },
   {
    "c_file": "libavcodec/mss4.c",
@@ -10976,10 +10976,10 @@
    "c_file": "libavcodec/proresenc_kostya_common.c",
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-codecs-image/src/proresenc_kostya_common.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-320: proresenc_kostya_common.rs - ff_prores_kostya_encode_init, write_frame_header, write_picture_header and ff_mov_csp_translate with all profile/quantiser tables; proresenc_kostya.rs now calls it. Oracle: compiled upstream C differential fixture over 35 configurations (all profiles, pixel formats, quantiser selectors, alpha bits, forced quantiser, interlaced, colour metadata, error paths, large dimensions). Traps: vendor must be exactly 4 non-NUL bytes; colour fields go through ff_mov_csp_translate; auto profile depends on alpha/subsampling; alpha bits must be multiples of 8. Limit: the picture-size placeholder is written as zeros (caller patches)."
   },
   {
    "c_file": "libavcodec/proresenc_kostya_vulkan.c",
@@ -13604,10 +13604,10 @@
    "c_file": "libavcodec/vc2enc.c",
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
-   "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "rust_module": "rustmpeg-codecs-image/src/vc2enc.rs",
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-320: vc2enc.rs - full SMPTE VC-2 encoder (parse-info, sequence/aux/picture headers, wavelet params, quantiser matrices, rate control + slice redistribution, slice/subband encoding, interleaved Exp-Golomb, big-endian bit writer, Encoder trait). Oracle: packets BYTE-IDENTICAL to system ffmpeg 9.1 for 9 cases (yuv420p 2 frames, 10-bit 422 5/3 + colour QM, 444 Haar flat QM, 12-bit Haar no-shift, QCIF strict base format, non-bitexact aux ident, JPEG range, colour metadata, interlaced TT). Traps: interleaved Exp-Golomb has an implicit high bit; encode_parse_info backpatches next_parse_offset+5; slice_min_bytes truncates after double subtraction; picture_number increments per field; aux_data length changes rate control; qmagic has a power-of-two case. Limits: time_base comes from Vc2EncOptions; default aux ident is Lavc63.24.100 to match the oracle; jobs run sequentially."
   },
   {
    "c_file": "libavcodec/vc2enc_dwt.c",

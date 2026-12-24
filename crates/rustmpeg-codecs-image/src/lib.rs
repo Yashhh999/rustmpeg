@@ -241,3 +241,9 @@ pub use rle::{ff_rle_count_pixels, ff_rle_encode};
 
 
 pub mod sanm;
+
+// Batch 27
+pub mod dirac_parser;
+pub mod mss34dsp;
+pub mod proresenc_kostya_common;
+pub mod vc2enc;

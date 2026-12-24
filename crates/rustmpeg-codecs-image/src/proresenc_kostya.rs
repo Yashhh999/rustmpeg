@@ -34,73 +34,24 @@ use rustmpeg_util::pixfmt::{AV_PIX_FMT_YUV422P10LE, AV_PIX_FMT_YUV444P10LE};
 use rustmpeg_util::{AVFrame, AVPacket, AVERROR_EOF, AVERROR_INVALIDDATA};
 
 use crate::jfdctint::jpeg_fdct_islow_10;
+use crate::proresenc_kostya_common::{
+    av_log2, ff_prores_kostya_encode_init, ff_prores_kostya_write_frame_header,
+    ff_prores_kostya_write_picture_header, ProresCommonContext, ProresCommonInput,
+    ProresFrameHeaderParams, ProresProfileInfo, CFACTOR_Y422, CFACTOR_Y444, MAX_MBS_PER_SLICE,
+    MAX_PLANES, MAX_STORED_Q, PRORES_PROFILE_4444, PRORES_PROFILE_4444XQ, PRORES_PROFILE_AUTO,
+    PRORES_PROFILE_HQ, PROGRESSIVE_SCAN, PROFILE_INFO, QUANT_MAT_DEFAULT,
+};
 
 /// `AV_PIX_FMT_YUVA444P10LE` (not declared by `rustmpeg-util`).
 const AV_PIX_FMT_YUVA444P10LE: i32 = 91;
-
-/// `FF_QP2LAMBDA`.
-const FF_QP2LAMBDA: i32 = 118;
-
-// ---------------------------------------------------------------------------
-// proresenc_kostya_common.h
-// ---------------------------------------------------------------------------
-
-/// `CFACTOR_Y422`.
-const CFACTOR_Y422: i32 = 2;
-/// `CFACTOR_Y444`.
-const CFACTOR_Y444: i32 = 3;
-/// `MAX_MBS_PER_SLICE`.
-const MAX_MBS_PER_SLICE: usize = 8;
-/// `MAX_PLANES`.
-const MAX_PLANES: usize = 4;
-/// `NUM_MB_LIMITS`.
-const NUM_MB_LIMITS: usize = 4;
-/// `MAX_STORED_Q`.
-const MAX_STORED_Q: usize = 16;
-
-// Profile enum.
-const PRORES_PROFILE_AUTO: i32 = -1;
-const PRORES_PROFILE_PROXY: i32 = 0;
-const PRORES_PROFILE_LT: i32 = 1;
-const PRORES_PROFILE_STANDARD: i32 = 2;
-const PRORES_PROFILE_HQ: i32 = 3;
-const PRORES_PROFILE_4444: i32 = 4;
-const PRORES_PROFILE_4444XQ: i32 = 5;
-
-// Quantiser matrix selector enum.
-const QUANT_MAT_PROXY: usize = 0;
-const QUANT_MAT_PROXY_CHROMA: usize = 1;
-const QUANT_MAT_LT: usize = 2;
-const QUANT_MAT_STANDARD: usize = 3;
-const QUANT_MAT_HQ: usize = 4;
-const QUANT_MAT_XQ_LUMA: usize = 5;
-const QUANT_MAT_DEFAULT: usize = 6;
 
 /// `TRELLIS_WIDTH`.
 const TRELLIS_WIDTH: i32 = 16;
 /// `SCORE_LIMIT`.
 const SCORE_LIMIT: i32 = i32::MAX / 2;
 
-/// `FRAME_ID` (`proresdata.h`).
-const FRAME_ID: u32 = 0x6963_7066; // MKBETAG('i','c','p','f')
 /// `FIRST_DC_CB`.
 const FIRST_DC_CB: u8 = 0xB8;
-/// `FF_INPUT_BUFFER_MIN_SIZE`.
-const FF_INPUT_BUFFER_MIN_SIZE: i32 = 16384;
-
-/// `ff_prores_progressive_scan` (`proresdata.c`).
-const PROGRESSIVE_SCAN: [u8; 64] = [
-    0, 1, 8, 9, 2, 3, 10, 11, 16, 17, 24, 25, 18, 19, 26, 27, 4, 5, 12, 20, 13, 6, 7, 14, 21, 28,
-    29, 22, 15, 23, 30, 31, 32, 33, 40, 48, 41, 34, 35, 42, 49, 56, 57, 50, 43, 36, 37, 44, 51, 58,
-    59, 52, 45, 38, 39, 46, 53, 60, 61, 54, 47, 55, 62, 63,
-];
-
-/// `ff_prores_interlaced_scan` (`proresdata.c`).
-const INTERLACED_SCAN: [u8; 64] = [
-    0, 8, 1, 9, 16, 24, 17, 25, 2, 10, 3, 11, 18, 26, 19, 27, 32, 40, 33, 34, 41, 48, 56, 49, 42,
-    35, 43, 50, 57, 58, 51, 59, 4, 12, 5, 6, 13, 20, 28, 21, 14, 7, 15, 22, 29, 36, 44, 37, 30, 23,
-    31, 38, 45, 52, 60, 53, 46, 39, 47, 54, 61, 62, 55, 63,
-];
 
 /// `ff_prores_dc_codebook` (`proresdata.c`).
 const DC_CODEBOOK: [u8; 7] = [0x04, 0x28, 0x28, 0x4D, 0x4D, 0x70, 0x70];
@@ -111,142 +62,9 @@ const RUN_TO_CB: [u8; 16] = [
 /// `ff_prores_level_to_cb` (`proresdata.c`).
 const LEVEL_TO_CB: [u8; 10] = [0x04, 0x0A, 0x05, 0x06, 0x04, 0x28, 0x28, 0x28, 0x28, 0x4C];
 
-/// `prores_quant_matrices` (`proresenc_kostya_common.c`).
-const QUANT_MATRICES: [[u8; 64]; 7] = [
-    // proxy
-    [
-        4, 7, 9, 11, 13, 14, 15, 63, 7, 7, 11, 12, 14, 15, 63, 63, 9, 11, 13, 14, 15, 63, 63, 63,
-        11, 11, 13, 14, 63, 63, 63, 63, 11, 13, 14, 63, 63, 63, 63, 63, 13, 14, 63, 63, 63, 63, 63,
-        63, 13, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63,
-    ],
-    // proxy chroma
-    [
-        4, 7, 9, 11, 13, 14, 63, 63, 7, 7, 11, 12, 14, 63, 63, 63, 9, 11, 13, 14, 63, 63, 63, 63,
-        11, 11, 13, 14, 63, 63, 63, 63, 11, 13, 14, 63, 63, 63, 63, 63, 13, 14, 63, 63, 63, 63, 63,
-        63, 13, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63,
-    ],
-    // LT
-    [
-        4, 5, 6, 7, 9, 11, 13, 15, 5, 5, 7, 8, 11, 13, 15, 17, 6, 7, 9, 11, 13, 15, 15, 17, 7, 7,
-        9, 11, 13, 15, 17, 19, 7, 9, 11, 13, 14, 16, 19, 23, 9, 11, 13, 14, 16, 19, 23, 29, 9, 11,
-        13, 15, 17, 21, 28, 35, 11, 13, 16, 17, 21, 28, 35, 41,
-    ],
-    // standard
-    [
-        4, 4, 5, 5, 6, 7, 7, 9, 4, 4, 5, 6, 7, 7, 9, 9, 5, 5, 6, 7, 7, 9, 9, 10, 5, 5, 6, 7, 7, 9,
-        9, 10, 5, 6, 7, 7, 8, 9, 10, 12, 6, 7, 7, 8, 9, 10, 12, 15, 6, 7, 7, 9, 10, 11, 14, 17, 7,
-        7, 9, 10, 11, 14, 17, 21,
-    ],
-    // high quality
-    [
-        4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4,
-        4, 5, 4, 4, 4, 4, 4, 4, 5, 5, 4, 4, 4, 4, 4, 5, 5, 6, 4, 4, 4, 4, 5, 5, 6, 7, 4, 4, 4, 4,
-        5, 6, 7, 7,
-    ],
-    // XQ luma
-    [
-        2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2,
-        2, 3, 2, 2, 2, 2, 2, 2, 3, 3, 2, 2, 2, 2, 2, 3, 3, 3, 2, 2, 2, 2, 3, 3, 3, 4, 2, 2, 2, 2,
-        3, 3, 4, 4,
-    ],
-    // codec default
-    [
-        4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4,
-        4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4,
-        4, 4, 4, 4,
-    ],
-];
-
-/// `prores_mb_limits` (`proresenc_kostya_common.c`).
-const MB_LIMITS: [i32; NUM_MB_LIMITS] = [1620, 2700, 6075, 9216];
-
-/// `prores_profile` + `prores_profile_info` (`proresenc_kostya_common.c`).
-#[derive(Clone, Copy)]
-struct ProresProfileInfo {
-    tag: u32,
-    min_quant: i32,
-    max_quant: i32,
-    br_tab: [i32; NUM_MB_LIMITS],
-    quant: usize,
-    quant_chroma: usize,
-}
-
-const fn mktag(a: u8, b: u8, c: u8, d: u8) -> u32 {
-    (a as u32) | ((b as u32) << 8) | ((c as u32) << 16) | ((d as u32) << 24)
-}
-
-const PROFILE_INFO: [ProresProfileInfo; 6] = [
-    ProresProfileInfo {
-        tag: mktag(b'a', b'p', b'c', b'o'),
-        min_quant: 4,
-        max_quant: 8,
-        br_tab: [300, 242, 220, 194],
-        quant: QUANT_MAT_PROXY,
-        quant_chroma: QUANT_MAT_PROXY_CHROMA,
-    },
-    ProresProfileInfo {
-        tag: mktag(b'a', b'p', b'c', b's'),
-        min_quant: 1,
-        max_quant: 9,
-        br_tab: [720, 560, 490, 440],
-        quant: QUANT_MAT_LT,
-        quant_chroma: QUANT_MAT_LT,
-    },
-    ProresProfileInfo {
-        tag: mktag(b'a', b'p', b'c', b'n'),
-        min_quant: 1,
-        max_quant: 6,
-        br_tab: [1050, 808, 710, 632],
-        quant: QUANT_MAT_STANDARD,
-        quant_chroma: QUANT_MAT_STANDARD,
-    },
-    ProresProfileInfo {
-        tag: mktag(b'a', b'p', b'c', b'h'),
-        min_quant: 1,
-        max_quant: 6,
-        br_tab: [1566, 1216, 1070, 950],
-        quant: QUANT_MAT_HQ,
-        quant_chroma: QUANT_MAT_HQ,
-    },
-    ProresProfileInfo {
-        tag: mktag(b'a', b'p', b'4', b'h'),
-        min_quant: 1,
-        max_quant: 6,
-        br_tab: [2350, 1828, 1600, 1425],
-        quant: QUANT_MAT_HQ,
-        quant_chroma: QUANT_MAT_HQ,
-    },
-    ProresProfileInfo {
-        tag: mktag(b'a', b'p', b'4', b'x'),
-        min_quant: 1,
-        max_quant: 6,
-        br_tab: [3525, 2742, 2400, 2137],
-        quant: QUANT_MAT_HQ, // Fix me : use QUANT_MAT_XQ_LUMA
-        quant_chroma: QUANT_MAT_HQ,
-    },
-];
-
 // ---------------------------------------------------------------------------
 // Small helpers
 // ---------------------------------------------------------------------------
-
-/// `av_log2` for a `u32` (0 -> 0, like `av_log2_16bit` over `av_log2`).
-#[inline]
-fn av_log2(v: u32) -> i32 {
-    31 - v.leading_zeros() as i32
-}
-
-/// `av_popcount`.
-#[inline]
-fn av_popcount(v: i32) -> i32 {
-    (v as u32).count_ones() as i32
-}
-
-/// `FFALIGN`.
-#[inline]
-const fn ffalign(x: i32, a: i32) -> i32 {
-    (x + a - 1) & !(a - 1)
-}
 
 /// `av_zero_extend`.
 #[inline]
@@ -490,158 +308,44 @@ impl ProresKostyaEncoder {
 
     // -- proresenc_kostya_common.c -----------------------------------------
 
-    /// `ff_prores_kostya_encode_init`.
+    /// `ff_prores_kostya_encode_init` (in proresenc_kostya_common.rs).
     fn encode_init(&mut self) -> Result<(), i32> {
-        let interlaced = self.opts.interlaced_dct;
-        let pix_fmt = self.pix_fmt;
-
-        self.scantable = if interlaced {
-            INTERLACED_SCAN
-        } else {
-            PROGRESSIVE_SCAN
+        let input = ProresCommonInput {
+            width: self.width,
+            height: self.height,
+            pix_fmt: self.pix_fmt,
+            mbs_per_slice: self.opts.mbs_per_slice,
+            profile: self.opts.profile,
+            quant_sel: self.opts.quant_mat,
+            bits_per_mb: self.opts.bits_per_mb,
+            alpha_bits: self.opts.alpha_bits,
+            global_quality: self.opts.global_quality,
+            interlaced: self.opts.interlaced_dct,
+            vendor: self.opts.vendor,
         };
-
-        self.mbs_per_slice = self.opts.mbs_per_slice;
-        let mps = self.mbs_per_slice;
-        if mps & (mps - 1) != 0 {
-            return Err(-22); // AVERROR(EINVAL)
-        }
-        self.profile = self.opts.profile;
-        if self.profile == PRORES_PROFILE_AUTO {
-            let is_alpha = pix_fmt == AV_PIX_FMT_YUVA444P10LE;
-            let no_chroma_sub = pix_fmt != AV_PIX_FMT_YUV422P10LE;
-            self.profile = if is_alpha || no_chroma_sub {
-                PRORES_PROFILE_4444
-            } else {
-                PRORES_PROFILE_HQ
-            };
-        }
-        if !(0..PROFILE_INFO.len() as i32).contains(&self.profile) {
-            return Err(-22);
-        }
-        self.profile_info = PROFILE_INFO[self.profile as usize];
-
-        let is_alpha_fmt = pix_fmt == AV_PIX_FMT_YUVA444P10LE;
-        self.alpha_bits = self.opts.alpha_bits;
-        if is_alpha_fmt {
-            if self.profile != PRORES_PROFILE_4444 && self.profile != PRORES_PROFILE_4444XQ {
-                self.alpha_bits = 0;
-            }
-            if self.alpha_bits & 7 != 0 {
-                return Err(-22);
-            }
-        } else {
-            self.alpha_bits = 0;
-        }
-
-        self.chroma_factor = if pix_fmt == AV_PIX_FMT_YUV422P10LE {
-            CFACTOR_Y422
-        } else {
-            CFACTOR_Y444
-        };
-        self.num_planes = 3 + i32::from(self.alpha_bits != 0);
-
-        self.mb_width = ffalign(self.width, 16) >> 4;
-        self.mb_height = if interlaced {
-            ffalign(self.height, 32) >> 5
-        } else {
-            ffalign(self.height, 16) >> 4
-        };
-
-        self.slices_width = self.mb_width / mps;
-        self.slices_width += av_popcount(self.mb_width - self.slices_width * mps);
-        self.slices_per_picture = self.mb_height * self.slices_width;
-        self.pictures_per_frame = 1 + i32::from(interlaced);
-
-        self.quant_sel = self.opts.quant_mat;
-        if self.quant_sel == -1 {
-            self.quant_mat = QUANT_MATRICES[self.profile_info.quant];
-            self.quant_chroma_mat = QUANT_MATRICES[self.profile_info.quant_chroma];
-        } else {
-            if !(0..QUANT_MATRICES.len() as i32).contains(&self.quant_sel) {
-                return Err(AVERROR_INVALIDDATA);
-            }
-            self.quant_mat = QUANT_MATRICES[self.quant_sel as usize];
-            self.quant_chroma_mat = QUANT_MATRICES[self.quant_sel as usize];
-        }
-
-        self.bits_per_mb = self.opts.bits_per_mb;
-        self.force_quant = self.opts.global_quality / FF_QP2LAMBDA;
-        if self.force_quant == 0 {
-            if self.bits_per_mb == 0 {
-                let mut idx = NUM_MB_LIMITS - 1;
-                for (i, limit) in MB_LIMITS.iter().enumerate().take(NUM_MB_LIMITS - 1) {
-                    if *limit >= self.mb_width * self.mb_height * self.pictures_per_frame {
-                        idx = i;
-                        break;
-                    }
-                }
-                self.bits_per_mb = self.profile_info.br_tab[idx];
-                if self.alpha_bits != 0 {
-                    self.bits_per_mb *= 20;
-                }
-            } else if self.bits_per_mb < 128 {
-                return Err(AVERROR_INVALIDDATA);
-            }
-
-            let min_quant = self.profile_info.min_quant;
-            for i in min_quant..MAX_STORED_Q as i32 {
-                for j in 0..64 {
-                    self.quants[i as usize][j] = i16::from(self.quant_mat[j]) * (i as i16);
-                    self.quants_chroma[i as usize][j] =
-                        i16::from(self.quant_chroma_mat[j]) * (i as i16);
-                }
-            }
-        } else {
-            let mut ls: i32 = 0;
-            let mut ls_chroma: i32 = 0;
-            if self.force_quant > 64 {
-                return Err(AVERROR_INVALIDDATA);
-            }
-            for j in 0..64 {
-                self.quants[0][j] = i16::from(self.quant_mat[j]) * (self.force_quant as i16);
-                self.quants_chroma[0][j] =
-                    i16::from(self.quant_chroma_mat[j]) * (self.force_quant as i16);
-                ls += av_log2((1u32 << 11) / u32::from(self.quants[0][j] as u16)) * 2 + 1;
-                ls_chroma +=
-                    av_log2((1u32 << 11) / u32::from(self.quants_chroma[0][j] as u16)) * 2 + 1;
-            }
-            self.bits_per_mb = ls * 4 + ls_chroma * 4;
-            if self.chroma_factor == CFACTOR_Y444 {
-                self.bits_per_mb += ls_chroma * 4;
-            }
-        }
-
-        let frame_size_upper_bound: i64 = (i64::from(
-            self.pictures_per_frame * self.slices_per_picture + 1,
-        )) * i64::from(2 + 2 * self.num_planes + (mps * self.bits_per_mb) / 8)
-            + 200;
-        self.slice_size_upper_bound =
-            mps * if self.chroma_factor == CFACTOR_Y444 { 768 } else { 512 } * 8;
-
-        if self.alpha_bits != 0 {
-            // The alpha plane is run-coded and might exceed the bit budget.
-            let alpha_slice_size = (mps * 256 * (1 + self.alpha_bits + 1) + 7) >> 3;
-            let fsu = frame_size_upper_bound
-                + i64::from(self.pictures_per_frame * self.slices_per_picture + 1)
-                    * i64::from(alpha_slice_size);
-            self.slice_size_upper_bound += alpha_slice_size;
-            if fsu + i64::from(self.slice_size_upper_bound) + i64::from(FF_INPUT_BUFFER_MIN_SIZE)
-                > i64::from(i32::MAX)
-            {
-                return Err(-22);
-            }
-            self.frame_size_upper_bound = fsu as i32;
-        } else {
-            if frame_size_upper_bound
-                + i64::from(self.slice_size_upper_bound)
-                + i64::from(FF_INPUT_BUFFER_MIN_SIZE)
-                > i64::from(i32::MAX)
-            {
-                return Err(-22);
-            }
-            self.frame_size_upper_bound = frame_size_upper_bound as i32;
-        }
+        let mut common = ProresCommonContext::default();
+        ff_prores_kostya_encode_init(&mut common, &input)?;
+        self.scantable = common.scantable;
+        self.mbs_per_slice = common.mbs_per_slice;
+        self.profile = common.profile;
+        self.profile_info = common.profile_info;
+        self.alpha_bits = common.alpha_bits;
+        self.chroma_factor = common.chroma_factor;
+        self.num_planes = common.num_planes;
+        self.mb_width = common.mb_width;
+        self.mb_height = common.mb_height;
+        self.slices_width = common.slices_width;
+        self.slices_per_picture = common.slices_per_picture;
+        self.pictures_per_frame = common.pictures_per_frame;
+        self.quant_sel = common.quant_sel;
+        self.quant_mat = common.quant_mat;
+        self.quant_chroma_mat = common.quant_chroma_mat;
+        self.bits_per_mb = common.bits_per_mb;
+        self.force_quant = common.force_quant;
+        self.frame_size_upper_bound = common.frame_size_upper_bound;
+        self.slice_size_upper_bound = common.slice_size_upper_bound;
+        self.quants = common.quants;
+        self.quants_chroma = common.quants_chroma;
 
         self.slice_q = vec![0; self.slices_per_picture.max(0) as usize];
         self.tdata = ProresThreadData::new(self.slices_width.max(0) as usize);
@@ -1473,58 +1177,37 @@ impl ProresKostyaEncoder {
         let slice_hdr_size = 2 * self.num_planes as usize;
         let mut out: Vec<u8> = Vec::new();
 
-        // frame atom
+        // frame atom + frame header (ff_prores_kostya_write_frame_header)
         out.extend_from_slice(&[0; 4]); // frame size
-        out.extend_from_slice(&FRAME_ID.to_be_bytes());
-        let frame_hdr_pos = out.len();
-        out.extend_from_slice(&[0; 2]); // frame header size
-
-        // frame header
-        let v = if self.chroma_factor != CFACTOR_Y422 || self.alpha_bits != 0 {
-            1u16
-        } else {
-            0u16
-        };
-        out.extend_from_slice(&v.to_be_bytes());
-        out.extend_from_slice(&self.opts.vendor);
-        out.extend_from_slice(&(self.width as u16).to_be_bytes());
-        out.extend_from_slice(&(self.height as u16).to_be_bytes());
-
-        let mut frame_flags = (self.chroma_factor << 6) as u8;
-        if self.opts.interlaced_dct {
-            let top = self
-                .pic
-                .as_ref()
-                .is_some_and(|p| p.flags & frame_flag::TOP_FIELD_FIRST != 0);
-            frame_flags |= if top { 0x04 } else { 0x08 };
-        }
-        out.push(frame_flags);
-        out.push(0); // reserved
         let pic = self.pic.as_ref().expect("picture set");
-        out.push(pic.color_primaries as u8);
-        out.push(pic.color_trc as u8);
-        out.push(pic.colorspace as u8);
-        out.push((self.alpha_bits >> 3) as u8);
-        out.push(0); // reserved
-        if self.quant_sel != QUANT_MAT_DEFAULT as i32 {
-            out.push(0x03); // matrix flags - both matrices are present
-            out.extend_from_slice(&self.quant_mat);
-            out.extend_from_slice(&self.quant_chroma_mat);
-        } else {
-            out.push(0x00); // matrix flags - default matrices are used
-        }
-        let hdr_size = (out.len() - frame_hdr_pos) as i32;
-        put_be16(&mut out, frame_hdr_pos, hdr_size);
+        let top_field_first = pic.flags & frame_flag::TOP_FIELD_FIRST != 0;
+        let header_params = ProresFrameHeaderParams {
+            width: self.width,
+            height: self.height,
+            chroma_factor: self.chroma_factor,
+            alpha_bits: self.alpha_bits,
+            vendor: self.opts.vendor,
+            interlaced_dct: self.opts.interlaced_dct,
+            top_field_first,
+            color_primaries: pic.color_primaries,
+            color_trc: pic.color_trc,
+            colorspace: pic.colorspace,
+            quant_sel: self.quant_sel,
+            quant_mat: &self.quant_mat,
+            quant_chroma_mat: &self.quant_chroma_mat,
+        };
+        let _ = ff_prores_kostya_write_frame_header(&mut out, &header_params);
 
         for cur_picture_idx in 0..self.pictures_per_frame {
             self.cur_picture_idx = cur_picture_idx;
-            // picture header
+            // picture header (ff_prores_kostya_write_picture_header)
             let pic_start = out.len();
-            out.push(0x40); // picture header size (in bits)
-            let picture_size_pos = out.len();
-            out.extend_from_slice(&[0; 4]); // picture data size
-            out.extend_from_slice(&(self.slices_per_picture as u16).to_be_bytes());
-            out.push((av_log2(self.mbs_per_slice as u32) << 4) as u8);
+            let picture_size_pos = pic_start + 1;
+            let _ = ff_prores_kostya_write_picture_header(
+                &mut out,
+                self.slices_per_picture,
+                self.mbs_per_slice,
+            );
 
             // seek table - filled during slice encoding
             let slice_sizes_pos = out.len();
