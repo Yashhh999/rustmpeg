@@ -1487,3 +1487,270 @@ fn read_seek_timestamp_matches_read_seek_time() {
     assert!(first.2 <= target_90k, "first dts {} <= target", first.2);
 }
 
+
+
+// ---------------------------------------------------------------------------
+// MPEG-4 SL / IOD descriptor decoder-config synthesis
+// ---------------------------------------------------------------------------
+
+fn mp4_descr(tag: u8, body: &[u8]) -> Vec<u8> {
+    let mut out = vec![tag];
+    if body.len() < 0x80 {
+        out.push(body.len() as u8);
+    } else {
+        // 2-byte base-128 length (only lengths < 16384 used by tests)
+        out.push(0x80 | ((body.len() >> 7) as u8));
+        out.push((body.len() & 0x7f) as u8);
+    }
+    out.extend_from_slice(body);
+    out
+}
+
+fn mp4_dec_config_body(object_type: u8, dec_specific: &[u8]) -> Vec<u8> {
+    // objectTypeIndication, streamType, bufferSizeDB(3), maxBitrate(4),
+    // avgBitrate(4 = 96000) followed by the DecoderSpecificInfo descriptor.
+    let mut body = vec![
+        object_type,
+        0x15,
+        0x00,
+        0x18,
+        0x00,
+        0x00,
+        0x01,
+        0xf4,
+        0x00,
+        0x00,
+        0x01,
+        0x77,
+        0x00,
+    ];
+    if !dec_specific.is_empty() {
+        body.extend_from_slice(&mp4_descr(0x05, dec_specific));
+    }
+    body
+}
+
+fn mp4_es_descr(es_id: u16, object_type: u8, dec_specific: &[u8]) -> Vec<u8> {
+    let mut body = es_id.to_be_bytes().to_vec();
+    body.push(0); // no dependency/URL/OCR flags
+    body.extend_from_slice(&mp4_descr(
+        0x04,
+        &mp4_dec_config_body(object_type, dec_specific),
+    ));
+    body.extend_from_slice(&mp4_descr(0x06, &[0x02])); // predefined SLConfig
+    mp4_descr(0x03, &body)
+}
+
+fn mp4_iod_descriptor(es_descriptors: &[Vec<u8>]) -> Vec<u8> {
+    let mut iod_body = vec![0u8; 7]; // ID + flags + profile levels
+    for es in es_descriptors {
+        iod_body.extend_from_slice(es);
+    }
+    let mut payload = vec![0x00, 0x00]; // scope, label
+    payload.extend_from_slice(&mp4_descr(0x02, &iod_body));
+    mp4_descr(0x1d, &payload)
+}
+
+fn mp4_sl_descriptor(es_id: u16) -> Vec<u8> {
+    mp4_descr(0x1e, &es_id.to_be_bytes())
+}
+
+#[test]
+fn mp4_sl_aac_decoder_config_synthesis() {
+    let program_desc = mp4_iod_descriptor(&[mp4_es_descr(0x0101, 0x40, &[0x12, 0x10])]);
+    let data = build_ts(
+        1,
+        1,
+        0x1000,
+        &program_desc,
+        &[(STREAM_TYPE_AUDIO_AAC, 0x101, mp4_sl_descriptor(0x0101))],
+        |_| {},
+    );
+    let (ctx, demux) = demux_streams(&data);
+    let par = &ctx.streams[0].codecpar;
+    assert_eq!(par.codec_id, AV_CODEC_ID_AAC);
+    assert_eq!(par.extradata, vec![0x12, 0x10]);
+    assert_eq!(par.sample_rate, 44100);
+    assert_eq!(par.ch_layout.nb_channels, 2);
+    assert_eq!(par.frame_size, 1024);
+    assert_eq!(par.bit_rate, 96000);
+    assert_eq!(demux.stream_states[0].need_parsing, AVSTREAM_PARSE_NONE);
+    assert!(demux.stream_states[0].need_context_update);
+}
+
+#[test]
+fn mp4_sl_mp3_object_type_skips_dec_specific_info() {
+    let program_desc = mp4_iod_descriptor(&[mp4_es_descr(0x0101, 0x69, &[0x12, 0x10])]);
+    let data = build_ts(
+        1,
+        1,
+        0x1000,
+        &program_desc,
+        &[(STREAM_TYPE_AUDIO_AAC, 0x101, mp4_sl_descriptor(0x0101))],
+        |_| {},
+    );
+    let (ctx, demux) = demux_streams(&data);
+    let par = &ctx.streams[0].codecpar;
+    // 0x69 = 13818-3 audio: codec_id is set, bit_rate read, but no
+    // DecoderSpecificInfo is consumed (mpegts.c/isom.c early return).
+    assert_eq!(par.codec_id, AV_CODEC_ID_MP3);
+    assert!(par.extradata.is_empty());
+    assert_eq!(par.bit_rate, 96000);
+    assert_eq!(par.sample_rate, 0);
+    assert_eq!(par.ch_layout.nb_channels, 0);
+    assert_eq!(demux.stream_states[0].need_parsing, AVSTREAM_PARSE_FULL);
+}
+
+#[test]
+fn fmc_descriptor_uses_iod_decoder_config() {
+    let program_desc = mp4_iod_descriptor(&[mp4_es_descr(0x0101, 0x40, &[0x12, 0x10])]);
+    let fmc_desc = mp4_descr(0x1f, &[0x00, 0x00]);
+    let data = build_ts(
+        1,
+        1,
+        0x1000,
+        &program_desc,
+        &[(STREAM_TYPE_AUDIO_AAC_LATM, 0x101, fmc_desc)],
+        |_| {},
+    );
+    let (ctx, demux) = demux_streams(&data);
+    let par = &ctx.streams[0].codecpar;
+    assert_eq!(par.codec_id, AV_CODEC_ID_AAC);
+    assert_eq!(par.codec_type, AVMEDIA_TYPE_AUDIO);
+    assert_eq!(par.extradata, vec![0x12, 0x10]);
+    assert_eq!(par.sample_rate, 44100);
+    assert_eq!(par.ch_layout.nb_channels, 2);
+    assert_eq!(par.frame_size, 1024);
+    assert_eq!(par.bit_rate, 96000);
+    assert_eq!(demux.stream_states[0].request_probe, 0);
+    assert_eq!(demux.stream_states[0].need_parsing, AVSTREAM_PARSE_NONE);
+    assert!(demux.stream_states[0].need_context_update);
+}
+
+#[test]
+fn m4sl_od_section_applies_decoder_config() {
+    // Program IOD only describes the MPEG-4 systems stream (ES_ID 0x0101,
+    // objectTypeIndication 0x02 = MPEG4SYSTEMS), which opens the M4OD
+    // section filter on PID 0x101. The AAC stream (ES_ID 0x0100) gets its
+    // DecoderConfigDescriptor from the OD section, handled by m4sl_cb.
+    let program_desc = mp4_iod_descriptor(&[mp4_es_descr(0x0101, 0x02, &[])]);
+    let mut b = TsBuilder::default();
+    b.section(SDT_PID, &sdt_section(1, 1, &[(1, "Provider", "Service")]));
+    b.section(PAT_PID, &pat_section(1, &[(1, 0x1000)]));
+    b.section(
+        0x1000,
+        &pmt_section(
+            1,
+            0x100,
+            &program_desc,
+            &[
+                (STREAM_TYPE_ISO_IEC_14496_SECTION, 0x101, mp4_sl_descriptor(0x0101)),
+                (STREAM_TYPE_AUDIO_AAC, 0x100, mp4_sl_descriptor(0x0100)),
+            ],
+        ),
+    );
+    let mut od = vec![M4OD_TID, 0, 0, 0, 0, 0xC1, 0, 0];
+    od.extend_from_slice(&mp4_es_descr(0x0100, 0x40, &[0x12, 0x10]));
+    let od = finish_section(od);
+    b.section(0x101, &od);
+
+    let (ctx, demux, _pkts) = demux_packets(&b.bytes());
+    assert_eq!(ctx.streams[0].codecpar.codec_id, AV_CODEC_ID_MPEG4SYSTEMS);
+    let par = &ctx.streams[1].codecpar;
+    assert_eq!(par.codec_id, AV_CODEC_ID_AAC);
+    assert_eq!(par.codec_type, AVMEDIA_TYPE_AUDIO);
+    assert_eq!(par.extradata, vec![0x12, 0x10]);
+    assert_eq!(par.sample_rate, 44100);
+    assert_eq!(par.ch_layout.nb_channels, 2);
+    assert_eq!(par.frame_size, 1024);
+    assert_eq!(par.bit_rate, 96000);
+    assert_eq!(demux.stream_states[1].need_parsing, AVSTREAM_PARSE_NONE);
+    assert!(demux.stream_states[1].need_context_update);
+}
+
+// ---------------------------------------------------------------------------
+// mpegtsraw timestamp seek (mpegts_get_dts over mpegts_raw_read_packet)
+// ---------------------------------------------------------------------------
+
+fn raw_pcr_fixture() -> Vec<u8> {
+    std::fs::read(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/demux/raw_pcr.ts"),
+    )
+    .expect("fixture")
+}
+
+#[test]
+fn raw_timestamp_seek_uses_raw_packets() {
+    let data = raw_pcr_fixture();
+    let open_raw = |data: &[u8]| {
+        let mut raw = MpegTsRawDemuxer::new();
+        raw.set_compute_pcr(true);
+        let mut ctx = AVFormatContext::new("raw.ts");
+        let mut io = MemoryIo::from_slice(data);
+        raw.read_header(&mut ctx, &mut io).expect("raw read_header");
+        (raw, ctx, io)
+    };
+
+    // Stream time base is 1/27000000: -1 s is before the first estimated DTS,
+    // so ff_gen_search returns pos_min and reading resumes at the second TS
+    // packet (pkt.pos = 188 from mpegts_get_dts).
+    let (mut raw, mut ctx, mut io) = open_raw(&data);
+    raw.read_seek(&mut ctx, &mut io, -27_000_000, false)
+        .expect("raw timestamp seek");
+    let mut pkts = Vec::new();
+    loop {
+        match raw.read_packet(&mut ctx, &mut io) {
+            Ok(p) => pkts.push(p),
+            Err(e) => {
+                assert_eq!(e, AVERROR_EOF);
+                break;
+            }
+        }
+    }
+    assert_eq!(pkts.len(), 196);
+    assert_eq!(pkts[0].pts, -24_840_000);
+    assert_eq!(pkts[0].dts, -24_840_000);
+    assert_eq!(pkts[0].pos, 376);
+    assert_eq!(pkts[195].pos, 37036);
+
+    // read_seek_time (AV_TIME_BASE units) is the same seek.
+    let (mut raw2, mut ctx2, mut io2) = open_raw(&data);
+    raw2.read_seek_time(&mut ctx2, &mut io2, -1_000_000)
+        .expect("raw read_seek_time");
+    let pkts2 = {
+        let mut v = Vec::new();
+        loop {
+            match raw2.read_packet(&mut ctx2, &mut io2) {
+                Ok(p) => v.push(p),
+                Err(e) => {
+                    assert_eq!(e, AVERROR_EOF);
+                    break;
+                }
+            }
+        }
+        v
+    };
+    assert_eq!(pkts2.len(), pkts.len());
+    for (a, b) in pkts.iter().zip(pkts2.iter()) {
+        assert_eq!(pkt_sig(a), pkt_sig(b));
+    }
+
+    // A target inside the estimated range ends at EOF with no packets (the
+    // literal mpegts_get_dts behaviour: the near-EOF probe does not see the
+    // intervening PCRs), but the seek itself succeeds.
+    let (mut raw3, mut ctx3, mut io3) = open_raw(&data);
+    raw3.read_seek_time(&mut ctx3, &mut io3, 200_000)
+        .expect("raw seek past estimated start");
+    assert_eq!(
+        raw3.read_packet(&mut ctx3, &mut io3).err(),
+        Some(AVERROR_EOF)
+    );
+
+    // avformat_seek_file() argument validation.
+    let (mut raw4, mut ctx4, mut io4) = open_raw(&data);
+    assert_eq!(raw4.read_seek_file(&mut ctx4, &mut io4, -1, 10, 5, 20, 0), Err(-1));
+    assert_eq!(
+        raw4.read_seek_file(&mut ctx4, &mut io4, 99, i64::MIN, 0, i64::MAX, 0),
+        Err(-22)
+    );
+}

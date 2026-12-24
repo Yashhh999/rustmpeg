@@ -771,10 +771,11 @@ impl MpegTsDemuxer {
         self.stop_parse = 1;
     }
 
-    /// `m4sl_cb` (MPEG-4 SL/OD section filter). The decoder-config
-    /// descriptor handling is a documented limit; the SL configuration is
-    /// applied to the matching PES filters.
-    pub(super) fn m4sl_cb(&mut self, _ctx: &mut AVFormatContext, filter_pid: u16, section: &[u8], section_len: usize) {
+    /// `m4sl_cb` (MPEG-4 SL/OD section filter): applies the SL
+    /// configuration to the matching PES filters and runs
+    /// `ff_mp4_read_dec_config_descr` on the matching ES descriptor's
+    /// DecoderConfigDescriptor.
+    pub(super) fn m4sl_cb(&mut self, ctx: &mut AVFormatContext, filter_pid: u16, section: &[u8], section_len: usize) {
         let p_end = section_len as i64 - 4;
         let mut p = 0i64;
         let mut h = SectionHeader::default();
@@ -819,11 +820,30 @@ impl MpegTsDemuxer {
                 if st < 0 {
                     continue;
                 }
+                let sl = mp4_descr[i].sl;
                 if let Some(FilterKind::Pes(pes)) = self.pids[pid].as_mut().map(|f| &mut f.kind) {
-                    pes.sl = mp4_descr[i].sl;
+                    pes.sl = sl;
                 }
-                // ff_mp4_read_dec_config_descr(st, dec_config_descr):
-                // documented limit (isom.c / mpeg4audio.c).
+                let si = st as usize;
+                let _ = super::mp4_descr::ff_mp4_read_dec_config_descr(
+                    &mut ctx.streams[si].codecpar,
+                    &mp4_descr[i].dec_config_descr,
+                );
+                if ctx.streams[si].codecpar.codec_id == AV_CODEC_ID_AAC
+                    && !ctx.streams[si].codecpar.extradata.is_empty()
+                {
+                    self.stream_states[si].need_parsing = AVSTREAM_PARSE_NONE;
+                }
+                if ctx.streams[si].codecpar.codec_id == AV_CODEC_ID_H264
+                    && !ctx.streams[si].codecpar.extradata.is_empty()
+                {
+                    self.stream_states[si].need_parsing = AVSTREAM_PARSE_NONE;
+                }
+                ctx.streams[si].codecpar.codec_type =
+                    rustmpeg_codec_core::codec_desc::avcodec_get_type(
+                        ctx.streams[si].codecpar.codec_id,
+                    );
+                self.stream_states[si].need_context_update = true;
             }
         }
     }
@@ -1339,9 +1359,18 @@ impl MpegTsDemuxer {
                         if mp4_descr[i].dec_config_descr_len > 0
                             && mp4_descr[i].es_id == desc_es_id
                         {
-                            // ff_mp4_read_dec_config_descr: documented limit.
+                            let _ = super::mp4_descr::ff_mp4_read_dec_config_descr(
+                                &mut ctx.streams[si].codecpar,
+                                &mp4_descr[i].dec_config_descr,
+                            );
+                            if ctx.streams[si].codecpar.codec_id == AV_CODEC_ID_AAC
+                                && !ctx.streams[si].codecpar.extradata.is_empty()
+                            {
+                                self.stream_states[si].need_parsing = AVSTREAM_PARSE_NONE;
+                                self.stream_states[si].need_context_update = true;
+                            }
                             if ctx.streams[si].codecpar.codec_id == AV_CODEC_ID_MPEG4SYSTEMS
-                                && !self.pids.get(pid as usize).map_or(true, Option::is_none)
+                                && self.pids.get(pid as usize).map_or(true, Option::is_none)
                             {
                                 self.open_section_filter(pid, SectionCb::M4sl, true);
                             }
@@ -1361,7 +1390,18 @@ impl MpegTsDemuxer {
                     && mp4_descr[0].dec_config_descr_len > 0
                     && mp4_descr[0].es_id == i32::from(pid)
                 {
-                    // ff_mp4_read_dec_config_descr: documented limit.
+                    let _ = super::mp4_descr::ff_mp4_read_dec_config_descr(
+                        &mut ctx.streams[si].codecpar,
+                        &mp4_descr[0].dec_config_descr,
+                    );
+                    if ctx.streams[si].codecpar.codec_id == AV_CODEC_ID_AAC
+                        && !ctx.streams[si].codecpar.extradata.is_empty()
+                    {
+                        self.stream_states[si].request_probe = 0;
+                        self.stream_states[si].need_parsing = AVSTREAM_PARSE_NONE;
+                        ctx.streams[si].codecpar.codec_type = AVMEDIA_TYPE_AUDIO;
+                        self.stream_states[si].need_context_update = true;
+                    }
                 }
             }
             TELETEXT_DESCRIPTOR => {

@@ -15,7 +15,12 @@
 //! - `libavformat/seek.c` timestamp seeking driven by `mpegts_get_dts` (the
 //!   `read_timestamp` callback), exposed as
 //!   [`MpegTsDemuxer::read_seek_file`] / [`MpegTsDemuxer::read_seek_time`]
-//!   over the `rustmpeg-format-core` seek port
+//!   and [`MpegTsRawDemuxer::read_seek_file`] /
+//!   [`MpegTsRawDemuxer::read_seek_time`] over the `rustmpeg-format-core`
+//!   seek port
+//! - `libavformat/isom.c` `ff_mp4_read_dec_config_descr` + `libavcodec/
+//!   mpeg4audio.c` AudioSpecificConfig parsing for MPEG-4 SL/IOD/FMC/M4OD
+//!   decoder-config extradata synthesis (`demux/mp4_descr.rs`)
 
 #![forbid(unsafe_code)]
 

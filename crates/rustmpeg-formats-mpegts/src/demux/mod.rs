@@ -32,16 +32,19 @@
 //! - DVB string conversion (`getstr8` with `CONFIG_ICONV`): the byte-copy
 //!   fallback path is implemented (ASCII service names are identical).
 //! - MPEG-4 SL/IOD descriptors: the descriptor structure and the SL
-//!   configuration are parsed (as in `mpegts.c`); decoder-config extradata
-//!   synthesis (`ff_mp4_read_dec_config_descr` from `isom.c` /
-//!   `mpeg4audio.c`) is not ported.
+//!   configuration are parsed (as in `mpegts.c`), and decoder-config
+//!   extradata synthesis is ported (`ff_mp4_read_dec_config_descr` from
+//!   `isom.c` + `avpriv_mpeg4audio_get_config2` from `mpeg4audio.c`, in
+//!   `mp4_descr.rs`) for the SL, FMC and M4OD section-filter paths.
 //! - Timestamp seek: the generic binary-search driver lives in
 //!   `libavformat/seek.c` (ported in `rustmpeg-format-core::seek`) and is
 //!   driven by `mpegts_get_dts` (the `read_timestamp` callback).
 //!   [`MpegTsDemuxer::read_seek_file`] and [`MpegTsDemuxer::read_seek_time`]
-//!   expose `avformat_seek_file()`. Timestamp wrap unwrapping
-//!   (`update_wrap_reference` / `wrap_timestamp` from `demux.c`) is applied to
-//!   demuxed packets in `timestamps.rs`.
+//!   expose `avformat_seek_file()`; [`MpegTsRawDemuxer::read_seek_file`] and
+//!   [`MpegTsRawDemuxer::read_seek_time`] do the same for `mpegtsraw`
+//!   (`mpegts_get_dts` over `mpegts_raw_read_packet`). Timestamp wrap
+//!   unwrapping (`update_wrap_reference` / `wrap_timestamp` from `demux.c`) is
+//!   applied to demuxed packets in `timestamps.rs`.
 
 use std::collections::VecDeque;
 
@@ -50,6 +53,7 @@ use rustmpeg_format_core::avio::AvioRead;
 use rustmpeg_format_core::context::{AVFormatContext, InputFormat};
 use rustmpeg_util::{AVPacket, AVRational, AV_NOPTS_VALUE, AVERROR_EOF, AVERROR_INVALIDDATA};
 
+mod mp4_descr;
 mod parser_stage;
 mod pes;
 mod sections;
@@ -277,10 +281,9 @@ const MAX_PIDS_PER_PROGRAM: usize = MAX_STREAMS_PER_PROGRAM + 2;
 /// `AVPROBE_SCORE_STREAM_RETRY` = `AVPROBE_SCORE_MAX / 4 - 1`.
 const AVPROBE_SCORE_STREAM_RETRY: i32 = 100 / 4 - 1;
 
-// POSIX errno values as used by AVERROR() on the reference platforms
-// (EAGAIN = 11, EINVAL = 22).
+// POSIX errno value as used by AVERROR() on the reference platforms
+// (EAGAIN = 11).
 const AVERROR_EAGAIN: i32 = -11;
-const AVERROR_EINVAL: i32 = -22;
 
 // AVDiscard
 const AVDISCARD_NONE: i32 = -16;
@@ -1457,6 +1460,45 @@ impl MpegTsRawDemuxer {
     pub fn raw_packet_size(&self) -> usize {
         self.inner.raw_packet_size
     }
+
+    /// `avformat_seek_file()` for the `mpegtsraw` demuxer: identical to
+    /// [`MpegTsDemuxer::read_seek_file`] except that `mpegts_get_dts` reads
+    /// packets through `mpegts_raw_read_packet` (the demuxer's `av_read_frame`).
+    ///
+    /// # Errors
+    ///
+    /// `-1` for an invalid interval (`min_ts > ts || max_ts < ts`), `-22`
+    /// (`AVERROR(EINVAL)`) for an invalid stream index, and the negative seek
+    /// error when no position could be found.
+    pub fn read_seek_file(
+        &mut self,
+        ctx: &mut AVFormatContext,
+        io: &mut dyn AvioRead,
+        stream_index: i32,
+        min_ts: i64,
+        ts: i64,
+        max_ts: i64,
+        flags: i32,
+    ) -> Result<(), i32> {
+        self.inner
+            .read_seek_file_impl(ctx, io, stream_index, min_ts, ts, max_ts, flags, true)
+    }
+
+    /// The exact seek ffprobe's `-read_intervals` performs for `mpegtsraw`:
+    /// `avformat_seek_file(s, -1, -INT64_MAX, ts, INT64_MAX, 0)` with `ts`
+    /// in `AV_TIME_BASE` (microsecond) units.
+    ///
+    /// # Errors
+    ///
+    /// See [`MpegTsRawDemuxer::read_seek_file`].
+    pub fn read_seek_time(
+        &mut self,
+        ctx: &mut AVFormatContext,
+        io: &mut dyn AvioRead,
+        ts_us: i64,
+    ) -> Result<(), i32> {
+        self.read_seek_file(ctx, io, -1, -i64::MAX, ts_us, i64::MAX, 0)
+    }
 }
 
 impl InputFormat for MpegTsRawDemuxer {
@@ -1495,13 +1537,7 @@ impl InputFormat for MpegTsRawDemuxer {
         ts: i64,
         by_bytes: bool,
     ) -> Result<(), i32> {
-        if by_bytes {
-            self.inner.read_seek_local(ctx, io, ts, true)
-        } else {
-            // The raw demuxer's timestamp path is `mpegts_get_dts` over
-            // `mpegts_raw_read_packet`; only byte seek is wired here.
-            Err(AVERROR_EINVAL)
-        }
+        self.inner.read_seek_local_impl(ctx, io, ts, by_bytes, true)
     }
 }
 

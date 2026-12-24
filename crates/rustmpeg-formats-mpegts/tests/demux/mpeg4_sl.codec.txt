@@ -1,0 +1,2 @@
+0|mpeg2video|video|||N/A||
+1|aac|audio|44100|2|96000|2|bf816826f6cf4741ed1c90582c974cf8

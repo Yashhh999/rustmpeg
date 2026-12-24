@@ -15,7 +15,8 @@
 //!   the `AVSTREAM_PARSE_FULL` parser stage.
 //!
 //! Fixture matrix: mpeg2/mp2 (+language descriptor), h264/aac, hevc, ac3,
-//! multi-stream (mpeg2 + mp2 + ac3) and M2TS (192-byte packets).
+//! multi-stream (mpeg2 + mp2 + ac3), MPEG-4 SL descriptor (IOD/SL) and M2TS
+//! (192-byte packets).
 //!
 //! The packet comparison is per stream: FFmpeg's parsers add a
 //! one-frame delay to some streams, so the cross-stream interleaving of
@@ -27,8 +28,16 @@
 //!   (`avctx->codec_id`), timestamp interpolation for frames without PTS and
 //!   the exact parser reordering delay are parser-stage behaviour outside
 //!   `mpegts.c` and are not compared here (the raw codec id is).
-//! - DVB string conversion (iconv) and MPEG-4 SL decoder-config extradata are
-//!   not ported (see `demux` module docs).
+//! - DVB string conversion (iconv) is not ported (see `demux` module docs).
+//!
+//! `mpeg4_sl.ts` was produced by FFmpeg 9.1 (`testsrc2` + stereo 44100 Hz
+//! `sine`, mpeg2video + aac) and its PMT rewritten to carry an IOD descriptor
+//! with an AAC ES descriptor (ES_ID 0x0101, objectTypeIndication 0x40,
+//! AudioSpecificConfig 0x12 0x10, avgBitrate 96000) plus an SL descriptor on
+//! the AAC PID. `mpeg4_sl.codec.txt` holds the ffprobe stream fields that the
+//! `ff_mp4_read_dec_config_descr` call in `mpegts.c` sets:
+//! `index|codec_name|codec_type|sample_rate|channels|bit_rate|extradata_size|
+//! extradata_md5`.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -46,6 +55,7 @@ const CASES: &[&str] = &[
     "ac3_only.ts",
     "multi_stream.ts",
     "mpeg2_ac3.m2ts",
+    "mpeg4_sl.ts",
     "raw_pcr.ts",
     "wrap_33bit.ts",
 ];
@@ -406,6 +416,7 @@ fn fixture_matrix_is_complete() {
         }
     }
     assert!(fixture_dir().join("raw_pcr.raw.txt").exists());
+    assert!(fixture_dir().join("mpeg4_sl.codec.txt").exists());
 }
 
 #[test]
@@ -446,6 +457,88 @@ fn demux_wrap_33bit() {
 #[test]
 fn demux_raw_pcr() {
     check_case("raw_pcr.ts");
+}
+
+// ---------------------------------------------------------------------------
+// MPEG-4 SL decoder-config extradata synthesis
+// ---------------------------------------------------------------------------
+
+/// Stream fields written by `ff_mp4_read_dec_config_descr` via the IOD/SL
+/// descriptors:
+/// `index|codec_name|codec_type|sample_rate|channels|bit_rate|extradata_size|extradata_md5`
+/// (ffprobe omits zero sample_rate/channels/extradata fields and prints
+/// `N/A` for a zero bit_rate).
+fn codec_lines(ctx: &AVFormatContext) -> Vec<String> {
+    ctx.streams
+        .iter()
+        .enumerate()
+        .map(|(i, st)| {
+            let par = &st.codecpar;
+            let sample_rate = if par.sample_rate != 0 {
+                par.sample_rate.to_string()
+            } else {
+                String::new()
+            };
+            let channels = if par.ch_layout.nb_channels != 0 {
+                par.ch_layout.nb_channels.to_string()
+            } else {
+                String::new()
+            };
+            let bit_rate = if par.bit_rate != 0 {
+                par.bit_rate.to_string()
+            } else {
+                "N/A".to_string()
+            };
+            let extradata_size = if par.extradata.is_empty() {
+                String::new()
+            } else {
+                par.extradata.len().to_string()
+            };
+            let extradata_md5 = if par.extradata.is_empty() {
+                String::new()
+            } else {
+                md5_hex(&par.extradata)
+            };
+            format!(
+                "{}|{}|{}|{}|{}|{}|{}|{}",
+                i,
+                codec_name(par.codec_id),
+                codec_type_name(par.codec_type),
+                sample_rate,
+                channels,
+                bit_rate,
+                extradata_size,
+                extradata_md5
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn demux_mpeg4_sl() {
+    check_case("mpeg4_sl.ts");
+}
+
+#[test]
+fn mpeg4_sl_decoder_config_matches_oracle() {
+    let data = fixture("mpeg4_sl.ts");
+    let (ctx, demux, _pkts) = demux_all(&data);
+    assert_lines_eq(
+        "mpeg4_sl.ts: codec params",
+        &codec_lines(&ctx),
+        &expectation("mpeg4_sl.codec.txt"),
+    );
+    // Values set by ff_mp4_read_dec_config_descr (AudioSpecificConfig
+    // 0x12 0x10 = AAC-LC, 44100 Hz, stereo, frame length 1024).
+    let par = &ctx.streams[1].codecpar;
+    assert_eq!(par.codec_id, AV_CODEC_ID_AAC);
+    assert_eq!(par.extradata, vec![0x12, 0x10]);
+    assert_eq!(par.sample_rate, 44100);
+    assert_eq!(par.ch_layout.nb_channels, 2);
+    assert_eq!(par.frame_size, 1024);
+    assert_eq!(par.bit_rate, 96000);
+    // mpegts.c: AAC + extradata -> need_parsing = 0, need_context_update = 1.
+    assert_eq!(demux.need_parsing(1), 0);
 }
 
 // ---------------------------------------------------------------------------

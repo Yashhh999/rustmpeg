@@ -50,10 +50,10 @@
 //! * On a failed seek the packets queued by the search are dropped (the IO
 //!   position left by the last attempt is kept), whereas C would still return
 //!   them from `packet_buffer`/`parse_queue`.
-//! * The `mpegtsraw` demuxer only has byte seek wired: its
-//!   `read_timestamp` (`mpegts_get_dts` over `mpegts_raw_read_packet`) is not
-//!   reached by [`MpegTsRawDemuxer`](super::MpegTsRawDemuxer)'s local
-//!   `read_seek`.
+//! * The `mpegtsraw` demuxer uses the same `mpegts_get_dts` callback, but
+//!   its `av_read_frame` dispatches to `mpegts_raw_read_packet`; the
+//!   [`MpegTsRawDemuxer`](super::MpegTsRawDemuxer) entry points therefore
+//!   drive the seek port with the raw packet reader.
 
 #![allow(
     clippy::cast_possible_truncation,
@@ -175,17 +175,20 @@ impl AvioRead for SeekIoAvio<'_> {
     }
 }
 
-/// The `AVInputFormat` vtable of `ff_mpegts_demuxer` as seen by `seek.c`.
+/// The `AVInputFormat` vtable of `ff_mpegts_demuxer` / `ff_mpegtsraw_demuxer`
+/// as seen by `seek.c`.
 struct MpegTsSeekFormat<'a> {
     demux: &'a mut MpegTsDemuxer,
     ctx: &'a mut AVFormatContext,
+    /// `true` for `ff_mpegtsraw_demuxer` (`read_packet = mpegts_raw_read_packet`).
+    raw: bool,
 }
 
 impl SeekFormat for MpegTsSeekFormat<'_> {
     fn caps(&self) -> SeekCaps {
-        // ff_mpegts_demuxer has read_timestamp (mpegts_get_dts) only; no
-        // read_seek / read_seek2 / read_packet-specific hooks beyond
-        // mpegts_read_packet.
+        // ff_mpegts_demuxer / ff_mpegtsraw_demuxer have read_timestamp
+        // (mpegts_get_dts) only; no read_seek / read_seek2 / read_packet
+        // specific hooks beyond their read_packet.
         SeekCaps {
             read_seek: false,
             read_seek2: false,
@@ -209,8 +212,15 @@ impl SeekFormat for MpegTsSeekFormat<'_> {
         pos_limit: i64,
     ) -> i64 {
         let mut avio = SeekIoAvio::new(io);
-        self.demux
-            .mpegts_get_dts(s, self.ctx, &mut avio, stream_index, pos, pos_limit)
+        self.demux.mpegts_get_dts_impl(
+            s,
+            self.ctx,
+            &mut avio,
+            stream_index,
+            pos,
+            pos_limit,
+            self.raw,
+        )
     }
 
     fn read_packet(
@@ -219,10 +229,16 @@ impl SeekFormat for MpegTsSeekFormat<'_> {
         io: &mut dyn SeekIo,
         pkt: &mut AVPacket,
     ) -> i32 {
-        // av_read_frame(): the local packet loop (mpegts_read_packet plus the
-        // parser stage and timestamp unwrapping of demux.c).
+        // av_read_frame(): the local packet loop (mpegts_read_packet /
+        // mpegts_raw_read_packet plus the parser stage and timestamp
+        // unwrapping of demux.c).
         let mut avio = SeekIoAvio::new(io);
-        match self.demux.read_packet_impl(self.ctx, &mut avio) {
+        let res = if self.raw {
+            self.demux.read_packet_raw(self.ctx, &mut avio)
+        } else {
+            self.demux.read_packet_impl(self.ctx, &mut avio)
+        };
+        match res {
             Ok(p) => {
                 *pkt = p;
                 0
@@ -250,19 +266,35 @@ impl MpegTsDemuxer {
         ppos: &mut i64,
         pos_limit: i64,
     ) -> i64 {
-        let raw = self.raw_packet_size as i64;
-        if raw == 0 {
+        self.mpegts_get_dts_impl(s, ctx, io, stream_index, ppos, pos_limit, false)
+    }
+
+    /// `mpegts_get_dts()` with the packet reader chosen by the demuxer
+    /// (`mpegts_read_packet` vs `mpegts_raw_read_packet`).
+    #[allow(clippy::too_many_arguments)]
+    fn mpegts_get_dts_impl(
+        &mut self,
+        s: &mut SeekContext,
+        ctx: &mut AVFormatContext,
+        io: &mut dyn AvioRead,
+        stream_index: i32,
+        ppos: &mut i64,
+        pos_limit: i64,
+        raw: bool,
+    ) -> i64 {
+        let raw_size = self.raw_packet_size as i64;
+        if raw_size == 0 {
             // mpegts_read_header() always sets a packet size; seeking before
             // it is division by zero (UB) in C. Defined here as "no timestamp".
             return AV_NOPTS_VALUE;
         }
-        let pos47 = self.pos47_full.wrapping_rem(raw);
+        let pos47 = self.pos47_full.wrapping_rem(raw_size);
         let mut pos = (*ppos)
-            .wrapping_add(raw)
+            .wrapping_add(raw_size)
             .wrapping_sub(1)
             .wrapping_sub(pos47)
-            .wrapping_div(raw)
-            .wrapping_mul(raw)
+            .wrapping_div(raw_size)
+            .wrapping_mul(raw_size)
             .wrapping_add(pos47);
         ff_read_frame_flush(s);
         // The demuxer/parser side of ff_read_frame_flush(): C closes the
@@ -273,7 +305,13 @@ impl MpegTsDemuxer {
         }
         self.sync_all_seek_streams(s);
         while pos < pos_limit {
-            let Ok(pkt) = self.read_packet_impl(ctx, io) else {
+            let res = if raw {
+                // av_read_frame() dispatches to mpegts_raw_read_packet.
+                self.read_packet_raw(ctx, io)
+            } else {
+                self.read_packet_impl(ctx, io)
+            };
+            let Ok(pkt) = res else {
                 // av_read_frame() error (including EAGAIN, which av_read_frame
                 // returns as-is when genpts is disabled).
                 return AV_NOPTS_VALUE;
@@ -324,6 +362,23 @@ impl MpegTsDemuxer {
         max_ts: i64,
         flags: i32,
     ) -> Result<(), i32> {
+        self.read_seek_file_impl(ctx, io, stream_index, min_ts, ts, max_ts, flags, false)
+    }
+
+    /// `read_seek_file` with the demuxer's read_packet / read_timestamp
+    /// selected (`raw = true` for `ff_mpegtsraw_demuxer`).
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn read_seek_file_impl(
+        &mut self,
+        ctx: &mut AVFormatContext,
+        io: &mut dyn AvioRead,
+        stream_index: i32,
+        min_ts: i64,
+        ts: i64,
+        max_ts: i64,
+        flags: i32,
+        raw: bool,
+    ) -> Result<(), i32> {
         // avformat_seek_file() validates before touching any state.
         if min_ts > ts || max_ts < ts {
             return Err(-1);
@@ -335,7 +390,11 @@ impl MpegTsDemuxer {
         let mut sc = self.seek_context(ctx);
         let ret = {
             let mut io_adapter = AvioSeek { io };
-            let mut fmt = MpegTsSeekFormat { demux: self, ctx };
+            let mut fmt = MpegTsSeekFormat {
+                demux: self,
+                ctx,
+                raw,
+            };
             avformat_seek_file(
                 &mut sc,
                 stream_index,
@@ -466,13 +525,30 @@ impl MpegTsDemuxer {
         ts: i64,
         by_bytes: bool,
     ) -> Result<(), i32> {
+        self.read_seek_local_impl(ctx, io, ts, by_bytes, false)
+    }
+
+    /// Local `InputFormat::read_seek` model with the demuxer vtable selected
+    /// (`raw = true` for `ff_mpegtsraw_demuxer`).
+    pub(crate) fn read_seek_local_impl(
+        &mut self,
+        ctx: &mut AVFormatContext,
+        io: &mut dyn AvioRead,
+        ts: i64,
+        by_bytes: bool,
+        raw: bool,
+    ) -> Result<(), i32> {
         if by_bytes {
             // av_seek_frame(s, -1, pos, AVSEEK_FLAG_BYTE): seek_frame_byte()
             // clamps to [data_offset, size-1] and sets io_repositioned.
             let mut sc = self.seek_context(ctx);
             let ret = {
                 let mut io_adapter = AvioSeek { io };
-                let mut fmt = MpegTsSeekFormat { demux: self, ctx };
+                let mut fmt = MpegTsSeekFormat {
+                    demux: self,
+                    ctx,
+                    raw,
+                };
                 av_seek_frame(
                     &mut sc,
                     -1,
@@ -491,7 +567,7 @@ impl MpegTsDemuxer {
             // The local caller expresses `ts` in stream 0's time base;
             // avformat_seek_file() wants AV_TIME_BASE units for stream -1.
             let ts_us = av_rescale_q(ts, ctx.streams[0].time_base, AV_TIME_BASE_Q);
-            self.read_seek_file(ctx, io, -1, i64::MIN, ts_us, i64::MAX, 0)
+            self.read_seek_file_impl(ctx, io, -1, i64::MIN, ts_us, i64::MAX, 0, raw)
         }
     }
 }
@@ -530,6 +606,7 @@ mod tests {
             let mut fmt = MpegTsSeekFormat {
                 demux: &mut demux,
                 ctx: &mut ctx,
+                raw: false,
             };
             seek_frame_generic(&mut sc, default, 9000, 0, &mut io_adapter, &mut fmt)
         };

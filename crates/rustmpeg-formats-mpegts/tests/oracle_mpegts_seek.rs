@@ -20,7 +20,7 @@ use std::process::Command;
 
 use rustmpeg_format_core::avio::MemoryIo;
 use rustmpeg_format_core::context::{AVFormatContext, InputFormat};
-use rustmpeg_formats_mpegts::MpegTsDemuxer;
+use rustmpeg_formats_mpegts::{MpegTsDemuxer, MpegTsRawDemuxer};
 use rustmpeg_util::{av_md5_digest, pkt_flag, AVPacket, AV_NOPTS_VALUE, AVERROR_EOF};
 
 fn fixture(name: &str) -> Vec<u8> {
@@ -238,6 +238,138 @@ fn our_packets(name: &str, targets_us: &[i64]) -> Vec<String> {
         }
     }
     lines
+}
+
+/// `ffprobe -f mpegtsraw -compute_pcr 1 -read_intervals <intervals>
+/// -show_entries packet=...`: the oracle for `MpegTsRawDemuxer::read_seek_time`
+/// (`mpegts_get_dts` over `mpegts_raw_read_packet`).
+fn oracle_raw_packets(name: &str, intervals: &str) -> Vec<String> {
+    let mut runs: Vec<Vec<String>> = (0..7)
+        .map(|_| oracle_raw_packets_once(name, intervals))
+        .collect();
+    let mut best_idx = 0;
+    let mut best_key = (0usize, 0usize);
+    for (i, run) in runs.iter().enumerate() {
+        let count = runs.iter().filter(|r| *r == run).count();
+        let key = (count, run.len());
+        if key > best_key {
+            best_key = key;
+            best_idx = i;
+        }
+    }
+    runs.swap_remove(best_idx)
+}
+
+fn oracle_raw_packets_once(name: &str, intervals: &str) -> Vec<String> {
+    let out = Command::new(ffprobe_path())
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-f",
+            "mpegtsraw",
+            "-compute_pcr",
+            "1",
+            "-read_intervals",
+            intervals,
+            "-show_entries",
+            "packet=stream_index,pts,dts,size,pos,flags,data_hash",
+            "-show_data_hash",
+            "md5",
+            "-of",
+            "csv=p=0",
+        ])
+        .arg(fixture_dir_for(name).join(name))
+        .output()
+        .expect("run oracle ffprobe");
+    assert!(
+        out.status.success(),
+        "ffprobe ({}) failed: {}",
+        ffprobe_path().display(),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| {
+            let f: Vec<&str> = l.trim().split(',').collect();
+            assert!(f.len() >= 7, "unexpected ffprobe csv line: {l}");
+            format!(
+                "{}|{}|{}|{}|{}|{}|{}",
+                f[0],
+                f[1],
+                f[2],
+                f[3],
+                f[4],
+                f[5],
+                f[6].strip_prefix("MD5:").unwrap_or(f[6])
+            )
+        })
+        .collect()
+}
+
+/// Our side of the `mpegtsraw` seek: read_header, then for every target
+/// `read_seek_time` and packets to EOF. `avformat_find_stream_info()` on
+/// `mpegtsraw` reads no packets (the single DATA stream is complete after
+/// `read_header`), so no priming read happens here either.
+fn our_raw_packets(name: &str, targets_us: &[i64]) -> Vec<String> {
+    let data = fixture(name);
+    let mut demux = MpegTsRawDemuxer::new();
+    demux.set_compute_pcr(true);
+    let mut ctx = AVFormatContext::new(name);
+    let mut io = MemoryIo::from_slice(&data);
+    demux.read_header(&mut ctx, &mut io).expect("raw read_header");
+    assert_eq!(ctx.streams.len(), 1);
+    let mut lines = Vec::new();
+    for &target_us in targets_us {
+        demux
+            .read_seek_time(&mut ctx, &mut io, target_us)
+            .expect("raw read_seek_time");
+        loop {
+            match demux.read_packet(&mut ctx, &mut io) {
+                Ok(p) => lines.push(packet_line(&p)),
+                Err(e) => {
+                    assert_eq!(e, AVERROR_EOF, "raw: expected clean EOF after seek");
+                    break;
+                }
+            }
+        }
+    }
+    lines
+}
+
+fn check_raw_seek(name: &str, label: &str, target_us: i64) {
+    let ours = our_raw_packets(name, &[target_us]);
+    let oracle = oracle_raw_packets(name, &format!("{label}%"));
+    assert_eq!(
+        ours.len(),
+        oracle.len(),
+        "{name} raw @ {label}s: packet count (ours {} vs oracle {})",
+        ours.len(),
+        oracle.len()
+    );
+    for (i, (x, y)) in ours.iter().zip(oracle.iter()).enumerate() {
+        assert_eq!(x, y, "{name} raw @ {label}s: packet {i}");
+    }
+}
+
+#[test]
+fn raw_seek_before_first_dts_starts_at_packet_after_seek_point() {
+    // Target before the first estimated raw DTS: ff_gen_search returns the
+    // aligned position of the first packet and `mpegts_get_dts` leaves it at
+    // pkt.pos, so reading starts at the second TS packet.
+    check_raw_seek("oracle_mpeg2_mp2.ts", "-4", -4_000_000);
+    check_raw_seek("raw_pcr.ts", "-1", -1_000_000);
+}
+
+#[test]
+fn raw_seek_after_estimated_start_matches_oracle() {
+    // The raw read path estimates PCRs sequentially; a candidate position
+    // that is not reached by sequential reads sees the stale `cur_pcr`,
+    // which is what upstream's interpolation compares (both sides end at
+    // EOF with no packets here).
+    check_raw_seek("oracle_mpeg2_mp2.ts", "0.5", 500_000);
+    check_raw_seek("raw_pcr.ts", "0.2", 200_000);
 }
 
 fn group_by_stream(lines: &[String]) -> BTreeMap<i32, Vec<String>> {

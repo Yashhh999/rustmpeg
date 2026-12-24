@@ -22,7 +22,9 @@ use rustmpeg_codec_core::codec_id::*;
 use rustmpeg_format_core::context::AVFormatContext;
 use rustmpeg_util::{pkt_flag, AVPacket, AVRational, AV_NOPTS_VALUE};
 
-use super::{MpegTsDemuxer, AV_PKT_DATA_MPEGTS_STREAM_ID};
+use super::{
+    MpegTsDemuxer, AVSTREAM_PARSE_FULL, AVSTREAM_PARSE_NONE, AV_PKT_DATA_MPEGTS_STREAM_ID,
+};
 
 pub(crate) struct AudioSplit {
     pending: Vec<u8>,
@@ -54,7 +56,14 @@ impl MpegTsDemuxer {
             ),
             None => (0, false, false),
         };
-        if is_audio && crate::audio_frames::is_parsed_audio_codec(codec_id) {
+        let need_parsing = self
+            .stream_states
+            .get(si)
+            .map_or(AVSTREAM_PARSE_FULL, |s| s.need_parsing);
+        if is_audio
+            && need_parsing != AVSTREAM_PARSE_NONE
+            && crate::audio_frames::is_parsed_audio_codec(codec_id)
+        {
             let stream_id = raw
                 .side_data
                 .iter()
@@ -74,7 +83,13 @@ impl MpegTsDemuxer {
             {
                 raw.flags |= pkt_flag::KEY;
             }
-            if is_video && is_keyframe_video(codec_id, raw.data()) {
+            // With need_parsing == NONE upstream has no parser to mark key
+            // frames (e.g. after MPEG-4 SL decoder-config synthesis turned
+            // parser off for AAC/H264).
+            if is_video
+                && need_parsing != AVSTREAM_PARSE_NONE
+                && is_keyframe_video(codec_id, raw.data())
+            {
                 raw.flags |= pkt_flag::KEY;
             }
             self.out_queue.push_back(raw);
