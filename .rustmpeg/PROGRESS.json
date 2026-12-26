@@ -22434,9 +22434,9 @@
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337 formats-raw: cavsvideodec.rs literal port (raw demuxer, ff_raw_read_partial_packet 1024-chunk); oracle_raw_batch ffprobe-9.1 parity; crate exit 0 (82 lib tests)."
   },
   {
    "c_file": "libavformat/cbs.c",
@@ -22686,9 +22686,9 @@
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337 formats-raw: diracdec.rs literal port (raw demuxer, ff_raw_read_partial_packet 1024-chunk); oracle_raw_batch ffprobe-9.1 parity; crate exit 0 (82 lib tests)."
   },
   {
    "c_file": "libavformat/dnxhddec.c",
@@ -23118,18 +23118,18 @@
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337 formats-raw: g728dec.rs literal port (raw demuxer, ff_raw_read_partial_packet 1024-chunk); oracle_raw_batch ffprobe-9.1 parity; crate exit 0 (82 lib tests)."
   },
   {
    "c_file": "libavformat/g729dec.c",
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337 formats-raw: g729dec.rs literal port (raw demuxer, ff_raw_read_partial_packet 1024-chunk); oracle_raw_batch ffprobe-9.1 parity; crate exit 0 (82 lib tests)."
   },
   {
    "c_file": "libavformat/gdv.c",
@@ -23658,9 +23658,9 @@
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337 formats-raw: ipudec.rs literal port (raw demuxer, ff_raw_read_partial_packet 1024-chunk); oracle_raw_batch ffprobe-9.1 parity; crate exit 0 (82 lib tests)."
   },
   {
    "c_file": "libavformat/ircam.c",
@@ -25935,9 +25935,9 @@
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337 formats-raw: sbcdec.rs literal port (raw demuxer, ff_raw_read_partial_packet 1024-chunk); oracle_raw_batch ffprobe-9.1 parity; crate exit 0 (82 lib tests)."
   },
   {
    "c_file": "libavformat/sbgdec.c",

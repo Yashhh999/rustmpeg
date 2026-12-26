@@ -4385,3 +4385,8 @@
 - [DONE] fftools/thread_queue.c, ffmpeg_hw.c, resources/resman.c -> rustmpeg-cli thread_queue.rs/ffmpeg_hw.rs/resman.rs. oracle_cli_thread_hw_resman 10 tests; crate exit 0 (125+126+35+... lib/integration).
 - Traps: thread_queue pthread->std Mutex/Condvar, VecDeque<(u32,T)>, generic owned payload, EOF-once/choked-EAGAIN preserved; ffmpeg_hw hw_device_init_from_string full syntax (type/name/device/source/options), creation returns ENOSYS (no hwdevice backend); resman AVDictionary->BTreeMap behind Mutex+OnceLock, injectable resource defs, zlib path returns None.
 - Skipped: ffplay*.c (SDL player), ffmpeg_sched.c (76KB scheduler), sync_queue.c (23KB, conflicts with existing ffmpeg_mux_init::SyncQueue), graph/graphprint.c (44KB, avfilter graph dep).
+
+## wave-337 - Formats-raw demuxers batch (sbc/g728/g729/dirac/cavsvideo/ipu) (2026-12-27)
+- [DONE] libavformat/sbcdec.c, g728dec.c, g729dec.c, diracdec.c, cavsvideodec.c, ipudec.c -> rustmpeg-formats-raw (6 modules). oracle_raw_batch ffprobe-9.1 parity; crate exit 0 (82 lib tests).
+- Traps: g729 must validate/use ctx.bit_rate before borrowing ctx mutably for new_stream(); g728 duration cast as i64 (not i64::from(usize)); dirac probe BE next-parse-offset at [5..9) + next tag at size; CAVS probe start-code scan mirroring avpriv_find_start_code; oracle tests need unique temp dirs (parallel tests). need_parsing=AVSTREAM_PARSE_FULL_RAW not modeled (demux.c concern).
+- Note: dnxhddec.c NOT done (probe needs ff_dnxhd_parse_header_prefix/dnxhd tables not locally ported).
