@@ -8,11 +8,13 @@
 
 #![forbid(unsafe_code)]
 
+pub mod bytestream;
 pub mod golomb;
 pub mod inflate;
 pub mod golomb_tables;
 pub mod rangecoder;
 pub mod reader;
+pub mod unary;
 pub mod writer;
 
 pub use golomb::{
@@ -26,6 +28,9 @@ pub use rangecoder::{
     renorm_encoder, RangeCoder, MAX_OVERREAD,
 };
 pub use writer::{ff_copy_bits, ff_put_string, PutBitContext, BUF_BITS};
+
+pub use bytestream::{GetByteContext, PutByteContext};
+pub use unary::{get_unary, get_unary_0_33, get_unary_0_9};
 
 pub use inflate::{deflate_zlib_fixed, deflate_zlib_stored, inflate_raw, inflate_zlib};
 

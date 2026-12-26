@@ -15,6 +15,7 @@ pub mod ffmpeg_demux;
 pub mod ffmpeg_mux_init;
 pub mod ffmpeg_mux;
 pub mod ffmpeg;
+pub mod avtextwriter;
 
 pub use opts::{parse_commandline, ParseOutcome, ParsedCommand, parse_duration_us};
 
