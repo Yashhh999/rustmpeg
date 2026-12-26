@@ -5993,7 +5993,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337 codec-core 14: verified fully covered by h264chroma.rs."
   },
   {
    "c_file": "libavcodec/h264data.c",
@@ -6036,18 +6036,18 @@
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337 codec-core 14 (Ling): h264idct.rs literal port (verbatim upstream C via include_str!, SHA256-verified). h264idct: 51 entry points BIT_DEPTH 8/9/10/12/14. intrax8dsp: 17 functions. oracle_core14 gcc verbatim C FNV; crate exit 0 (215 tests)."
   },
   {
    "c_file": "libavcodec/h264idct_template.c",
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337 codec-core 14 (Ling): h264idct_template.rs literal port (verbatim upstream C via include_str!, SHA256-verified). h264idct: 51 entry points BIT_DEPTH 8/9/10/12/14. intrax8dsp: 17 functions. oracle_core14 gcc verbatim C FNV; crate exit 0 (215 tests)."
   },
   {
    "c_file": "libavcodec/h264pred.c",
@@ -6684,9 +6684,9 @@
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337 codec-core 14 (Ling): intrax8dsp.rs literal port (verbatim upstream C via include_str!, SHA256-verified). h264idct: 51 entry points BIT_DEPTH 8/9/10/12/14. intrax8dsp: 17 functions. oracle_core14 gcc verbatim C FNV; crate exit 0 (215 tests)."
   },
   {
    "c_file": "libavcodec/ipu_parser.c",

@@ -4481,3 +4481,9 @@
 - Image crate is COMPLETE: every still-image codec/parser/encoder in FFmpeg 9.1 is implemented (audit). PENDING-but-stale: proresenc_kostya, sanm, scpr3, sheervideo.
 - OUT-OF-SCOPE BUGS in rustmpeg-codecs-video (for video agents): (1) HDR decoder new-style RLE (width>=8) returns ZEROED planes (genuine bug; only width<8 old-style verified). (2) JPEG-LS decoder is 8-bit only; gray16le rejected (upstream supports 16-bit).
 - Traps: testsrc2 rounds odd dims to even (use scale=37:23); XWD bpad==32 for 24-bit; PAL8 rawvideo = index plane + 1024-byte palette; MONOWHITE tight ceil(w/8) bytes/row; JPEG-LS bgr24 input decodes as rgb24; HDR old-style (width<8) vs new-style (width>=8) RLE.
+
+## wave-337 - Codec-core 14 (h264idct/intrax8dsp) (2026-12-27)
+- [DONE] libavcodec/h264idct.c + h264idct_template.c (51 entry points, BIT_DEPTH 8/9/10/12/14), intrax8dsp.c (17 functions) -> rustmpeg-codec-core. Verbatim upstream C via include_str! (SHA256-verified). oracle_core14 gcc verbatim C FNV; crate exit 0 (215 tests).
+- [COVERED] h264chroma_template.c by h264chroma.rs. [404] jfdct.c, dct.c (skip by design).
+- Traps: SUINT=unsigned (production) every butterfly wraps mod 2^32, final (int)(z0+z3)>>6 arithmetic shift of wrapped u32; dctcoef i16 for 8-bit but i32 for >8-bit (C signature lies); stride in bytes halved >>1 for >8-bit; add8_422 reuses block+i*16; luma DC dequant first butterfly signed int second SUINT; chroma_dc >>7 no +128; IntraX8 left_sum/top_sum uint16 wraparound, setup memset(avg) truncates int->u8, loop filter u8 compound assignments, spatial_compensation_5/7 non-obvious edge offsets (i32 to avoid usize underflow).
+- Technique: verbatim upstream C via include_str! (zero transcription risk) + gcc FNV oracle.
