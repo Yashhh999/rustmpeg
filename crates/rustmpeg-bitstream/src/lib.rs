@@ -8,10 +8,12 @@
 
 #![forbid(unsafe_code)]
 
+pub mod bitstream;
 pub mod bytestream;
 pub mod golomb;
 pub mod inflate;
 pub mod golomb_tables;
+pub mod mathops;
 pub mod rangecoder;
 pub mod reader;
 pub mod unary;
@@ -40,3 +42,5 @@ pub use vlc::{
     ff_vlc_init_sparse, get_vlc2, get_vlc2_e, vlc_max_depth, VlcCode, VlcElem, VlcTable,
     VLC_DEFAULT_BITS, VLC_INVALID_ELEM, VLC_MAX_CODEBITS,
 };
+
+pub use bitstream::{BitstreamContextBe, BitstreamContextLe};

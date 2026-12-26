@@ -1,4 +1,4 @@
-//! `rustmpeg-format-core` â€” libavformat core: contexts, AVIO, and the
+﻿//! `rustmpeg-format-core` Ã¢â‚¬â€ libavformat core: contexts, AVIO, and the
 //! demuxer/muxer trait + registry surface. Concrete containers live in
 //! the sharded `rustmpeg-formats-*` crates.
 
@@ -14,6 +14,7 @@ pub mod codecstring;
 pub mod context;
 pub mod data_uri;
 pub mod demux;
+pub mod demux_utils;
 pub mod dvdclut;
 pub mod dvbtxt;
 mod bits;
@@ -28,6 +29,7 @@ pub mod httpauth;
 pub mod ip;
 pub mod metadata;
 pub mod mux;
+pub mod mux_utils;
 pub mod nal;
 pub mod options;
 pub mod packet_list;
@@ -47,6 +49,7 @@ pub mod tee_common;
 pub mod urldecode;
 pub mod url;
 pub mod utils;
+pub mod version;
 pub mod vpcc;
 
 pub use avio::{
@@ -81,3 +84,4 @@ pub use url::{
     ffurl_connect, ffurl_get_short_seek, ffurl_open_whitelist, ffurl_read_complete, ffurl_read2,
     ffurl_seek2, ffurl_size, ffurl_write2,
 };
+
