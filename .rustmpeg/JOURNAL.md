@@ -4353,3 +4353,6 @@
 - [DONE] libavcodec/unary.h + libavcodec/bytestream.h -> rustmpeg-bitstream unary.rs/bytestream.rs (gcc-compiled verbatim C harness FNV oracle, oracle_bitstream 4 tests; crate exit 0). NOTE: unary.h/bytestream.h are not separate PROGRESS entries (registry tracks only 10 selected libavcodec .h files); work committed regardless.
 - [DONE] fftools/textformat/avtextformat.c, tf_flat/json/compact/ini/default/xml.c verified covered by textformat.rs (byte-identical vs ffprobe 9.1). tf_mermaid.c stays PENDING (upstream rejects mermaid).
 - Traps: bytestream checked get returns 0 + clamps cursor on overread; checked put sets eof; _u variants safe-clamped (documented divergence from C UB); seek invalid whence -> -22; avtextwriter empty filename -> -22, open failure -> -5.
+
+## wave-337 - BSF jpegapp (2026-12-27)
+- [DONE] libavcodec/bsf/jpegapp.c -> rustmpeg-bsf jpegapp.rs. Was marked DONE but the module was missing from the crate; implemented now. oracle_bsf11 byte-identical vs ffmpeg 9.1 (APP0-replacement when payload starts APP0, APP1 insert before APP0, zero-length passthrough, sticky read/validation errors, packet_index increments on every call). All 57 libavcodec/bsf/*.c entries are DONE; bsfgraph.c stays PENDING (graph infra, not a BSF). Crate exit 0.
