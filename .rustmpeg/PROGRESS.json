@@ -16764,9 +16764,9 @@
    "library": "libavfilter",
    "target_crate": "rustmpeg-filter",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337 filter 73 (Ling): filters73.rs (chorus fltp multi-voice, flanger dblp LFO; ff_generate_wave_table SIN/TRI FLT/DBL/S16/S32; MOD single-conditional-subtract; rint/lrint ties-to-even). CORRECTED earlier over-rejection: chorus/flanger use av_samples_alloc_array_and_samples which ZEROES the buffer (byte-exact). oracle_filter73 9 tests (6 byte-exact + Python reference); crate exit 0 (347 lib)."
   },
   {
    "c_file": "libavfilter/af_compand.c",
@@ -16881,9 +16881,9 @@
    "library": "libavfilter",
    "target_crate": "rustmpeg-filter",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337 filter 73 (Ling): filters73.rs (chorus fltp multi-voice, flanger dblp LFO; ff_generate_wave_table SIN/TRI FLT/DBL/S16/S32; MOD single-conditional-subtract; rint/lrint ties-to-even). CORRECTED earlier over-rejection: chorus/flanger use av_samples_alloc_array_and_samples which ZEROES the buffer (byte-exact). oracle_filter73 9 tests (6 byte-exact + Python reference); crate exit 0 (347 lib)."
   },
   {
    "c_file": "libavfilter/af_haas.c",
