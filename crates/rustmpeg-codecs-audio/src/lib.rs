@@ -1,4 +1,4 @@
-//! `rustmpeg-codecs-audio` — audio codec implementations (PCM family).
+//! `rustmpeg-codecs-audio` â€” audio codec implementations (PCM family).
 
 #![forbid(unsafe_code)]
 
@@ -33,8 +33,10 @@ pub mod tak_parser;
 pub mod amrwb_tables;
 pub mod ac3;
 pub mod ac3_tables;
+pub mod ac3_channel_layout_tab;
 pub mod mp3;
 pub mod mp3_tables;
+pub mod mpegaudiodata;
 pub mod tta;
 pub mod wavpack;
 pub mod wavpack_tables;
@@ -89,6 +91,7 @@ pub mod vorbisenc_tables;
 pub mod wma;
 pub mod wmaenc;
 pub mod dca;
+pub mod dca_exss;
 pub mod atrac3plus;
 pub mod ac3enc;
 pub mod alac;
@@ -288,3 +291,8 @@ pub use flac_enc::FlacEncoder;
 pub use pcm_blurayenc::PcmBlurayEncoder;
 pub use pcm_dvdenc::PcmDvdEncoder;
 pub use dfpwmenc::DfpwmEncoder;
+
+
+pub use ac3_channel_layout_tab::FF_AC3_CHANNEL_LAYOUT_TAB;
+pub use dca_exss::{ff_dca_exss_parse, DcaExssAsset, DcaExssParser};
+pub use mpegaudiodata::{FF_MPA_ALLOC_TABLES, FF_MPA_QUANT_BITS, FF_MPA_QUANT_STEPS, FF_MPA_SBLIMIT_TABLE};
