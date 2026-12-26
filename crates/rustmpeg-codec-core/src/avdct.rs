@@ -53,6 +53,17 @@ pub const AVDCT_OPTIONS: &[AvdctOptionMeta] = &[
 
 pub fn avcodec_dct_get_class_name() -> &'static str { AVDCT_CLASS_NAME }
 
+/// Minimal class descriptor (C returns `const AVClass*`; we expose metadata).
+#[derive(Clone, Copy, Debug)]
+pub struct AvdctClass {
+    pub class_name: &'static str,
+    pub options: &'static [AvdctOptionMeta],
+}
+
+pub const AVDCT_CLASS: AvdctClass = AvdctClass { class_name: AVDCT_CLASS_NAME, options: AVDCT_OPTIONS };
+
+pub fn avcodec_dct_get_class() -> &'static AvdctClass { &AVDCT_CLASS }
+
 #[derive(Clone, Copy, Debug)]
 pub struct AVDCT {
     pub dct_algo: i32,
@@ -71,7 +82,13 @@ impl AVDCT {
     pub fn alloc() -> Self { Self::default() }
 
     /// Mirrors `avcodec_dct_init()`: selects DSP functions based on configured algos.
-    pub fn init(&self) -> (IDCTDSPContext, FDCTDSPContext, PixblockDSPContext) { panic!("temp") }
+    pub fn init(&self) -> (IDCTDSPContext, FDCTDSPContext, PixblockDSPContext) {
+        let mut avctx = crate::avcodec::avcodec_alloc_context3(None);
+        avctx.set_option_int("idct", i64::from(self.idct_algo));
+        avctx.set_option_int("dct", i64::from(self.dct_algo));
+        avctx.set_option_int("bits_per_raw_sample", i64::from(self.bits_per_sample));
+        Self::init_from_avctx(&avctx)
+    }
 
     /// Mirrors avcodec_dct_init: selects DSP functions based on configured algos.
     /// Caller provides an AVCodecContext carrying idct_algo/dct_algo/bits_per_raw_sample option.
@@ -94,5 +111,4 @@ impl AVDCT {
 
 pub fn avcodec_dct_alloc() -> AVDCT { AVDCT::alloc() }
 pub fn avcodec_dct_init(dsp: &AVDCT) -> (IDCTDSPContext, FDCTDSPContext, PixblockDSPContext) { dsp.init() }
-
 

@@ -35,6 +35,10 @@ pub mod amrwb_tables;
 pub mod ac3;
 pub mod ac3_tables;
 pub mod ac3_channel_layout_tab;
+pub mod ac3_parser;
+pub mod aac_ac3_parser;
+pub mod ac3dec_fixed;
+pub mod ac3enc_fixed;
 pub mod mp3;
 pub mod mp3_tables;
 pub mod mpegaudiodata;
@@ -285,6 +289,13 @@ pub use dca::{DcaDecoder, DcaParser};
 pub use als::AlsDecoder;
 
 pub use ac3::Ac3Decoder;
+pub use ac3_parser::{
+    ac3_sync, av_ac3_parse_header, avpriv_ac3_parse_header, ff_ac3_find_syncword,
+    ff_ac3_parse_header, Ac3HeaderInfo,
+};
+pub use aac_ac3_parser::{AacAc3ParseContext, SyncKind as AacAc3SyncKind};
+pub use ac3dec_fixed::{ac3_downmix_c_fixed16, fixed_coeff_bits, scale_coefs, scale_coefs_q2};
+pub use ac3enc_fixed::{calc_cpl_coord, clip_coefficients, sum_square_butterfly_int32};
 pub use flac::FlacDecoder;
 pub use mp3::Mp3Decoder;
 pub use tta::TtaDecoder;

@@ -53,3 +53,8 @@ pub const MB_TYPE_INTRA: u32      = MB_TYPE_INTRA4x4;
 #[inline(always)] pub const fn has_forward_mv(a: u32) -> bool { a & MB_TYPE_FORWARD_MV != 0 }
 #[inline(always)] pub const fn has_backward_mv(a: u32) -> bool { a & MB_TYPE_BACKWARD_MV != 0 }
 #[inline(always)] pub const fn has_mv(a: u32, dir: u32) -> bool { a & (MB_TYPE_FORWARD_MV << dir) != 0 }
+
+// dir mapping used by ff_print_debug_info2-style helpers (H.264: L0/L1, MPEG: FWD/BWD).
+pub const MV_DIR_FORWARD: u32 = 1;
+pub const MV_DIR_BACKWARD: u32 = 2;
+#[inline(always)] pub const fn mb_type_mv_2_mv_dir(a: u32) -> u32 { (a >> 12) & (MV_DIR_FORWARD | MV_DIR_BACKWARD) }

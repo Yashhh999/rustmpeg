@@ -51,6 +51,7 @@ pub mod mpegvideoencdsp;
 pub mod simple_idct;
 pub mod avdct;
 pub mod dct32;
+pub mod h264chroma;
 pub mod mpegutils;
 
 pub use codec_desc::{

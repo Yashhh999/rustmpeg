@@ -24,6 +24,7 @@ pub mod huffyuvdsp;
 pub mod kernels;
 pub mod lossless_audiodsp;
 pub mod lossless_videodsp;
+pub mod lpcdsp;
 pub mod me_cmp;
 pub mod mpegvideoencdsp;
 pub mod pixblockdsp;
@@ -31,11 +32,19 @@ pub mod pixelops;
 pub mod pixelutils;
 pub mod pngdsp;
 pub mod range_convert;
+pub mod sbcdsp;
 pub mod svq1encdsp;
 pub mod takdsp;
 pub mod ttadsp;
+pub mod utvideodsp;
 pub mod videodsp;
 pub mod vp3dsp;
+pub mod vc1dsp_inv_trans;
+pub mod vc1dsp_loopfilter;
+pub mod vc1dsp_mc;
+pub mod h263_loopfilter;
+pub mod diracdsp;
+pub mod dirac_dwt;
 
 pub use blockdsp::{
     clear_block, clear_block_scalar, clear_blocks, clear_blocks_scalar, fill_block_tab_16,
@@ -120,3 +129,9 @@ pub use pngdsp::{
     add_bytes_l2, add_bytes_l2_scalar, add_paeth_prediction, add_paeth_prediction_scalar,
 };
 pub use svq1encdsp::{ssd_int8_vs_int16, ssd_int8_vs_int16_scalar};
+pub use utvideodsp::{
+    restore_rgb_planes, restore_rgb_planes10, restore_rgb_planes10_scalar,
+    restore_rgb_planes_scalar,
+};
+pub use lpcdsp::{lpc_apply_welch_window, lpc_apply_welch_window_scalar};
+pub use sbcdsp::{sbc_calc_scalefactors, sbc_calc_scalefactors_scalar};
