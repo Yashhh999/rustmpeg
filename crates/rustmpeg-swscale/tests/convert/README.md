@@ -434,3 +434,28 @@ float RGB inputs):
   dispatch unit test only: the 9.1 CLI oracle produces the same output for
   every `-sws_flags`, i.e. it never runs the wrapper for those pairs.
 
+## New graph API tests
+
+The `libswscale/format.c` / `graph.c` / `swscale_internal.h` ports
+(`src/format.rs`, `src/graph.rs`, `src/internal.rs`) do not add conversion
+fixtures: they are exercised against the same matrix by two extra tests in
+`tests/oracle_swscale.rs`:
+
+* `oracle_graph_byte_exact` - builds an `SwsGraph` for every fixture
+  (`ff_sws_graph_reinit` + `ff_sws_graph_run`) and compares the output with
+  the same `.ref` reference. The graph's legacy backend drives the same
+  conversion engine as `sws_scale_frame`, so all 677 fixtures must be
+  byte-exact through the graph API as well.
+* `graph_format_support_predicates` - checks
+  `sws_isSupportedInput` / `sws_isSupportedOutput` /
+  `sws_isSupportedEndiannessConversion` against the upstream
+  `legacy_format_entries[]` table for a representative set of formats
+  (including the input-only Bayer/GBRPF16/RGBF16 families and the
+  endianness-conversion-capable RGBA64/BGRA64/XYZ12 families).
+
+The pure format/graph helpers (`ff_fmt_from_pixfmt`, `ff_infer_colors`,
+`ff_infer_chroma_loc`, `ff_sws_chroma_pos`, `ff_test_fmt`, `sws_test_frame`,
+`sws_is_noop`, `ff_sws_color_map_noop`, `ff_range_add`, the pass machinery and
+the `run_copy`/`run_rgb0`/`run_xyz2rgb`/`run_rgb2xyz` kernels) are covered by
+unit tests in the respective modules.
+

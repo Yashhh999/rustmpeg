@@ -520,3 +520,147 @@ fn half_float_planar_rgb_inputs_are_ported() {
         }
     }
 }
+
+/// Run the new `SwsGraph` API (`libswscale/graph.c`) over the same fixture
+/// matrix and compare against the oracle references. The graph's legacy
+/// backend drives the same conversion engine as `sws_scale_frame`, so every
+/// fixture must be byte-exact.
+#[test]
+fn oracle_graph_byte_exact() {
+    use rustmpeg_swscale::format::{ff_fmt_from_pixfmt, SwsFormat};
+    use rustmpeg_swscale::graph::{ff_sws_graph_alloc, ff_sws_graph_reinit, ff_sws_graph_run};
+    use rustmpeg_swscale::internal::SwsContext as InternalSwsContext;
+
+    let fixtures = load_manifest();
+    assert!(!fixtures.is_empty(), "no fixtures");
+    let dir = convert_dir();
+    let mut failures = Vec::new();
+    for fx in &fixtures {
+        let src_raw = fs::read(dir.join(format!("{}.src", fx.name))).expect("src fixture");
+        let reference = fs::read(dir.join(format!("{}.ref", fx.name))).expect("ref fixture");
+        assert_eq!(src_raw.len(), fx.src_bytes, "{}: src size", fx.name);
+        assert_eq!(reference.len(), fx.ref_bytes, "{}: ref size", fx.name);
+
+        let src = frame_from_raw(fx.src_fmt, fx.src_w, fx.src_h, &src_raw);
+        let mut graph = ff_sws_graph_alloc();
+        let internal = InternalSwsContext {
+            flags: fx.flags as u32,
+            scaler_params: [0.0, 0.6],
+            threads: 1,
+            ..Default::default()
+        };
+        let mut src_fmt = SwsFormat::default();
+        let mut dst_fmt = SwsFormat::default();
+        ff_fmt_from_pixfmt(fx.src_fmt, &mut src_fmt);
+        ff_fmt_from_pixfmt(fx.dst_fmt, &mut dst_fmt);
+        src_fmt.width = fx.src_w;
+        src_fmt.height = fx.src_h;
+        dst_fmt.width = fx.dst_w;
+        dst_fmt.height = fx.dst_h;
+        let ret = ff_sws_graph_reinit(&mut graph, &internal, &dst_fmt, &src_fmt);
+        if ret < 0 {
+            failures.push(format!("{}: graph reinit error {}", fx.name, ret));
+            continue;
+        }
+        let mut dst = AVFrame::new();
+        dst.width = fx.dst_w;
+        dst.height = fx.dst_h;
+        dst.format = fx.dst_fmt;
+        let ret = ff_sws_graph_run(&mut graph, &mut dst, &src);
+        if ret < 0 {
+            failures.push(format!("{}: graph run error {}", fx.name, ret));
+            continue;
+        }
+        let got = frame_to_raw(&dst);
+        if got != reference {
+            let first = got
+                .iter()
+                .zip(reference.iter())
+                .position(|(a, b)| a != b)
+                .unwrap_or(got.len().min(reference.len()));
+            let diff = got
+                .iter()
+                .zip(reference.iter())
+                .filter(|(a, b)| a != b)
+                .count();
+            let ctx_lo = first.saturating_sub(4).min(got.len());
+            let ctx_hi = (first + 4).min(got.len());
+            failures.push(format!(
+                "{}: graph {} differing bytes, first at {}: got {:?} want {:?} (len got {} want {})",
+                fx.name,
+                diff,
+                first,
+                &got[ctx_lo..ctx_hi],
+                &reference[ctx_lo..ctx_hi.min(reference.len())],
+                got.len(),
+                reference.len()
+            ));
+        }
+    }
+    if !failures.is_empty() {
+        panic!(
+            "{} of {} fixtures differ from the oracle through SwsGraph:\n{}",
+            failures.len(),
+            fixtures.len(),
+            failures.join("\n")
+        );
+    }
+}
+
+/// The `libswscale/format.c` support predicates must agree with the upstream
+/// `legacy_format_entries[]` table for every fixture format.
+#[test]
+fn graph_format_support_predicates() {
+    use rustmpeg_swscale::format::{
+        sws_is_supported_endianness_conversion, sws_is_supported_input, sws_is_supported_output,
+    };
+
+    // (format, supported_in, supported_out, endianness) — spot checks against
+    // the upstream table (format.c lines 51-284).
+    let cases = [
+        ("yuv420p", true, true, false),
+        ("yuyv422", true, true, false),
+        ("rgb24", true, true, false),
+        ("bgr24", true, true, false),
+        ("gray", true, true, false),
+        ("monow", true, true, false),
+        ("monob", true, true, false),
+        ("pal8", true, false, false),
+        ("bgr4", false, true, false),
+        ("rgb4", false, true, false),
+        ("uyyvyy411", true, false, false),
+        ("bayer_bggr8", true, false, false),
+        ("gbrpf16le", true, false, false),
+        ("gbrapf16be", true, false, false),
+        ("rgbf32le", true, false, false),
+        ("rgbaf16be", true, false, false),
+        ("grayf16le", true, false, false),
+        ("yaf32be", true, false, false),
+        ("rgba64le", true, true, true),
+        ("bgra64be", true, true, true),
+        ("xyz12le", true, true, true),
+        ("xyz12be", true, true, true),
+        ("yuv420p16le", true, true, false),
+        ("nv16", true, true, false),
+        ("vuyx", true, true, false),
+        ("v30xle", true, true, false),
+    ];
+    for (name, sin, sout, endian) in cases {
+        let fmt = fmt_by_name(name);
+        assert_eq!(
+            sws_is_supported_input(fmt),
+            sin,
+            "{name}: sws_is_supported_input"
+        );
+        assert_eq!(
+            sws_is_supported_output(fmt),
+            sout,
+            "{name}: sws_is_supported_output"
+        );
+        assert_eq!(
+            sws_is_supported_endianness_conversion(fmt),
+            endian,
+            "{name}: sws_is_supported_endianness_conversion"
+        );
+    }
+}

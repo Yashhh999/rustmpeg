@@ -69,14 +69,43 @@
 //! (see `tests/convert/README.md`).
 //!
 //! See `tests/convert/README.md` for the oracle fixture matrix.
+//!
+//! ## New graph API (`libswscale/format.c`, `graph.c`, `swscale_internal.h`)
+//!
+//! * `format` - the `SwsFormat` / `SwsColor` description objects, the legacy
+//!   pixel-format support tables (`sws_isSupportedInput` /
+//!   `sws_isSupportedOutput` / `sws_isSupportedEndiannessConversion`),
+//!   format sanitization/inference (`ff_fmt_from_frame`, `ff_fmt_from_pixfmt`,
+//!   `ff_infer_colors`, `ff_infer_chroma_loc`, `ff_sws_chroma_pos`) and the
+//!   backend test predicates (`ff_test_fmt`, `sws_test_format`,
+//!   `sws_test_frame`, `sws_is_noop`). The ops-based format analysis is
+//!   compiled out upstream (`CONFIG_UNSTABLE == 0`).
+//! * `graph` - the `SwsGraph` / `SwsPass` filter-graph machinery: pass
+//!   allocation/linking/rollback, graph construction (`ff_sws_graph_init`,
+//!   `init_passes`, `generate_3dlut`, `add_convert_pass`,
+//!   `add_legacy_sws_pass`, `init_legacy_subpass`), metadata updates
+//!   (`ff_sws_graph_reinit`, `ff_sws_graph_update_metadata`) and dispatch
+//!   (`ff_sws_graph_run`, `get_field`). The legacy backend drives the crate's
+//!   existing `Sws` conversion engine; the graph runs single-threaded.
+//! * `internal` - the `SwsContext` option struct, the `SwsInternal` state
+//!   subset, `Range`/`RangeList`, the `SwsColorMap`/`SwsLut3D` types and the
+//!   `ff_sws_color_map_noop` / `ff_prim_superset` predicates.
+//!
+//! The new modules are exercised by `tests/oracle_swscale.rs`:
+//! `oracle_graph_byte_exact` runs the `SwsGraph` API over all 677 oracle
+//! fixtures (byte-exact) and `graph_format_support_predicates` checks the
+//! legacy support table.
 
 #![forbid(unsafe_code)]
 
 pub mod convert;
 pub mod filter;
 pub mod fmt;
+pub mod format;
 pub mod general;
+pub mod graph;
 pub mod hscale;
+pub mod internal;
 pub mod options;
 pub mod rgbconv;
 pub mod bayer;
