@@ -13949,7 +13949,7 @@
    "rust_module": "rustmpeg-codecs-video/src/vp6.rs",
    "status": "DONE",
    "oracle": "PASS",
-   "notes": "wave-124: VP5/VP6/VP6F decoder (codecs-video vp5.rs, vp6.rs + shared vp56.rs/vp56data.rs and their data tables): pixel-exact on every frame - VP5 247/247, VP6 32x32 151 and 32x64 151, VP6F (FLV) 174, EA VP6 48 and g36 133 (117 Huffman-coded). Traps: VP5 AND VP6 use the flipped bottom-up layout (flip = -1; only VP6F/VP6A are unflipped); RSHIFT for the 4MV chroma average is a rounding shift; interlaced luma passes use the pre-doubling ref_stride while the IDCT uses the doubled one; VP6 AC VLC symbols are val+16 (EOB 4096) so i += code >> 4 advances run+1; deblock filtering only mutates the edge-emulation window (the x86-only bounding extension is omitted). Limit: VP6A alpha decode not delivered."
+   "notes": "wave-124: VP5/VP6/VP6F decoder (codecs-video vp5.rs, vp6.rs + shared vp56.rs/vp56data.rs and their data tables): pixel-exact on every frame - VP5 247/247, VP6 32x32 151 and 32x64 151, VP6F (FLV) 174, EA VP6 48 and g36 133 (117 Huffman-coded). Traps: VP5 AND VP6 use the flipped bottom-up layout (flip = -1; only VP6F/VP6A are unflipped); RSHIFT for the 4MV chroma average is a rounding shift; interlaced luma passes use the pre-doubling ref_stride while the IDCT uses the doubled one; VP6 AC VLC symbols are val+16 (EOB 4096) so i += code >> 4 advances run+1; deblock filtering only mutates the edge-emulation window (the x86-only bounding extension is omitted). Limit: VP6A alpha decode not delivered. wave-337 SIMD (Ling): vp6dsp.rs (vp6_filter_diag4 SSE2 pmaddwd/AVX2 pmulld, 32-bit lanes to match C for all int16 weights; signed stride, origin offsets). oracle_simd_vp6dsp 9 tests + full vp6_block_copy_filter[17][8] table; crate exit 0."
   },
   {
    "c_file": "libavcodec/vp8.c",
@@ -34523,7 +34523,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": "assembly kernel -> std::arch intrinsics"
+   "notes": "assembly kernel -> std::arch intrinsics wave-337 SIMD (Ling): vp6dsp.rs (vp6_filter_diag4 SSE2 pmaddwd/AVX2 pmulld, 32-bit lanes to match C for all int16 weights; signed stride, origin offsets). oracle_simd_vp6dsp 9 tests + full vp6_block_copy_filter[17][8] table; crate exit 0."
   },
   {
    "c_file": "libavcodec/x86/vp8dsp.asm",
