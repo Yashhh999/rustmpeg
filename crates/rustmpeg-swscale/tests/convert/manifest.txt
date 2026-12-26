@@ -662,3 +662,16 @@ rgbaf16be_to_yuva420p rgbaf16be yuva420p 64 48 64 48 4 24576 7680
 rgbaf16be_to_yuv444p rgbaf16be yuv444p 64 48 64 48 4 24576 9216
 rgbaf16le_to_rgba_80x60_bicubic rgbaf16le rgba 64 48 80 60 4 24576 19200
 rgbaf16le_to_yuva420p10le_80x60_bicubic rgbaf16le yuva420p10le 64 48 80 60 4 24576 24000
+xyz12le_to_rgb48le xyz12le rgb48le 64 48 64 48 4 18432 18432
+xyz12be_to_rgb48be xyz12be rgb48be 64 48 64 48 4 18432 18432
+rgb48le_to_xyz12le rgb48le xyz12le 64 48 64 48 4 18432 18432
+rgb48be_to_xyz12be rgb48be xyz12be 64 48 64 48 4 18432 18432
+xyz12le_to_yuv420p xyz12le yuv420p 64 48 64 48 4 18432 4608
+xyz12be_to_yuv420p xyz12be yuv420p 64 48 64 48 4 18432 4608
+xyz12le_to_rgb24 xyz12le rgb24 64 48 64 48 4 18432 9216
+xyz12le_to_rgba xyz12le rgba 64 48 64 48 4 18432 12288
+xyz12le_to_xyz12be xyz12le xyz12be 64 48 64 48 4 18432 18432
+xyz12be_to_xyz12le xyz12be xyz12le 64 48 64 48 4 18432 18432
+xyz12le_to_yuv420p_80x60_bicubic xyz12le yuv420p 64 48 80 60 4 18432 7200
+rgb24_to_xyz12le rgb24 xyz12le 64 48 64 48 4 9216 18432
+xyz12le_to_rgb48le_37x23_bicubic xyz12le rgb48le 64 48 37 23 4 18432 5106

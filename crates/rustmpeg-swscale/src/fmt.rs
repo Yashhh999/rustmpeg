@@ -152,6 +152,24 @@ pub const AV_PIX_FMT_RGBF32BE: i32 = 217;
 pub const AV_PIX_FMT_RGBF32LE: i32 = 218;
 pub const AV_PIX_FMT_RGBF16BE: i32 = 233;
 pub const AV_PIX_FMT_RGBF16LE: i32 = 234;
+pub const AV_PIX_FMT_XYZ12LE: i32 = 99;
+pub const AV_PIX_FMT_XYZ12BE: i32 = 100;
+
+#[inline]
+pub fn is_xyz(fmt: i32) -> bool {
+    matches!(fmt, AV_PIX_FMT_XYZ12LE | AV_PIX_FMT_XYZ12BE)
+}
+
+/// Map an XYZ12 format to the packed-RGB48 format with the same endianness,
+/// as `handle_xyz` does in upstream `libswscale/utils.c`.
+#[inline]
+pub fn xyz_to_rgb48(fmt: i32) -> Option<i32> {
+    match fmt {
+        AV_PIX_FMT_XYZ12BE => Some(AV_PIX_FMT_RGB48BE),
+        AV_PIX_FMT_XYZ12LE => Some(AV_PIX_FMT_RGB48LE),
+        _ => None,
+    }
+}
 
 #[inline]
 pub fn desc(fmt: i32) -> Option<&'static PixDesc> {

@@ -82,6 +82,7 @@ pub mod bayer;
 pub mod scale;
 pub mod sws;
 pub mod unscaled;
+pub mod xyz;
 pub mod yuv2rgb;
 
 pub use convert::{convert_frame, sws_scale_frame, ConvertError};

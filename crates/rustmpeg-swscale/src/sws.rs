@@ -91,6 +91,11 @@ pub struct Sws {
     pub lum_y_inc: i64,
     pub chr_x_inc: i64,
     pub chr_y_inc: i64,
+    /// `handle_xyz` (utils.c): source is XYZ12; the general pipeline sees the
+    /// mapped RGB48 format and the conversion is applied at the frame edge.
+    pub src_xyz_be: Option<bool>,
+    /// Destination is XYZ12 (RGB48 produced internally, then converted).
+    pub dst_xyz_be: Option<bool>,
     pub op: Op,
 }
 
@@ -215,6 +220,26 @@ impl Sws {
         }
         desc(src_fmt).ok_or(SwsError(-22))?;
         desc(dst_fmt).ok_or(SwsError(-22))?;
+
+        // `handle_xyz` (utils.c): map XYZ12 to the same-endian RGB48 for the
+        // internal pipeline. The per-frame xyz<->rgb48 conversion is applied at
+        // the convert() edge; xyz<->xyz stays a plain copy/bswap.
+        let src_xyz_be = match src_fmt {
+            fmt::AV_PIX_FMT_XYZ12BE => Some(true),
+            fmt::AV_PIX_FMT_XYZ12LE => Some(false),
+            _ => None,
+        };
+        let dst_xyz_be = match dst_fmt {
+            fmt::AV_PIX_FMT_XYZ12BE => Some(true),
+            fmt::AV_PIX_FMT_XYZ12LE => Some(false),
+            _ => None,
+        };
+        let src_fmt = src_xyz_be
+            .map(|be| if be { AV_PIX_FMT_RGB48BE } else { AV_PIX_FMT_RGB48LE })
+            .unwrap_or(src_fmt);
+        let dst_fmt = dst_xyz_be
+            .map(|be| if be { AV_PIX_FMT_RGB48BE } else { AV_PIX_FMT_RGB48LE })
+            .unwrap_or(dst_fmt);
 
         let mut flags = flags_in;
         // default scaler when none selected
@@ -369,6 +394,8 @@ impl Sws {
             lum_y_inc,
             chr_x_inc,
             chr_y_inc,
+            src_xyz_be,
+            dst_xyz_be,
             op: Op::CopyPlanar,
         };
 
@@ -772,66 +799,141 @@ impl Sws {
         ))
     }
 
-    /// Convert a whole frame.
-    pub fn convert(&self, src: &AVFrame) -> Result<AVFrame, SwsError> {
-        let mut planes = PlaneBufs::new(self.dst_w, self.dst_h, self.dst_fmt)?;
+    fn xyz_src_to_rgb48(&self, src: &AVFrame, be: bool) -> Result<AVFrame, SwsError> {
+        let w = self.src_w as usize;
+        let h = self.src_h as usize;
+        let src_stride = src.linesize[0] as usize;
+        let mut rgb = vec![0u8; src_stride * h];
+        crate::xyz::xyz12_to_rgb48(src.plane(0), src_stride, &mut rgb, src_stride, w, h, be);
+        let fmt = if be { AV_PIX_FMT_RGB48BE } else { AV_PIX_FMT_RGB48LE };
+        let mut out = AVFrame::new();
+        out.width = self.src_w;
+        out.height = self.src_h;
+        out.format = fmt;
+        out.linesize[0] = src.linesize[0];
+        out.buf[0] = Some(rustmpeg_util::AVBuffer::from_bytes(&rgb));
+        out.data_offset[0] = 0;
+        Ok(out)
+    }
+
+    fn rgb48_planes_to_xyz(&self, planes: &PlaneBufs, be: bool) -> Result<AVFrame, SwsError> {
+        let w = self.dst_w as usize;
+        let h = self.dst_h as usize;
+        let stride = planes.stride[0] as usize;
+        let mut xyz = vec![0u8; stride * h];
+        crate::xyz::rgb48_to_xyz12(&planes.data[0], stride, &mut xyz, stride, w, h, be);
+        let fmt = if be { fmt::AV_PIX_FMT_XYZ12BE } else { fmt::AV_PIX_FMT_XYZ12LE };
+        let mut out = AVFrame::new();
+        out.width = self.dst_w;
+        out.height = self.dst_h;
+        out.format = fmt;
+        out.linesize[0] = planes.stride[0];
+        out.buf[0] = Some(rustmpeg_util::AVBuffer::from_bytes(&xyz));
+        out.data_offset[0] = 0;
+        Ok(out)
+    }
+
+    fn dispatch_convert(&self, src: &AVFrame, planes: &mut PlaneBufs) -> Result<(), SwsError> {
         match &self.op {
-            Op::CopyPlanar => self.run_planar_copy(src, &mut planes)?,
-            Op::CopyPacked => self.run_packed_copy(src, &mut planes)?,
+            Op::CopyPlanar => self.run_planar_copy(src, planes)?,
+            Op::CopyPacked => self.run_packed_copy(src, planes)?,
             Op::Yuv2Rgb { tables, yuv420, conv } => {
-                self.run_yuv2rgb(src, &mut planes, tables, *yuv420, *conv)?
+                self.run_yuv2rgb(src, planes, tables, *yuv420, *conv)?
             }
-            Op::Bgr24ToYv12 { rgb2yuv } => self.run_bgr24_to_yv12(src, &mut planes, rgb2yuv)?,
+            Op::Bgr24ToYv12 { rgb2yuv } => self.run_bgr24_to_yv12(src, planes, rgb2yuv)?,
             Op::PlanarToNv12 { swap_chroma } => {
-                self.run_planar_to_nv12(src, &mut planes, *swap_chroma)
+                self.run_planar_to_nv12(src, planes, *swap_chroma)
             }
             Op::Nv12ToPlanar { swap_chroma } => {
-                self.run_nv12_to_planar(src, &mut planes, *swap_chroma)
+                self.run_nv12_to_planar(src, planes, *swap_chroma)
             }
             Op::PlanarToPackedYuv {
                 uyvy,
                 vert_lum_per_chroma,
-            } => self.run_planar_to_packed_yuv(src, &mut planes, *uyvy, *vert_lum_per_chroma),
+            } => self.run_planar_to_packed_yuv(src, planes, *uyvy, *vert_lum_per_chroma),
             Op::PackedYuvToPlanar { uyvy, yuv420 } => {
-                self.run_packed_yuv_to_planar(src, &mut planes, *uyvy, *yuv420)
+                self.run_packed_yuv_to_planar(src, planes, *uyvy, *yuv420)
             }
             Op::PlanarToNv24 { swap_chroma } => {
-                self.run_planar_to_nv24(src, &mut planes, *swap_chroma)
+                self.run_planar_to_nv24(src, planes, *swap_chroma)
             }
             Op::Nv24ToPlanar { swap_chroma } => {
-                self.run_nv24_to_planar(src, &mut planes, *swap_chroma)
+                self.run_nv24_to_planar(src, planes, *swap_chroma)
             }
             Op::Nv24ToYuv420 { swap_chroma } => {
-                self.run_nv24_to_yuv420(src, &mut planes, *swap_chroma)
+                self.run_nv24_to_yuv420(src, planes, *swap_chroma)
             }
-            Op::Yvu9 => self.run_yvu9(src, &mut planes),
-            Op::Bswap { bytes } => self.run_bswap(src, &mut planes, *bytes),
-            Op::P01x { eight_bit } => self.run_p01x(src, &mut planes, *eight_bit),
-            Op::UintYToFloatY => self.run_uint_y_to_float_y(src, &mut planes),
-            Op::FloatYToUintY => self.run_float_y_to_uint_y(src, &mut planes),
-            Op::RgbToRgb { conv } => self.run_rgb_to_rgb(src, &mut planes, *conv),
-            Op::PlanarRgbToRgb => self.run_planar_rgb_to_rgb(src, &mut planes),
-            Op::PlanarRgbaToRgb => self.run_planar_rgba_to_rgb(src, &mut planes),
-            Op::PlanarRgbToPlanarRgb => self.run_planar_rgb_to_planar_rgb(src, &mut planes),
-            Op::PlanarRgb16ToRgb16 => self.run_planar_rgb16_to_rgb16(src, &mut planes),
-            Op::Rgb16ToPlanarRgb16 => self.run_rgb16_to_planar_rgb16(src, &mut planes),
-            Op::RgbToPlanarRgb => self.run_rgb_to_planar_rgb(src, &mut planes),
-            Op::RgbToPlanarRgba => self.run_rgb_to_planar_rgba(src, &mut planes),
-            Op::PalToRgb => self.run_pal_to_rgb(src, &mut planes),
-            Op::PalToGbrp => self.run_pal_to_gbrp(src, &mut planes),
+            Op::Yvu9 => self.run_yvu9(src, planes),
+            Op::Bswap { bytes } => self.run_bswap(src, planes, *bytes),
+            Op::P01x { eight_bit } => self.run_p01x(src, planes, *eight_bit),
+            Op::UintYToFloatY => self.run_uint_y_to_float_y(src, planes),
+            Op::FloatYToUintY => self.run_float_y_to_uint_y(src, planes),
+            Op::RgbToRgb { conv } => self.run_rgb_to_rgb(src, planes, *conv),
+            Op::PlanarRgbToRgb => self.run_planar_rgb_to_rgb(src, planes),
+            Op::PlanarRgbaToRgb => self.run_planar_rgba_to_rgb(src, planes),
+            Op::PlanarRgbToPlanarRgb => self.run_planar_rgb_to_planar_rgb(src, planes),
+            Op::PlanarRgb16ToRgb16 => self.run_planar_rgb16_to_rgb16(src, planes),
+            Op::Rgb16ToPlanarRgb16 => self.run_rgb16_to_planar_rgb16(src, planes),
+            Op::RgbToPlanarRgb => self.run_rgb_to_planar_rgb(src, planes),
+            Op::RgbToPlanarRgba => self.run_rgb_to_planar_rgba(src, planes),
+            Op::PalToRgb => self.run_pal_to_rgb(src, planes),
+            Op::PalToGbrp => self.run_pal_to_gbrp(src, planes),
             Op::BayerToRgb24 { pat, depth } => {
-                self.run_bayer_to_rgb24(src, &mut planes, *pat, *depth)
+                self.run_bayer_to_rgb24(src, planes, *pat, *depth)
             }
             Op::BayerToRgb48 { pat, depth } => {
-                self.run_bayer_to_rgb48(src, &mut planes, *pat, *depth)
+                self.run_bayer_to_rgb48(src, planes, *pat, *depth)
             }
             Op::BayerToYv12 {
                 pat,
                 depth,
                 rgb2yuv,
-            } => self.run_bayer_to_yv12(src, &mut planes, *pat, *depth, rgb2yuv),
-            Op::General(ctx) => ctx.run(src, &mut planes)?,
+            } => self.run_bayer_to_yv12(src, planes, *pat, *depth, rgb2yuv),
+            Op::General(ctx) => ctx.run(src, planes)?,
         }
+        Ok(())
+    }
+
+    /// Convert a whole frame.
+    pub fn convert(&self, src: &AVFrame) -> Result<AVFrame, SwsError> {
+        // XYZ12 edge conversion (handle_xyz): the inner pipeline operates on
+        // RGB48 with the same endianness.
+        let src_frame_holder;
+        let src_ref: &AVFrame = if let Some(be) = self.src_xyz_be {
+            if self.dst_xyz_be.is_some() {
+                // xyz<->xyz: byte-layout identical to rgb48, copy/bswap is enough.
+                src
+            } else {
+                src_frame_holder = self.xyz_src_to_rgb48(src, be)?;
+                &src_frame_holder
+            }
+        } else {
+            src
+        };
+
+        if let Some(dst_be) = self.dst_xyz_be {
+            if self.src_xyz_be.is_some() {
+                // xyz<->xyz: raw copy/bswap path.
+                let mut planes = PlaneBufs::new(self.dst_w, self.dst_h, self.dst_fmt)?;
+                self.dispatch_convert(src_ref, &mut planes)?;
+                let mut dst = planes.into_frame(self.dst_w, self.dst_h, self.dst_fmt);
+                dst.format = if dst_be { fmt::AV_PIX_FMT_XYZ12BE } else { fmt::AV_PIX_FMT_XYZ12LE };
+                dst.pts = src.pts;
+                dst.time_base = src.time_base;
+                dst.pkt_duration = src.pkt_duration;
+                return Ok(dst);
+            }
+            let mut planes = PlaneBufs::new(self.dst_w, self.dst_h, self.dst_fmt)?; // rgb48
+            self.dispatch_convert(src_ref, &mut planes)?;
+            let mut dst = self.rgb48_planes_to_xyz(&planes, dst_be)?;
+            dst.pts = src.pts;
+            dst.time_base = src.time_base;
+            dst.pkt_duration = src.pkt_duration;
+            return Ok(dst);
+        }
+
+        let mut planes = PlaneBufs::new(self.dst_w, self.dst_h, self.dst_fmt)?;
+        self.dispatch_convert(src_ref, &mut planes)?;
         let mut dst = planes.into_frame(self.dst_w, self.dst_h, self.dst_fmt);
         dst.pts = src.pts;
         dst.time_base = src.time_base;
