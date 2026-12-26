@@ -25910,7 +25910,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337 (Ling): sapdec.rs (SAP/SDP/RTP-over-UDP network demuxer; inlined sdp/rtsp/udp subsets; uses crate rtpdec). oracle_raw_sapdec 6 tests (loopback UDP ffprobe-9.1 parity PCMU/PCMA); crate exit 0 (720 tests)."
   },
   {
    "c_file": "libavformat/sapenc.c",
