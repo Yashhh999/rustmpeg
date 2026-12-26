@@ -12,20 +12,27 @@
 //!
 //! `V_MS/VFW/FOURCC` and `A_MS/ACM` codec private data are parsed through
 //! [`crate::riff`] (`ff_codec_bmp_tags`/`ff_codec_movvideo_tags`/
-//! `ff_codec_wav_tags` and `ff_get_wav_header`).
+//! `ff_codec_movaudio_tags`/`ff_codec_wav_tags` and `ff_get_wav_header`);
+//! `V_QUICKTIME`/`A_QUICKTIME` use `get_qt_codec()` and
+//! [`crate::qtpalette::ff_get_qtpalette`]. Content encodings support header
+//! stripping, zlib and LZO ([`crate::lzo`]).
 //!
 //! The `webm_dash_manifest` demuxer mode is implemented by
 //! [`MatroskaDemuxer::webm_dash_manifest_read_header`] and the wrapper
 //! [`crate::webmdashdemux::WebmDashManifestDemuxer`].
 //!
 //! Documented limits (see `AUDIT.md`): no coded side data in the local
-//! `AVStream` (colour mastering, projection, stereo3d, DoVi), no LZO/BZLIB
-//! content encodings, no RealAudio reassembly.
+//! `AVStream` (colour mastering, projection, stereo3d, DoVi), no BZLIB
+//! content encoding (LZO, zlib and header stripping are supported), no
+//! RealAudio reassembly.
 
 use crate::attachments::{self, MatroskaAttachment};
 use crate::codec_tags::mkv_codec_id_from_string;
 use crate::ebml::{read_id, read_size, read_uint};
-use crate::riff::{ff_codec_get_id, ff_get_wav_header, BMP_TAGS, MOV_VIDEO_TAGS};
+use crate::lzo::AV_LZO_OUTPUT_FULL;
+use crate::riff::{
+    ff_codec_get_id, ff_get_wav_header, mktag, BMP_TAGS, MOV_AUDIO_TAGS, MOV_VIDEO_TAGS,
+};
 use crate::tags::{
     convert_tag, dict_set_timestamp, list_set, MatroskaTag, MatroskaTagTarget, MatroskaTags,
     Metadata,
@@ -177,6 +184,7 @@ pub const MATROSKA_BLOCK_ADD_ID_TYPE_ITU_T_T35: u64 = 4;
 /// `AVPacketSideData` types used by the demuxer (libavcodec/packet.h enum
 /// order: PALETTE = 0 ... SKIP_SAMPLES = 11, MATROSKA_BLOCKADDITIONAL = 15,
 /// WEBVTT_IDENTIFIER = 16, WEBVTT_SETTINGS = 17).
+pub const AV_PKT_DATA_PALETTE: i32 = 0;
 pub const AV_PKT_DATA_SKIP_SAMPLES: i32 = 11;
 pub const AV_PKT_DATA_MATROSKA_BLOCKADDITIONAL: i32 = 15;
 pub const AV_PKT_DATA_WEBVTT_IDENTIFIER: i32 = 16;
@@ -373,6 +381,12 @@ pub struct TrackState {
     pub needs_decoding: bool,
     /// `MatroskaTrack.end_timecode`, updated while demuxing blocks.
     pub end_timecode: u64,
+    /// `MatroskaTrack.palette` (`AVPALETTE_COUNT` ARGB entries, filled by
+    /// `ff_get_qtpalette()` for `V_QUICKTIME` tracks).
+    pub palette: [u32; crate::qtpalette::AVPALETTE_COUNT],
+    /// `MatroskaTrack.has_palette`: the palette is attached as
+    /// `AV_PKT_DATA_PALETTE` side data to the next delivered packet.
+    pub has_palette: bool,
     /// `MatroskaTrack.stream` index in `AVFormatContext.streams` (`None`
     /// when the track was skipped by `matroska_parse_tracks`).
     pub stream_index: Option<usize>,
@@ -426,6 +440,8 @@ impl Default for TrackState {
             ms_compat: false,
             needs_decoding: false,
             end_timecode: 0,
+            palette: [0; crate::qtpalette::AVPALETTE_COUNT],
+            has_palette: false,
             stream_index: None,
             codec_delay_in_track_tb: 0,
         }
@@ -1787,9 +1803,95 @@ impl MatroskaDemuxer {
             MATROSKA_TRACK_ENCODING_COMP_ZLIB => {
                 crate::inflate::inflate_zlib(buf).map_err(|_| AVERROR_INVALIDDATA)
             }
-            // LZO and BZLIB have no port in this workspace.
+            MATROSKA_TRACK_ENCODING_COMP_LZO => {
+                // matroska_decode_buffer(): retry with a 3x larger output buffer
+                // while av_lzo1x_decode() reports AV_LZO_OUTPUT_FULL and the
+                // buffer is still below 10 MB.
+                let mut pkt_size = buf.len() as i32;
+                let mut pkt_data: Vec<u8>;
+                let mut olen: i32;
+                let result: i32;
+                loop {
+                    let insize = buf.len() as i32;
+                    pkt_size *= 3;
+                    olen = pkt_size;
+                    pkt_data =
+                        vec![0u8; pkt_size as usize + crate::lzo::AV_LZO_OUTPUT_PADDING];
+                    let mut inlen = insize;
+                    let res =
+                        crate::lzo::av_lzo1x_decode(&mut pkt_data, &mut olen, buf, &mut inlen);
+                    if res != AV_LZO_OUTPUT_FULL || pkt_size >= 10_000_000 {
+                        result = res;
+                        break;
+                    }
+                }
+                if result != 0 {
+                    return Err(AVERROR_INVALIDDATA);
+                }
+                pkt_size -= olen;
+                pkt_data.truncate(pkt_size as usize);
+                Ok(pkt_data)
+            }
+            // BZLIB has no port in this workspace.
             _ => Err(AVERROR_INVALIDDATA),
         }
+    }
+
+    /// `AV_RL32(ptr)` over CodecPrivate with zero padding past the end (the C
+    /// buffer carries `AV_INPUT_BUFFER_PADDING_SIZE` zero bytes).
+    fn qt_rl32(data: &[u8], off: usize) -> u32 {
+        let mut b = [0u8; 4];
+        for (i, slot) in b.iter_mut().enumerate() {
+            *slot = data.get(off + i).copied().unwrap_or(0);
+        }
+        u32::from_le_bytes(b)
+    }
+
+    /// `AV_RB16(ptr)` over CodecPrivate with zero padding past the end.
+    fn qt_rb16(data: &[u8], off: usize) -> u16 {
+        let hi = data.get(off).copied().unwrap_or(0);
+        let lo = data.get(off + 1).copied().unwrap_or(0);
+        u16::from_be_bytes([hi, lo])
+    }
+
+    /// `get_qt_codec()` (matroskadec.c): select the mov video/audio tag table,
+    /// normalize noncompliant private data that starts with the fourcc by
+    /// expanding/shifting the data by 4 bytes and storing the data size at
+    /// the start, then resolve the fourcc.
+    fn get_qt_codec(tr: &mut TrackState) -> (u32, i32) {
+        // MATROSKA_TRACK_TYPE_VIDEO == 1.
+        let codec_tags: &[crate::riff::CodecTag] = if tr.track_type == 1 {
+            MOV_VIDEO_TAGS
+        } else {
+            MOV_AUDIO_TAGS
+        };
+        if ff_codec_get_id(codec_tags, Self::qt_rl32(&tr.codec_priv, 0)) != 0 {
+            let size = tr.codec_priv.len() + 4;
+            let mut realloc = Vec::with_capacity(size);
+            realloc.extend_from_slice(&(size as u32).to_be_bytes());
+            realloc.extend_from_slice(&tr.codec_priv);
+            tr.codec_priv = realloc;
+        }
+        let fourcc = Self::qt_rl32(&tr.codec_priv, 4);
+        let codec_id = ff_codec_get_id(codec_tags, fourcc);
+        (fourcc, codec_id)
+    }
+
+    /// `matroska_deliver_packet()`: attach the pending palette side data (one
+    /// packet only) to the delivered packet.
+    fn deliver_packet(&mut self, mut pkt: AVPacket) -> AVPacket {
+        let si = pkt.stream_index.max(0) as usize;
+        if let Some(track) = self.tracks.iter_mut().find(|t| t.stream_index == Some(si)) {
+            if track.has_palette {
+                let mut pal = Vec::with_capacity(crate::qtpalette::AVPALETTE_SIZE);
+                for entry in track.palette {
+                    pal.extend_from_slice(&entry.to_le_bytes());
+                }
+                pkt.side_data.push((AV_PKT_DATA_PALETTE, pal));
+                track.has_palette = false;
+            }
+        }
+        pkt
     }
 
     /// `matroska_aac_profile()`.
@@ -2285,6 +2387,29 @@ impl MatroskaDemuxer {
             }
             *extradata_offset = tr.codec_priv.len().min(18);
             return Ok(true);
+        } else if tr.codec_id_str == "A_QUICKTIME" && tr.codec_priv.len() >= 32 {
+            // mka_parse_audio_codec(): A_QUICKTIME, normally 36 bytes but
+            // noncompliant private data of at least 32 bytes is allowed.
+            let (mut fourcc, mut codec_id) = Self::get_qt_codec(tr);
+            let sample_size = Self::qt_rb16(&tr.codec_priv, 26);
+            if fourcc == 0 {
+                if sample_size == 8 {
+                    fourcc = mktag(b'r', b'a', b'w', b' ');
+                    codec_id = ff_codec_get_id(MOV_AUDIO_TAGS, fourcc);
+                } else if sample_size == 16 {
+                    fourcc = mktag(b't', b'w', b'o', b's');
+                    codec_id = ff_codec_get_id(MOV_AUDIO_TAGS, fourcc);
+                }
+            }
+            if (fourcc == mktag(b't', b'w', b'o', b's')
+                || fourcc == mktag(b's', b'o', b'w', b't'))
+                && sample_size == 8
+            {
+                codec_id = AV_CODEC_ID_PCM_S8;
+            }
+            spec.codec_id = codec_id;
+            spec.codec_tag = fourcc;
+            return Ok(true);
         }
         match spec.codec_id {
             AV_CODEC_ID_PCM_S16BE => match tr.bit_depth {
@@ -2412,6 +2537,29 @@ impl MatroskaDemuxer {
                 spec.codec_id = ff_codec_get_id(MOV_VIDEO_TAGS, spec.codec_tag);
             }
             *extradata_offset = 40;
+            return;
+        } else if tr.codec_id_str == "V_QUICKTIME" && tr.codec_priv.len() >= 21 {
+            // mkv_parse_video_codec(): V_QUICKTIME via get_qt_codec().
+            let (mut fourcc, mut codec_id) = Self::get_qt_codec(tr);
+            if codec_id == AV_CODEC_ID_NONE
+                && fourcc == mktag(b'S', b'M', b'I', b' ')
+            {
+                fourcc = mktag(b'S', b'V', b'Q', b'3');
+                codec_id = ff_codec_get_id(MOV_VIDEO_TAGS, fourcc);
+            }
+            spec.codec_id = codec_id;
+            // codec_id == AV_CODEC_ID_NONE: upstream logs
+            // "mov FourCC not found %s." and keeps going.
+            if tr.codec_priv.len() >= 86 {
+                let mut bit_depth = u32::from(Self::qt_rb16(&tr.codec_priv, 82));
+                let mut io = crate::qtpalette::QtPaletteIo::new(&tr.codec_priv);
+                if crate::qtpalette::ff_get_qtpalette(codec_id, &mut io, &mut tr.palette) != 0 {
+                    bit_depth &= 0x1F;
+                    tr.has_palette = true;
+                }
+                spec.bits_per_coded_sample = bit_depth as i32;
+            }
+            spec.codec_tag = fourcc;
             return;
         }
         match spec.codec_id {
@@ -3116,7 +3264,7 @@ impl MatroskaDemuxer {
                     .unwrap_or(elem_end);
                 self.pos = next.max(self.pos + 1);
                 if let Some(p) = self.pending.pop_front() {
-                    return Ok(p);
+                    return Ok(self.deliver_packet(p));
                 }
             } else {
                 self.pos = elem_end.max(self.pos + 1);
@@ -3443,7 +3591,7 @@ impl InputFormat for MatroskaDemuxer {
         _io: &mut dyn AvioRead,
     ) -> Result<AVPacket, i32> {
         if let Some(p) = self.pending.pop_front() {
-            return Ok(p);
+            return Ok(self.deliver_packet(p));
         }
         if self.done {
             return Err(AVERROR_EOF);

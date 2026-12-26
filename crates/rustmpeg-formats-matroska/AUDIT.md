@@ -49,7 +49,7 @@ The crate is a clean-room Rust port with safe code only (`#![forbid(unsafe_code)
 | `ebml_free` | yes | Rust drop. |
 | `matroska_probe` | yes | `MatroskaDemuxer::probe_bytes` (including the unknown-length header and `AVPROBE_SCORE_EXTENSION` fallback). |
 | `matroska_find_track_by_num` | yes | linear `TrackState` lookup. |
-| `matroska_decode_buffer` | partial | header stripping and zlib (`rustmpeg-bitstream::inflate_zlib`) are ported. LZO and BZLIB have no port in the workspace. |
+| `matroska_decode_buffer` | partial | header stripping, zlib (`crate::inflate::inflate_zlib`) and LZO (`crate::lzo::av_lzo1x_decode`, including the upstream 3x output-buffer retry loop capped at 10 MB) are ported. BZLIB has no port in this workspace. |
 | `matroska_convert_tag` | yes | `tags::convert_tag`. |
 | `matroska_convert_tags` | yes | `MatroskaDemuxer::convert_tags`. |
 | `matroska_parse_seekhead_entry` | partial | SeekHead targets are parsed directly at their absolute position (the file is already in memory, so there is no `avio_seek` bookkeeping). |
@@ -70,11 +70,11 @@ The crate is a clean-room Rust port with safe code only (`#![forbid(unsafe_code)
 | `mkv_parse_dvcc_dvvc` | no | DoVi configuration side data has no local home and the DoVi structs are not in this crate's model. |
 | `mkv_parse_hvce` | no | HEVC extradata `hvcE` handling needs the hvcC parser, which is not in `rustmpeg-format-core`. |
 | `mkv_parse_block_addition_mappings` | yes | `BlockAdditionMapping` parsing. |
-| `get_qt_codec` | no | needs `ff_codec_movvideo_tags`/`ff_codec_movaudio_tags` and the QuickTime palette parser; no local port in this crate. |
-| `mka_parse_audio_codec` | partial | PCM bit-depth refinement, AAC fallback config, ALAC atom, TTA, RA-144 sample-rate fixup, FLAC and WavPack defaults are ported. `A_MS/ACM` is ported via `riff::ff_get_wav_header` (WAVEFORMAT/WAVEFORMATEX/WAVEFORMATEXTENSIBLE/HEAACWAVEFORMAT/XMA, WAV codec tags and GUIDs, `compute_bitrate`), with `extradata_offset = min(CodecPrivate.size, 18)`. `A_QUICKTIME`, the RealAudio codec-private parsing (RA_288/COOK/ATRAC3/SIPR) and ATRAC1 block alignment are not. |
+| `get_qt_codec` | yes | `MatroskaDemuxer::get_qt_codec` (demux.rs): selects `riff::MOV_VIDEO_TAGS` / `riff::MOV_AUDIO_TAGS` by track type, normalizes noncompliant private data starting with the fourcc by shifting 4 bytes and writing the big-endian size, then resolves the fourcc. |
+| `mka_parse_audio_codec` | partial | PCM bit-depth refinement, AAC fallback config, ALAC atom, TTA, RA-144 sample-rate fixup, FLAC and WavPack defaults are ported. `A_MS/ACM` is ported via `riff::ff_get_wav_header` (WAVEFORMAT/WAVEFORMATEX/WAVEFORMATEXTENSIBLE/HEAACWAVEFORMAT/XMA, WAV codec tags and GUIDs, `compute_bitrate`), with `extradata_offset = min(CodecPrivate.size, 18)`. `A_QUICKTIME` is ported (size >= 32, `get_qt_codec`, zero-fourcc `raw `/`twos` fallbacks by `sample_size`, 8-bit `two`/`sowt` -> `PCM_S8`). The RealAudio codec-private parsing (RA_288/COOK/ATRAC3/SIPR) and ATRAC1 block alignment are not. |
 | `mka_parse_audio` | yes | sample rate, channel layout, bit depth, initial padding and seek preroll (Opus at 48 kHz). |
-| `mkv_parse_video_codec` | partial | `V_MS/VFW/FOURCC` (biSize odd-padding trim, `ms_compat`, biBitCount at +14, biCompression at +16 looked up in the complete `ff_codec_bmp_tags` then `ff_codec_movvideo_tags`, `extradata_offset = 40`), RealVideo extradata offset, ProRes codec tag and the VP9 CodecPrivate discard are ported. `V_QUICKTIME` (`get_qt_codec` and the QuickTime palette parser) is not.
-| `mkv_parse_video` | partial | dimensions, field order, display-size SAR, frame rate, stereo-mode metadata, alpha metadata and colour fields are ported. Cropping, projection and stereo3d side data are not expressible. |
+| `mkv_parse_video_codec` | yes | `V_MS/VFW/FOURCC` (biSize odd-padding trim, `ms_compat`, biBitCount at +14, biCompression at +16 looked up in the complete `ff_codec_bmp_tags` then `ff_codec_movvideo_tags`, `extradata_offset = 40`), `V_QUICKTIME` (`get_qt_codec`, `SMI `->`SVQ3`, `ff_get_qtpalette()` for CodecPrivate >= 86 with `has_palette`/`palette`, `bits_per_coded_sample`), RealVideo extradata offset, ProRes codec tag and the VP9 CodecPrivate discard are ported.
+| `mkv_parse_video` | partial | dimensions, field order, display-size SAR, frame rate, stereo-mode metadata, alpha metadata and colour fields are ported. The QuickTime palette is attached as `AV_PKT_DATA_PALETTE` side data on the first delivered packet (matroska_deliver_packet). Cropping, projection and stereo3d side data are not expressible. |
 | `mkv_parse_subtitle_codec` | yes | ARIB caption profile and WebVTT dispositions. |
 | `matroska_parse_tracks` | partial | track accept/skip rules, dispositions, language/title metadata, time base, codec parsing and CodecPrivate extradata. Coded side data is not expressible. |
 | `matroska_parse_dovi_streams` | no | DoVi configuration/stream creation is not in the local model. |
@@ -200,6 +200,8 @@ The crate is a clean-room Rust port with safe code only (`#![forbid(unsafe_code)
 | --- | --- | --- |
 | `ff_codec_bmp_tags` | yes | `riff::BMP_TAGS`, complete upstream table (457 entries, upstream order). |
 | `ff_codec_movvideo_tags` | yes | `riff::MOV_VIDEO_TAGS`, complete upstream table (235 entries, upstream order). |
+| `ff_codec_movaudio_tags` | yes | `riff::MOV_AUDIO_TAGS`, complete upstream table (60 entries, upstream order). |
+| `ff_get_qtpalette` | yes | `qtpalette::ff_get_qtpalette` (`src/qtpalette.rs`, libavformat/qtpalette.c): default 2/4/16/256-entry Macintosh palettes, greyscale ramp, Cinepak greyscale suppression and inline color tables. |
 | `ff_codec_wav_tags` | yes | `riff::WAV_TAGS`, complete upstream table (86 entries, upstream order). |
 | `ff_codec_wav_guids` | yes | `riff::WAV_GUIDS`. |
 | `ff_toupper4` | yes | `riff::ff_toupper4`. |
@@ -242,7 +244,13 @@ are byte-identical to the oracle in `tests/dash_manifest_oracle.rs`.
 * `cargo test -p rustmpeg-formats-matroska` - unit tests plus the oracle
   suites (`oracle_mkv`, `oracle_mkv_extra`, `oracle_mkv_tags`,
   `oracle_mkv_attachments`, `oracle_mkv_audit`, `oracle_mkv_riff`,
-  `webm_chunk_oracle`, `dash_manifest_oracle`, `oracle_webm_dash_demux`).
+  `oracle_mkv_quicktime_lzo`, `webm_chunk_oracle`, `dash_manifest_oracle`,
+  `oracle_webm_dash_demux`).
+* `oracle_mkv_quicktime_lzo` checks `V_QUICKTIME`/`A_QUICKTIME` and LZO
+  content-encoding fixtures (`tests/qt/*`, `tests/lzo/*`) against system
+  ffprobe 9.1: the ffmpeg-produced `v_quicktime_cinepak.mkv` plus minimal
+  Matroska files carrying A_QUICKTIME sample descriptions, QuickTime palettes
+  and LZO scopes 1/2/3 (with Palette side data compared too).
 * `oracle_mkv_riff` additionally re-muxes the ffmpeg 9.1 VFW/ACM fixtures
   (`tests/riff/*.mkv`) through `MatroskaMuxer` and checks the emitted
   `CodecPrivate` is byte-identical to the fixture and that system `ffprobe`

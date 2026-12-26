@@ -2,8 +2,9 @@
 //! Matroska demuxer for `V_MS/VFW/FOURCC` and `A_MS/ACM` tracks, ported
 //! literally from FFmpeg release/9.1:
 //!
-//! - `ff_codec_bmp_tags` and `ff_codec_movvideo_tags` (riff.c / isom_tags.c),
-//!   complete upstream tables in upstream order.
+//! - `ff_codec_bmp_tags`, `ff_codec_movvideo_tags` and
+//!   `ff_codec_movaudio_tags` (riff.c / isom_tags.c), complete upstream
+//!   tables in upstream order.
 //! - `ff_codec_wav_tags` and `ff_codec_wav_guids` (riff.c).
 //! - `ff_codec_get_id`, `ff_toupper4`, `ff_get_pcm_codec_id`
 //!   (libavformat/utils.c).
@@ -723,6 +724,70 @@ pub const MOV_VIDEO_TAGS : &[CodecTag] = &[
     (AV_CODEC_ID_LCEVC, mktag(b'l', b'v', b'c', b'1')),
     (AV_CODEC_ID_AVS3, mktag(b'a', b'v', b's', b'3')),
     (AV_CODEC_ID_APV, mktag(b'a', b'p', b'v', b'1')),
+];
+
+/// `ff_codec_movaudio_tags` (upstream order).
+pub const MOV_AUDIO_TAGS : &[CodecTag] = &[
+    (AV_CODEC_ID_AAC, mktag(b'm', b'p', b'4', b'a')),
+    (AV_CODEC_ID_APPLE_APAC, mktag(b'a', b'p', b'a', b'c')),
+    (AV_CODEC_ID_AC3, mktag(b'a', b'c', b'-', b'3')),
+    (AV_CODEC_ID_AC3, mktag(b's', b'a', b'c', b'3')),
+    (AV_CODEC_ID_AC4, mktag(b'a', b'c', b'-', b'4')),
+    (AV_CODEC_ID_ADPCM_IMA_QT, mktag(b'i', b'm', b'a', b'4')),
+    (AV_CODEC_ID_ALAC, mktag(b'a', b'l', b'a', b'c')),
+    (AV_CODEC_ID_AMR_NB, mktag(b's', b'a', b'm', b'r')),
+    (AV_CODEC_ID_AMR_WB, mktag(b's', b'a', b'w', b'b')),
+    (AV_CODEC_ID_DTS, mktag(b'd', b't', b's', b'c')),
+    (AV_CODEC_ID_DTS, mktag(b'd', b't', b's', b'h')),
+    (AV_CODEC_ID_DTS, mktag(b'd', b't', b's', b'l')),
+    (AV_CODEC_ID_DTS, mktag(b'd', b't', b's', b'e')),
+    (AV_CODEC_ID_DTS, mktag(b'D', b'T', b'S', b' ')),
+    (AV_CODEC_ID_EAC3, mktag(b'e', b'c', b'-', b'3')),
+    (AV_CODEC_ID_DVAUDIO, mktag(b'v', b'd', b'v', b'a')),
+    (AV_CODEC_ID_DVAUDIO, mktag(b'd', b'v', b'c', b'a')),
+    (AV_CODEC_ID_GSM, mktag(b'a', b'g', b's', b'm')),
+    (AV_CODEC_ID_ILBC, mktag(b'i', b'l', b'b', b'c')),
+    (AV_CODEC_ID_MACE3, mktag(b'M', b'A', b'C', b'3')),
+    (AV_CODEC_ID_MACE6, mktag(b'M', b'A', b'C', b'6')),
+    (AV_CODEC_ID_MP1, mktag(b'.', b'm', b'p', b'1')),
+    (AV_CODEC_ID_MP2, mktag(b'.', b'm', b'p', b'2')),
+    (AV_CODEC_ID_MP3, mktag(b'.', b'm', b'p', b'3')),
+    (AV_CODEC_ID_MP3, mktag(b'm', b'p', b'3', b' ')),
+    (AV_CODEC_ID_MP3, 0x6D730055),
+    (AV_CODEC_ID_NELLYMOSER, mktag(b'n', b'm', b'o', b's')),
+    (AV_CODEC_ID_NELLYMOSER, mktag(b'N', b'E', b'L', b'L')),
+    (AV_CODEC_ID_PCM_ALAW, mktag(b'a', b'l', b'a', b'w')),
+    (AV_CODEC_ID_PCM_F32BE, mktag(b'f', b'l', b'3', b'2')),
+    (AV_CODEC_ID_PCM_F32LE, mktag(b'f', b'l', b'3', b'2')),
+    (AV_CODEC_ID_PCM_F64BE, mktag(b'f', b'l', b'6', b'4')),
+    (AV_CODEC_ID_PCM_F64LE, mktag(b'f', b'l', b'6', b'4')),
+    (AV_CODEC_ID_PCM_MULAW, mktag(b'u', b'l', b'a', b'w')),
+    (AV_CODEC_ID_PCM_S16BE, mktag(b't', b'w', b'o', b's')),
+    (AV_CODEC_ID_PCM_S16LE, mktag(b's', b'o', b'w', b't')),
+    (AV_CODEC_ID_PCM_S16BE, mktag(b'l', b'p', b'c', b'm')),
+    (AV_CODEC_ID_PCM_S16LE, mktag(b'l', b'p', b'c', b'm')),
+    (AV_CODEC_ID_PCM_S24BE, mktag(b'i', b'n', b'2', b'4')),
+    (AV_CODEC_ID_PCM_S24LE, mktag(b'i', b'n', b'2', b'4')),
+    (AV_CODEC_ID_PCM_S24LE, mktag(b'4', b'2', b'n', b'i')),
+    (AV_CODEC_ID_PCM_S32BE, mktag(b'i', b'n', b'3', b'2')),
+    (AV_CODEC_ID_PCM_S32LE, mktag(b'i', b'n', b'3', b'2')),
+    (AV_CODEC_ID_PCM_S32LE, mktag(b'2', b'3', b'n', b'i')),
+    (AV_CODEC_ID_PCM_S8, mktag(b's', b'o', b'w', b't')),
+    (AV_CODEC_ID_PCM_U8, mktag(b'r', b'a', b'w', b' ')),
+    (AV_CODEC_ID_PCM_U8, mktag(b'N', b'O', b'N', b'E')),
+    (AV_CODEC_ID_QCELP, mktag(b'Q', b'c', b'l', b'p')),
+    (AV_CODEC_ID_QCELP, mktag(b'Q', b'c', b'l', b'q')),
+    (AV_CODEC_ID_QCELP, mktag(b's', b'q', b'c', b'p')),
+    (AV_CODEC_ID_QDM2, mktag(b'Q', b'D', b'M', b'2')),
+    (AV_CODEC_ID_QDMC, mktag(b'Q', b'D', b'M', b'C')),
+    (AV_CODEC_ID_SPEEX, mktag(b's', b'p', b'e', b'x')),
+    (AV_CODEC_ID_SPEEX, mktag(b'S', b'P', b'X', b'N')),
+    (AV_CODEC_ID_EVRC, mktag(b's', b'e', b'v', b'c')),
+    (AV_CODEC_ID_SMV, mktag(b's', b's', b'm', b'v')),
+    (AV_CODEC_ID_FLAC, mktag(b'f', b'L', b'a', b'C')),
+    (AV_CODEC_ID_TRUEHD, mktag(b'm', b'l', b'p', b'a')),
+    (AV_CODEC_ID_OPUS, mktag(b'O', b'p', b'u', b's')),
+    (AV_CODEC_ID_MPEGH_3D_AUDIO, mktag(b'm', b'h', b'm', b'1')),
 ];
 
 /// `ff_codec_wav_tags` (upstream order).
@@ -1615,7 +1680,29 @@ mod tests {
     fn tag_tables_are_complete_and_ordered() {
         assert_eq!(BMP_TAGS.len(), 457);
         assert_eq!(MOV_VIDEO_TAGS.len(), 235);
+        assert_eq!(MOV_AUDIO_TAGS.len(), 60);
         assert_eq!(WAV_TAGS.len(), 86);
+
+        assert_eq!(
+            ff_codec_get_id(MOV_AUDIO_TAGS, mktag(b'm', b'p', b'4', b'a')),
+            AV_CODEC_ID_AAC
+        );
+        assert_eq!(
+            ff_codec_get_id(MOV_AUDIO_TAGS, mktag(b's', b'o', b'w', b't')),
+            AV_CODEC_ID_PCM_S16LE
+        );
+        assert_eq!(
+            ff_codec_get_id(MOV_AUDIO_TAGS, mktag(b't', b'w', b'o', b's')),
+            AV_CODEC_ID_PCM_S16BE
+        );
+        assert_eq!(
+            ff_codec_get_id(MOV_AUDIO_TAGS, mktag(b'r', b'a', b'w', b' ')),
+            AV_CODEC_ID_PCM_U8
+        );
+        assert_eq!(
+            ff_codec_get_id(MOV_AUDIO_TAGS, 0x6D730055),
+            AV_CODEC_ID_MP3
+        );
 
         assert_eq!(
             ff_codec_get_id(BMP_TAGS, mktag(b'M', b'S', b'V', b'C')),

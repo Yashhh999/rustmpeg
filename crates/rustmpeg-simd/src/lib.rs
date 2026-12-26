@@ -14,6 +14,7 @@
 pub mod dispatch;
 pub mod hpeldsp;
 pub mod kernels;
+pub mod lossless_videodsp;
 pub mod me_cmp;
 pub mod mpegvideoencdsp;
 pub mod pixblockdsp;
@@ -21,6 +22,7 @@ pub mod pixelops;
 pub mod pixelutils;
 pub mod range_convert;
 pub mod videodsp;
+pub mod vp3dsp;
 
 pub use dispatch::{cpu_flags, has_avx2, has_sse41, supports};
 pub use hpeldsp::{
@@ -32,6 +34,10 @@ pub use hpeldsp::{
     put_no_rnd_pixels_y2, put_no_rnd_pixels_y2_scalar, put_pixels, put_pixels_scalar,
     put_pixels_x2, put_pixels_x2_scalar, put_pixels_xy2, put_pixels_xy2_scalar, put_pixels_y2,
     put_pixels_y2_scalar,
+};
+pub use lossless_videodsp::{
+    add_bytes, add_bytes_scalar, add_gradient_pred, add_gradient_pred_scalar, add_left_pred,
+    add_left_pred_scalar,
 };
 pub use me_cmp::{
     block_sad, block_sad_scalar, block_sse, block_sse_scalar, hadamard8_diff,
@@ -57,3 +63,7 @@ pub use range_convert::{
     lum_range_to_jpeg8, lum_range_to_jpeg8_scalar, lum_range_to_jpeg16, lum_range_to_jpeg16_scalar,
 };
 pub use videodsp::{emulated_edge_mc, emulated_edge_mc_scalar};
+pub use vp3dsp::{
+    idct_add, idct_add_scalar, idct_dc_add, idct_dc_add_scalar, idct_put, idct_put_scalar,
+    put_no_rnd_pixels_l2, put_no_rnd_pixels_l2_scalar,
+};
