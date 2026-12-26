@@ -1,7 +1,7 @@
 ﻿//! libavcodec bitstream filters (`libavcodec/bsf/`).
 //!
 //! 1:1 ports from FFmpeg release/9.1 of: `null`, `noise`, `chomp`,
-//! `dump_extradata` (exposed as `dump_extra`), `extract_extradata`, `mjpeg2jpeg`,
+//! `dump_extradata` (exposed as `dump_extra`), `extract_extradata`, `jpegapp`, `mjpeg2jpeg`,
 //! `h264_mp4toannexb`, `hevc_mp4toannexb`, `aac_adtstoasc`,
 //! `dca_core`, `prores_metadata`, `vp9_metadata`, `vp9_superframe`,
 //! `vp9_superframe_split` and `vp9_raw_reorder`, `setts`, `showinfo`,
@@ -65,6 +65,7 @@ pub mod h266_metadata;
 pub mod hapqa_extract;
 pub mod hevc_mp4toannexb;
 pub mod imx_dump_header;
+pub mod jpegapp;
 mod lcevc_cbs;
 pub mod lcevc_merge;
 pub mod lcevc_metadata;
@@ -125,6 +126,7 @@ pub use h266_metadata::H266MetadataBsf;
 pub use hapqa_extract::HapqaExtractBsf;
 pub use hevc_mp4toannexb::HevcMp4ToAnnexBBsf;
 pub use imx_dump_header::ImxDumpHeaderBsf;
+pub use jpegapp::JpegAppBsf;
 pub use lcevc_merge::LcevcMergeBsf;
 pub use lcevc_metadata::LcevcMetadataBsf;
 pub use media100_to_mjpegb::Media100ToMjpegBBsf;
