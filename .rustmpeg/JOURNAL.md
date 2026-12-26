@@ -4421,3 +4421,8 @@
 ## wave-337 - Formats-raw 2 (dnxhd/h264/hevc/m4v/vc1) (2026-12-27)
 - [DONE] libavformat/dnxhddec.c, h264dec.c, hevcdec.c, m4vdec.c, vc1dec.c -> rustmpeg-formats-raw (5 modules). oracle_raw_batch 11 ffprobe-9.1 parity tests; crate exit 0 (94 lib + 11 oracle).
 - Traps: dnxhd probe needs ff_dnxhd_parse_header_prefix chain (parse_header_prefix/check_header_prefix/check_header_prefix_hr from dnxhddata.h); h264_probe golomb via GetBitContext (safe/clamped, conservative 0 on malformed); vc1_probe bounds-checked; raw demuxers use ff_raw_read_partial_packet 1024-chunk contract; ffprobe packet-size compare best-effort (parser-merged boundaries).
+
+## wave-337 - CLI sched/sync_queue/graphprint (2026-12-27)
+- [DONE] fftools/sync_queue.c (FfSyncQueue, module-namespaced to avoid ffmpeg_mux_init::SyncQueue collision), ffmpeg_sched.c (Scheduler graph/state + cooperative send/receive), graph/graphprint.c (28-section schema + text/mermaid printers) -> rustmpeg-cli. oracle_cli_sched_sync_graphprint; crate exit 0 (133 lib tests).
+- Limits: sync_queue cross-frame planar sample repacking returns EINVAL (safe fallback); ffmpeg_sched is a structural/semantic port (no worker threads/pthreads, cooperative single-threaded); graphprint ports section schema + feasible printers, not full ffmpeg-object introspection.
+- Traps: AVERROR_EAGAIN not exported as named const (used local averr(11)); keep ffmpeg_mux_init::SyncQueue separate from sync_queue::FfSyncQueue.

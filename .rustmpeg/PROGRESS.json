@@ -429,9 +429,9 @@
    "library": "fftools",
    "target_crate": "rustmpeg-cli",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337 cli 3: rustmpeg-cli ffmpeg_sched.rs port; oracle_cli_sched_sync_graphprint; crate exit 0 (133 lib tests)."
   },
   {
    "c_file": "fftools/ffplay.c",
@@ -483,9 +483,9 @@
    "library": "fftools",
    "target_crate": "rustmpeg-cli",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337 cli 3: rustmpeg-cli graphprint.rs port; oracle_cli_sched_sync_graphprint; crate exit 0 (133 lib tests)."
   },
   {
    "c_file": "fftools/opt_common.c",
@@ -510,9 +510,9 @@
    "library": "fftools",
    "target_crate": "rustmpeg-cli",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337 cli 3: rustmpeg-cli sync_queue.rs port; oracle_cli_sched_sync_graphprint; crate exit 0 (133 lib tests)."
   },
   {
    "c_file": "fftools/textformat/avtextformat.c",
