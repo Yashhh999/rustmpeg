@@ -10070,7 +10070,7 @@
    "rust_module": "rustmpeg-codecs-audio/src/opus.rs",
    "status": "DONE",
    "oracle": "PASS",
-   "notes": "wave-316: Opus decoder (codecs-audio opus.rs, opus_celt.rs, opus_pvq.rs, opus_silk.rs, opus_rc.rs, opus_parse.rs, opus_tables.rs) - the full decode path of dec.c/celt.c/dec_celt.c/dsp.c/pvq.c/silk.c/rc.c/parse.c/tab.c/frame_duration_tab.c: packet dispatch, multistream mapping, SILK->48k resampling, LBRR, delay compensation, CELT allocation/PVQ/postfilter/iMDCT, stereo unmixing. 26 oracle tests, BIT-EXACT (max error 0) on 1,454,280 samples/channel across 23 fixtures vs ffmpeg 9.1 -cpuflags 0: SILK NB/MB/WB 10-60ms mono/stereo + LBRR, CELT 2.5-20ms mono/stereo transient/long VBR/CBR, hybrid 10/20/60ms, 5.1 (mapping family 1, CELT and SILK), FEC, no extradata, garbage/truncation. Traps: ff_opus_rc_dec_cdf starts its search at index 1 (total = *cdf++); celt_cwrsi indexes the N row in the pulse loop but the K row in the do-while and must reuse the loop's p; vector_fmul_window writes dst[len + j]; C double literals must be evaluated in double; iMDCT output length is the transform length; extrabits carry and mbits rebalance change allocation; the PVQ row table has overlapping rows; a mono packet still receives two output pointers; C int truncations reproduced explicitly. Limits: decoder only (no encoder or parser), no PLC (upstream has none), DRED/extensions not parsed (PATCHWELCOME for version > 15 / unknown mapping), mapping family 2 has no fixture, scalar C paths only, two unreachable C OOB reads are clamped so malformed input cannot panic."
+   "notes": "wave-316: Opus decoder (codecs-audio opus.rs, opus_celt.rs, opus_pvq.rs, opus_silk.rs, opus_rc.rs, opus_parse.rs, opus_tables.rs) - the full decode path of dec.c/celt.c/dec_celt.c/dsp.c/pvq.c/silk.c/rc.c/parse.c/tab.c/frame_duration_tab.c: packet dispatch, multistream mapping, SILK->48k resampling, LBRR, delay compensation, CELT allocation/PVQ/postfilter/iMDCT, stereo unmixing. 26 oracle tests, BIT-EXACT (max error 0) on 1,454,280 samples/channel across 23 fixtures vs ffmpeg 9.1 -cpuflags 0: SILK NB/MB/WB 10-60ms mono/stereo + LBRR, CELT 2.5-20ms mono/stereo transient/long VBR/CBR, hybrid 10/20/60ms, 5.1 (mapping family 1, CELT and SILK), FEC, no extradata, garbage/truncation. Traps: ff_opus_rc_dec_cdf starts its search at index 1 (total = *cdf++); celt_cwrsi indexes the N row in the pulse loop but the K row in the do-while and must reuse the loop's p; vector_fmul_window writes dst[len + j]; C double literals must be evaluated in double; iMDCT output length is the transform length; extrabits carry and mbits rebalance change allocation; the PVQ row table has overlapping rows; a mono packet still receives two output pointers; C int truncations reproduced explicitly. Limits: decoder only (no encoder or parser), no PLC (upstream has none), DRED/extensions not parsed (PATCHWELCOME for version > 15 / unknown mapping), mapping family 2 has no fixture, scalar C paths only, two unreachable C OOB reads are clamped so malformed input cannot panic. wave-337 SIMD (Ling): opusdsp.rs (postfilter SSE2/AVX2, deemphasis SSE2/AVX2 serial IIR lane-by-lane; NO FMA - upstream FMA3 asm not bit-exact ~57-62%). oracle_simd_opus 16 tests; crate exit 0."
   },
   {
    "c_file": "libavcodec/opus/enc.c",
@@ -12554,7 +12554,7 @@
    "rust_module": "rustmpeg-codecs-audio/src/dca.rs",
    "status": "DONE",
    "oracle": "PASS",
-   "notes": "wave-54: float synth filter used by QMF synthesis."
+   "notes": "wave-54: float synth filter used by QMF synthesis. wave-337 SIMD (Ling): synth_filter.rs (synth_filter_inner SSE2/AVX/AVX2, float/float_64/fixed/fixed_64, norm20/21/clip23; j ASCENDING order not asm descending for bit-exactness; no FMA3). oracle_simd_synth 11 tests; crate exit 0."
   },
   {
    "c_file": "libavcodec/tak.c",
@@ -34262,7 +34262,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": "assembly kernel -> std::arch intrinsics"
+   "notes": "assembly kernel -> std::arch intrinsics wave-337 SIMD (Ling): mlpdsp.rs (mlp_filter_channel, mlp_rematrix_channel, mlp_pack_output SSE4.1/AVX2). oracle_simd_mlp 15 tests; crate exit 0."
   },
   {
    "c_file": "libavcodec/x86/mpegvideoencdsp.asm",
@@ -34415,7 +34415,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": "assembly kernel -> std::arch intrinsics"
+   "notes": "assembly kernel -> std::arch intrinsics wave-337 SIMD (Ling): synth_filter.rs (synth_filter_inner SSE2/AVX/AVX2, float/float_64/fixed/fixed_64, norm20/21/clip23; j ASCENDING order not asm descending for bit-exactness; no FMA3). oracle_simd_synth 11 tests; crate exit 0."
   },
   {
    "c_file": "libavcodec/x86/takdsp.asm",
