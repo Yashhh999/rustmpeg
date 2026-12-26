@@ -499,6 +499,14 @@ pub fn create_filter(spec: &str) -> Result<Box<dyn FilterInstance>, i32> {
         "asoftclip" => {
             Ok(crate::filters70::ASoftClipFilter::parse(args)? as Box<dyn FilterInstance>)
         }
+        "dcshift" => Ok(crate::filters71::DcShiftFilter::parse(args)? as Box<dyn FilterInstance>),
+        "extrastereo" => {
+            Ok(crate::filters71::ExtraStereoFilter::parse(args)? as Box<dyn FilterInstance>)
+        }
+        "apulsator" => {
+            Ok(crate::filters71::APulsatorFilter::parse(args)? as Box<dyn FilterInstance>)
+        }
+        "acrusher" => Ok(crate::filters71::ACrusherFilter::parse(args)? as Box<dyn FilterInstance>),
         "fps" | "setsar" | "settb" | "trim" | "atrim" => Err(-22),
         _ => Err(-22),
     }
