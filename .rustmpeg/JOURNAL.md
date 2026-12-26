@@ -4432,3 +4432,8 @@
 - [DONE] libavcodec/x86/svq1enc.asm, pngdsp.asm (+ C refs) -> rustmpeg-simd svq1encdsp.rs/pngdsp.rs. oracle_simd15 7 tests; crate exit 0 (48 lib + 174 oracle).
 - [DONE] image30 deep verification: PNG/jpeg2000/jpegxl-parse/prores_ks/qoi/hdr/dpx/pnm decode+encode byte-exact vs ffmpeg 9.1 (oracle_image30 14 tests). NO source bit-exactness bugs found. PNG/J2K encode not byte-identical to ffmpeg (different deflate/encoder decisions) - documented limits. Fixed oracle_image29.rs frame.plane(0) API.
 - Traps: svq1encdsp SSE2 16-bit-lane not bit-exact for full i16 domain -> AVX2 32-bit lanes; add_paeth_prediction scalar dispatch (SSSE3 bpp-dependent sequential); PNG encode fixed-deflate+min-sum-abs heuristic differs from ffmpeg.
+
+## wave-337 - Format-core 15 (os_support/id3v1/lcevc) (2026-12-27)
+- [DONE] libavformat/os_support.c (ff_gai_strerror), id3v1.c (FF_ID3V1_GENRE_STR[192] + parse), lcevc.c (v1 config record parse) -> rustmpeg-format-core. oracle_fmtcore15 4 gcc C-harness tests; crate exit 0.
+- Traps: ff_gai_strerror matches by numeric EAI code (Windows EAI_NODATA=11004 distinct from EAI_NONAME=11001); id3v1 get_string NUL/511-byte/trailing-space first_free_space semantics; lcevc v1 bit layout (version skip, profile/level, chroma/bitdepths, 32-bit w/h). os_support socket glue / id3v1 read integration / lcevc NALU path not ported (documented).
+- Fixed pre-existing oracle_fmtcore14.rs array length 16->15 compile error.

@@ -23471,7 +23471,7 @@
    "rust_module": "crates/rustmpeg-cli/src/ffprobe_fmt.rs (mp3_format_tags ID3v2 text subset)",
    "status": "DONE",
    "oracle": "KAT_PASS",
-   "notes": "Wave-17: ID3v2.3/v2.4 text frames -> format tags (title/artist/album/date/genre/track/.../encoder + TXXX); ID3v1/APEv2 not parsed."
+   "notes": "Wave-17: ID3v2.3/v2.4 text frames -> format tags (title/artist/album/date/genre/track/.../encoder + TXXX); ID3v1/APEv2 not parsed. wave-337 format-core 15: id3v1.rs pure-CPU subset port (os_support: ff_gai_strerror; id3v1: genre table+parse; lcevc: v1 config record). oracle_fmtcore15 gcc C-harness; crate exit 0. AVFormatContext/AVIO/socket/NALU integration not ported (documented)."
   },
   {
    "c_file": "libavformat/id3v2/reader.c",
@@ -23883,9 +23883,9 @@
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337 format-core 15: lcevc.rs pure-CPU subset port (os_support: ff_gai_strerror; id3v1: genre table+parse; lcevc: v1 config record). oracle_fmtcore15 gcc C-harness; crate exit 0. AVFormatContext/AVIO/socket/NALU integration not ported (documented)."
   },
   {
    "c_file": "libavformat/lcevcdec.c",
@@ -24927,9 +24927,9 @@
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337 format-core 15: os_support.rs pure-CPU subset port (os_support: ff_gai_strerror; id3v1: genre table+parse; lcevc: v1 config record). oracle_fmtcore15 gcc C-harness; crate exit 0. AVFormatContext/AVIO/socket/NALU integration not ported (documented)."
   },
   {
    "c_file": "libavformat/osq.c",
