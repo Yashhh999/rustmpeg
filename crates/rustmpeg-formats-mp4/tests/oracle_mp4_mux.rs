@@ -207,6 +207,7 @@ fn demux_all(data: &[u8]) -> (AVFormatContext, Vec<rustmpeg_util::AVPacket>) {
     // application is disabled, exactly like `ffmpeg -ignore_editlist 1`.
     let mut demux = MovDemuxer::with_options(MovDemuxOptions {
         ignore_editlist: true,
+        ..MovDemuxOptions::default()
     });
     let mut ctx = AVFormatContext::new("input");
     let mut io = MemoryIo::from_slice(data);

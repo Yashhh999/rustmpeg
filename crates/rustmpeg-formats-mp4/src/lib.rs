@@ -16,15 +16,23 @@
 //! For video, `mov_estimate_video_delay()` fills
 //! `AVCodecParameters.video_delay` and `mov_update_sample_durations()`
 //! recomputes sample durations in presentation order for VFR streams.
-//! Partial sync samples (`stps`), `sbgp` `rap ` groups and `sdtp`
-//! dependency bytes (disposable packets) are parsed as well. Multiple `stsd`
-//! sample descriptions are supported: every entry's extradata is retained,
-//! the primary extradata comes from the entry referenced by the first `stsc`
-//! entry (`pseudo_stream_id` / `last_stsd_index`), and switching sample
-//! descriptions emits `AV_PKT_DATA_NEW_EXTRADATA` on the packet. Packets are
-//! read through the rebuilt index only when an edit list is present; tracks
-//! without `elst` keep the legacy sample cursor. HEVC open-GOP key points are
-//! not modelled.
+//! Partial sync samples (`stps`), `sbgp` `rap ` and `sync` groups, `sgpd`
+//! `sync` entries and `sdtp` dependency bytes (disposable packets) are parsed
+//! as well. Multiple `stsd` sample descriptions are supported: every entry's
+//! extradata is retained, the primary extradata comes from the entry
+//! referenced by the first `stsc` entry (`pseudo_stream_id` /
+//! `last_stsd_index`), switching sample descriptions emits
+//! `AV_PKT_DATA_NEW_EXTRADATA` on the packet, a second `stsd` in the same
+//! track is rejected with `AVERROR_INVALIDDATA`, and
+//! `MovDemuxOptions::video_codec_id` selects the
+//! `AVFormatContext.video_codec_id` branch of `mov_skip_multiple_stsd()`.
+//! Packets are read through the rebuilt index only when an edit list is
+//! present; tracks without `elst` keep the legacy sample cursor.
+//! HEVC open-GOP key points (`build_open_gop_key_points()`) and seeking
+//! (`mov_seek_stream()`, `mov_read_seek()`, `mov_get_skip_samples()`,
+//! `can_seek_to_key_sample()`) are implemented through
+//! `MovDemuxer::read_seek_stream()` / `read_seek_file()` and the
+//! `InputFormat::read_seek()` trait method.
 
 #![forbid(unsafe_code)]
 

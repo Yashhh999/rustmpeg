@@ -14,6 +14,7 @@ fn mp4_mux_roundtrip_aac() {
     // timestamps (the edit-list application is covered by oracle_mov_extra7).
     let mut demux = MovDemuxer::with_options(MovDemuxOptions {
         ignore_editlist: true,
+        ..MovDemuxOptions::default()
     });
     let mut ctx = AVFormatContext::new("in.m4a");
     let mut io = MemoryIo::from_slice(&data);
