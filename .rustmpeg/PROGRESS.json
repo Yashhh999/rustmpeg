@@ -4632,9 +4632,9 @@
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337: verified complete (rustmpeg-codecs-image dvbsub_parser.rs, committed literal port); registered."
   },
   {
    "c_file": "libavcodec/dvbsubdec.c",
@@ -4659,9 +4659,9 @@
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337: verified complete (rustmpeg-codecs-image dvd_nav_parser.rs, committed literal port); registered."
   },
   {
    "c_file": "libavcodec/dvdata.c",
@@ -4695,9 +4695,9 @@
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337: verified complete (rustmpeg-codecs-image dvdsub_parser.rs, committed literal port); registered."
   },
   {
    "c_file": "libavcodec/dvdsubdec.c",
@@ -6909,9 +6909,9 @@
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337: verified complete (rustmpeg-codecs-image jpegxl_parser.rs, committed literal port); registered."
   },
   {
    "c_file": "libavcodec/jpegxs_parser.c",
