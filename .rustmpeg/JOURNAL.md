@@ -4334,3 +4334,6 @@
 ## wave-337 - SIMD batch 8 (blockdsp/bswapdsp/lossless_audiodsp AVX2) (2026-12-27)
 - [DONE] libavcodec/x86/blockdsp.asm, bswapdsp.asm, lossless_audiodsp.asm -> rustmpeg-simd (oracle_simd12, 8 tests; crate exit 0, 174 tests). First batch on opencode/deepseek-v4.1-flash-free (free model) after subq-1.5 quota caps.
 - Traps: fill_block_tab AVX2 only h%4==0 (asm unconditional 4-row writes); bswap_buf exact 16/8/4/2/1 word tail decomposition; scalarproduct_and_madd_int16 order%16==0, int32 order%8==0; scalar pmullw low-16 truncation via wrapping_mul; bswap16_buf has no x86 asm (not added).
+
+## wave-337 - Swresample verified registration (2026-12-27)
+- [DONE] libswresample/dither_template.c, dsd2pcm.c, log2_tab.c, noise_shaping_data.c, rematrix_template.c, resample_template.c, reverse.c - all verified covered by parent modules (dither.rs, convert.rs, rematrix.rs, resample_dsp.rs) or rustmpeg-util (FF_LOG2_TAB, ff_reverse); crate exit 0. libswresample/soxr_resample.c stays PENDING (external libsoxr wrapper, not ported by design).

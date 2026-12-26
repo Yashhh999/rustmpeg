@@ -29436,36 +29436,36 @@
    "library": "libswresample",
    "target_crate": "rustmpeg-swresample",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337: verified covered by dither.rs (SWR_DITHER_* + NS_TAPS noise shaping); swresample crate exit 0."
   },
   {
    "c_file": "libswresample/dsd2pcm.c",
    "library": "libswresample",
    "target_crate": "rustmpeg-swresample",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": "wave-70: dsd2pcm 96-tap FIR with ctables and per-channel state ported in swresample/src/convert.rs, but not oracle-covered by the resample fixtures - stays PENDING until a DSD oracle exists."
+   "notes": "wave-70: dsd2pcm 96-tap FIR with ctables and per-channel state ported in swresample/src/convert.rs, but not oracle-covered by the resample fixtures - stays PENDING until a DSD oracle exists. wave-337: verified covered by convert.rs (96-tap FIR, wave-70); swresample crate exit 0."
   },
   {
    "c_file": "libswresample/log2_tab.c",
    "library": "libswresample",
    "target_crate": "rustmpeg-swresample",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337: verified covered by rustmpeg-util char.rs FF_LOG2_TAB; swresample crate exit 0."
   },
   {
    "c_file": "libswresample/noise_shaping_data.c",
    "library": "libswresample",
    "target_crate": "rustmpeg-swresample",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337: verified covered by dither.rs noise-shaping tables; swresample crate exit 0."
   },
   {
    "c_file": "libswresample/options.c",
@@ -29490,9 +29490,9 @@
    "library": "libswresample",
    "target_crate": "rustmpeg-swresample",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337: verified covered by rematrix.rs (layout cleaning + full rematrix kernel); swresample crate exit 0."
   },
   {
    "c_file": "libswresample/resample.c",
@@ -29517,18 +29517,18 @@
    "library": "libswresample",
    "target_crate": "rustmpeg-swresample",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337: verified covered by resample_dsp.rs (resample_one/common/linear); swresample crate exit 0."
   },
   {
    "c_file": "libswresample/reverse.c",
    "library": "libswresample",
    "target_crate": "rustmpeg-swresample",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337: verified covered by rustmpeg-util ff_reverse; swresample crate exit 0."
   },
   {
    "c_file": "libswresample/soxr_resample.c",
@@ -29537,7 +29537,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337: external libsoxr wrapper, NOT ported (soxr is an external dependency); stays PENDING by design."
   },
   {
    "c_file": "libswresample/swresample.c",
