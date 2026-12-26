@@ -1,4 +1,4 @@
-﻿//! `rustmpeg-cli` library surface (parser + WAV transcode used by the
+//! `rustmpeg-cli` library surface (parser + WAV transcode used by the
 //! `ffmpeg` binary; `ffprobe` lands with formats wave).
 
 pub mod opts;
@@ -19,6 +19,9 @@ pub mod ffmpeg_hw;
 pub mod thread_queue;
 pub mod resman;
 pub mod avtextwriter;
+pub mod sync_queue;
+pub mod ffmpeg_sched;
+pub mod graphprint;
 
 pub use opts::{parse_commandline, ParseOutcome, ParsedCommand, parse_duration_us};
 
