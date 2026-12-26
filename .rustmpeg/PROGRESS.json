@@ -8045,7 +8045,7 @@
    "rust_module": "rustmpeg-codecs-video/src/mathtables.rs",
    "status": "DONE",
    "oracle": "PASS",
-   "notes": "wave-187: mathtables.rs - ff_log2_tab/ff_sqrt_tab/ff_square_tab/ff_crop_tab etc. (3195 values) match the compiled release/9.1 C dump. MAX_NEG_CROP = 1024, CONFIG_ME_CMP taken as enabled. Trap: ff_sqrt_tab is an approximation (neither floor nor round of 16*sqrt(i)) and ff_square_tab is symmetric around 255.5."
+   "notes": "wave-187: mathtables.rs - ff_log2_tab/ff_sqrt_tab/ff_square_tab/ff_crop_tab etc. (3195 values) match the compiled release/9.1 C dump. MAX_NEG_CROP = 1024, CONFIG_ME_CMP taken as enabled. Trap: ff_sqrt_tab is an approximation (neither floor nor round of 16*sqrt(i)) and ff_square_tab is symmetric around 255.5. wave-337 bitstream 3 (Ling): vlc_multi.rs (VLC_MULTI, vlc_multi_gen, ff_vlc_init_multi_from_lengths), bitstream_vlc.rs (read_vlc/read_vlc_multi BE/LE), mathops_extra.rs (ff_sqrt generic, FASTDIV, PACK_*, ff_sqrt_tab[256], ff_inverse[257]). oracle_bitstream3 9 tests (gcc verbatim C harness FNV 5d083b412955bd52 / 67b5e0717a842c76); crate exit 0 (78 tests)."
   },
   {
    "c_file": "libavcodec/mdec.c",
@@ -13778,7 +13778,7 @@
    "rust_module": "rustmpeg-bitstream/src/vlc.rs",
    "status": "DONE",
    "oracle": "KAT_PASS",
-   "notes": "wave-132 extension: vlc.rs now has the literal 9.1 build_table engine and full API - VLC_INIT flags (USE_STATIC, STATIC_OVERLONG, INPUT_LE, OUTPUT_LE, LE) with bitswap transforms, wrapped input views, ff_vlc_init_sparse_flags, ff_vlc_init_from_lengths_flags (offset, open-end lengths), static table builders, VlcInitState, ff_vlc_free, get_vlc2_le_depth. Oracle: 150 random codebooks x 300 symbols vs a prefix-tree walk, wrapped/LE/OUTPUT_LE trials, invalid cases. Note the pre-existing in-crate builder is NOT layout-identical to upstream (it allows 16-bit subtables at any level) though it decodes identically."
+   "notes": "wave-132 extension: vlc.rs now has the literal 9.1 build_table engine and full API - VLC_INIT flags (USE_STATIC, STATIC_OVERLONG, INPUT_LE, OUTPUT_LE, LE) with bitswap transforms, wrapped input views, ff_vlc_init_sparse_flags, ff_vlc_init_from_lengths_flags (offset, open-end lengths), static table builders, VlcInitState, ff_vlc_free, get_vlc2_le_depth. Oracle: 150 random codebooks x 300 symbols vs a prefix-tree walk, wrapped/LE/OUTPUT_LE trials, invalid cases. Note the pre-existing in-crate builder is NOT layout-identical to upstream (it allows 16-bit subtables at any level) though it decodes identically. wave-337 bitstream 3 (Ling): vlc_multi.rs (VLC_MULTI, vlc_multi_gen, ff_vlc_init_multi_from_lengths), bitstream_vlc.rs (read_vlc/read_vlc_multi BE/LE), mathops_extra.rs (ff_sqrt generic, FASTDIV, PACK_*, ff_sqrt_tab[256], ff_inverse[257]). oracle_bitstream3 9 tests (gcc verbatim C harness FNV 5d083b412955bd52 / 67b5e0717a842c76); crate exit 0 (78 tests)."
   },
   {
    "c_file": "libavcodec/vmdaudio.c",

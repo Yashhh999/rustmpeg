@@ -4470,3 +4470,8 @@
 - [DONE/PARTIAL] libavcodec/svq3.c -> svq3.rs. svq3_fate_watermark_pixel_exact FAILS: P2 (slice_num=2) MB(8,4) bitstream desync (residual-token edge case in svq3_decode_block / interleaved-golomb). 4 agents investigated; frames 0-1 exact, truncated-packets never panics. Test marked #[ignore] known limitation; re-enable when fixed.
 - Fixes applied: slice-header intra4x4_pred_mode reset matches upstream; frame-start ref_cache init j=-1..3; left-column inter fill-caches ref_cache left at frame-init value (upstream); local se_golomb workaround removed (bitstream crate golomb sign fixed wave-337).
 - Traps: SVQ3_DEBUG=1 gated per-MB/MV instrumentation left in svq3.rs (remove when green).
+
+## wave-337 - Bitstream 3 (vlc_multi/bitstream_vlc/mathops_extra) (2026-12-27)
+- [DONE] libavcodec/vlc.h+vlc.c (vlc_multi), bitstream_template.h (read_vlc/read_vlc_multi BE/LE), mathops.h+mathtables.c (ff_sqrt generic, FASTDIV, PACK_*, ff_sqrt_tab, ff_inverse) -> rustmpeg-bitstream vlc_multi.rs/bitstream_vlc.rs/mathops_extra.rs. oracle_bitstream3 9 tests (gcc verbatim C harness FNV); crate exit 0 (78 tests).
+- Traps: build_table MUTATES the VLCcode buffer in place (thread mutated buffer via vlc_finish_with_codes); multi->table_size never set upstream (root=1<<nb_bits); add_level i>=max pair loop can read buf[-1] (UB, guarded); ff_sqrt(0xFFFFFFFF)==65536 (Newton b*b wraps to 0); VLC_INIT_INPUT_LE ignored but OUTPUT_LE not; tests/golomb.c uses get_ue_golomb_long for EXTEND; AVLFG is MD5-seeded; VLC_MULTI_ELEM 8-byte union.
+- Fixed pre-existing failing test golomb::tests::interleaved_se_slow_path_sign (pattern was in buf[4..8] but impl reads show_bits_long(32) from bit 0 -> 0 cases; moved to buf[0..4]). The sign fix itself was correct.
