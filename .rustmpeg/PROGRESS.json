@@ -3428,7 +3428,7 @@
    "rust_module": "rustmpeg-codecs-video/src/cavs.rs (scalar DSP)",
    "status": "DONE",
    "oracle": "PASS",
-   "notes": "wave-66: CAVS (AVS1-P2 JiZhun) decoder (cavs.rs + cavs_tables.rs): arithmetic decoding, I/P/B incl. B-direct and B-symmetric, intra/inter MC, qpel, IDCT, deblocking with pre-deblock borders, DPB with low_delay reordering; JiZhun profile only (AVS+ PATCHWELCOME), always yuv420p. Oracle: FATE cavs.mpg (720x576) 170/170 output frames pixel-exact vs ffmpeg 9.1; 4-frame prefix embedded + parser/truncation/garbage tests. Traps: non-evaluated enum tables (mv_scan), luma_scan[1]=8 set in init, mv[7]/mv[19] un_mv init, filter advance quirks, DPB swap order, set_mvs C fallthrough."
+   "notes": "wave-66: CAVS (AVS1-P2 JiZhun) decoder (cavs.rs + cavs_tables.rs): arithmetic decoding, I/P/B incl. B-direct and B-symmetric, intra/inter MC, qpel, IDCT, deblocking with pre-deblock borders, DPB with low_delay reordering; JiZhun profile only (AVS+ PATCHWELCOME), always yuv420p. Oracle: FATE cavs.mpg (720x576) 170/170 output frames pixel-exact vs ffmpeg 9.1; 4-frame prefix embedded + parser/truncation/garbage tests. Traps: non-evaluated enum tables (mv_scan), luma_scan[1]=8 set in init, mv[7]/mv[19] un_mv init, filter advance quirks, DPB swap order, set_mvs C fallthrough. wave-337 SIMD (Ling): cavs_qpel.rs (cavs_qpel8 h/v2/v3/mc01 SSE2, 16-wide AVX2 extension; C ref is cavsdsp.c not cavspredict.c). oracle_simd_cavsqpel 10 tests + 64 gcc golden vectors; crate exit 0."
   },
   {
    "c_file": "libavcodec/cbrt_data.c",
@@ -33794,7 +33794,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": "assembly kernel -> std::arch intrinsics"
+   "notes": "assembly kernel -> std::arch intrinsics wave-337 SIMD (Ling): cavs_qpel.rs (cavs_qpel8 h/v2/v3/mc01 SSE2, 16-wide AVX2 extension; C ref is cavsdsp.c not cavspredict.c). oracle_simd_cavsqpel 10 tests + 64 gcc golden vectors; crate exit 0."
   },
   {
    "c_file": "libavcodec/x86/cavsidct.asm",
