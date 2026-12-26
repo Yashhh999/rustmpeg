@@ -4496,3 +4496,7 @@
 - [DONE] libavfilter/af_chorus.c (fltp multi-voice, EOF fade-out tail), af_flanger.c (dblp LFO-swept delay) -> rustmpeg-filter filters73.rs. oracle_filter73 9 tests (6 byte-exact vs ffmpeg 9.1 + Python reference); crate exit 0 (347 lib).
 - CORRECTED earlier over-rejection: chorus/flanger use av_samples_alloc_array_and_samples which ZEROES the buffer (av_samples_set_silence) -> byte-exact portable. The uninitialized-heap reject applies to av_malloc_array (vibrato) and ff_get_audio_buffer sliding windows (dynaudnorm/apsyclip/afftdn), NOT the zeroing allocator.
 - Traps: ff_generate_wave_table SIN/TRI FLT/DBL/S16/S32; MOD(a,b) single-conditional-subtract; rint/lrint ties-to-even; chorus output longer than input (EOF tail, drain with empty frame); flanger no EOF tail.
+
+## wave-337 - SIMD vc1dsp_loopfilter (2026-12-27)
+- [DONE] libavcodec/x86/vc1dsp_loopfilter.asm + vc1dsp.c -> rustmpeg-simd vc1dsp_loopfilter.rs (vc1_v/h_loop_filter4/8/16 SSE2/SSSE3/SSE4.1). oracle_simd_vc1lf 9 tests + gcc actual FFmpeg C 20k cases x 4 CPU levels SHA-256 identical; crate exit 0.
+- Traps: sequential-vs-parallel divergence at small strides (stride>=width for v4, >=8 for v8/v16/h; FFmpeg decoder always linesize>=16); pq i16 truncation (asm movd+pshuflw low 16 bits); SSSE3 psubb/psraw8/psignw sign trick relies on a0/clip in [-255,255]; group-of-4 gating lane 2 (lane 6 upper); TRANSPOSE4x4W ends SWAP 1,2; 16-wide = two sequential 8-wide calls.
