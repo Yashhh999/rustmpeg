@@ -4409,7 +4409,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337 SIMD (Ling): dnxhdenc.rs (get_pixels_8x4_sym SSE2/AVX2, get_pixels_8x4_sym_10bit, dnxhd_ssd_block SSE2 pmuludq/AVX2 pmulld; sign-extend to i32 before subtract to avoid i16-wrap). oracle_simd_dnxhdenc 20 tests; crate exit 0."
   },
   {
    "c_file": "libavcodec/dnxuc_parser.c",
@@ -33875,7 +33875,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": "assembly kernel -> std::arch intrinsics"
+   "notes": "assembly kernel -> std::arch intrinsics wave-337 SIMD (Ling): dnxhdenc.rs (get_pixels_8x4_sym SSE2/AVX2, get_pixels_8x4_sym_10bit, dnxhd_ssd_block SSE2 pmuludq/AVX2 pmulld; sign-extend to i32 before subtract to avoid i16-wrap). oracle_simd_dnxhdenc 20 tests; crate exit 0."
   },
   {
    "c_file": "libavcodec/x86/emms.asm",

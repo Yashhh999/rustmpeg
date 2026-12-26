@@ -4528,3 +4528,8 @@
 ## wave-337 - Raw mvdec (2026-12-27)
 - [DONE] libavformat/mvdec.c -> rustmpeg-formats-raw mvdec.rs (Silicon Graphics Movie). oracle_raw_mvdec 4 tests + 22 fixtures ffprobe-9.1 parity; crate exit 0.
 - Traps: ffprobe SAR uses ':' but time_base uses '/'; v2 audio never sets bits_per_coded_sample; av_dict_set empty value still creates entry; read_table double-skip quirk; EAGAIN once then EOF; v2 index audio pos, video pos+asize (wrapping u32); avpriv_set_pts_info swaps num/den.
+
+## wave-337 - SIMD dnxhdenc + flag-race issue (2026-12-27)
+- [DONE] libavcodec/x86/dnxhdenc.asm + dnxhdenc.c -> rustmpeg-simd dnxhdenc.rs. oracle_simd_dnxhdenc 20 tests; crate exit 0.
+- TEST-ISOLATION ISSUE: imdct36/v210enc put dispatch_respects_cpu_mask flag-mutation tests in the LIB-test binary, which race their own SIMD tests (11 failures). Fix: move flag-mutation tests to a SEPARATE integration-test binary (separate process), like dnxhdenc did.
+- Traps: SSD i16-wrap (d=65535, d^2>i32::MAX; sign-extend to i32 before subtract, SSE2 pmuludq); 10-bit raw byte memcpy (native-endian u16, no swap); mirror structure differs 8-bit vs 10-bit; copy_within for overlap; edition 2024 unsafe_op_in_unsafe_fn.
