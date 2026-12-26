@@ -4443,9 +4443,9 @@
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337 audio25: dolby_e_parser.rs literal port; oracle_audio25 5 tests; crate exit 0."
   },
   {
    "c_file": "libavcodec/dovi_rpu.c",
@@ -10412,7 +10412,7 @@
    "rust_module": "rustmpeg-codecs-image/src/pngdsp.rs",
    "status": "DONE",
    "oracle": "PASS",
-   "notes": "wave-172: image batch 21 (codecs-image) - oracle from upstream C compiled with gcc (no ffmpeg needed at test time). pngdsp.rs - add_bytes_l2 and PAETH byte-exact over 500 cases (bpp 1..8, w 0..40, row offsets). PAETH indexes before the rows (dst[i-bpp]/top[i-bpp]) - the API takes full buffers plus row positions. add_bytes_l2 uses the 64-bit pb_7f/pb_80 trick with native-endian words."
+   "notes": "wave-172: image batch 21 (codecs-image) - oracle from upstream C compiled with gcc (no ffmpeg needed at test time). pngdsp.rs - add_bytes_l2 and PAETH byte-exact over 500 cases (bpp 1..8, w 0..40, row offsets). PAETH indexes before the rows (dst[i-bpp]/top[i-bpp]) - the API takes full buffers plus row positions. add_bytes_l2 uses the 64-bit pb_7f/pb_80 trick with native-endian words. wave-337 SIMD batch 11 (iceman): svq1encdsp (ssd_int8_vs_int16 AVX2 32-bit lanes for full i16 bit-exactness), pngdsp (add_bytes_l2 SSE2/AVX2 paddb, add_paeth_prediction scalar dispatch) -> rustmpeg-simd; oracle_simd15 7 differential tests; crate exit 0 (48 lib + 174 oracle)."
   },
   {
    "c_file": "libavcodec/pngenc.c",
@@ -13137,9 +13137,9 @@
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337 audio25: ttaencdsp.rs literal port; oracle_audio25 5 tests; crate exit 0."
   },
   {
    "c_file": "libavcodec/ttmlenc.c",
@@ -34298,7 +34298,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": "assembly kernel -> std::arch intrinsics"
+   "notes": "assembly kernel -> std::arch intrinsics wave-337 SIMD batch 11 (iceman): svq1encdsp (ssd_int8_vs_int16 AVX2 32-bit lanes for full i16 bit-exactness), pngdsp (add_bytes_l2 SSE2/AVX2 paddb, add_paeth_prediction scalar dispatch) -> rustmpeg-simd; oracle_simd15 7 differential tests; crate exit 0 (48 lib + 174 oracle)."
   },
   {
    "c_file": "libavcodec/x86/proresdsp.asm",
@@ -34406,7 +34406,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": "assembly kernel -> std::arch intrinsics"
+   "notes": "assembly kernel -> std::arch intrinsics wave-337 SIMD batch 11 (iceman): svq1encdsp (ssd_int8_vs_int16 AVX2 32-bit lanes for full i16 bit-exactness), pngdsp (add_bytes_l2 SSE2/AVX2 paddb, add_paeth_prediction scalar dispatch) -> rustmpeg-simd; oracle_simd15 7 differential tests; crate exit 0 (48 lib + 174 oracle)."
   },
   {
    "c_file": "libavcodec/x86/synth_filter.asm",

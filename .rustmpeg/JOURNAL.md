@@ -4426,3 +4426,9 @@
 - [DONE] fftools/sync_queue.c (FfSyncQueue, module-namespaced to avoid ffmpeg_mux_init::SyncQueue collision), ffmpeg_sched.c (Scheduler graph/state + cooperative send/receive), graph/graphprint.c (28-section schema + text/mermaid printers) -> rustmpeg-cli. oracle_cli_sched_sync_graphprint; crate exit 0 (133 lib tests).
 - Limits: sync_queue cross-frame planar sample repacking returns EINVAL (safe fallback); ffmpeg_sched is a structural/semantic port (no worker threads/pthreads, cooperative single-threaded); graphprint ports section schema + feasible printers, not full ffmpeg-object introspection.
 - Traps: AVERROR_EAGAIN not exported as named const (used local averr(11)); keep ffmpeg_mux_init::SyncQueue separate from sync_queue::FfSyncQueue.
+
+## wave-337 - SIMD 11 + audio 25 + image 30 verification (2026-12-27)
+- [DONE] libavcodec/dolby_e_parser.c, ttaencdsp.c -> rustmpeg-codecs-audio (dolby_e_parser.rs, ttaencdsp.rs). oracle_audio25 5 tests; crate exit 0.
+- [DONE] libavcodec/x86/svq1enc.asm, pngdsp.asm (+ C refs) -> rustmpeg-simd svq1encdsp.rs/pngdsp.rs. oracle_simd15 7 tests; crate exit 0 (48 lib + 174 oracle).
+- [DONE] image30 deep verification: PNG/jpeg2000/jpegxl-parse/prores_ks/qoi/hdr/dpx/pnm decode+encode byte-exact vs ffmpeg 9.1 (oracle_image30 14 tests). NO source bit-exactness bugs found. PNG/J2K encode not byte-identical to ffmpeg (different deflate/encoder decisions) - documented limits. Fixed oracle_image29.rs frame.plane(0) API.
+- Traps: svq1encdsp SSE2 16-bit-lane not bit-exact for full i16 domain -> AVX2 32-bit lanes; add_paeth_prediction scalar dispatch (SSSE3 bpp-dependent sequential); PNG encode fixed-deflate+min-sum-abs heuristic differs from ffmpeg.
