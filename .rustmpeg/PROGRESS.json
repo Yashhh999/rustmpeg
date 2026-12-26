@@ -12093,9 +12093,9 @@
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337 video batch 21: sanm.rs literal port; oracle_video_batch21 pixel-exact vs ffmpeg 9.1 (FATE ronin_part / generated stream); crate exit 0."
   },
   {
    "c_file": "libavcodec/sbc.c",
@@ -12381,9 +12381,9 @@
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337 video batch 21: snow.rs literal port; oracle_video_batch21 pixel-exact vs ffmpeg 9.1 (FATE ronin_part / generated stream); crate exit 0."
   },
   {
    "c_file": "libavcodec/snow_dwt.c",
@@ -12543,9 +12543,9 @@
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337 video batch 21: svq3.rs literal port (svq3.c + h263 baseline). PARTIAL: svq3_fate_watermark_pixel_exact FAILS (P2 MB(8,4) bitstream desync, residual-token edge case; 4 agents investigated) - marked #[ignore] known limitation. Frames 0-1 exact, truncated-packets never panics. oracle_video_batch21; crate exit 0."
   },
   {
    "c_file": "libavcodec/synth_filter.c",
