@@ -1,0 +1,3 @@
+[stderr]
+trunc_index.ifv: End of file
+[rc=1]
