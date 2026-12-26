@@ -22,9 +22,13 @@
 use std::collections::VecDeque;
 
 use rustmpeg_codec_core::avcodec::{AV_EF_CRCCHECK, AV_EF_EXPLODE};
+use rustmpeg_codec_core::codec_desc::{
+    avcodec_descriptor_get, AV_CODEC_PROP_INTRA_ONLY,
+};
 use rustmpeg_codec_core::codec_id::*;
 use rustmpeg_format_core::avio::AvioRead;
 use rustmpeg_format_core::context::{discard, disposition, flags, InputFormat, AVFormatContext};
+use rustmpeg_format_core::format::media_type;
 use rustmpeg_util::crc::{av_crc_with, AvCrcId};
 use rustmpeg_util::{
     av_add_stable, av_mul_q, pkt_flag, AVPacket, AVRational, AVERROR_BUG, AVERROR_EOF,
@@ -1069,14 +1073,6 @@ impl InputFormat for OggDemuxer {
             }
             self.streams[idx].keyframe_seek = 0;
 
-            let pduration = self.streams[idx].pduration;
-            // compute_pkt_fields filling is skipped under AVFMT_FLAG_NOFILLIN.
-            let (pts, dts) = if ctx.flags & flags::NOFILLIN != 0 {
-                (pts, dts)
-            } else {
-                self.fill_timestamp(ctx, idx, pts, dts, pduration)
-            };
-
             let (pflags, pduration, replace, start_trimming, end_trimming) = {
                 let os = &self.streams[idx];
                 (
@@ -1121,6 +1117,27 @@ impl InputFormat for OggDemuxer {
             if let Some(ext) = self.streams[idx].new_extradata.take() {
                 self.streams[idx].new_extradata_size = 0;
                 pkt.side_data.push((AV_PKT_DATA_NEW_EXTRADATA, ext));
+            }
+
+            // read_frame_internal() runs compute_pkt_fields() after the
+            // demuxer returned the packet: the timestamp filling sees the
+            // post-`os->replace` NOPTS values (a new chained link restarts
+            // from the generic decode timestamp). It is skipped under
+            // AVFMT_FLAG_NOFILLIN.
+            if ctx.flags & flags::NOFILLIN == 0 {
+                let (filled_pts, filled_dts) =
+                    self.fill_timestamp(ctx, idx, pkt.pts, pkt.dts, pduration);
+                pkt.pts = filled_pts;
+                pkt.dts = filled_dts;
+
+                // compute_pkt_fields() marks intra-only codecs (all Ogg audio
+                // mappings) and DATA streams as key frames.
+                if ctx.streams[idx].codecpar.codec_type == media_type::DATA
+                    || avcodec_descriptor_get(ctx.streams[idx].codecpar.codec_id)
+                        .is_some_and(|d| d.props & AV_CODEC_PROP_INTRA_ONLY != 0)
+                {
+                    pkt.flags |= pkt_flag::KEY;
+                }
             }
 
             return Ok(pkt);
