@@ -4500,3 +4500,9 @@
 ## wave-337 - SIMD vc1dsp_loopfilter (2026-12-27)
 - [DONE] libavcodec/x86/vc1dsp_loopfilter.asm + vc1dsp.c -> rustmpeg-simd vc1dsp_loopfilter.rs (vc1_v/h_loop_filter4/8/16 SSE2/SSSE3/SSE4.1). oracle_simd_vc1lf 9 tests + gcc actual FFmpeg C 20k cases x 4 CPU levels SHA-256 identical; crate exit 0.
 - Traps: sequential-vs-parallel divergence at small strides (stride>=width for v4, >=8 for v8/v16/h; FFmpeg decoder always linesize>=16); pq i16 truncation (asm movd+pshuflw low 16 bits); SSSE3 psubb/psraw8/psignw sign trick relies on a0/clip in [-255,255]; group-of-4 gating lane 2 (lane 6 upper); TRANSPOSE4x4W ends SWAP 1,2; 16-wide = two sequential 8-wide calls.
+
+## wave-337 - SIMD rv34dsp + swscale 15 (format.c/graph.c/internal.rs) (2026-12-27)
+- [DONE] libavcodec/x86/rv34dsp.asm + rv34dsp.c -> rustmpeg-simd rv34dsp.rs. oracle_simd_rv34 17 tests; crate exit 0.
+- [DONE] libswscale/format.c (format.rs), graph.c (graph.rs), swscale_internal.h (internal.rs) -> rustmpeg-swscale. oracle_swscale 12 tests incl oracle_graph_byte_exact (677 fixtures through SwsGraph); crate exit 0 (67 lib). ops.c stays PENDING (CONFIG_UNSTABLE-only).
+- REAL BUG in rustmpeg-util av_cmp_q: upstream returns 0 for (0,0) vs (0,0) (the a.num==0&&b.num==0 branch); the port returns i32::MIN. Affects color-map classification (XYZ min_luma/max_luma=(0,0)). Worked around locally (av_cmp_q_c in internal.rs); util needs fixing.
+- Traps: packus_epi32->packus_epi16 wrong for clipping (use packs_epi32 then packus_epi16); noround truncates not saturates (pshufb low 16 bits); idct_add zeroes coeffs, noround does not; rv34 asm 16-bit saturation not bit-exact vs C (widen to 32-bit); av_cmp_q NaN; frame_shift must share original Rc for y==0; YUVJ enum ids 12/138/13/14/32.

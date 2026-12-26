@@ -12005,7 +12005,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337 SIMD (Ling): rv34dsp.rs (rv34_idct_add SSE4.1, idct_dc_add SSE2, inv_transform_dc_noround SSE2, inv_transform_noround SSE4.1 added; widens to 32-bit lanes to match C not asm paddsw/pmullw). oracle_simd_rv34 17 tests; crate exit 0."
   },
   {
    "c_file": "libavcodec/rv40.c",
@@ -29787,9 +29787,9 @@
    "library": "libswscale",
    "target_crate": "rustmpeg-swscale",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": " wave-337 swscale 13: XYZ12LE/BE support (xyz.rs, gamma 2.6/2.2 matrices, xyz12_to_rgb48/rgb48_to_xyz12, same-endian RGB48 pipeline mapping); 13 new byte-exact fixtures (677 total). RGBAF32/GBRAP32 have no upstream swscale I/O (skipped); GBRPF16/GBRAPF16 input-only upstream."
+   "notes": " wave-337 swscale 13: XYZ12LE/BE support (xyz.rs, gamma 2.6/2.2 matrices, xyz12_to_rgb48/rgb48_to_xyz12, same-endian RGB48 pipeline mapping); 13 new byte-exact fixtures (677 total). RGBAF32/GBRAP32 have no upstream swscale I/O (skipped); GBRPF16/GBRAPF16 input-only upstream. wave-337 swscale 15 (Ling): format.rs literal port (default build; ops.c CONFIG_UNSTABLE-only not ported). oracle_swscale 12 tests incl oracle_graph_byte_exact (677 fixtures through SwsGraph); crate exit 0 (67 lib)."
   },
   {
    "c_file": "libswscale/framepool.c",
@@ -29814,9 +29814,9 @@
    "library": "libswscale",
    "target_crate": "rustmpeg-swscale",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337 swscale 15 (Ling): graph.rs literal port (default build; ops.c CONFIG_UNSTABLE-only not ported). oracle_swscale 12 tests incl oracle_graph_byte_exact (677 fixtures through SwsGraph); crate exit 0 (67 lib)."
   },
   {
    "c_file": "libswscale/half2float.c",
@@ -34334,7 +34334,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": "assembly kernel -> std::arch intrinsics"
+   "notes": "assembly kernel -> std::arch intrinsics wave-337 SIMD (Ling): rv34dsp.rs (rv34_idct_add SSE4.1, idct_dc_add SSE2, inv_transform_dc_noround SSE2, inv_transform_noround SSE4.1 added; widens to 32-bit lanes to match C not asm paddsw/pmullw). oracle_simd_rv34 17 tests; crate exit 0."
   },
   {
    "c_file": "libavcodec/x86/rv40dsp.asm",
