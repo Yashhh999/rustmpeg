@@ -1,0 +1,3 @@
+[stderr]
+cine_eof_offsets.cine: Invalid data found when processing input
+[rc=1]

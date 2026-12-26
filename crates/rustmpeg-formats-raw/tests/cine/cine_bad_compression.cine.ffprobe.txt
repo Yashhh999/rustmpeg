@@ -1,0 +1,5 @@
+[stderr]
+[cine @ 000001c5f73b3640] unknown bitmap compression is not implemented. Update your FFmpeg version to the newest one from Git. If the problem still occurs, it means that your file has a feature which has not been implemented.
+[cine @ 000001c5f73b3640] If you want to help, upload a sample of this file to https://streams.videolan.org/upload/ and contact the ffmpeg-devel mailing list. (ffmpeg-devel@ffmpeg.org)
+cine_bad_compression.cine: Invalid data found when processing input
+[rc=1]

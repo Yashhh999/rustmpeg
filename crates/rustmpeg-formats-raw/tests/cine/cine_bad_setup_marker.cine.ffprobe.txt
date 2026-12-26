@@ -1,0 +1,3 @@
+[stderr]
+cine_bad_setup_marker.cine: Invalid data found when processing input
+[rc=1]

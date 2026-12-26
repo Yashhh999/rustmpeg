@@ -1,0 +1,3 @@
+[stderr]
+cine_bad_planes.cine: Invalid data found when processing input
+[rc=1]

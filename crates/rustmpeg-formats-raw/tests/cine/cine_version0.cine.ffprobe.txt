@@ -1,0 +1,5 @@
+[stderr]
+[cine @ 0000022a73ea4340] unknown version 0 is not implemented. Update your FFmpeg version to the newest one from Git. If the problem still occurs, it means that your file has a feature which has not been implemented.
+[cine @ 0000022a73ea4340] If you want to help, upload a sample of this file to https://streams.videolan.org/upload/ and contact the ffmpeg-devel mailing list. (ffmpeg-devel@ffmpeg.org)
+cine_version0.cine: Invalid data found when processing input
+[rc=1]
