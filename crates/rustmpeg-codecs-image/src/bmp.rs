@@ -38,8 +38,10 @@ use rustmpeg_util::pixfmt::*;
 use rustmpeg_util::*;
 use std::collections::VecDeque;
 
-/// `AV_PIX_FMT_BGR0` (121) — not exported as a const by `rustmpeg-util`.
+/// Not exported as named consts by `rustmpeg-util`; keep local.
 const AV_PIX_FMT_BGR0: i32 = 121;
+const AV_PIX_FMT_RGB0: i32 = 119;
+const AV_PIX_FMT_0BGR: i32 = 120;
 
 /// `BiCompression` values (libavcodec/bmp.h).
 pub const BMP_RGB: u32 = 0;
@@ -122,9 +124,29 @@ impl BmpDecoder {
         } else {
             BMP_RGB
         };
-        if comp != BMP_RGB {
-            // Subset: BITFIELDS/RLE4/RLE8 unsupported (upstream decodes them).
+        if comp != BMP_RGB && comp != BMP_BITFIELDS {
+            // RLE4/RLE8 unsupported (upstream decodes them via msrle).
             return Err(AVERROR_INVALIDDATA);
+        }
+
+        let mut rgb = [0u32; 3];
+        let mut alpha_mask: u32 = 0;
+        if comp == BMP_BITFIELDS {
+            // Upstream: after comp, buf += 20 then read 3 masks; if ihsize > 40 read alpha.
+            // Masks are at file offset 14 + 40 = 54 for BITMAPINFOHEADER-family headers.
+            let mask_off = 14 + 40;
+            if data.len() < mask_off + 12 {
+                return Err(AVERROR_INVALIDDATA);
+            }
+            rgb[0] = le32(data, mask_off)?;
+            rgb[1] = le32(data, mask_off + 4)?;
+            rgb[2] = le32(data, mask_off + 8)?;
+            if ihsize > 40 {
+                if data.len() < mask_off + 16 {
+                    return Err(AVERROR_INVALIDDATA);
+                }
+                alpha_mask = le32(data, mask_off + 12)?;
+            }
         }
 
         // ff_set_dimensions(avctx, width, abs(height))
@@ -135,8 +157,41 @@ impl BmpDecoder {
         let pal_present = hsize > ihsize + 14;
 
         let pix_fmt: i32 = match depth {
-            32 => AV_PIX_FMT_BGRA,
+            32 => {
+                if comp == BMP_BITFIELDS {
+                    if rgb[0] == 0xFF000000 && rgb[1] == 0x00FF0000 && rgb[2] == 0x0000FF00 {
+                        if alpha_mask != 0 { AV_PIX_FMT_ABGR } else { AV_PIX_FMT_0BGR }
+                    } else if rgb[0] == 0x00FF0000 && rgb[1] == 0x0000FF00 && rgb[2] == 0x000000FF {
+                        if alpha_mask != 0 { AV_PIX_FMT_BGRA } else { AV_PIX_FMT_BGR0 }
+                    } else if rgb[0] == 0x0000FF00 && rgb[1] == 0x00FF0000 && rgb[2] == 0xFF000000 {
+                        if alpha_mask != 0 { AV_PIX_FMT_ARGB } else { AV_PIX_FMT_0RGB }
+                    } else if rgb[0] == 0x000000FF && rgb[1] == 0x0000FF00 && rgb[2] == 0x00FF0000 {
+                        if alpha_mask != 0 { AV_PIX_FMT_RGBA } else { AV_PIX_FMT_RGB0 }
+                    } else {
+                        return Err(AVERROR_INVALIDDATA);
+                    }
+                } else {
+                    AV_PIX_FMT_BGRA
+                }
+            }
             24 => AV_PIX_FMT_BGR24,
+            16 => {
+                if comp == BMP_RGB {
+                    AV_PIX_FMT_RGB555LE
+                } else if comp == BMP_BITFIELDS {
+                    if rgb[0] == 0xF800 && rgb[1] == 0x07E0 && rgb[2] == 0x001F {
+                        AV_PIX_FMT_RGB565LE
+                    } else if rgb[0] == 0x7C00 && rgb[1] == 0x03E0 && rgb[2] == 0x001F {
+                        AV_PIX_FMT_RGB555LE
+                    } else if rgb[0] == 0x0F00 && rgb[1] == 0x00F0 && rgb[2] == 0x000F {
+                        AV_PIX_FMT_RGB444LE
+                    } else {
+                        return Err(AVERROR_INVALIDDATA);
+                    }
+                } else {
+                    return Err(AVERROR_INVALIDDATA);
+                }
+            }
             8 => {
                 if pal_present {
                     AV_PIX_FMT_PAL8
@@ -207,6 +262,13 @@ impl BmpDecoder {
             match depth {
                 8 | 24 | 32 => {
                     let row_bytes = w * (usize::from(depth) / 8);
+                    let src = data
+                        .get(src_off..src_off + row_bytes)
+                        .ok_or(AVERROR_INVALIDDATA)?;
+                    out[dst_off..dst_off + row_bytes].copy_from_slice(src);
+                }
+                16 => {
+                    let row_bytes = w * 2;
                     let src = data
                         .get(src_off..src_off + row_bytes)
                         .ok_or(AVERROR_INVALIDDATA)?;
