@@ -22002,18 +22002,18 @@
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": " wave-333: read_seek2 (full C callback: stream_index/min_ts/ts/max_ts/flags incl. AVSEEK_FLAG_BYTE/FRAME) wired on every queue demuxer; shared queue_seek + c_str_eq (strcmp) + clear (ff_subtitles_queue_clean) in srt::subtitles; new seek.rs (SubtitleSeekFormat vtable, av_seek_frame/avformat_seek_file/read_seek_time drivers, SeekIoAvio/AvioSeek adapters); read_trailer calls ff_subtitles_queue_clean. The InputFormat::read_seek shorthand keeps the FULL window (i64::MIN..i64::MAX) matching ffprobe -read_intervals' avformat_seek_file(s,-1,-INT64_MAX,ts,INT64_MAX,0) - verified against real ffprobe 9.1 (seek to last pts lands on the entry before, not ERANGE). oracle_subs_b last-seek now asserts an independent C transcription (reference_full_window_index). Whole crate exit 0 (233 tests)."
+   "notes": " wave-333: read_seek2 (full C callback: stream_index/min_ts/ts/max_ts/flags incl. AVSEEK_FLAG_BYTE/FRAME) wired on every queue demuxer; shared queue_seek + c_str_eq (strcmp) + clear (ff_subtitles_queue_clean) in srt::subtitles; new seek.rs (SubtitleSeekFormat vtable, av_seek_frame/avformat_seek_file/read_seek_time drivers, SeekIoAvio/AvioSeek adapters); read_trailer calls ff_subtitles_queue_clean. The InputFormat::read_seek shorthand keeps the FULL window (i64::MIN..i64::MAX) matching ffprobe -read_intervals' avformat_seek_file(s,-1,-INT64_MAX,ts,INT64_MAX,0) - verified against real ffprobe 9.1 (seek to last pts lands on the entry before, not ERANGE). oracle_subs_b last-seek now asserts an independent C transcription (reference_full_window_index). Whole crate exit 0 (233 tests). wave-337: verified complete (aqtitle.rs in rustmpeg-formats-subs, read_seek2 wired wave-333); subs crate exit 0 (233 tests)."
   },
   {
    "c_file": "libavformat/argo_asf.c",
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337: verified complete (argo_asf.rs Argo ASF demuxer in rustmpeg-formats-raw); raw crate exit 0 (66 test binaries)."
   },
   {
    "c_file": "libavformat/argo_brp.c",
@@ -22776,9 +22776,9 @@
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337: verified complete (dvbsub.rs DVB subtitle demuxer in rustmpeg-formats-subs); subs crate exit 0 (233 tests)."
   },
   {
    "c_file": "libavformat/dvbtxt.c",
@@ -24486,9 +24486,9 @@
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": " wave-333: read_seek2 (full C callback: stream_index/min_ts/ts/max_ts/flags incl. AVSEEK_FLAG_BYTE/FRAME) wired on every queue demuxer; shared queue_seek + c_str_eq (strcmp) + clear (ff_subtitles_queue_clean) in srt::subtitles; new seek.rs (SubtitleSeekFormat vtable, av_seek_frame/avformat_seek_file/read_seek_time drivers, SeekIoAvio/AvioSeek adapters); read_trailer calls ff_subtitles_queue_clean. The InputFormat::read_seek shorthand keeps the FULL window (i64::MIN..i64::MAX) matching ffprobe -read_intervals' avformat_seek_file(s,-1,-INT64_MAX,ts,INT64_MAX,0) - verified against real ffprobe 9.1 (seek to last pts lands on the entry before, not ERANGE). oracle_subs_b last-seek now asserts an independent C transcription (reference_full_window_index). Whole crate exit 0 (233 tests)."
+   "notes": " wave-333: read_seek2 (full C callback: stream_index/min_ts/ts/max_ts/flags incl. AVSEEK_FLAG_BYTE/FRAME) wired on every queue demuxer; shared queue_seek + c_str_eq (strcmp) + clear (ff_subtitles_queue_clean) in srt::subtitles; new seek.rs (SubtitleSeekFormat vtable, av_seek_frame/avformat_seek_file/read_seek_time drivers, SeekIoAvio/AvioSeek adapters); read_trailer calls ff_subtitles_queue_clean. The InputFormat::read_seek shorthand keeps the FULL window (i64::MIN..i64::MAX) matching ffprobe -read_intervals' avformat_seek_file(s,-1,-INT64_MAX,ts,INT64_MAX,0) - verified against real ffprobe 9.1 (seek to last pts lands on the entry before, not ERANGE). oracle_subs_b last-seek now asserts an independent C transcription (reference_full_window_index). Whole crate exit 0 (233 tests). wave-337: verified complete (mpsub.rs in rustmpeg-formats-subs, read_seek2 wired wave-333); subs crate exit 0 (233 tests)."
   },
   {
    "c_file": "libavformat/msf.c",
@@ -25152,9 +25152,9 @@
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337: verified complete (rawvideo.rs raw video demuxer in rustmpeg-formats-raw); raw crate exit 0 (66 test binaries)."
   },
   {
    "c_file": "libavformat/rcwtdec.c",
@@ -26268,9 +26268,9 @@
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": " wave-333: read_seek2 (full C callback: stream_index/min_ts/ts/max_ts/flags incl. AVSEEK_FLAG_BYTE/FRAME) wired on every queue demuxer; shared queue_seek + c_str_eq (strcmp) + clear (ff_subtitles_queue_clean) in srt::subtitles; new seek.rs (SubtitleSeekFormat vtable, av_seek_frame/avformat_seek_file/read_seek_time drivers, SeekIoAvio/AvioSeek adapters); read_trailer calls ff_subtitles_queue_clean. The InputFormat::read_seek shorthand keeps the FULL window (i64::MIN..i64::MAX) matching ffprobe -read_intervals' avformat_seek_file(s,-1,-INT64_MAX,ts,INT64_MAX,0) - verified against real ffprobe 9.1 (seek to last pts lands on the entry before, not ERANGE). oracle_subs_b last-seek now asserts an independent C transcription (reference_full_window_index). Whole crate exit 0 (233 tests)."
+   "notes": " wave-333: read_seek2 (full C callback: stream_index/min_ts/ts/max_ts/flags incl. AVSEEK_FLAG_BYTE/FRAME) wired on every queue demuxer; shared queue_seek + c_str_eq (strcmp) + clear (ff_subtitles_queue_clean) in srt::subtitles; new seek.rs (SubtitleSeekFormat vtable, av_seek_frame/avformat_seek_file/read_seek_time drivers, SeekIoAvio/AvioSeek adapters); read_trailer calls ff_subtitles_queue_clean. The InputFormat::read_seek shorthand keeps the FULL window (i64::MIN..i64::MAX) matching ffprobe -read_intervals' avformat_seek_file(s,-1,-INT64_MAX,ts,INT64_MAX,0) - verified against real ffprobe 9.1 (seek to last pts lands on the entry before, not ERANGE). oracle_subs_b last-seek now asserts an independent C transcription (reference_full_window_index). Whole crate exit 0 (233 tests). wave-337: verified complete (stl.rs in rustmpeg-formats-subs, read_seek2 wired wave-333); subs crate exit 0 (233 tests)."
   },
   {
    "c_file": "libavformat/subfile.c",

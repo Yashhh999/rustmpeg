@@ -4326,3 +4326,7 @@
 
 ## wave-335 - Audio codecs batch 23: EAC3 encoder + AC-4 parser + Opus parser (2026-12-24)
 - [DONE] libavcodec/eac3enc.c + eac3_data.c -> Eac3Encoder (eac3enc.rs): byte-identical packets vs ffmpeg 9.1 eac3 (mono 44.1k 96k, stereo 48k 192k/4000k 1blk, 5.1 448k). libavcodec/ac4_parser.c -> Ac4Parser (FATE ac4 samples incl. crc-bad/gap-fail error paths). libavcodec/opus/parser.c -> OpusParser (MPEG-TS PES chunks -> byte-identical packets + 48kHz durations). oracle_audio_batch23; whole crate exit 0 (90 test binaries). Agent hit credit limit after finishing but before reporting; verified green on arrival.
+
+## wave-337 - Verified registration of already-ported demuxers (2026-12-27)
+- [DONE] libavformat/aqtitledec.c, mpsubdec.c, stldec.c, dvbsub.c (rustmpeg-formats-subs, exit 0 / 233 tests) and libavformat/argo_asf.c, rawvideodec.c (rustmpeg-formats-raw, exit 0 / 66 test binaries). These modules were ported in earlier waves but left PENDING; verified green and registered.
+- Model situation: openrouter/subquadratic/subq-savant-1.5 caps at ~3 in-flight requests (format-core/filter agents rejected with "exceed available credits given in-flight requests"); opencode-go/subq-savant-1.5 hit its monthly limit; bare subq/ alias does not exist. Scaling the swarm with opencode/deepseek-v4.1-flash-free (free, unlimited) instead.
