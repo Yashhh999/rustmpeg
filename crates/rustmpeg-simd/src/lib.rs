@@ -27,7 +27,9 @@ pub mod mpegvideoencdsp;
 pub mod pixblockdsp;
 pub mod pixelops;
 pub mod pixelutils;
+pub mod pngdsp;
 pub mod range_convert;
+pub mod svq1encdsp;
 pub mod takdsp;
 pub mod ttadsp;
 pub mod videodsp;
@@ -104,3 +106,7 @@ pub use takdsp::{
     decorrelate_sm, decorrelate_sm_scalar, decorrelate_sr, decorrelate_sr_scalar,
 };
 pub use ttadsp::{filter_process, filter_process_scalar};
+pub use pngdsp::{
+    add_bytes_l2, add_bytes_l2_scalar, add_paeth_prediction, add_paeth_prediction_scalar,
+};
+pub use svq1encdsp::{ssd_int8_vs_int16, ssd_int8_vs_int16_scalar};

@@ -885,6 +885,12 @@ impl DolbyEDecoder {
 
     /* ------------------------------ header ------------------------------- */
 
+    /// `ff_dolby_e_parse_header()` (public wrapper for parser use).
+    pub fn parse_header_info(&mut self, buf: &[u8]) -> Result<(usize, i32), i32> {
+        self.parse_header(buf)?;
+        Ok((self.metadata.nb_channels, self.metadata.sample_rate))
+    }
+
     /// `ff_dolby_e_parse_header()`.
     fn parse_header(&mut self, buf: &[u8]) -> Result<(), i32> {
         if buf.len() < 3 {

@@ -1,4 +1,4 @@
-﻿//! Oracle tests for image codec gaps (BMP 16-bit/bitfields decode, PCX decode smoke).
+//! Oracle tests for image codec gaps (BMP 16-bit/bitfields decode, PCX decode smoke).
 //! Uses system ffmpeg 9.1 on PATH as oracle.
 
 use rustmpeg_codecs_image::bmp::decode_bmp;
@@ -49,7 +49,7 @@ fn ffmpeg_decode_raw(ffmpeg: &Path, input: &Path, out: &Path, pix_fmt: &str) -> 
 fn tight(frame: &rustmpeg_util::AVFrame, row_bytes: usize) -> Vec<u8> {
     let h = frame.height as usize;
     let ls = frame.linesize[0] as usize;
-    let data = frame.data[0].as_ref().unwrap().as_slice();
+    let data = frame.plane(0);
     let mut out = Vec::with_capacity(h * row_bytes);
     for y in 0..h {
         out.extend_from_slice(&data[y * ls..y * ls + row_bytes]);
