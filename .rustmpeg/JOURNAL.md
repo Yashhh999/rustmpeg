@@ -4340,3 +4340,6 @@
 
 ## wave-337 - Registry gap fix: wave-329 blockdsp/bswapdsp/videodsp (2026-12-27)
 - [DONE] libavcodec/blockdsp.c, bswapdsp.c, videodsp.c were committed green in wave-329 (oracle_core8) but the PROGRESS.json marks were never applied (JOURNAL said DONE, registry said PENDING). Corrected now; verified the codec-core crate is green.
+
+## wave-337 - Registry gap fix: raw/wav/asf demuxers (2026-12-27)
+- [DONE] libavformat/act.c, binka.c, fsb.c, hxvs.c, lmlm4.c, sierravmd.c (rustmpeg-formats-raw, exit 0 / 66 binaries), libavformat/spdif.c (rustmpeg-formats-wav, exit 0), libavformat/xwma.c (rustmpeg-formats-asf, exit 0). Modules were ported earlier but left PENDING; verified green and registered. Audit found ~116 name-match candidates; the rest are tests/arch/name-coincidences or need per-module verification (left PENDING).

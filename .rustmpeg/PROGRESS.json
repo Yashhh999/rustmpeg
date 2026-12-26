@@ -21750,9 +21750,9 @@
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337: verified complete (rustmpeg-formats-raw act.rs, literal port); crate exit 0."
   },
   {
    "c_file": "libavformat/adp.c",
@@ -22317,9 +22317,9 @@
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337: verified complete (rustmpeg-formats-raw binka.rs, literal port); crate exit 0."
   },
   {
    "c_file": "libavformat/bintext.c",
@@ -23064,9 +23064,9 @@
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": "wave-278: FSB/FMOD sample-bank demuxer (formats-raw/src/fsb.rs): FSB3/FSB4 headers, PCM/IMA/PSX/THP/XMA2. 9 fixtures match ffprobe 9.1. Traps: ADPCM_THP's interleave does not check EOF so C yields one extra all-zero packet at exact end-of-file (sticky eof modelled); FSB3 THP extradata is read at absolute 0x68 without restoring the cursor (FSB4: 0x80); FSB4's format word is big-endian. Limit: FSB4 XMA2 has no ffprobe oracle (zeroed extradata rejected by the decoder) - unit-tested."
+   "notes": "wave-278: FSB/FMOD sample-bank demuxer (formats-raw/src/fsb.rs): FSB3/FSB4 headers, PCM/IMA/PSX/THP/XMA2. 9 fixtures match ffprobe 9.1. Traps: ADPCM_THP's interleave does not check EOF so C yields one extra all-zero packet at exact end-of-file (sticky eof modelled); FSB3 THP extradata is read at absolute 0x68 without restoring the cursor (FSB4: 0x80); FSB4's format word is big-endian. Limit: FSB4 XMA2 has no ffprobe oracle (zeroed extradata rejected by the decoder) - unit-tested. wave-337: verified complete (rustmpeg-formats-raw fsb.rs, literal port); crate exit 0."
   },
   {
    "c_file": "libavformat/ftp.c",
@@ -23379,9 +23379,9 @@
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": "wave-278: HXVS/HXVF IP-camera demuxer (formats-raw/src/hxvs.rs): 5 fixtures match ffprobe 9.1. Traps: the HXFI table sits at size-200016 and its duration word lands in the VIDEO stream; start_time comes from the first indexed frame, not the first frame in file order; HXAF bytes include a 4-byte fake start code (bytes -= 4, 8 skipped after the timestamp). Limits: index entries are not stored (AVStream has no index array) - build_index effects (duration/start_time) and error checks are reproduced; hxvs_full's ffprobe probe score (52, truncated window) differs from the full-buffer 100."
+   "notes": "wave-278: HXVS/HXVF IP-camera demuxer (formats-raw/src/hxvs.rs): 5 fixtures match ffprobe 9.1. Traps: the HXFI table sits at size-200016 and its duration word lands in the VIDEO stream; start_time comes from the first indexed frame, not the first frame in file order; HXAF bytes include a 4-byte fake start code (bytes -= 4, 8 skipped after the timestamp). Limits: index entries are not stored (AVStream has no index array) - build_index effects (duration/start_time) and error checks are reproduced; hxvs_full's ffprobe probe score (52, truncated window) differs from the full-buffer 100. wave-337: verified complete (rustmpeg-formats-raw hxvs.rs, literal port); crate exit 0."
   },
   {
    "c_file": "libavformat/iamf.c",
@@ -24009,9 +24009,9 @@
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337: verified complete (rustmpeg-formats-raw lmlm4.rs, literal port); crate exit 0."
   },
   {
    "c_file": "libavformat/loasdec.c",
@@ -26106,9 +26106,9 @@
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337: verified complete (rustmpeg-formats-raw sierravmd.rs, literal port); crate exit 0."
   },
   {
    "c_file": "libavformat/siff.c",
@@ -26205,9 +26205,9 @@
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337: verified complete (rustmpeg-formats-wav spdif.rs, literal port); crate exit 0."
   },
   {
    "c_file": "libavformat/spdifdec.c",
@@ -27303,9 +27303,9 @@
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337: verified complete (rustmpeg-formats-asf xwma.rs, literal port); crate exit 0."
   },
   {
    "c_file": "libavformat/yop.c",
