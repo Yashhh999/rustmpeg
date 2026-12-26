@@ -1,0 +1,4 @@
+[rc=1]
+[stderr]
+[swf @ 000001cbfa332bc0] invalid bitmap format 2, skipped
+bfl_badfmt.swf: End of file

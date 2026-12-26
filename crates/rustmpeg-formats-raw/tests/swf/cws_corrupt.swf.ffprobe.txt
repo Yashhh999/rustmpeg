@@ -1,0 +1,3 @@
+[rc=1]
+[stderr]
+cws_corrupt.swf: End of file

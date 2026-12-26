@@ -1,0 +1,3 @@
+[rc=1]
+[stderr]
+bfl_trunc.swf: End of file
