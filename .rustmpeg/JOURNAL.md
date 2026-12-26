@@ -4437,3 +4437,7 @@
 - [DONE] libavformat/os_support.c (ff_gai_strerror), id3v1.c (FF_ID3V1_GENRE_STR[192] + parse), lcevc.c (v1 config record parse) -> rustmpeg-format-core. oracle_fmtcore15 4 gcc C-harness tests; crate exit 0.
 - Traps: ff_gai_strerror matches by numeric EAI code (Windows EAI_NODATA=11004 distinct from EAI_NONAME=11001); id3v1 get_string NUL/511-byte/trailing-space first_free_space semantics; lcevc v1 bit layout (version skip, profile/level, chroma/bitdepths, 32-bit w/h). os_support socket glue / id3v1 read integration / lcevc NALU path not ported (documented).
 - Fixed pre-existing oracle_fmtcore14.rs array length 16->15 compile error.
+
+## wave-337 - Filter 71 (dcshift/extrastereo/apulsator/acrusher) (2026-12-27)
+- [DONE] libavfilter/af_dcshift.c (s32p), af_extrastereo.c (flt stereo), af_apulsator.c (dbl stereo, LFO modes), af_acrusher.c (dbl, lin/log bit+LFO+sample reduction) -> rustmpeg-filter filters71.rs. oracle_filters71 8 byte-exact tests vs ffmpeg 9.1; crate exit 0.
+- Traps: acrusher log mode 1-ulp libm variance on complex cases (pinned default-log + linear byte-exact); asupercut/asubboost/aemphasis/vibrato/flanger/chorus use uninitialized C heap state -> not byte-exact oracle-stable (rejected); extrastereo/apulsator stereo-only; packed vs planar per C.

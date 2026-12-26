@@ -16289,7 +16289,7 @@
    "rust_module": "rustmpeg-filter/src/filters58.rs",
    "status": "DONE",
    "oracle": "PASS",
-   "notes": "wave-189: filter batch 58 (filters58.rs, audio) - 8 oracle tests byte-exact with -cpuflags 0 -filter_threads 1 (whole raw stream; drmeter also compares its log values). No template/arch DSP exists for these. acrusher: level_in/out, bits 1..64, mix, mode lin/log, dc, aa, samples, lfo, lforange, lforate; dbl."
+   "notes": "wave-189: filter batch 58 (filters58.rs, audio) - 8 oracle tests byte-exact with -cpuflags 0 -filter_threads 1 (whole raw stream; drmeter also compares its log values). No template/arch DSP exists for these. acrusher: level_in/out, bits 1..64, mix, mode lin/log, dc, aa, samples, lfo, lforange, lforate; dbl. wave-337 filter 71: filters71.rs literal port; oracle_filters71 8 byte-exact tests vs ffmpeg 9.1; crate exit 0."
   },
   {
    "c_file": "libavfilter/af_adeclick.c",
@@ -16577,7 +16577,7 @@
    "rust_module": "rustmpeg-filter/src/filters55.rs",
    "status": "DONE",
    "oracle": "PASS",
-   "notes": "wave-168: filter batch 55 (filters55.rs, audio) - 12 oracle tests byte-exact with -cpuflags 0 -filter_threads 1; fixtures are invariant under input framing (verified with asetnsamples=333). Framework-only skips: format negotiation as pad lists, slice threading, process_command/timeline. apulsator: all 11 options (mode 0..4, timing bpm/ms/hz, offsets, width); DBL stereo."
+   "notes": "wave-168: filter batch 55 (filters55.rs, audio) - 12 oracle tests byte-exact with -cpuflags 0 -filter_threads 1; fixtures are invariant under input framing (verified with asetnsamples=333). Framework-only skips: format negotiation as pad lists, slice threading, process_command/timeline. apulsator: all 11 options (mode 0..4, timing bpm/ms/hz, offsets, width); DBL stereo. wave-337 filter 71: filters71.rs literal port; oracle_filters71 8 byte-exact tests vs ffmpeg 9.1; crate exit 0."
   },
   {
    "c_file": "libavfilter/af_aresample.c",
@@ -16811,7 +16811,7 @@
    "rust_module": "rustmpeg-filter/src/filters53.rs",
    "status": "DONE",
    "oracle": "PASS",
-   "notes": "wave-163: filter batch 53 (filters53.rs, audio) - 14 oracle tests byte-exact with -cpuflags 0 -filter_threads 1 (flt/dbl/s32/s16 streams). Options parsed with 9.1 opt.c semantics (double range check then llrint; full bool name sets; auto -1 is out of range for 0..1). Little-endian sample storage. dcshift: shift -1..1, limitergain 0..1. av_clipl_int32 gets an int64 (double truncates toward zero); limiterthreshold is computed once from fabs(shift)-limitergain. av_clipf maps NaN to amin."
+   "notes": "wave-163: filter batch 53 (filters53.rs, audio) - 14 oracle tests byte-exact with -cpuflags 0 -filter_threads 1 (flt/dbl/s32/s16 streams). Options parsed with 9.1 opt.c semantics (double range check then llrint; full bool name sets; auto -1 is out of range for 0..1). Little-endian sample storage. dcshift: shift -1..1, limitergain 0..1. av_clipl_int32 gets an int64 (double truncates toward zero); limiterthreshold is computed once from fabs(shift)-limitergain. av_clipf maps NaN to amin. wave-337 filter 71: filters71.rs literal port; oracle_filters71 8 byte-exact tests vs ffmpeg 9.1; crate exit 0."
   },
   {
    "c_file": "libavfilter/af_deesser.c",
@@ -16865,7 +16865,7 @@
    "rust_module": "rustmpeg-filter/src/filters53.rs",
    "status": "DONE",
    "oracle": "PASS",
-   "notes": "wave-163: filter batch 53 (filters53.rs, audio) - 14 oracle tests byte-exact with -cpuflags 0 -filter_threads 1 (flt/dbl/s32/s16 streams). Options parsed with 9.1 opt.c semantics (double range check then llrint; full bool name sets; auto -1 is out of range for 0..1). Little-endian sample storage. extrastereo: m -10..10, c."
+   "notes": "wave-163: filter batch 53 (filters53.rs, audio) - 14 oracle tests byte-exact with -cpuflags 0 -filter_threads 1 (flt/dbl/s32/s16 streams). Options parsed with 9.1 opt.c semantics (double range check then llrint; full bool name sets; auto -1 is out of range for 0..1). Little-endian sample storage. extrastereo: m -10..10, c. wave-337 filter 71: filters71.rs literal port; oracle_filters71 8 byte-exact tests vs ffmpeg 9.1; crate exit 0."
   },
   {
    "c_file": "libavfilter/af_firequalizer.c",
