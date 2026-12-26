@@ -11,9 +11,12 @@
 //! - Dispatch respects `rustmpeg_util::cpu` force/mask overrides, mirroring
 //!   `av_force_cpu_flags` / `av_set_cpu_flags_mask` test behavior.
 
+pub mod blockdsp;
+pub mod bswapdsp;
 pub mod dispatch;
 pub mod hpeldsp;
 pub mod kernels;
+pub mod lossless_audiodsp;
 pub mod lossless_videodsp;
 pub mod me_cmp;
 pub mod mpegvideoencdsp;
@@ -24,7 +27,16 @@ pub mod range_convert;
 pub mod videodsp;
 pub mod vp3dsp;
 
+pub use blockdsp::{
+    clear_block, clear_block_scalar, clear_blocks, clear_blocks_scalar, fill_block_tab_16,
+    fill_block_tab_16_scalar, fill_block_tab_8, fill_block_tab_8_scalar,
+};
+pub use bswapdsp::{bswap_buf, bswap_buf_scalar};
 pub use dispatch::{cpu_flags, has_avx2, has_sse41, supports};
+pub use lossless_audiodsp::{
+    scalarproduct_and_madd_int16, scalarproduct_and_madd_int16_scalar,
+    scalarproduct_and_madd_int32, scalarproduct_and_madd_int32_scalar,
+};
 pub use hpeldsp::{
     avg_no_rnd_pixels_x2, avg_no_rnd_pixels_x2_scalar, avg_no_rnd_pixels_xy2,
     avg_no_rnd_pixels_xy2_scalar, avg_no_rnd_pixels_y2, avg_no_rnd_pixels_y2_scalar, avg_pixels,
