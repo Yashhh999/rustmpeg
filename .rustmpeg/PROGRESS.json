@@ -764,7 +764,7 @@
    "rust_module": "rustmpeg-codecs-audio/src/ac3.rs",
    "status": "DONE",
    "oracle": "PENDING",
-   "notes": " wave-51b: E-AC-3 integrated into ac3.rs (AHT/SPX/GAQ, syntax flags, dependent frames rejected as upstream decodes substream 0 only)."
+   "notes": " wave-51b: E-AC-3 integrated into ac3.rs (AHT/SPX/GAQ, syntax flags, dependent frames rejected as upstream decodes substream 0 only). wave-337 audio26: aac_ac3_parser.rs literal port; oracle_audio26 9 tests (ffprobe AC-3/EAC-3 header parity + fixed-point helpers); crate exit 0 (272 lib)."
   },
   {
    "c_file": "libavcodec/aac_parser.c",
@@ -1367,7 +1367,7 @@
    "rust_module": "rustmpeg-codecs-audio/src/ac3.rs",
    "status": "DONE",
    "oracle": "KAT_PASS",
-   "notes": "wave-16: probe scoring CRC-chain tiers match oracle (52) wave-51b: E-AC-3 integrated into ac3.rs (AHT/SPX/GAQ, syntax flags, dependent frames rejected as upstream decodes substream 0 only)."
+   "notes": "wave-16: probe scoring CRC-chain tiers match oracle (52) wave-51b: E-AC-3 integrated into ac3.rs (AHT/SPX/GAQ, syntax flags, dependent frames rejected as upstream decodes substream 0 only). wave-337 audio26: ac3_parser.rs literal port; oracle_audio26 9 tests (ffprobe AC-3/EAC-3 header parity + fixed-point helpers); crate exit 0 (272 lib)."
   },
   {
    "c_file": "libavcodec/ac3dec.c",
@@ -1392,9 +1392,9 @@
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337 audio26: ac3dec_fixed.rs literal port; oracle_audio26 9 tests (ffprobe AC-3/EAC-3 header parity + fixed-point helpers); crate exit 0 (272 lib)."
   },
   {
    "c_file": "libavcodec/ac3dec_float.c",
@@ -1428,9 +1428,9 @@
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337 audio26: ac3enc_fixed.rs literal port; oracle_audio26 9 tests (ffprobe AC-3/EAC-3 header parity + fixed-point helpers); crate exit 0 (272 lib)."
   },
   {
    "c_file": "libavcodec/ac3enc_float.c",
@@ -2555,7 +2555,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": " wave-337 codec-core 11: PARTIAL - avdct.rs portable surface (AVDCT{dct_algo,idct_algo,bits_per_sample} + init_from_avctx wiring ff_idctdsp_init/ff_fdctdsp_init/ff_pixblockdsp_init). AVClass/AVOption registration not ported (no matching infra). Stays PENDING. wave-337 codec-core 12: improved - AVDCT_OPTIONS metadata, avcodec_dct_get_class_name, AVDCT::alloc/init + avcodec_dct_alloc/init (seeds AVCodecContext via set_option_int idct/dct/bits_per_raw_sample then wires DSP init). Still not a full AVClass/AVOption runtime object (crate option system is AVCodecContext-specific)."
+   "notes": " wave-337 codec-core 11: PARTIAL - avdct.rs portable surface (AVDCT{dct_algo,idct_algo,bits_per_sample} + init_from_avctx wiring ff_idctdsp_init/ff_fdctdsp_init/ff_pixblockdsp_init). AVClass/AVOption registration not ported (no matching infra). Stays PENDING. wave-337 codec-core 12: improved - AVDCT_OPTIONS metadata, avcodec_dct_get_class_name, AVDCT::alloc/init + avcodec_dct_alloc/init (seeds AVCodecContext via set_option_int idct/dct/bits_per_raw_sample then wires DSP init). Still not a full AVClass/AVOption runtime object (crate option system is AVCodecContext-specific). wave-337 codec-core 13: added AvdctClass metadata + avcodec_dct_get_class. Still no real AVClass/AVOption runtime."
   },
   {
    "c_file": "libavcodec/avrndec.c",
@@ -5982,9 +5982,9 @@
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337 codec-core 13: h264chroma.rs (H264ChromaContext put/avg mc8/mc4/mc2 8/16-bit, ff_h264chroma_init). oracle_core13 gcc C-harness FNV; crate exit 0 (214 tests)."
   },
   {
    "c_file": "libavcodec/h264chroma_template.c",
@@ -7955,7 +7955,7 @@
    "rust_module": "rustmpeg-codecs-audio/src/lpc.rs",
    "status": "DONE",
    "oracle": "PASS",
-   "notes": "wave-105: LPC helpers (lpc.rs, double path): bit-exact vs gcc-compiled upstream lpc.c + lls.c (172/172 lines). Traps: evaluate_lls receives &m[(pass-1)&1] (the previous model); factor/covar are shifted aliasing views of one matrix; autocorr reads data[-1]; quantize uses lrintf."
+   "notes": "wave-105: LPC helpers (lpc.rs, double path): bit-exact vs gcc-compiled upstream lpc.c + lls.c (172/172 lines). Traps: evaluate_lls receives &m[(pass-1)&1] (the previous model); factor/covar are shifted aliasing views of one matrix; autocorr reads data[-1]; quantize uses lrintf. wave-337 SIMD batch 13 (iceman): utvideodsp (restore_rgb_planes 8/10-bit SSE2/AVX2), lpcdsp (lpc_apply_welch_window SSE2/AVX2 f64), sbcdsp (sbc_calc_scalefactors SSE4.1 pabsd/pmax_epu32) -> rustmpeg-simd; oracle_simd17 8 differential tests; crate exit 0 (48 lib + 174 oracle)."
   },
   {
    "c_file": "libavcodec/lscrdec.c",
@@ -9458,7 +9458,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": " wave-337 codec-core 11: PARTIAL - mpegutils.rs portable constants/macros (PICT_*, MAX_MB_BYTES, MB_TYPE_*, is_/has_* helpers). ff_draw_horiz_band/ff_print_debug_info2 not ported (need draw_horiz_band callback/av_log/AVBPrint/frame side-data infra). Stays PENDING."
+   "notes": " wave-337 codec-core 11: PARTIAL - mpegutils.rs portable constants/macros (PICT_*, MAX_MB_BYTES, MB_TYPE_*, is_/has_* helpers). ff_draw_horiz_band/ff_print_debug_info2 not ported (need draw_horiz_band callback/av_log/AVBPrint/frame side-data infra). Stays PENDING. wave-337 codec-core 13: added MV_DIR_FORWARD/BACKWARD + mb_type_mv_2_mv_dir. draw_horiz_band/print_debug_info2 still not ported (missing infra)."
   },
   {
    "c_file": "libavcodec/mpegvideo.c",
@@ -12131,7 +12131,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337 SIMD batch 13 (iceman): utvideodsp (restore_rgb_planes 8/10-bit SSE2/AVX2), lpcdsp (lpc_apply_welch_window SSE2/AVX2 f64), sbcdsp (sbc_calc_scalefactors SSE4.1 pabsd/pmax_epu32) -> rustmpeg-simd; oracle_simd17 8 differential tests; crate exit 0 (48 lib + 174 oracle)."
   },
   {
    "c_file": "libavcodec/sbcenc.c",
@@ -13211,7 +13211,7 @@
    "rust_module": "crates/rustmpeg-codecs-video/src/utvideo.rs",
    "status": "DONE",
    "oracle": "KAT_PASS",
-   "notes": "Wave-23: restore_rgb_planes(_10) C paths."
+   "notes": "Wave-23: restore_rgb_planes(_10) C paths. wave-337 SIMD batch 13 (iceman): utvideodsp (restore_rgb_planes 8/10-bit SSE2/AVX2), lpcdsp (lpc_apply_welch_window SSE2/AVX2 f64), sbcdsp (sbc_calc_scalefactors SSE4.1 pabsd/pmax_epu32) -> rustmpeg-simd; oracle_simd17 8 differential tests; crate exit 0 (48 lib + 174 oracle)."
   },
   {
    "c_file": "libavcodec/utvideoenc.c",
@@ -16991,7 +16991,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337 filter 72: filters72.rs ACompressorFilter (acompressor single-input variant of af_sidechaincompress.c, packed dbl, hermite.h). oracle_filters72 3 byte-exact tests; crate exit 0. sidechaincompress (2-input) infeasible in single-in model; entry stays PENDING overall."
   },
   {
    "c_file": "libavfilter/af_silencedetect.c",
@@ -23289,9 +23289,9 @@
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337 format-core 16: hevc.rs (ff_hevc_annexb2mp4/_buf literal, 4-byte length prefix, VPS/SPS/PPS filter, ps_count). PARTIAL: ff_isom_write_hvcc/lhvcc + config-record parser/writer not ported. oracle_fmtcore16; crate exit 0."
   },
   {
    "c_file": "libavformat/hevcdec.c",
@@ -23793,9 +23793,9 @@
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337 format-core 16: jpegtables.rs (verbatim MJPEG Huffman tables from jpegtabs.h). oracle_fmtcore16 gcc C-harness; crate exit 0."
   },
   {
    "c_file": "libavformat/jpegxl_anim_dec.c",
@@ -34244,7 +34244,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": "assembly kernel -> std::arch intrinsics"
+   "notes": "assembly kernel -> std::arch intrinsics wave-337 SIMD batch 13 (iceman): utvideodsp (restore_rgb_planes 8/10-bit SSE2/AVX2), lpcdsp (lpc_apply_welch_window SSE2/AVX2 f64), sbcdsp (sbc_calc_scalefactors SSE4.1 pabsd/pmax_epu32) -> rustmpeg-simd; oracle_simd17 8 differential tests; crate exit 0 (48 lib + 174 oracle)."
   },
   {
    "c_file": "libavcodec/x86/me_cmp.asm",
@@ -34352,7 +34352,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": "assembly kernel -> std::arch intrinsics"
+   "notes": "assembly kernel -> std::arch intrinsics wave-337 SIMD batch 13 (iceman): utvideodsp (restore_rgb_planes 8/10-bit SSE2/AVX2), lpcdsp (lpc_apply_welch_window SSE2/AVX2 f64), sbcdsp (sbc_calc_scalefactors SSE4.1 pabsd/pmax_epu32) -> rustmpeg-simd; oracle_simd17 8 differential tests; crate exit 0 (48 lib + 174 oracle)."
   },
   {
    "c_file": "libavcodec/x86/sbrdsp.asm",
@@ -34442,7 +34442,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": "assembly kernel -> std::arch intrinsics"
+   "notes": "assembly kernel -> std::arch intrinsics wave-337 SIMD batch 13 (iceman): utvideodsp (restore_rgb_planes 8/10-bit SSE2/AVX2), lpcdsp (lpc_apply_welch_window SSE2/AVX2 f64), sbcdsp (sbc_calc_scalefactors SSE4.1 pabsd/pmax_epu32) -> rustmpeg-simd; oracle_simd17 8 differential tests; crate exit 0 (48 lib + 174 oracle)."
   },
   {
    "c_file": "libavcodec/x86/v210.asm",

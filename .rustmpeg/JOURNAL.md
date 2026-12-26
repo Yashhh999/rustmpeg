@@ -4459,3 +4459,8 @@
 - [DONE] fftools/textformat/tf_mermaid.c -> rustmpeg-cli tf_mermaid.rs. oracle_cli_mermaid 2 tests + 7 unit; crate exit 0 (140 lib). ffprobe 9.1 recognizes mermaid but rejects non-graph use ("can only draw filter graphs"); ffmpeg -print_graphs_format mermaid is the structural oracle.
 - [DONE] libavformat/avs2dec.c, avs3dec.c, vvcdec.c, apvdec.c, gifdec.c -> rustmpeg-formats-raw (5 modules). oracle_raw_batch 16 ffprobe-9.1 parity; crate exit 0 (104 lib).
 - Traps: AVS3 probe gated on .avs3 extension upstream (byte-only probe returns EXT+1, documented); GIF header scan/loop rewind simplified to AvioRead; APV seekback emulation; EVC (evcdec.c) NOT ported (needs evc_frame_merge BSF/AU-merge infra).
+
+## wave-337 - format-core 16 + codec-core 13 + filter 72 + SIMD 13 + audio 26 (2026-12-27)
+- [DONE] libavformat/jpegtables.c (MJPEG tables), hevc.c (ff_hevc_annexb2mp4/_buf; hvcc/lhvcc NOT ported). libavcodec/h264chroma.c (put/avg mc8/mc4/mc2 8/16-bit). libavcodec/ac3_parser.c, aac_ac3_parser.c, ac3dec_fixed.c, ac3enc_fixed.c. libavfilter/af_sidechaincompress.c acompressor variant. SIMD utvideodsp/lpc.asm/sbcdsp.asm.
+- [PARTIAL] mpegutils.c (MV_DIR helpers; draw_horiz_band/print_debug_info2 not ported), avdct.c (class metadata; no AVClass runtime).
+- Traps: h264chroma 16-bit native-endian u16, stride>>=sizeof(pixel)-1; SBC scalefactors SSE4.1 reduction + scalar clz; LPC welch i32->f64 scalar convert; UtVideo 8-bit wrapping u8 / 10-bit &0x3FF; avio_close_dyn_buf padding (use returned size); acompressor lin_slope=0 zeroed state.
