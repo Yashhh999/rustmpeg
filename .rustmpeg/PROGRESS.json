@@ -393,9 +393,9 @@
    "library": "fftools",
    "target_crate": "rustmpeg-cli",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337 cli: rustmpeg-cli ffmpeg_hw.rs literal port; oracle_cli_thread_hw_resman 10 tests; crate exit 0."
   },
   {
    "c_file": "fftools/ffmpeg_mux.c",
@@ -440,7 +440,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337: SDL/player app, not a library CLI unit - skipped by design (needs SDL/UI runtime)."
   },
   {
    "c_file": "fftools/ffplay_dir.c",
@@ -449,7 +449,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337: SDL/player app, not a library CLI unit - skipped by design (needs SDL/UI runtime)."
   },
   {
    "c_file": "fftools/ffplay_list.c",
@@ -458,7 +458,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337: SDL/player app, not a library CLI unit - skipped by design (needs SDL/UI runtime)."
   },
   {
    "c_file": "fftools/ffplay_renderer.c",
@@ -467,7 +467,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337: SDL/player app, not a library CLI unit - skipped by design (needs SDL/UI runtime)."
   },
   {
    "c_file": "fftools/ffprobe.c",
@@ -501,9 +501,9 @@
    "library": "fftools",
    "target_crate": "rustmpeg-cli",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337 cli: rustmpeg-cli resman.rs literal port; oracle_cli_thread_hw_resman 10 tests; crate exit 0."
   },
   {
    "c_file": "fftools/sync_queue.c",
@@ -618,9 +618,9 @@
    "library": "fftools",
    "target_crate": "rustmpeg-cli",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337 cli: rustmpeg-cli thread_queue.rs literal port; oracle_cli_thread_hw_resman 10 tests; crate exit 0."
   },
   {
    "c_file": "libavcodec/012v.c",

@@ -4380,3 +4380,8 @@
 - [DONE] libavcodec/mathops.h + bitstream.h/bitstream_template.h -> rustmpeg-bitstream mathops.rs/bitstream.rs (BitstreamContext BE/LE new API; checked refill; median4 wrapping_add; align via -tell()&7). oracle_bitstream2 9 tests (gcc mathops FNV + cross-oracle vs GetBitContext); crate exit 0. NOTE: cabac.c already DONE in codec-core; cabac_functions/table/states are .h not .c (not tracked).
 - [DONE] libswscale/options.c -> options.rs (enums + SWSCALE_OPTIONS table). libswscale/slice.c ACTUALLY IMPLEMENTED (was phantom DONE) -> slice.rs (SwsSlice buffer core). swscale 14 crate exit 0 (40 lib + 10 oracle, 677 fixtures byte-exact).
 - Limits: swscale format.c/graph.c/ops.c (new graph API) not ported (too large, not integrated); slice.rs not wired into hot path; demux_utils/mux_utils AVFormatContext-coupled fns not ported.
+
+## wave-337 - CLI thread_queue/ffmpeg_hw/resman (2026-12-27)
+- [DONE] fftools/thread_queue.c, ffmpeg_hw.c, resources/resman.c -> rustmpeg-cli thread_queue.rs/ffmpeg_hw.rs/resman.rs. oracle_cli_thread_hw_resman 10 tests; crate exit 0 (125+126+35+... lib/integration).
+- Traps: thread_queue pthread->std Mutex/Condvar, VecDeque<(u32,T)>, generic owned payload, EOF-once/choked-EAGAIN preserved; ffmpeg_hw hw_device_init_from_string full syntax (type/name/device/source/options), creation returns ENOSYS (no hwdevice backend); resman AVDictionary->BTreeMap behind Mutex+OnceLock, injectable resource defs, zlib path returns None.
+- Skipped: ffplay*.c (SDL player), ffmpeg_sched.c (76KB scheduler), sync_queue.c (23KB, conflicts with existing ffmpeg_mux_init::SyncQueue), graph/graphprint.c (44KB, avfilter graph dep).
