@@ -4356,3 +4356,7 @@
 
 ## wave-337 - BSF jpegapp (2026-12-27)
 - [DONE] libavcodec/bsf/jpegapp.c -> rustmpeg-bsf jpegapp.rs. Was marked DONE but the module was missing from the crate; implemented now. oracle_bsf11 byte-identical vs ffmpeg 9.1 (APP0-replacement when payload starts APP0, APP1 insert before APP0, zero-length passthrough, sticky read/validation errors, packet_index increments on every call). All 57 libavcodec/bsf/*.c entries are DONE; bsfgraph.c stays PENDING (graph infra, not a BSF). Crate exit 0.
+
+## wave-337 - Swscale continuation 13: XYZ12LE/BE (2026-12-27)
+- [DONE] XYZ12LE/BE swscale I/O -> xyz.rs (gamma 2.6/2.2 matrices, xyz12_to_rgb48/rgb48_to_xyz12), wired via same-endian RGB48 pipeline mapping in sws.rs. 13 new byte-exact fixtures (677 total). oracle_swscale 10 tests; crate exit 0.
+- Verified upstream: RGBAF32/GBRAP32 have NO swscale I/O in 9.1 (skipped); GBRPF16/GBRAPF16 are input-only upstream (outputs stay rejected). XYZ12<->XYZ12 is byte-layout bswap (no gamma).
