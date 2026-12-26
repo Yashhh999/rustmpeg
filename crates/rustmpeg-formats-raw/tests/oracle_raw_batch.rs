@@ -666,3 +666,242 @@ fn oracle_vc1_demux_parity() {
 }
 
 
+
+#[test]
+fn oracle_avs2_demux_parity() {
+    let Some(ffprobe) = find_tool("ffprobe") else { eprintln!("skip: ffprobe 9.1 not found"); return; };
+    let dir = tmpdir();
+    let mut data = Vec::new();
+    let push_sc = |v: &mut Vec<u8>, sc: u8| { v.extend_from_slice(&[0x00, 0x00, 0x01, sc]); };
+    // Sequence header: start code B0 + profile (0x20 = MAIN)
+    push_sc(&mut data, 0xB0);
+    data.push(0x20);
+    // payload padding to satisfy hds >= 21
+    data.extend(std::iter::repeat(0x00u8).take(40));
+    // intra picture
+    push_sc(&mut data, 0xB3);
+    data.extend(std::iter::repeat(0x11u8).take(1024));
+    // end
+    push_sc(&mut data, 0xB1);
+    let file = write_tmp(&dir, "test.avs2", &data);
+
+    if let Some(s) = ffprobe_stream_fields(&ffprobe, &file, &["-f", "avs2"]) {
+        let kv = parse_kv(&s);
+        assert_eq!(get(&kv, "codec_name"), Some("avs2"));
+        assert_eq!(get(&kv, "codec_type"), Some("video"));
+    } else {
+        eprintln!("skip: ffprobe could not probe crafted avs2");
+    }
+
+    use rustmpeg_format_core::avio::MemoryIo;
+    use rustmpeg_format_core::context::AVFormatContext;
+    use rustmpeg_format_core::InputFormat;
+    use rustmpeg_formats_raw::Avs2Demuxer;
+    let mut demux = Avs2Demuxer::new();
+    assert!(demux.probe(&data) > 0);
+    let mut ctx = AVFormatContext::new("x.avs2");
+    let mut io = MemoryIo::from_slice(&data);
+    demux.read_header(&mut ctx, &mut io).unwrap();
+    let st = &ctx.streams[0];
+    assert_eq!(st.codecpar.codec_id, rustmpeg_codec_core::codec_id::AV_CODEC_ID_AVS2);
+    assert_eq!(st.time_base, rustmpeg_util::AVRational::new(1, 1_200_000));
+    let mut total = 0usize;
+    while let Ok(pkt) = demux.read_packet(&mut ctx, &mut io) { total += pkt.size(); }
+    assert_eq!(total, data.len());
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn oracle_avs3_demux_parity() {
+    let Some(ffprobe) = find_tool("ffprobe") else { eprintln!("skip: ffprobe 9.1 not found"); return; };
+    let dir = tmpdir();
+    let mut data = Vec::new();
+    let push_sc = |v: &mut Vec<u8>, sc: u8| { v.extend_from_slice(&[0x00, 0x00, 0x01, sc]); };
+    // Sequence header: B0 + profile (0x20 = BASELINE_MAIN)
+    push_sc(&mut data, 0xB0);
+    data.push(0x20);
+    data.extend(std::iter::repeat(0x00u8).take(20));
+    // intra picture
+    push_sc(&mut data, 0xB3);
+    data.extend(std::iter::repeat(0x22u8).take(1024));
+    let file = write_tmp(&dir, "test.avs3", &data);
+
+    if let Some(s) = ffprobe_stream_fields(&ffprobe, &file, &["-f", "avs3"]) {
+        let kv = parse_kv(&s);
+        assert_eq!(get(&kv, "codec_name"), Some("avs3"));
+        assert_eq!(get(&kv, "codec_type"), Some("video"));
+    } else {
+        eprintln!("skip: ffprobe could not probe crafted avs3");
+    }
+
+    use rustmpeg_format_core::avio::MemoryIo;
+    use rustmpeg_format_core::context::AVFormatContext;
+    use rustmpeg_format_core::InputFormat;
+    use rustmpeg_formats_raw::Avs3Demuxer;
+    let mut demux = Avs3Demuxer::new();
+    assert!(demux.probe(&data) > 0);
+    let mut ctx = AVFormatContext::new("x.avs3");
+    let mut io = MemoryIo::from_slice(&data);
+    demux.read_header(&mut ctx, &mut io).unwrap();
+    let st = &ctx.streams[0];
+    assert_eq!(st.codecpar.codec_id, rustmpeg_codec_core::codec_id::AV_CODEC_ID_AVS3);
+    assert_eq!(st.time_base, rustmpeg_util::AVRational::new(1, 1_200_000));
+    let mut total = 0usize;
+    while let Ok(pkt) = demux.read_packet(&mut ctx, &mut io) { total += pkt.size(); }
+    assert_eq!(total, data.len());
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn oracle_vvc_demux_parity() {
+    let Some(ffprobe) = find_tool("ffprobe") else { eprintln!("skip: ffprobe 9.1 not found"); return; };
+    let dir = tmpdir();
+    let mut data = Vec::new();
+    let push_nal = |v: &mut Vec<u8>, nal_type: u8, tid_plus1: u8| {
+        v.extend_from_slice(&[0x00, 0x00, 0x01, 0x00]); // start code + forbidden/layer_id=0
+        v.push((nal_type << 3) | (tid_plus1 & 0x7)); // nal2
+    };
+    // SPS
+    push_nal(&mut data, 15, 1);
+    data.extend(std::iter::repeat(0x00u8).take(16));
+    // PPS
+    push_nal(&mut data, 16, 1);
+    data.extend(std::iter::repeat(0x00u8).take(8));
+    // IDR_W_RADL
+    push_nal(&mut data, 7, 1);
+    data.extend(std::iter::repeat(0x33u8).take(1024));
+    let file = write_tmp(&dir, "test.vvc", &data);
+
+    if let Some(s) = ffprobe_stream_fields(&ffprobe, &file, &["-f", "vvc"]) {
+        let kv = parse_kv(&s);
+        assert_eq!(get(&kv, "codec_name"), Some("vvc"));
+        assert_eq!(get(&kv, "codec_type"), Some("video"));
+    } else {
+        eprintln!("skip: ffprobe could not probe crafted vvc");
+    }
+
+    use rustmpeg_format_core::avio::MemoryIo;
+    use rustmpeg_format_core::context::AVFormatContext;
+    use rustmpeg_format_core::InputFormat;
+    use rustmpeg_formats_raw::VvcDemuxer;
+    let mut demux = VvcDemuxer::new();
+    assert!(demux.probe(&data) > 0);
+    let mut ctx = AVFormatContext::new("x.vvc");
+    let mut io = MemoryIo::from_slice(&data);
+    demux.read_header(&mut ctx, &mut io).unwrap();
+    let st = &ctx.streams[0];
+    assert_eq!(st.codecpar.codec_id, rustmpeg_codec_core::codec_id::AV_CODEC_ID_VVC);
+    assert_eq!(st.time_base, rustmpeg_util::AVRational::new(1, 1_200_000));
+    let mut total = 0usize;
+    while let Ok(pkt) = demux.read_packet(&mut ctx, &mut io) { total += pkt.size(); }
+    assert_eq!(total, data.len());
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn oracle_apv_demux_parity() {
+    let Some(ffprobe) = find_tool("ffprobe") else { eprintln!("skip: ffprobe 9.1 not found"); return; };
+    let dir = tmpdir();
+    // Minimal APV AU: au_size(24) + signature + pbu_size(16) + primary frame header
+    let mut data = Vec::new();
+    let au_size: u32 = 24;
+    data.extend_from_slice(&au_size.to_be_bytes());
+    data.extend_from_slice(&[0x61, 0x50, 0x76, 0x31]); // "aPv1"
+    let pbu_size: u32 = 16;
+    data.extend_from_slice(&pbu_size.to_be_bytes());
+    // PBU payload (16 bytes)
+    data.push(1); // pbu_type = PRIMARY_FRAME
+    data.extend_from_slice(&[0x00, 0x00]); // group_id
+    data.push(0); // zero
+    data.push(0); // profile_idc
+    data.push(0); // level_idc
+    data.push(0); // band_idc(0)<<3 | 0
+    data.extend_from_slice(&[0x00, 0x00, 0x10]); // frame_width = 16
+    data.extend_from_slice(&[0x00, 0x00, 0x10]); // frame_height = 16
+    data.push(0x00); // bit_depth_minus8=0
+    data.push(0x00); // capture_time_distance
+    data.push(0x00); // zero
+    assert_eq!(data.len(), 4 + 24);
+    let file = write_tmp(&dir, "test.apv", &data);
+
+    if let Some(s) = ffprobe_stream_fields(&ffprobe, &file, &["-f", "apv"]) {
+        let kv = parse_kv(&s);
+        assert_eq!(get(&kv, "codec_name"), Some("apv"));
+        assert_eq!(get(&kv, "codec_type"), Some("video"));
+    } else {
+        eprintln!("skip: ffprobe could not probe crafted apv");
+    }
+
+    use rustmpeg_format_core::avio::MemoryIo;
+    use rustmpeg_format_core::context::AVFormatContext;
+    use rustmpeg_format_core::InputFormat;
+    use rustmpeg_formats_raw::ApvDemuxer;
+    let mut demux = ApvDemuxer::new();
+    assert!(demux.probe(&data) > 0);
+    let mut ctx = AVFormatContext::new("x.apv");
+    let mut io = MemoryIo::from_slice(&data);
+    demux.read_header(&mut ctx, &mut io).unwrap();
+    let st = &ctx.streams[0];
+    assert_eq!(st.codecpar.codec_id, rustmpeg_codec_core::codec_id::AV_CODEC_ID_APV);
+    let mut count = 0usize;
+    while let Ok(pkt) = demux.read_packet(&mut ctx, &mut io) {
+        assert!(pkt.size() >= 24);
+        assert_eq!(&pkt.data()[0..4], &[0x61, 0x50, 0x76, 0x31]);
+        count += 1;
+    }
+    assert_eq!(count, 1);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn oracle_gif_demux_parity() {
+    let Some(ffprobe) = find_tool("ffprobe") else { eprintln!("skip: ffprobe 9.1 not found"); return; };
+    let dir = tmpdir();
+    // Minimal GIF89a: header + LSD + trailer
+    let mut data = Vec::new();
+    data.extend_from_slice(b"GIF89a");
+    data.extend_from_slice(&1u16.to_le_bytes()); // width
+    data.extend_from_slice(&1u16.to_le_bytes()); // height
+    data.push(0x00); // packed (no GCT)
+    data.push(0x00); // bg color index
+    data.push(0x00); // pixel aspect ratio
+    // Image: image separator + left/top/w/h + packed + lzw min + data subblock + block terminator
+    data.push(0x2C); // image separator
+    data.extend_from_slice(&0u16.to_le_bytes()); // left
+    data.extend_from_slice(&0u16.to_le_bytes()); // top
+    data.extend_from_slice(&1u16.to_le_bytes()); // width
+    data.extend_from_slice(&1u16.to_le_bytes()); // height
+    data.push(0x00); // packed
+    data.push(0x02); // LZW min code size
+    data.push(0x02); // sub-block size
+    data.extend_from_slice(&[0x4C, 0x01]); // minimal LZW data
+    data.push(0x00); // block terminator
+    data.push(0x3B); // trailer
+    let file = write_tmp(&dir, "test.gif", &data);
+
+    if let Some(s) = ffprobe_stream_fields(&ffprobe, &file, &["-f", "gif"]) {
+        let kv = parse_kv(&s);
+        assert_eq!(get(&kv, "codec_name"), Some("gif"));
+        assert_eq!(get(&kv, "codec_type"), Some("video"));
+    } else {
+        eprintln!("skip: ffprobe could not probe crafted gif");
+    }
+
+    use rustmpeg_format_core::avio::MemoryIo;
+    use rustmpeg_format_core::context::AVFormatContext;
+    use rustmpeg_format_core::InputFormat;
+    use rustmpeg_formats_raw::GifDemuxer;
+    let mut demux = GifDemuxer::new();
+    assert!(demux.probe(&data) > 0);
+    let mut ctx = AVFormatContext::new("x.gif");
+    let mut io = MemoryIo::from_slice(&data);
+    demux.read_header(&mut ctx, &mut io).unwrap();
+    let st = &ctx.streams[0];
+    assert_eq!(st.codecpar.codec_id, rustmpeg_codec_core::codec_id::AV_CODEC_ID_GIF);
+    assert_eq!(st.codecpar.width, 1);
+    assert_eq!(st.codecpar.height, 1);
+    let mut total = 0usize;
+    while let Ok(pkt) = demux.read_packet(&mut ctx, &mut io) { total += pkt.size(); }
+    assert!(total > 0);
+    let _ = fs::remove_dir_all(&dir);
+}
