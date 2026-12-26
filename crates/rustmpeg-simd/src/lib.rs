@@ -11,9 +11,12 @@
 //! - Dispatch respects `rustmpeg_util::cpu` force/mask overrides, mirroring
 //!   `av_force_cpu_flags` / `av_set_cpu_flags_mask` test behavior.
 
+pub mod alacdsp;
+pub mod audiodsp;
 pub mod blockdsp;
 pub mod bswapdsp;
 pub mod dispatch;
+pub mod exrdsp;
 pub mod g722dsp;
 pub mod hpeldsp;
 pub mod kernels;
@@ -84,6 +87,17 @@ pub use vp3dsp::{
 };
 
 
+pub use alacdsp::{
+    append_extra_bits, append_extra_bits_scalar, append_extra_bits_stereo_scalar,
+    decorrelate_stereo, decorrelate_stereo_scalar,
+};
+pub use audiodsp::{
+    scalarproduct_int16, scalarproduct_int16_scalar, vector_clip_int32, vector_clip_int32_scalar,
+    vector_clipf, vector_clipf_scalar,
+};
+pub use exrdsp::{
+    predictor, predictor_scalar, reorder_pixels, reorder_pixels_scalar,
+};
 pub use g722dsp::{apply_qmf, apply_qmf_scalar};
 pub use takdsp::{
     decorrelate_ls, decorrelate_ls_scalar, decorrelate_sf, decorrelate_sf_scalar,
