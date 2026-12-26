@@ -4406,3 +4406,8 @@
 ## wave-337 - SIMD batch 10 (alacdsp/audiodsp/exrdsp) (2026-12-27)
 - [DONE] libavcodec/x86/alacdsp.asm, audiodsp.asm, exrdsp.asm (+ C refs) -> rustmpeg-simd alacdsp.rs/audiodsp.rs/exrdsp.rs. oracle_simd14 13 differential tests; crate exit 0 (42 lib + 174 oracle).
 - Traps: EXR predictor SIMD shape-gated (SSSE3 size%16==0, AVX2 size%32==0) else scalar; EXR predictor initial carry must be pb_80 (0x80) not zero (bug caught by oracle); ALAC decorrelate wrapping 32-bit mul + arithmetic shift (pmulld/psrad); audiodsp scalarproduct order%16==0 gate; vector_clipf minps/maxps finite-values path.
+
+## wave-337 - Filter 70 (asoftclip) + libm removal (2026-12-27)
+- [DONE] libavfilter/af_asoftclip.c -> rustmpeg-filter filters70.rs (9 types, fltp/dblp, lowpass+oversample). oracle_filters70 10 byte-exact tests; crate exit 0 (342 lib tests).
+- ZERO-DEP INVARIANT RESTORED: a previous agent had added `libm = "0.2"` (external dep) for asoftclip type=erf. Removed; erf/erff reimplemented in pure Rust (musl libm erf.c algorithm: rational approximation, to_bits/from_bits, branches |x|<0.84375 / [0.84375,1.25] / [1.25,2.857] / [2.857,6] / >=6; erff = erf(f64) as f32). cargo tree confirms only path deps.
+- Traps: asoftclip oversample>1 not byte-stable vs C (uninitialized lowpass history; Rust zero-inits); erf not byte-exact vs mingw libm (1-ULP platform variance) - tanh-substituted byte-exact oracle; EXR predictor initial carry pb_80.

@@ -16647,9 +16647,9 @@
    "library": "libavfilter",
    "target_crate": "rustmpeg-filter",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337 filter 70: filters70.rs (asoftclip, 9 types hard/tanh/atan/cubic/exp/alg/quintic/sin/erf, fltp/dblp, lowpass+oversample). Pure-Rust musl erf (no libm - zero-dep invariant). oracle_filters70 10 byte-exact tests (oversample=1; erf not byte-exact vs mingw libm, documented). Crate exit 0 (342 lib tests)."
   },
   {
    "c_file": "libavfilter/af_aspectralstats.c",
