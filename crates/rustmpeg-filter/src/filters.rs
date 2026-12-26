@@ -496,6 +496,9 @@ pub fn create_filter(spec: &str) -> Result<Box<dyn FilterInstance>, i32> {
         "adecorrelate" => {
             Ok(crate::filters69::ADecorrelateFilter::parse(args)? as Box<dyn FilterInstance>)
         }
+        "asoftclip" => {
+            Ok(crate::filters70::ASoftClipFilter::parse(args)? as Box<dyn FilterInstance>)
+        }
         "fps" | "setsar" | "settb" | "trim" | "atrim" => Err(-22),
         _ => Err(-22),
     }
