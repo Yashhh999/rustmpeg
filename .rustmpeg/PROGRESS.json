@@ -22614,9 +22614,9 @@
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337 format-core 14: dca_sample_rate_tab.rs literal port (wrapper over libavcodec tables); oracle_fmtcore14 gcc C-harness table/function compare; crate exit 0."
   },
   {
    "c_file": "libavformat/dcstr.c",
@@ -24405,18 +24405,18 @@
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337 format-core 14: mpeg4audio_sample_rates.rs literal port (wrapper over libavcodec tables); oracle_fmtcore14 gcc C-harness table/function compare; crate exit 0."
   },
   {
    "c_file": "libavformat/mpegaudiotabs.c",
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337 format-core 14: mpegaudiotabs.rs literal port (wrapper over libavcodec tables); oracle_fmtcore14 gcc C-harness table/function compare; crate exit 0."
   },
   {
    "c_file": "libavformat/mpegenc.c",
@@ -24918,9 +24918,9 @@
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337 format-core 14: opus_frame_duration_tab.rs literal port (wrapper over libavcodec tables); oracle_fmtcore14 gcc C-harness table/function compare; crate exit 0."
   },
   {
    "c_file": "libavformat/os_support.c",
@@ -26745,9 +26745,9 @@
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337 format-core 14: to_upper4.rs literal port (wrapper over libavcodec tables); oracle_fmtcore14 gcc C-harness table/function compare; crate exit 0."
   },
   {
    "c_file": "libavformat/tta.c",

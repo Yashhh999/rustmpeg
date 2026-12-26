@@ -4398,3 +4398,7 @@
 ## wave-337 - Audio24 (mpegaudiodata/ac3_channel_layout_tab/dca_exss) (2026-12-27)
 - [DONE] libavcodec/mpegaudiodata.c, ac3_channel_layout_tab.c, dca_exss.c -> rustmpeg-codecs-audio (3 modules). oracle_audio24 5 tests (gcc/upstream table match + hand-crafted EXSS XLL/LBR + ffprobe AC-3 channel-layout oracle); crate exit 0.
 - Traps: EXSS asset size/offset consistency enforced (set_exss_offsets); exss_size validated vs buffer; static-fields-absent defaults npresents/nassets=1; ff_dca_check_crc no-op (matches dca.rs policy); alloc table flat sizes 300/112/196. dts_gen.c absent from release/9.1 (404). ac3dec_data/on2avcdata/dfpwmenc already had modules.
+
+## wave-337 - Format-core 14 (5 table modules) (2026-12-27)
+- [DONE] libavformat/to_upper4.c (ff_toupper4), mpeg4audio_sample_rates.c (FF_MPEG4AUDIO_SAMPLE_RATES[16]), dca_sample_rate_tab.c (FF_DCA_SAMPLE_RATES[16]), mpegaudiotabs.c (FF_MPA_BITRATE_TAB/FREQ_TAB/CICP_CHANNEL_LAYOUT_MASKS), opus_frame_duration_tab.c (FF_OPUS_FRAME_DURATION[32]) -> rustmpeg-format-core. oracle_fmtcore14 gcc C-harness compare (exhaustive 256-byte toupper4 sweep + verbatim tables); crate exit 0.
+- Traps: these libavformat .c files are wrappers over libavcodec tables/headers; CICP masks are literal u64 from AV_CH_LAYOUT_* macro expansions.
