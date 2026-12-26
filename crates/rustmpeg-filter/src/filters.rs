@@ -510,6 +510,8 @@ pub fn create_filter(spec: &str) -> Result<Box<dyn FilterInstance>, i32> {
         "acompressor" => {
             Ok(crate::filters72::ACompressorFilter::parse(args)? as Box<dyn FilterInstance>)
         }
+        "chorus" => Ok(crate::filters73::ChorusFilter::parse(args)? as Box<dyn FilterInstance>),
+        "flanger" => Ok(crate::filters73::FlangerFilter::parse(args)? as Box<dyn FilterInstance>),
         "fps" | "setsar" | "settb" | "trim" | "atrim" => Err(-22),
         _ => Err(-22),
     }
