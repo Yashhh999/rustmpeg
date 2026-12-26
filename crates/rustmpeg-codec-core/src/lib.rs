@@ -52,6 +52,8 @@ pub mod simple_idct;
 pub mod avdct;
 pub mod dct32;
 pub mod h264chroma;
+pub mod h264idct;
+pub mod intrax8dsp;
 pub mod mpegutils;
 
 pub use codec_desc::{
