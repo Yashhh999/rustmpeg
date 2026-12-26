@@ -5300,7 +5300,7 @@
    "rust_module": "rustmpeg-codecs-audio/src/flacdsp.rs",
    "status": "DONE",
    "oracle": "PASS",
-   "notes": "wave-152: flacdsp.rs - flacdsp.c + templates (16/32-bit packed/planar, all 4 decorrelation modes, lpc16/32/33, wasted32/33). Oracle: every function matches a scalar reference for orders 0..=32, all modes/formats; through the decoder 16/24/32-bit streams are sample-exact vs ffmpeg. Trap: SUINT is unsigned so the 16-bit LPC accumulates in wrapping 32-bit arithmetic."
+   "notes": "wave-152: flacdsp.rs - flacdsp.c + templates (16/32-bit packed/planar, all 4 decorrelation modes, lpc16/32/33, wasted32/33). Oracle: every function matches a scalar reference for orders 0..=32, all modes/formats; through the decoder 16/24/32-bit streams are sample-exact vs ffmpeg. Trap: SUINT is unsigned so the 16-bit LPC accumulates in wrapping 32-bit arithmetic. wave-337 SIMD batch 12 (iceman): flacdsp (lpc_16/32/33 scalar dispatch, wasted_32 SSE2 pslld, wasted_33 SSE4.1 pmovsxdq/psllq), huffyuvdsp (add_int16 SSE2/AVX2, add_hfyu_median_pred_int16 scalar, add_hfyu_left_pred_bgr32 SSE2 prefix-sum) -> rustmpeg-simd; oracle_simd16 8 differential tests; crate exit 0 (48 lib + 174 oracle)."
   },
   {
    "c_file": "libavcodec/flacdsp_lpc_template.c",
@@ -6470,7 +6470,7 @@
    "rust_module": "rustmpeg-codecs-video/src/huffyuv.rs",
    "status": "DONE",
    "oracle": "KAT_PASS",
-   "notes": "wave-24: add_left_pred/add_bytes/add_median_pred C paths used by huffyuv"
+   "notes": "wave-24: add_left_pred/add_bytes/add_median_pred C paths used by huffyuv wave-337 SIMD batch 12 (iceman): flacdsp (lpc_16/32/33 scalar dispatch, wasted_32 SSE2 pslld, wasted_33 SSE4.1 pmovsxdq/psllq), huffyuvdsp (add_int16 SSE2/AVX2, add_hfyu_median_pred_int16 scalar, add_hfyu_left_pred_bgr32 SSE2 prefix-sum) -> rustmpeg-simd; oracle_simd16 8 differential tests; crate exit 0 (48 lib + 174 oracle)."
   },
   {
    "c_file": "libavcodec/huffyuvenc.c",
@@ -33911,7 +33911,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": "assembly kernel -> std::arch intrinsics"
+   "notes": "assembly kernel -> std::arch intrinsics wave-337 SIMD batch 12 (iceman): flacdsp (lpc_16/32/33 scalar dispatch, wasted_32 SSE2 pslld, wasted_33 SSE4.1 pmovsxdq/psllq), huffyuvdsp (add_int16 SSE2/AVX2, add_hfyu_median_pred_int16 scalar, add_hfyu_left_pred_bgr32 SSE2 prefix-sum) -> rustmpeg-simd; oracle_simd16 8 differential tests; crate exit 0 (48 lib + 174 oracle)."
   },
   {
    "c_file": "libavcodec/x86/fpel.asm",
@@ -34163,7 +34163,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": "assembly kernel -> std::arch intrinsics"
+   "notes": "assembly kernel -> std::arch intrinsics wave-337 SIMD batch 12 (iceman): flacdsp (lpc_16/32/33 scalar dispatch, wasted_32 SSE2 pslld, wasted_33 SSE4.1 pmovsxdq/psllq), huffyuvdsp (add_int16 SSE2/AVX2, add_hfyu_median_pred_int16 scalar, add_hfyu_left_pred_bgr32 SSE2 prefix-sum) -> rustmpeg-simd; oracle_simd16 8 differential tests; crate exit 0 (48 lib + 174 oracle)."
   },
   {
    "c_file": "libavcodec/x86/huffyuvdsp_template.asm",

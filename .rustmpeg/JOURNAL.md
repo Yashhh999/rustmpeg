@@ -4450,3 +4450,7 @@
 - [DONE] libavcodec/simple_idct.c + simple_idct_template.c: 10/12/int32_10bit VALIDATED vs gcc C harness; DC-only shortcut gated by dc_shortcut (IN_IDCT_DEPTH==16 only, int32_10bit must NOT use it); 248_put/84_add/48_add/44_add ported (no longer stubs) + validated. oracle_core12; crate exit 0 (211 tests).
 - [PARTIAL] libavcodec/avdct.c improved (AVDCT_OPTIONS metadata, alloc/init, avcodec_dct_alloc/init); not a full AVClass runtime. libavcodec/mpegutils.c unchanged (draw_horiz_band/print_debug_info2 need missing infra).
 - Traps: simple_idct 248 second-column source offset (block+8+i); idct4row unsigned/wrapping semantics; dc_shortcut depth gate.
+
+## wave-337 - SIMD batch 12 (flacdsp/huffyuvdsp) (2026-12-27)
+- [DONE] libavcodec/x86/flacdsp.asm, huffyuvdsp.asm (+ C refs) -> rustmpeg-simd flacdsp.rs/huffyuvdsp.rs. oracle_simd16 8 differential tests; crate exit 0 (48 lib + 174 oracle).
+- Traps: flacdsp lpc_16/32/33 scalar dispatch (asm 2-sample schedule higher-risk); wasted_32 SSE2 pslld, wasted_33 SSE4.1 pmovsxdq/psllq; huffyuv add_int16 SSE2/AVX2, median_pred scalar (SSE4 intricate), left_pred_bgr32 SSE2 prefix-sum; wrapping_shr/shl to avoid debug-shift panics; flacdsp decorrelate already in codecs-audio (not duplicated).
