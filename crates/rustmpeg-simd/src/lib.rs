@@ -1,4 +1,4 @@
-//! `rustmpeg-simd` — DSP kernels translated from FFmpeg x86/ARM assembly
+﻿//! `rustmpeg-simd` â€” DSP kernels translated from FFmpeg x86/ARM assembly
 //! to `std::arch` intrinsics, behind runtime CPU dispatch.
 //!
 //! Contract (see `.rustmpeg/contexts/ctx_simd_asm.md`):
@@ -14,6 +14,7 @@
 pub mod blockdsp;
 pub mod bswapdsp;
 pub mod dispatch;
+pub mod g722dsp;
 pub mod hpeldsp;
 pub mod kernels;
 pub mod lossless_audiodsp;
@@ -24,6 +25,8 @@ pub mod pixblockdsp;
 pub mod pixelops;
 pub mod pixelutils;
 pub mod range_convert;
+pub mod takdsp;
+pub mod ttadsp;
 pub mod videodsp;
 pub mod vp3dsp;
 
@@ -79,3 +82,11 @@ pub use vp3dsp::{
     idct_add, idct_add_scalar, idct_dc_add, idct_dc_add_scalar, idct_put, idct_put_scalar,
     put_no_rnd_pixels_l2, put_no_rnd_pixels_l2_scalar,
 };
+
+
+pub use g722dsp::{apply_qmf, apply_qmf_scalar};
+pub use takdsp::{
+    decorrelate_ls, decorrelate_ls_scalar, decorrelate_sf, decorrelate_sf_scalar,
+    decorrelate_sm, decorrelate_sm_scalar, decorrelate_sr, decorrelate_sr_scalar,
+};
+pub use ttadsp::{filter_process, filter_process_scalar};
