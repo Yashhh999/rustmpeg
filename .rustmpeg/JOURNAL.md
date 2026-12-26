@@ -4402,3 +4402,7 @@
 ## wave-337 - Format-core 14 (5 table modules) (2026-12-27)
 - [DONE] libavformat/to_upper4.c (ff_toupper4), mpeg4audio_sample_rates.c (FF_MPEG4AUDIO_SAMPLE_RATES[16]), dca_sample_rate_tab.c (FF_DCA_SAMPLE_RATES[16]), mpegaudiotabs.c (FF_MPA_BITRATE_TAB/FREQ_TAB/CICP_CHANNEL_LAYOUT_MASKS), opus_frame_duration_tab.c (FF_OPUS_FRAME_DURATION[32]) -> rustmpeg-format-core. oracle_fmtcore14 gcc C-harness compare (exhaustive 256-byte toupper4 sweep + verbatim tables); crate exit 0.
 - Traps: these libavformat .c files are wrappers over libavcodec tables/headers; CICP masks are literal u64 from AV_CH_LAYOUT_* macro expansions.
+
+## wave-337 - SIMD batch 10 (alacdsp/audiodsp/exrdsp) (2026-12-27)
+- [DONE] libavcodec/x86/alacdsp.asm, audiodsp.asm, exrdsp.asm (+ C refs) -> rustmpeg-simd alacdsp.rs/audiodsp.rs/exrdsp.rs. oracle_simd14 13 differential tests; crate exit 0 (42 lib + 174 oracle).
+- Traps: EXR predictor SIMD shape-gated (SSSE3 size%16==0, AVX2 size%32==0) else scalar; EXR predictor initial carry must be pb_80 (0x80) not zero (bug caught by oracle); ALAC decorrelate wrapping 32-bit mul + arithmetic shift (pmulld/psrad); audiodsp scalarproduct order%16==0 gate; vector_clipf minps/maxps finite-values path.

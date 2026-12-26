@@ -1628,7 +1628,7 @@
    "rust_module": "rustmpeg-codecs-audio/src/alac.rs",
    "status": "DONE",
    "oracle": "PASS",
-   "notes": "wave-55: ALAC DSP helpers (decorrelate/interlace/append extra bits) folded into alac.rs; exercised by the ALAC oracle."
+   "notes": "wave-55: ALAC DSP helpers (decorrelate/interlace/append extra bits) folded into alac.rs; exercised by the ALAC oracle. wave-337 SIMD batch 10 (iceman): alacdsp (decorrelate_stereo SSE4.1 pmulld/psrad, append_extra_bits SSE2 pslld/por), audiodsp (scalarproduct_int16 SSE2/AVX2 pmaddwd order%16 gate, vector_clip_int32 SSE4.1 pminsd/pmaxsd, vector_clipf SSE minps/maxps), exrdsp (reorder_pixels SSE2/AVX2 interleave, predictor SSSE3/AVX2 prefix-sum size%16/%32 gate, initial carry pb_80) -> rustmpeg-simd; oracle_simd14 13 differential tests; crate exit 0 (42 lib + 174 oracle)."
   },
   {
    "c_file": "libavcodec/alacenc.c",
@@ -2474,7 +2474,7 @@
    "rust_module": "rustmpeg-codec-core/src/audiodsp.rs",
    "status": "DONE",
    "oracle": "PASS",
-   "notes": "wave-325: audiodsp.rs (codec-core) - AudioDSPContext, ff_audiodsp_init, scalarproduct_int16_c, vector_clip_int32_c, vector_clipf_c. Oracle: compiled C harness transcript (function-pointer selection, float bit patterns, edge cases). Traps: scalarproduct accumulates in u32 and returns i32 (8*32767*32767 = -524280); vector_clipf processes groups of 8 and maps NaN value to min while NaN max leaves the value unchanged; vector_clip_int32 is a do-while over unsigned len. Limit: C reference callbacks only (no arch overrides)."
+   "notes": "wave-325: audiodsp.rs (codec-core) - AudioDSPContext, ff_audiodsp_init, scalarproduct_int16_c, vector_clip_int32_c, vector_clipf_c. Oracle: compiled C harness transcript (function-pointer selection, float bit patterns, edge cases). Traps: scalarproduct accumulates in u32 and returns i32 (8*32767*32767 = -524280); vector_clipf processes groups of 8 and maps NaN value to min while NaN max leaves the value unchanged; vector_clip_int32 is a do-while over unsigned len. Limit: C reference callbacks only (no arch overrides). wave-337 SIMD batch 10 (iceman): alacdsp (decorrelate_stereo SSE4.1 pmulld/psrad, append_extra_bits SSE2 pslld/por), audiodsp (scalarproduct_int16 SSE2/AVX2 pmaddwd order%16 gate, vector_clip_int32 SSE4.1 pminsd/pmaxsd, vector_clipf SSE minps/maxps), exrdsp (reorder_pixels SSE2/AVX2 interleave, predictor SSSE3/AVX2 prefix-sum size%16/%32 gate, initial carry pb_80) -> rustmpeg-simd; oracle_simd14 13 differential tests; crate exit 0 (42 lib + 174 oracle)."
   },
   {
    "c_file": "libavcodec/audiotoolboxdec.c",
@@ -5039,7 +5039,7 @@
    "rust_module": "rustmpeg-codecs-image/src/exr.rs",
    "status": "DONE",
    "oracle": "PASS",
-   "notes": "wave-56: predictor_scalar + reorder_pixels ported; validated byte-exact through the EXR oracle (ZIP/RLE/PIZ/DWA)."
+   "notes": "wave-56: predictor_scalar + reorder_pixels ported; validated byte-exact through the EXR oracle (ZIP/RLE/PIZ/DWA). wave-337 SIMD batch 10 (iceman): alacdsp (decorrelate_stereo SSE4.1 pmulld/psrad, append_extra_bits SSE2 pslld/por), audiodsp (scalarproduct_int16 SSE2/AVX2 pmaddwd order%16 gate, vector_clip_int32 SSE4.1 pminsd/pmaxsd, vector_clipf SSE minps/maxps), exrdsp (reorder_pixels SSE2/AVX2 interleave, predictor SSSE3/AVX2 prefix-sum size%16/%32 gate, initial carry pb_80) -> rustmpeg-simd; oracle_simd14 13 differential tests; crate exit 0 (42 lib + 174 oracle)."
   },
   {
    "c_file": "libavcodec/exrenc.c",
@@ -33740,7 +33740,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": "assembly kernel -> std::arch intrinsics"
+   "notes": "assembly kernel -> std::arch intrinsics wave-337 SIMD batch 10 (iceman): alacdsp (decorrelate_stereo SSE4.1 pmulld/psrad, append_extra_bits SSE2 pslld/por), audiodsp (scalarproduct_int16 SSE2/AVX2 pmaddwd order%16 gate, vector_clip_int32 SSE4.1 pminsd/pmaxsd, vector_clipf SSE minps/maxps), exrdsp (reorder_pixels SSE2/AVX2 interleave, predictor SSSE3/AVX2 prefix-sum size%16/%32 gate, initial carry pb_80) -> rustmpeg-simd; oracle_simd14 13 differential tests; crate exit 0 (42 lib + 174 oracle)."
   },
   {
    "c_file": "libavcodec/x86/apv_dsp.asm",
@@ -33758,7 +33758,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": "assembly kernel -> std::arch intrinsics"
+   "notes": "assembly kernel -> std::arch intrinsics wave-337 SIMD batch 10 (iceman): alacdsp (decorrelate_stereo SSE4.1 pmulld/psrad, append_extra_bits SSE2 pslld/por), audiodsp (scalarproduct_int16 SSE2/AVX2 pmaddwd order%16 gate, vector_clip_int32 SSE4.1 pminsd/pmaxsd, vector_clipf SSE minps/maxps), exrdsp (reorder_pixels SSE2/AVX2 interleave, predictor SSSE3/AVX2 prefix-sum size%16/%32 gate, initial carry pb_80) -> rustmpeg-simd; oracle_simd14 13 differential tests; crate exit 0 (42 lib + 174 oracle)."
   },
   {
    "c_file": "libavcodec/x86/bitpacked.asm",
@@ -33893,7 +33893,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": "assembly kernel -> std::arch intrinsics"
+   "notes": "assembly kernel -> std::arch intrinsics wave-337 SIMD batch 10 (iceman): alacdsp (decorrelate_stereo SSE4.1 pmulld/psrad, append_extra_bits SSE2 pslld/por), audiodsp (scalarproduct_int16 SSE2/AVX2 pmaddwd order%16 gate, vector_clip_int32 SSE4.1 pminsd/pmaxsd, vector_clipf SSE minps/maxps), exrdsp (reorder_pixels SSE2/AVX2 interleave, predictor SSSE3/AVX2 prefix-sum size%16/%32 gate, initial carry pb_80) -> rustmpeg-simd; oracle_simd14 13 differential tests; crate exit 0 (42 lib + 174 oracle)."
   },
   {
    "c_file": "libavcodec/x86/flac_dsp_gpl.asm",
