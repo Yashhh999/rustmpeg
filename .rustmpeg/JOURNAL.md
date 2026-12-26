@@ -4411,3 +4411,9 @@
 - [DONE] libavfilter/af_asoftclip.c -> rustmpeg-filter filters70.rs (9 types, fltp/dblp, lowpass+oversample). oracle_filters70 10 byte-exact tests; crate exit 0 (342 lib tests).
 - ZERO-DEP INVARIANT RESTORED: a previous agent had added `libm = "0.2"` (external dep) for asoftclip type=erf. Removed; erf/erff reimplemented in pure Rust (musl libm erf.c algorithm: rational approximation, to_bits/from_bits, branches |x|<0.84375 / [0.84375,1.25] / [1.25,2.857] / [2.857,6] / >=6; erff = erf(f64) as f32). cargo tree confirms only path deps.
 - Traps: asoftclip oversample>1 not byte-stable vs C (uninitialized lowpass history; Rust zero-inits); erf not byte-exact vs mingw libm (1-ULP platform variance) - tanh-substituted byte-exact oracle; EXR predictor initial carry pb_80.
+
+## wave-337 - Codec-core DSP 11 (dct32 + simple_idct validation + avdct/mpegutils) (2026-12-27)
+- [DONE] libavcodec/dct32_fixed.c, dct32_float.c -> codec-core dct32.rs. oracle_core11 gcc C-harness FNV (32 vectors each); crate exit 0 (211 tests).
+- [DONE] libavcodec/simple_idct.c: 8-bit DC-only fast path + column rounding fixed to match C template (DC_SHIFT temp; (1<<(COL_SHIFT-1))/W4 bias folded into col[0]; wrapping i32). oracle_core11 8-bit validated. 10/12/int32_10bit structurally fixed but NOT separately C-validated; 248/84/48/44 remain stubs (pre-existing limit).
+- [PENDING] libavcodec/avdct.c (portable AVDCT + DSP init wiring; AVClass/AVOption not ported), libavcodec/mpegutils.c (constants/macros; draw_horiz_band/print_debug_info2 not ported - need callback/log/frame-side-data infra).
+- Traps: simple_idct accumulators must wrap i32 in Rust debug (C signed overflow UB but GCC/x86 wraps); C column rounding uses (1<<(COL_SHIFT-1))/W4 not full bias; dct32 fixed uses unsigned wrapping val/tmp + signed MULH (i64*a*b)>>32.

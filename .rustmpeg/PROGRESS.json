@@ -2555,7 +2555,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337 codec-core 11: PARTIAL - avdct.rs portable surface (AVDCT{dct_algo,idct_algo,bits_per_sample} + init_from_avctx wiring ff_idctdsp_init/ff_fdctdsp_init/ff_pixblockdsp_init). AVClass/AVOption registration not ported (no matching infra). Stays PENDING."
   },
   {
    "c_file": "libavcodec/avrndec.c",
@@ -4218,18 +4218,18 @@
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337 codec-core 11: dct32.rs (ff_dct32_float/ff_dct32_fixed literal dct32_template.c port, FIXHR/COS constants, BF/BF0/BF1/BF2/ADD, MULH i64>>32, unsigned wrapping). oracle_core11 gcc C-harness FNV; crate exit 0 (211 tests)."
   },
   {
    "c_file": "libavcodec/dct32_float.c",
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337 codec-core 11: dct32.rs (ff_dct32_float/ff_dct32_fixed literal dct32_template.c port, FIXHR/COS constants, BF/BF0/BF1/BF2/ADD, MULH i64>>32, unsigned wrapping). oracle_core11 gcc C-harness FNV; crate exit 0 (211 tests)."
   },
   {
    "c_file": "libavcodec/dct32_template.c",
@@ -9458,7 +9458,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337 codec-core 11: PARTIAL - mpegutils.rs portable constants/macros (PICT_*, MAX_MB_BYTES, MB_TYPE_*, is_/has_* helpers). ff_draw_horiz_band/ff_print_debug_info2 not ported (need draw_horiz_band callback/av_log/AVBPrint/frame side-data infra). Stays PENDING."
   },
   {
    "c_file": "libavcodec/mpegvideo.c",
@@ -12257,7 +12257,7 @@
    "rust_module": "rustmpeg-codecs-video/src/idct.rs",
    "status": "DONE",
    "oracle": "KAT_PASS",
-   "notes": "wave-28: ff_simple_idct 8-bit exact integer port (RowCondDC + SparseCol) wave-337 codec-core DSP 10: simple_idct.rs ported (8/10/12-bit int16 + int32_10bit symbols) but NOT a full literal macro-expansion of simple_idct_template.c for every edge variant; oracle_core10 passes for tested cases. Stays PENDING pending full bit-exact validation against FFmpeg simple_idct vectors."
+   "notes": "wave-28: ff_simple_idct 8-bit exact integer port (RowCondDC + SparseCol) wave-337 codec-core DSP 10: simple_idct.rs ported (8/10/12-bit int16 + int32_10bit symbols) but NOT a full literal macro-expansion of simple_idct_template.c for every edge variant; oracle_core10 passes for tested cases. Stays PENDING pending full bit-exact validation against FFmpeg simple_idct vectors. wave-337 codec-core 11: 8-bit DC-only fast path + column rounding fixed to match C template (DC_SHIFT temp, (1<<(COL_SHIFT-1))/W4 bias), wrapping i32 arithmetic; oracle_core11 8-bit validated (64 blocks + 16 DC). 10/12/int32_10bit structurally fixed but not separately C-validated; 248/84/48/44 remain stubs."
   },
   {
    "c_file": "libavcodec/simple_idct_template.c",
