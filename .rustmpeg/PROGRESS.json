@@ -22695,9 +22695,9 @@
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337 formats-raw 2: dnxhddec.rs literal port (raw demuxer + probe); oracle_raw_batch ffprobe-9.1 parity; crate exit 0 (94 lib + 11 oracle)."
   },
   {
    "c_file": "libavformat/dovi_isom.c",
@@ -23244,9 +23244,9 @@
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337 formats-raw 2: h264dec.rs literal port (raw demuxer + probe); oracle_raw_batch ffprobe-9.1 parity; crate exit 0 (94 lib + 11 oracle)."
   },
   {
    "c_file": "libavformat/hashenc.c",
@@ -23298,9 +23298,9 @@
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337 formats-raw 2: hevcdec.rs literal port (raw demuxer + probe); oracle_raw_batch ffprobe-9.1 parity; crate exit 0 (94 lib + 11 oracle)."
   },
   {
    "c_file": "libavformat/hls.c",
@@ -24090,9 +24090,9 @@
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337 formats-raw 2: m4vdec.rs literal port (raw demuxer + probe); oracle_raw_batch ffprobe-9.1 parity; crate exit 0 (94 lib + 11 oracle)."
   },
   {
    "c_file": "libavformat/matroska.c",
@@ -26889,9 +26889,9 @@
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337 formats-raw 2: vc1dec.rs literal port (raw demuxer + probe); oracle_raw_batch ffprobe-9.1 parity; crate exit 0 (94 lib + 11 oracle)."
   },
   {
    "c_file": "libavformat/vc1test.c",

@@ -4417,3 +4417,7 @@
 - [DONE] libavcodec/simple_idct.c: 8-bit DC-only fast path + column rounding fixed to match C template (DC_SHIFT temp; (1<<(COL_SHIFT-1))/W4 bias folded into col[0]; wrapping i32). oracle_core11 8-bit validated. 10/12/int32_10bit structurally fixed but NOT separately C-validated; 248/84/48/44 remain stubs (pre-existing limit).
 - [PENDING] libavcodec/avdct.c (portable AVDCT + DSP init wiring; AVClass/AVOption not ported), libavcodec/mpegutils.c (constants/macros; draw_horiz_band/print_debug_info2 not ported - need callback/log/frame-side-data infra).
 - Traps: simple_idct accumulators must wrap i32 in Rust debug (C signed overflow UB but GCC/x86 wraps); C column rounding uses (1<<(COL_SHIFT-1))/W4 not full bias; dct32 fixed uses unsigned wrapping val/tmp + signed MULH (i64*a*b)>>32.
+
+## wave-337 - Formats-raw 2 (dnxhd/h264/hevc/m4v/vc1) (2026-12-27)
+- [DONE] libavformat/dnxhddec.c, h264dec.c, hevcdec.c, m4vdec.c, vc1dec.c -> rustmpeg-formats-raw (5 modules). oracle_raw_batch 11 ffprobe-9.1 parity tests; crate exit 0 (94 lib + 11 oracle).
+- Traps: dnxhd probe needs ff_dnxhd_parse_header_prefix chain (parse_header_prefix/check_header_prefix/check_header_prefix_hr from dnxhddata.h); h264_probe golomb via GetBitContext (safe/clamped, conservative 0 on malformed); vc1_probe bounds-checked; raw demuxers use ff_raw_read_partial_packet 1024-chunk contract; ffprobe packet-size compare best-effort (parser-merged boundaries).
