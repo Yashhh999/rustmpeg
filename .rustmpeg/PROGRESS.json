@@ -1356,9 +1356,9 @@
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337 audio24: ac3_channel_layout_tab.rs literal port; oracle_audio24 5 tests (incl ffprobe AC-3 channel-layout oracle); crate exit 0."
   },
   {
    "c_file": "libavcodec/ac3_parser.c",
@@ -4110,9 +4110,9 @@
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337 audio24: dca_exss.rs literal port; oracle_audio24 5 tests (incl ffprobe AC-3 channel-layout oracle); crate exit 0."
   },
   {
    "c_file": "libavcodec/dca_lbr.c",
@@ -9321,9 +9321,9 @@
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337 audio24: mpegaudiodata.rs literal port; oracle_audio24 5 tests (incl ffprobe AC-3 channel-layout oracle); crate exit 0."
   },
   {
    "c_file": "libavcodec/mpegaudiodec_common.c",

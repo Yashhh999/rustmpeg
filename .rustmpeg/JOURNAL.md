@@ -4394,3 +4394,7 @@
 ## wave-337 - Image29 audit: BMP 16-bit/BI_BITFIELDS fix (2026-12-27)
 - [DONE] libavcodec/bmp.c: bmp.rs gained 16-bit BI_RGB (RGB555) + BI_BITFIELDS (RGB565/RGB555/RGB444, 32-bit mask selection incl alpha/no-alpha) decode support matching upstream bmp.c. oracle_image29 smoke tests; crate exit 0.
 - Audit found NO genuinely-missing image codec/parser module (all present or mapped to codecs-video). Deep-verification pass instead. RLE4/RLE8 still unsupported (documented limit).
+
+## wave-337 - Audio24 (mpegaudiodata/ac3_channel_layout_tab/dca_exss) (2026-12-27)
+- [DONE] libavcodec/mpegaudiodata.c, ac3_channel_layout_tab.c, dca_exss.c -> rustmpeg-codecs-audio (3 modules). oracle_audio24 5 tests (gcc/upstream table match + hand-crafted EXSS XLL/LBR + ffprobe AC-3 channel-layout oracle); crate exit 0.
+- Traps: EXSS asset size/offset consistency enforced (set_exss_offsets); exss_size validated vs buffer; static-fields-absent defaults npresents/nassets=1; ff_dca_check_crc no-op (matches dca.rs policy); alloc table flat sizes 300/112/196. dts_gen.c absent from release/9.1 (404). ac3dec_data/on2avcdata/dfpwmenc already had modules.
