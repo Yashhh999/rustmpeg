@@ -172,9 +172,12 @@ pub fn get_interleaved_se_golomb(gb: &mut GetBitContext) -> i32 {
     }
     gb.skip_bits_long(63 - 2 * log - 8);
     // return (signed)(((((buf << log) >> log) - 1) ^ -(buf & 1)) + 1) >> 1
+    // NOTE: the sign comes from the ORIGINAL buf's low bit (`-(buf & 1)`),
+    // NOT from (buf_masked - 1)'s low bit — those have opposite parity.
     let l = log as u32;
-    let v = ((buf << l) >> l).wrapping_sub(1);
-    let sign = (v & 1).wrapping_neg();
+    let buf_masked = (buf << l) >> l;
+    let v = buf_masked.wrapping_sub(1);
+    let sign = (buf & 1).wrapping_neg();
     ((((v ^ sign).wrapping_add(1)) as i32) >> 1)
 }
 
@@ -353,5 +356,67 @@ mod tests {
         // dirac magnitude helper is identity (sign bit applied separately)
         assert_eq!(dirac_se_from_ue(0), 0);
         assert_eq!(dirac_se_from_ue(7), 7);
+    }
+
+    /// Independent bit-indexed transcription of the C `get_interleaved_se_golomb`
+    /// SLOW path (no GetBitContext) — regression guard for the sign fix
+    /// (sign must come from the original buf's low bit, `-(buf & 1)`).
+    fn ref_interleaved_se_slow(bytes: &[u8]) -> i32 {
+        let read32 = |bp: usize| -> u32 {
+            let mut v = 0u32;
+            for i in 0..32 {
+                let b = bp + i;
+                let byte = bytes.get(b / 8).copied().unwrap_or(0);
+                let bit = (byte >> (7 - (b % 8))) & 1;
+                v = (v << 1) | bit as u32;
+            }
+            v
+        };
+        let buf0 = read32(0);
+        if buf0 & 0xAA80_0000 != 0 {
+            return i32::MIN; // fast path — not exercised here
+        }
+        let buf = buf0 | 1 | (read32(8) >> 8);
+        if buf & 0xAAAA_AAAA == 0 {
+            return i32::MIN; // INVALID_VLC
+        }
+        let mut log = 31i32;
+        let mut b = buf;
+        while b & 0x8000_0000 == 0 {
+            log -= 1;
+            let l = log as u32;
+            b = (b << 2)
+                .wrapping_sub((b << l) >> (l - 1))
+                .wrapping_add(b >> 30);
+        }
+        let l = log as u32;
+        let buf_masked = (b << l) >> l;
+        let v = buf_masked.wrapping_sub(1);
+        let sign = (b & 1).wrapping_neg();
+        ((((v ^ sign).wrapping_add(1)) as i32) >> 1)
+    }
+
+    #[test]
+    fn interleaved_se_slow_path_sign() {
+        // Deterministic pseudo-random slow-path buffers (top 0xAA800000 bits
+        // cleared) compared against the independent bit-indexed reference.
+        let mut seed = 0x1234_5678u32;
+        let mut checked = 0usize;
+        for _ in 0..2000 {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            let mut buf = [0u8; 8];
+            // low 32 bits carry the pattern; clear the fast-path bits.
+            let v = seed & 0x557F_FFFF;
+            buf[4..8].copy_from_slice(&v.to_be_bytes());
+            let want = ref_interleaved_se_slow(&buf);
+            if want == i32::MIN {
+                continue; // fast path or INVALID_VLC — skip
+            }
+            let mut gb = GetBitContext::init_get_bits(&buf);
+            let got = get_interleaved_se_golomb(&mut gb);
+            assert_eq!(got, want, "buf={:02x?}", buf);
+            checked += 1;
+        }
+        assert!(checked > 50, "too few slow-path cases: {checked}");
     }
 }
