@@ -24731,7 +24731,7 @@
    "rust_module": "rustmpeg-formats-ogg/src/demux.rs + codecs.rs",
    "status": "DONE",
    "oracle": "PASS",
-   "notes": "wave-55: Ogg demuxer core: probe (OggS+version+flags), page parser (capture resync, version, header type, granule, serial, seq, CRC-32 poly 0x04C11DB7 over the page with CRC field zeroed), segment-table packet assembly across pages, per-serial stream discovery, chained-stream replacement, granule->PTS (ogg_calc_pts/ogg_gptopts), duration probe via save/restore. Not ported: ogg_read_seek/ogg_read_timestamp (trait default), skeleton. Oracle: 11 fixtures (vorbis/opus/flac mono+stereo multi-page, theora, theora+vorbis, chained vorbis) vs embedded ffprobe 9.1 records (streams+extradata hex, all packets pts/dts/size/duration/key) - 11 tests pass."
+   "notes": "wave-55: Ogg demuxer core: probe (OggS+version+flags), page parser (capture resync, version, header type, granule, serial, seq, CRC-32 poly 0x04C11DB7 over the page with CRC field zeroed), segment-table packet assembly across pages, per-serial stream discovery, chained-stream replacement, granule->PTS (ogg_calc_pts/ogg_gptopts), duration probe via save/restore. Not ported: ogg_read_seek/ogg_read_timestamp (trait default), skeleton. Oracle: 11 fixtures (vorbis/opus/flac mono+stereo multi-page, theora, theora+vorbis, chained vorbis) vs embedded ffprobe 9.1 records (streams+extradata hex, all packets pts/dts/size/duration/key) - 11 tests pass. wave-332: fill_timestamp moved after os->replace (upstream read_frame_internal->compute_pkt_fields order, sees post-replace NOPTS on chained links), skipped under NOFILLIN; intra-only/DATA streams marked KEY. 141 tests green."
   },
   {
    "c_file": "libavformat/ogg/demuxer/dirac.c",
