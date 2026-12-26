@@ -4337,3 +4337,6 @@
 
 ## wave-337 - Swresample verified registration (2026-12-27)
 - [DONE] libswresample/dither_template.c, dsd2pcm.c, log2_tab.c, noise_shaping_data.c, rematrix_template.c, resample_template.c, reverse.c - all verified covered by parent modules (dither.rs, convert.rs, rematrix.rs, resample_dsp.rs) or rustmpeg-util (FF_LOG2_TAB, ff_reverse); crate exit 0. libswresample/soxr_resample.c stays PENDING (external libsoxr wrapper, not ported by design).
+
+## wave-337 - Registry gap fix: wave-329 blockdsp/bswapdsp/videodsp (2026-12-27)
+- [DONE] libavcodec/blockdsp.c, bswapdsp.c, videodsp.c were committed green in wave-329 (oracle_core8) but the PROGRESS.json marks were never applied (JOURNAL said DONE, registry said PENDING). Corrected now; verified the codec-core crate is green.

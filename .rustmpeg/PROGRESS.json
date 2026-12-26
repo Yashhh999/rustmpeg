@@ -2742,9 +2742,9 @@
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-329 (verified wave-337): blockdsp.rs (codec-core) - BlockDSPContext, clear_block/clear_blocks/fill_block16/fill_block8, ff_blockdsp_init. Oracle: gcc-compiled verbatim C harness (oracle_core8, 8 tests). Traps: fill_block_tab[0] 16-wide/[1] 8-wide; h<=0 writes nothing."
   },
   {
    "c_file": "libavcodec/bmp.c",
@@ -3345,9 +3345,9 @@
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-329 (verified wave-337): bswapdsp.rs (codec-core) - BswapDSPContext, bswap_buf/bswap16_buf (+_in_place helpers), ff_bswapdsp_init. Oracle: gcc-compiled C harness (oracle_core8). Traps: unconditional byte swap (not host-endian); negative len does nothing."
   },
   {
    "c_file": "libavcodec/c93.c",
@@ -13713,9 +13713,9 @@
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-329 (verified wave-337): videodsp.rs (codec-core) - VideoDSPContext, emulated_edge_mc_8/16 (both bit depths), ff_videodsp_init. Oracle: gcc-compiled C harness (oracle_core8). Traps: src is full picture at (0,0) + signed src_x/src_y, clamps per pixel; 16-bit dims in pixels but strides in bytes; bpc<=8 -> 8-bit, >=9 -> 16-bit."
   },
   {
    "c_file": "libavcodec/videodsp_template.c",
