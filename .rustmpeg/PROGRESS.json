@@ -2753,7 +2753,7 @@
    "rust_module": "rustmpeg-codecs-image/src/bmp.rs",
    "status": "DONE",
    "oracle": "KAT_PASS",
-   "notes": "wave-12d BMP BI_RGB subset (24/32/8/4/1-bit; no BITFIELDS/RLE), oracle-exact"
+   "notes": "wave-12d BMP BI_RGB subset (24/32/8/4/1-bit; no BITFIELDS/RLE), oracle-exact wave-337 image29: added 16-bit BI_RGB (RGB555) + BI_BITFIELDS (RGB565/RGB555/RGB444, 32-bit mask incl alpha/no-alpha) decode support matching upstream bmp.c; oracle_image29 smoke tests. RLE4/RLE8 still unsupported (documented)."
   },
   {
    "c_file": "libavcodec/bmp_parser.c",

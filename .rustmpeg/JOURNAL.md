@@ -4390,3 +4390,7 @@
 - [DONE] libavformat/sbcdec.c, g728dec.c, g729dec.c, diracdec.c, cavsvideodec.c, ipudec.c -> rustmpeg-formats-raw (6 modules). oracle_raw_batch ffprobe-9.1 parity; crate exit 0 (82 lib tests).
 - Traps: g729 must validate/use ctx.bit_rate before borrowing ctx mutably for new_stream(); g728 duration cast as i64 (not i64::from(usize)); dirac probe BE next-parse-offset at [5..9) + next tag at size; CAVS probe start-code scan mirroring avpriv_find_start_code; oracle tests need unique temp dirs (parallel tests). need_parsing=AVSTREAM_PARSE_FULL_RAW not modeled (demux.c concern).
 - Note: dnxhddec.c NOT done (probe needs ff_dnxhd_parse_header_prefix/dnxhd tables not locally ported).
+
+## wave-337 - Image29 audit: BMP 16-bit/BI_BITFIELDS fix (2026-12-27)
+- [DONE] libavcodec/bmp.c: bmp.rs gained 16-bit BI_RGB (RGB555) + BI_BITFIELDS (RGB565/RGB555/RGB444, 32-bit mask selection incl alpha/no-alpha) decode support matching upstream bmp.c. oracle_image29 smoke tests; crate exit 0.
+- Audit found NO genuinely-missing image codec/parser module (all present or mapped to codecs-video). Deep-verification pass instead. RLE4/RLE8 still unsupported (documented limit).
