@@ -4511,3 +4511,7 @@
 - [DONE] libavcodec/x86/vp6dsp.asm + vp6dsp.c -> rustmpeg-simd vp6dsp.rs (vp6_filter_diag4 SSE2/AVX2). oracle_simd_vp6dsp 9 tests; crate exit 0.
 - av_cmp_q CLARIFICATION: swscale 15 claimed rustmpeg-util av_cmp_q deviates from upstream for (0,0) vs (0,0). VERIFIED against upstream libavutil/mathematics.h: av_cmp_q returns INT_MIN for (0,0) vs (0,0) (the else branch; there is NO a.num==0&&b.num==0->0 branch). The util port is CORRECT. The swscale agent's local av_cmp_q_c (returns 0) in internal.rs is a divergence (harmless - tests pass) - next swscale agent should review ff_sws_color_map_noop's use of it.
 - Traps: vp6 asm 16-bit lanes (pmullw/paddsw) C-exact only for real VP6 weight structure; this port uses 32-bit lanes (pmaddwd/pmulld) for all int16 weights; horizontal source window 11 bytes; vertical reads 4 scratch rows; av_clip_uint8 clamps [0,255]; negative stride supported.
+
+## wave-337 - SIMD diracdsp (2026-12-27)
+- [DONE] libavcodec/x86/diracdsp.asm + diracdsp.c -> rustmpeg-simd diracdsp.rs (22 kernel families). oracle_simd_diracdsp 26 tests; crate exit 0.
+- Traps: the 21 tap (3*(7*(s0+s1)+s-2+s3) not standalone); packsswb+paddb vs paddw+packuswb (8-bit rect must saturate-first); packus_epi16 reads SIGNED i16 (unsigned min_epu16(255) clamp before byte pack); C over-writes (roundup4/roundup2/W+1/width+8) replicated; i32::MAX+512 wraps; dequant int16 truncates not saturates; inter-row canary gaps.

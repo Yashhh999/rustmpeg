@@ -4364,7 +4364,7 @@
    "rust_module": "rustmpeg-codecs-video/src/dirac.rs",
    "status": "DONE",
    "oracle": "PASS",
-   "notes": "wave-67: Dirac/VC-2 decoder (codecs-video/src/dirac.rs + dirac_tables.rs): arithmetic decoder, wavelet transform incl. Deslauriers-Dubuc, OBMC motion compensation, reference reordering/delay, slices, 8/10/12-bit 4:2:0/4:2:2/4:4:4. Oracle: every frame pixel-exact on FATE vts.profile-main (30/30), vts.profile-vc2-low-delay (30/30), and 4 VC-2 encoder streams (8/10/12-bit, HQ Golomb). Traps: unsigned-macro precedence in Daub9/7, arith byte base relative to the subband slice, IDWT top-padding buf_off, av_clip_uintp2 final mask, Golomb LUT flush byte, int16 truncation everywhere."
+   "notes": "wave-67: Dirac/VC-2 decoder (codecs-video/src/dirac.rs + dirac_tables.rs): arithmetic decoder, wavelet transform incl. Deslauriers-Dubuc, OBMC motion compensation, reference reordering/delay, slices, 8/10/12-bit 4:2:0/4:2:2/4:4:4. Oracle: every frame pixel-exact on FATE vts.profile-main (30/30), vts.profile-vc2-low-delay (30/30), and 4 VC-2 encoder streams (8/10/12-bit, HQ Golomb). Traps: unsigned-macro precedence in Daub9/7, arith byte base relative to the subband slice, IDWT top-padding buf_off, av_clip_uintp2 final mask, Golomb LUT flush byte, int16 truncation everywhere. wave-337 SIMD (Ling): diracdsp.rs (22 kernel families: dirac_hpel_filter v/c/h, put/avg_dirac_pixels bilinear, weight/biweight, add_dirac_obmc, put_signed_rect_clamped 8/10/12-bit, add_rect_clamped, dequant_subband int16/int32; AVX2/SSE4.1/SSSE3/SSE2 dispatch; 32-bit lanes to match C not asm). oracle_simd_diracdsp 26 tests; crate exit 0."
   },
   {
    "c_file": "libavcodec/diractab.c",
@@ -33866,7 +33866,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": "assembly kernel -> std::arch intrinsics"
+   "notes": "assembly kernel -> std::arch intrinsics wave-337 SIMD (Ling): diracdsp.rs (22 kernel families: dirac_hpel_filter v/c/h, put/avg_dirac_pixels bilinear, weight/biweight, add_dirac_obmc, put_signed_rect_clamped 8/10/12-bit, add_rect_clamped, dequant_subband int16/int32; AVX2/SSE4.1/SSSE3/SSE2 dispatch; 32-bit lanes to match C not asm). oracle_simd_diracdsp 26 tests; crate exit 0."
   },
   {
    "c_file": "libavcodec/x86/dnxhdenc.asm",
