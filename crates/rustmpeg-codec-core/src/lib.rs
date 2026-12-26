@@ -49,6 +49,9 @@ pub mod jfdctint;
 pub mod jrevdct;
 pub mod mpegvideoencdsp;
 pub mod simple_idct;
+pub mod avdct;
+pub mod dct32;
+pub mod mpegutils;
 
 pub use codec_desc::{
     avcodec_descriptor_get, avcodec_descriptor_get_by_name, avcodec_descriptor_next,

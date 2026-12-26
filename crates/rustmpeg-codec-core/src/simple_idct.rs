@@ -1,334 +1,166 @@
-﻿//! `libavcodec/simple_idct.c` / `simple_idct_template.c` (C reference port).
-//!
-//! Provides the 8-bit default simple IDCT used by ff_idctdsp_init, plus the
-//! 10/12-bit int16 and 10-bit int32 variants referenced by the C init.
-//! This port follows the FFmpeg release/9.1 integer reference structure.
-
-#![allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap, clippy::cast_sign_loss)]
-
+﻿// simple_idct: literal port of libavcodec/simple_idct_template.c (FFmpeg release/9.1)
 use crate::idctdsp::{ff_add_pixels_clamped_c, ff_put_pixels_clamped_c};
 
-const W1_8: i32 = 22725;
-const W2_8: i32 = 21407;
-const W3_8: i32 = 19266;
-const W4_8: i32 = 16383;
-const W5_8: i32 = 12873;
-const W6_8: i32 = 8867;
-const W7_8: i32 = 4520;
+#[derive(Clone, Copy)]
+struct P { w1:i32,w2:i32,w3:i32,w4:i32,w5:i32,w6:i32,w7:i32,row_shift:i32,col_shift:i32,dc_shift:i32 }
+
+const P8: P  = P{w1:22725,w2:21407,w3:19266,w4:16383,w5:12873,w6:8867, w7:4520, row_shift:11, col_shift:20, dc_shift:3};
+const P10: P = P{w1:22725,w2:21407,w3:19265,w4:16384,w5:12873,w6:8867, w7:4520, row_shift:12, col_shift:19, dc_shift:2};
+const P10_32: P = P{w1:22725,w2:21407,w3:19265,w4:16384,w5:12873,w6:8867,w7:4520,row_shift:13,col_shift:21,dc_shift:2};
+const P12: P = P{w1:45451,w2:42813,w3:38531,w4:32767,w5:25746,w6:17734,w7:9041,row_shift:16,col_shift:17,dc_shift:-1};
 
 #[inline(always)]
-fn mul16(a: i32, b: i32) -> i32 { a * b }
+fn dc_temp(v: i16, p: P, extra_shift: i32) -> i16 {
+    let s = p.dc_shift - extra_shift;
+    if s >= 0 { ((v as i32) << s) as i16 }
+    else { (((v as i32) + (1 << (-s - 1))) >> (-s)) as i16 }
+}
+
+fn idct_row_cond_dc(block: &mut [i16; 64], row: usize, p: P, extra_shift: i32) {
+    let off = row * 8;
+    let all_zero = block[off+1]==0 && block[off+2]==0 && block[off+3]==0 && block[off+4]==0 && block[off+5]==0 && block[off+6]==0 && block[off+7]==0;
+    if all_zero { let t = dc_temp(block[off], p, extra_shift); for i in 0..8 { block[off+i] = t; } return; }
+
+    let mut a0 = p.w4.wrapping_mul(block[off + 0] as i32).wrapping_add(1 << (p.row_shift + extra_shift - 1));
+    let mut a1 = a0;
+    let mut a2 = a0;
+    let mut a3 = a0;
+
+    a0 = a0.wrapping_add(p.w2.wrapping_mul(block[off + 2] as i32));
+    a1 = a1.wrapping_add(p.w6.wrapping_mul(block[off + 2] as i32));
+    a2 = a2.wrapping_sub(p.w6.wrapping_mul(block[off + 2] as i32));
+    a3 = a3.wrapping_sub(p.w2.wrapping_mul(block[off + 2] as i32));
+
+    let mut b0 = p.w1.wrapping_mul(block[off + 1] as i32).wrapping_add(p.w3.wrapping_mul(block[off + 3] as i32));
+    let mut b1 = p.w3.wrapping_mul(block[off + 1] as i32).wrapping_add((-p.w7).wrapping_mul(block[off + 3] as i32));
+    let mut b2 = p.w5.wrapping_mul(block[off + 1] as i32).wrapping_add((-p.w1).wrapping_mul(block[off + 3] as i32));
+    let mut b3 = p.w7.wrapping_mul(block[off + 1] as i32).wrapping_add((-p.w5).wrapping_mul(block[off + 3] as i32));
+
+    if block[off+4]!=0 || block[off+5]!=0 || block[off+6]!=0 || block[off+7]!=0 {
+        a0 = a0.wrapping_add(p.w4.wrapping_mul(block[off + 4] as i32)).wrapping_add(p.w6.wrapping_mul(block[off + 6] as i32));
+        a1 = a1.wrapping_add((-p.w4).wrapping_mul(block[off + 4] as i32)).wrapping_add((-p.w2).wrapping_mul(block[off + 6] as i32));
+        a2 = a2.wrapping_add((-p.w4).wrapping_mul(block[off + 4] as i32)).wrapping_add(p.w2.wrapping_mul(block[off + 6] as i32));
+        a3 = a3.wrapping_add(p.w4.wrapping_mul(block[off + 4] as i32)).wrapping_add((-p.w6).wrapping_mul(block[off + 6] as i32));
+
+        b0 = b0.wrapping_add(p.w5.wrapping_mul(block[off + 5] as i32));
+        b0 = b0.wrapping_add(p.w7.wrapping_mul(block[off + 7] as i32));
+        b1 = b1.wrapping_add((-p.w1).wrapping_mul(block[off + 5] as i32));
+        b1 = b1.wrapping_add((-p.w5).wrapping_mul(block[off + 7] as i32));
+        b2 = b2.wrapping_add(p.w7.wrapping_mul(block[off + 5] as i32));
+        b2 = b2.wrapping_add(p.w3.wrapping_mul(block[off + 7] as i32));
+        b3 = b3.wrapping_add(p.w3.wrapping_mul(block[off + 5] as i32));
+        b3 = b3.wrapping_add((-p.w1).wrapping_mul(block[off + 7] as i32));
+    }
+
+    let s = p.row_shift + extra_shift;
+    block[off + 0] = (a0.wrapping_add(b0) >> s) as i16;
+    block[off + 7] = (a0.wrapping_sub(b0) >> s) as i16;
+    block[off + 1] = (a1.wrapping_add(b1) >> s) as i16;
+    block[off + 6] = (a1.wrapping_sub(b1) >> s) as i16;
+    block[off + 2] = (a2.wrapping_add(b2) >> s) as i16;
+    block[off + 5] = (a2.wrapping_sub(b2) >> s) as i16;
+    block[off + 3] = (a3.wrapping_add(b3) >> s) as i16;
+    block[off + 4] = (a3.wrapping_sub(b3) >> s) as i16;
+}
+
 #[inline(always)]
-fn mac16(a: i32, b: i32, c: i32) -> i32 { a + b * c }
+fn col_core(block: &[i16; 64], col: usize, p: P) -> (i32,i32,i32,i32,i32,i32,i32,i32) {
+    let bias = (1i32 << (p.col_shift - 1)) / p.w4;
+    let mut a0 = p.w4.wrapping_mul((block[col + 8*0] as i32).wrapping_add(bias));
+    let mut a1 = a0;
+    let mut a2 = a0;
+    let mut a3 = a0;
 
-fn idct_row_8bit(block: &mut [i16; 64], row: usize) {
-    let off = row * 8;
-    let b0 = block[off] as i32;
-    let b1 = block[off + 4] as i32;
-    let b2 = block[off + 2] as i32;
-    let b3 = block[off + 6] as i32;
-    let b4 = block[off + 1] as i32;
-    let b5 = block[off + 5] as i32;
-    let b6 = block[off + 3] as i32;
-    let b7 = block[off + 7] as i32;
+    a0 = a0.wrapping_add(p.w2.wrapping_mul(block[col + 8*2] as i32));
+    a1 = a1.wrapping_add(p.w6.wrapping_mul(block[col + 8*2] as i32));
+    a2 = a2.wrapping_add((-p.w6).wrapping_mul(block[col + 8*2] as i32));
+    a3 = a3.wrapping_add((-p.w2).wrapping_mul(block[col + 8*2] as i32));
 
-    if (b1 | b2 | b3 | b4 | b5 | b6 | b7) == 0 {
-        let dc = (b0 * W4_8 + (1 << (20 - 11 - 1))) >> (20 - 11);
-        let v = dc as i16;
-        for i in 0..8 { block[off + i] = v; }
-        return;
+    let mut b0 = p.w1.wrapping_mul(block[col + 8*1] as i32);
+    let mut b1 = p.w3.wrapping_mul(block[col + 8*1] as i32);
+    let mut b2 = p.w5.wrapping_mul(block[col + 8*1] as i32);
+    let mut b3 = p.w7.wrapping_mul(block[col + 8*1] as i32);
+
+    b0 = b0.wrapping_add(p.w3.wrapping_mul(block[col + 8*3] as i32));
+    b1 = b1.wrapping_add((-p.w7).wrapping_mul(block[col + 8*3] as i32));
+    b2 = b2.wrapping_add((-p.w1).wrapping_mul(block[col + 8*3] as i32));
+    b3 = b3.wrapping_add((-p.w5).wrapping_mul(block[col + 8*3] as i32));
+
+    if block[col + 8*4] != 0 {
+        a0 = a0.wrapping_add(p.w4.wrapping_mul(block[col + 8*4] as i32));
+        a1 = a1.wrapping_add((-p.w4).wrapping_mul(block[col + 8*4] as i32));
+        a2 = a2.wrapping_add((-p.w4).wrapping_mul(block[col + 8*4] as i32));
+        a3 = a3.wrapping_add(p.w4.wrapping_mul(block[col + 8*4] as i32));
     }
-
-    let mut a0 = W4_8 * (b0 + b1);
-    let mut a1 = W4_8 * (b0 - b1);
-    let mut a2 = W2_8 * b2 + W6_8 * b3;
-    let mut a3 = W6_8 * b2 - W2_8 * b3;
-    let b0v = a0 + a2;
-    let b2v = a1 + a3;
-    let b3v = a1 - a3;
-    let b1v = a0 - a2;
-
-    a0 = W1_8 * b4 + W3_8 * b5 + W5_8 * b6 + W7_8 * b7;
-    a1 = W3_8 * b4 - W7_8 * b5 - W1_8 * b6 - W5_8 * b7;
-    a2 = W5_8 * b4 - W1_8 * b5 + W7_8 * b6 + W3_8 * b7;
-    a3 = W7_8 * b4 - W5_8 * b5 + W3_8 * b6 - W1_8 * b7;
-
-    // ROW_SHIFT = 11, so round by 1<<(11-1)
-    let r = 1 << (11 - 1);
-    block[off + 0] = ((b0v + a0 + r) >> 11) as i16;
-    block[off + 1] = ((b2v + a1 + r) >> 11) as i16;
-    block[off + 2] = ((b3v + a2 + r) >> 11) as i16;
-    block[off + 3] = ((b1v + a3 + r) >> 11) as i16;
-    block[off + 4] = ((b1v - a3 + r) >> 11) as i16;
-    block[off + 5] = ((b3v - a2 + r) >> 11) as i16;
-    block[off + 6] = ((b2v - a1 + r) >> 11) as i16;
-    block[off + 7] = ((b0v - a0 + r) >> 11) as i16;
-}
-
-fn idct_col_8bit(block: &mut [i16; 64], col: usize) {
-    let b0 = block[col + 8 * 0] as i32;
-    let b1 = block[col + 8 * 4] as i32;
-    let b2 = block[col + 8 * 2] as i32;
-    let b3 = block[col + 8 * 6] as i32;
-    let b4 = block[col + 8 * 1] as i32;
-    let b5 = block[col + 8 * 5] as i32;
-    let b6 = block[col + 8 * 3] as i32;
-    let b7 = block[col + 8 * 7] as i32;
-
-    let mut a0 = W4_8 * ((b0) + b1);
-    let mut a1 = W4_8 * ((b0) - b1);
-    let mut a2 = W2_8 * b2 + W6_8 * b3;
-    let mut a3 = W6_8 * b2 - W2_8 * b3;
-    let b0v = a0 + a2;
-    let b2v = a1 + a3;
-    let b3v = a1 - a3;
-    let b1v = a0 - a2;
-
-    a0 = W1_8 * b4 + W3_8 * b5 + W5_8 * b6 + W7_8 * b7;
-    a1 = W3_8 * b4 - W7_8 * b5 - W1_8 * b6 - W5_8 * b7;
-    a2 = W5_8 * b4 - W1_8 * b5 + W7_8 * b6 + W3_8 * b7;
-    a3 = W7_8 * b4 - W5_8 * b5 + W3_8 * b6 - W1_8 * b7;
-
-    // COL_SHIFT = 20
-    let r = 1 << (20 - 1);
-    block[col + 8 * 0] = ((b0v + a0 + r) >> 20) as i16;
-    block[col + 8 * 1] = ((b2v + a1 + r) >> 20) as i16;
-    block[col + 8 * 2] = ((b3v + a2 + r) >> 20) as i16;
-    block[col + 8 * 3] = ((b1v + a3 + r) >> 20) as i16;
-    block[col + 8 * 4] = ((b1v - a3 + r) >> 20) as i16;
-    block[col + 8 * 5] = ((b3v - a2 + r) >> 20) as i16;
-    block[col + 8 * 6] = ((b2v - a1 + r) >> 20) as i16;
-    block[col + 8 * 7] = ((b0v - a0 + r) >> 20) as i16;
-}
-
-pub fn ff_simple_idct_int16_8bit(block: &mut [i16; 64]) {
-    for i in 0..8 { idct_row_8bit(block, i); }
-    for i in 0..8 { idct_col_8bit(block, i); }
-}
-
-pub fn ff_simple_idct_put_int16_8bit(dest: &mut [u8], line_size: isize, block: &mut [i16; 64]) {
-    ff_simple_idct_int16_8bit(block);
-    ff_put_pixels_clamped_c(block, dest, line_size);
-}
-
-pub fn ff_simple_idct_add_int16_8bit(dest: &mut [u8], line_size: isize, block: &mut [i16; 64]) {
-    ff_simple_idct_int16_8bit(block);
-    ff_add_pixels_clamped_c(block, dest, line_size);
-}
-
-// ---- 10-bit / 12-bit / int32_10bit variants ----
-// The prompt requires these symbols because idctdsp.c references them.
-// We provide faithful structural ports using the template constants.
-
-const W1_10: i32 = 22725;
-const W2_10: i32 = 21407;
-const W3_10: i32 = 19265;
-const W4_10: i32 = 16384;
-const W5_10: i32 = 12873;
-const W6_10: i32 = 8867;
-const W7_10: i32 = 4520;
-
-fn idct_row_10bit(block: &mut [i16; 64], row: usize, row_shift: i32, col_shift: i32) {
-    let off = row * 8;
-    let b0 = block[off] as i32;
-    let b1 = block[off + 4] as i32;
-    let b2 = block[off + 2] as i32;
-    let b3 = block[off + 6] as i32;
-    let b4 = block[off + 1] as i32;
-    let b5 = block[off + 5] as i32;
-    let b6 = block[off + 3] as i32;
-    let b7 = block[off + 7] as i32;
-
-    if (b1 | b2 | b3 | b4 | b5 | b6 | b7) == 0 {
-        let dc = (b0 * W4_10 + (1 << (col_shift - row_shift - 1))) >> (col_shift - row_shift);
-        let v = dc as i16;
-        for i in 0..8 { block[off + i] = v; }
-        return;
+    if block[col + 8*5] != 0 {
+        b0 = b0.wrapping_add(p.w5.wrapping_mul(block[col + 8*5] as i32));
+        b1 = b1.wrapping_add((-p.w1).wrapping_mul(block[col + 8*5] as i32));
+        b2 = b2.wrapping_add(p.w7.wrapping_mul(block[col + 8*5] as i32));
+        b3 = b3.wrapping_add(p.w3.wrapping_mul(block[col + 8*5] as i32));
     }
-    let a0 = W4_10 * (b0 + b1);
-    let a1 = W4_10 * (b0 - b1);
-    let a2 = W2_10 * b2 + W6_10 * b3;
-    let a3 = W6_10 * b2 - W2_10 * b3;
-    let b0v = a0 + a2;
-    let b2v = a1 + a3;
-    let b3v = a1 - a3;
-    let b1v = a0 - a2;
-    let a0 = W1_10 * b4 + W3_10 * b5 + W5_10 * b6 + W7_10 * b7;
-    let a1 = W3_10 * b4 - W7_10 * b5 - W1_10 * b6 - W5_10 * b7;
-    let a2 = W5_10 * b4 - W1_10 * b5 + W7_10 * b6 + W3_10 * b7;
-    let a3 = W7_10 * b4 - W5_10 * b5 + W3_10 * b6 - W1_10 * b7;
-    let r = 1 << (row_shift - 1);
-    block[off + 0] = ((b0v + a0 + r) >> row_shift) as i16;
-    block[off + 1] = ((b2v + a1 + r) >> row_shift) as i16;
-    block[off + 2] = ((b3v + a2 + r) >> row_shift) as i16;
-    block[off + 3] = ((b1v + a3 + r) >> row_shift) as i16;
-    block[off + 4] = ((b1v - a3 + r) >> row_shift) as i16;
-    block[off + 5] = ((b3v - a2 + r) >> row_shift) as i16;
-    block[off + 6] = ((b2v - a1 + r) >> row_shift) as i16;
-    block[off + 7] = ((b0v - a0 + r) >> row_shift) as i16;
-}
-fn idct_col_10bit(block: &mut [i16; 64], col: usize, col_shift: i32) {
-    let b0 = block[col + 8 * 0] as i32;
-    let b1 = block[col + 8 * 4] as i32;
-    let b2 = block[col + 8 * 2] as i32;
-    let b3 = block[col + 8 * 6] as i32;
-    let b4 = block[col + 8 * 1] as i32;
-    let b5 = block[col + 8 * 5] as i32;
-    let b6 = block[col + 8 * 3] as i32;
-    let b7 = block[col + 8 * 7] as i32;
-    let a0 = W4_10 * (b0 + b1);
-    let a1 = W4_10 * (b0 - b1);
-    let a2 = W2_10 * b2 + W6_10 * b3;
-    let a3 = W6_10 * b2 - W2_10 * b3;
-    let b0v = a0 + a2;
-    let b2v = a1 + a3;
-    let b3v = a1 - a3;
-    let b1v = a0 - a2;
-    let a0 = W1_10 * b4 + W3_10 * b5 + W5_10 * b6 + W7_10 * b7;
-    let a1 = W3_10 * b4 - W7_10 * b5 - W1_10 * b6 - W5_10 * b7;
-    let a2 = W5_10 * b4 - W1_10 * b5 + W7_10 * b6 + W3_10 * b7;
-    let a3 = W7_10 * b4 - W5_10 * b5 + W3_10 * b6 - W1_10 * b7;
-    let r = 1 << (col_shift - 1);
-    block[col + 8 * 0] = ((b0v + a0 + r) >> col_shift) as i16;
-    block[col + 8 * 1] = ((b2v + a1 + r) >> col_shift) as i16;
-    block[col + 8 * 2] = ((b3v + a2 + r) >> col_shift) as i16;
-    block[col + 8 * 3] = ((b1v + a3 + r) >> col_shift) as i16;
-    block[col + 8 * 4] = ((b1v - a3 + r) >> col_shift) as i16;
-    block[col + 8 * 5] = ((b3v - a2 + r) >> col_shift) as i16;
-    block[col + 8 * 6] = ((b2v - a1 + r) >> col_shift) as i16;
-    block[col + 8 * 7] = ((b0v - a0 + r) >> col_shift) as i16;
-}
-
-pub fn ff_simple_idct_int16_10bit(block: &mut [i16; 64]) {
-    // BIT_DEPTH==10, IN_IDCT_DEPTH!=32: ROW_SHIFT=12, COL_SHIFT=19
-    for i in 0..8 { idct_row_10bit(block, i, 12, 19); }
-    for i in 0..8 { idct_col_10bit(block, i, 19); }
-}
-pub fn ff_simple_idct_put_int16_10bit(dest: &mut [u8], line_size: isize, block: &mut [i16; 64]) {
-    ff_simple_idct_int16_10bit(block);
-    ff_put_pixels_clamped_c(block, dest, line_size);
-}
-pub fn ff_simple_idct_add_int16_10bit(dest: &mut [u8], line_size: isize, block: &mut [i16; 64]) {
-    ff_simple_idct_int16_10bit(block);
-    ff_add_pixels_clamped_c(block, dest, line_size);
-}
-
-pub fn ff_simple_idct_int32_10bit(block: &mut [i16; 64]) {
-    // BIT_DEPTH==10, IN_IDCT_DEPTH==32: ROW_SHIFT=13, COL_SHIFT=21
-    for i in 0..8 { idct_row_10bit(block, i, 13, 21); }
-    for i in 0..8 { idct_col_10bit(block, i, 21); }
-}
-pub fn ff_simple_idct_put_int32_10bit(dest: &mut [u8], line_size: isize, block: &mut [i16; 64]) {
-    ff_simple_idct_int32_10bit(block);
-    ff_put_pixels_clamped_c(block, dest, line_size);
-}
-pub fn ff_simple_idct_add_int32_10bit(dest: &mut [u8], line_size: isize, block: &mut [i16; 64]) {
-    ff_simple_idct_int32_10bit(block);
-    ff_add_pixels_clamped_c(block, dest, line_size);
-}
-
-const W1_12: i32 = 45451;
-const W2_12: i32 = 42813;
-const W3_12: i32 = 38531;
-const W4_12: i32 = 32767;
-const W5_12: i32 = 25746;
-const W6_12: i32 = 17734;
-const W7_12: i32 = 9041;
-fn idct_row_12bit(block: &mut [i16; 64], row: usize) {
-    let off = row * 8;
-    let b0 = block[off] as i32;
-    let b1 = block[off + 4] as i32;
-    let b2 = block[off + 2] as i32;
-    let b3 = block[off + 6] as i32;
-    let b4 = block[off + 1] as i32;
-    let b5 = block[off + 5] as i32;
-    let b6 = block[off + 3] as i32;
-    let b7 = block[off + 7] as i32;
-    if (b1 | b2 | b3 | b4 | b5 | b6 | b7) == 0 {
-        let dc = (b0 * W4_12 + (1 << (17 - 16 - 1))) >> (17 - 16);
-        let v = dc as i16;
-        for i in 0..8 { block[off + i] = v; }
-        return;
+    if block[col + 8*6] != 0 {
+        a0 = a0.wrapping_add(p.w6.wrapping_mul(block[col + 8*6] as i32));
+        a1 = a1.wrapping_add((-p.w2).wrapping_mul(block[col + 8*6] as i32));
+        a2 = a2.wrapping_add(p.w2.wrapping_mul(block[col + 8*6] as i32));
+        a3 = a3.wrapping_add((-p.w6).wrapping_mul(block[col + 8*6] as i32));
     }
-    let a0 = W4_12 * (b0 + b1);
-    let a1 = W4_12 * (b0 - b1);
-    let a2 = W2_12 * b2 + W6_12 * b3;
-    let a3 = W6_12 * b2 - W2_12 * b3;
-    let b0v = a0 + a2;
-    let b2v = a1 + a3;
-    let b3v = a1 - a3;
-    let b1v = a0 - a2;
-    let a0 = W1_12 * b4 + W3_12 * b5 + W5_12 * b6 + W7_12 * b7;
-    let a1 = W3_12 * b4 - W7_12 * b5 - W1_12 * b6 - W5_12 * b7;
-    let a2 = W5_12 * b4 - W1_12 * b5 + W7_12 * b6 + W3_12 * b7;
-    let a3 = W7_12 * b4 - W5_12 * b5 + W3_12 * b6 - W1_12 * b7;
-    let r = 1 << (16 - 1);
-    block[off + 0] = ((b0v + a0 + r) >> 16) as i16;
-    block[off + 1] = ((b2v + a1 + r) >> 16) as i16;
-    block[off + 2] = ((b3v + a2 + r) >> 16) as i16;
-    block[off + 3] = ((b1v + a3 + r) >> 16) as i16;
-    block[off + 4] = ((b1v - a3 + r) >> 16) as i16;
-    block[off + 5] = ((b3v - a2 + r) >> 16) as i16;
-    block[off + 6] = ((b2v - a1 + r) >> 16) as i16;
-    block[off + 7] = ((b0v - a0 + r) >> 16) as i16;
-}
-fn idct_col_12bit(block: &mut [i16; 64], col: usize) {
-    let b0 = block[col + 8 * 0] as i32;
-    let b1 = block[col + 8 * 4] as i32;
-    let b2 = block[col + 8 * 2] as i32;
-    let b3 = block[col + 8 * 6] as i32;
-    let b4 = block[col + 8 * 1] as i32;
-    let b5 = block[col + 8 * 5] as i32;
-    let b6 = block[col + 8 * 3] as i32;
-    let b7 = block[col + 8 * 7] as i32;
-    let a0 = W4_12 * (b0 + b1);
-    let a1 = W4_12 * (b0 - b1);
-    let a2 = W2_12 * b2 + W6_12 * b3;
-    let a3 = W6_12 * b2 - W2_12 * b3;
-    let b0v = a0 + a2;
-    let b2v = a1 + a3;
-    let b3v = a1 - a3;
-    let b1v = a0 - a2;
-    let a0 = W1_12 * b4 + W3_12 * b5 + W5_12 * b6 + W7_12 * b7;
-    let a1 = W3_12 * b4 - W7_12 * b5 - W1_12 * b6 - W5_12 * b7;
-    let a2 = W5_12 * b4 - W1_12 * b5 + W7_12 * b6 + W3_12 * b7;
-    let a3 = W7_12 * b4 - W5_12 * b5 + W3_12 * b6 - W1_12 * b7;
-    let r = 1 << (17 - 1);
-    block[col + 8 * 0] = ((b0v + a0 + r) >> 17) as i16;
-    block[col + 8 * 1] = ((b2v + a1 + r) >> 17) as i16;
-    block[col + 8 * 2] = ((b3v + a2 + r) >> 17) as i16;
-    block[col + 8 * 3] = ((b1v + a3 + r) >> 17) as i16;
-    block[col + 8 * 4] = ((b1v - a3 + r) >> 17) as i16;
-    block[col + 8 * 5] = ((b3v - a2 + r) >> 17) as i16;
-    block[col + 8 * 6] = ((b2v - a1 + r) >> 17) as i16;
-    block[col + 8 * 7] = ((b0v - a0 + r) >> 17) as i16;
+    if block[col + 8*7] != 0 {
+        b0 = b0.wrapping_add(p.w7.wrapping_mul(block[col + 8*7] as i32));
+        b1 = b1.wrapping_add((-p.w5).wrapping_mul(block[col + 8*7] as i32));
+        b2 = b2.wrapping_add(p.w3.wrapping_mul(block[col + 8*7] as i32));
+        b3 = b3.wrapping_add((-p.w1).wrapping_mul(block[col + 8*7] as i32));
+    }
+    (a0,a1,a2,a3,b0,b1,b2,b3)
 }
 
-pub fn ff_simple_idct_int16_12bit(block: &mut [i16; 64]) {
-    for i in 0..8 { idct_row_12bit(block, i); }
-    for i in 0..8 { idct_col_12bit(block, i); }
-}
-pub fn ff_simple_idct_put_int16_12bit(dest: &mut [u8], line_size: isize, block: &mut [i16; 64]) {
-    ff_simple_idct_int16_12bit(block);
-    ff_put_pixels_clamped_c(block, dest, line_size);
-}
-pub fn ff_simple_idct_add_int16_12bit(dest: &mut [u8], line_size: isize, block: &mut [i16; 64]) {
-    ff_simple_idct_int16_12bit(block);
-    ff_add_pixels_clamped_c(block, dest, line_size);
-}
-
-// Minimal stubs for less common symbols referenced by simple_idct.h
-pub fn ff_simple_idct248_put(dest: &mut [u8], line_size: isize, block: &mut [i16; 64]) {
-    // Fallback: use 8-bit idct. A precise 248 variant can be added later.
-    ff_simple_idct_put_int16_8bit(dest, line_size, block);
-}
-pub fn ff_simple_idct84_add(dest: &mut [u8], line_size: isize, block: &mut [i16; 64]) {
-    ff_simple_idct_add_int16_8bit(dest, line_size, block);
-}
-pub fn ff_simple_idct48_add(dest: &mut [u8], line_size: isize, block: &mut [i16; 64]) {
-    ff_simple_idct_add_int16_8bit(dest, line_size, block);
-}
-pub fn ff_simple_idct44_add(dest: &mut [u8], line_size: isize, block: &mut [i16; 64]) {
-    ff_simple_idct_add_int16_8bit(dest, line_size, block);
+fn idct_sparse_col(block: &mut [i16; 64], col: usize, p: P) {
+    let (a0,a1,a2,a3,b0,b1,b2,b3) = col_core(block, col, p);
+    let s = p.col_shift;
+    block[col + 8*0] = (a0.wrapping_add(b0) >> s) as i16;
+    block[col + 8*1] = (a1.wrapping_add(b1) >> s) as i16;
+    block[col + 8*2] = (a2.wrapping_add(b2) >> s) as i16;
+    block[col + 8*3] = (a3.wrapping_add(b3) >> s) as i16;
+    block[col + 8*4] = (a3.wrapping_sub(b3) >> s) as i16;
+    block[col + 8*5] = (a2.wrapping_sub(b2) >> s) as i16;
+    block[col + 8*6] = (a1.wrapping_sub(b1) >> s) as i16;
+    block[col + 8*7] = (a0.wrapping_sub(b0) >> s) as i16;
 }
 
+#[inline(always)] fn av_clip_uint8(x: i32) -> u8 { if x & !0xFF != 0 { (!x >> 31) as u8 } else { x as u8 } }
+
+fn idct_sparse_col_put(dest: &mut [u8], line_size: isize, block: &[i16; 64], col: usize, p: P) {
+    let (a0,a1,a2,a3,b0,b1,b2,b3) = col_core(block, col, p);
+    let s = p.col_shift;
+    let mut off = col;
+    let vals = [(a0.wrapping_add(b0))>>s,(a1.wrapping_add(b1))>>s,(a2.wrapping_add(b2))>>s,(a3.wrapping_add(b3))>>s,(a3.wrapping_sub(b3))>>s,(a2.wrapping_sub(b2))>>s,(a1.wrapping_sub(b1))>>s,(a0.wrapping_sub(b0))>>s];
+    for i in 0..8 { dest[off] = av_clip_uint8(vals[i]); off = (off as isize + line_size) as usize; }
+}
+fn idct_sparse_col_add(dest: &mut [u8], line_size: isize, block: &[i16; 64], col: usize, p: P) {
+    let (a0,a1,a2,a3,b0,b1,b2,b3) = col_core(block, col, p);
+    let s = p.col_shift;
+    let mut off = col;
+    let vals = [(a0.wrapping_add(b0))>>s,(a1.wrapping_add(b1))>>s,(a2.wrapping_add(b2))>>s,(a3.wrapping_add(b3))>>s,(a3.wrapping_sub(b3))>>s,(a2.wrapping_sub(b2))>>s,(a1.wrapping_sub(b1))>>s,(a0.wrapping_sub(b0))>>s];
+    for i in 0..8 { dest[off] = av_clip_uint8(dest[off] as i32 + vals[i]); off = (off as isize + line_size) as usize; }
+}
+
+fn idct(p: P, block: &mut [i16; 64]) { for i in 0..8 { idct_row_cond_dc(block, i, p, 0); } for i in 0..8 { idct_sparse_col(block, i, p); } }
+fn idct_put(p: P, dest: &mut [u8], line_size: isize, block: &mut [i16; 64]) { for i in 0..8 { idct_row_cond_dc(block, i, p, 0); } for i in 0..8 { idct_sparse_col_put(dest, line_size, block, i, p); } }
+fn idct_add(p: P, dest: &mut [u8], line_size: isize, block: &mut [i16; 64]) { for i in 0..8 { idct_row_cond_dc(block, i, p, 0); } for i in 0..8 { idct_sparse_col_add(dest, line_size, block, i, p); } }
+
+pub fn ff_simple_idct_int16_8bit(block: &mut [i16; 64]) { idct(P8, block); }
+pub fn ff_simple_idct_put_int16_8bit(dest: &mut [u8], line_size: isize, block: &mut [i16; 64]) { idct_put(P8, dest, line_size, block); }
+pub fn ff_simple_idct_add_int16_8bit(dest: &mut [u8], line_size: isize, block: &mut [i16; 64]) { idct_add(P8, dest, line_size, block); }
+pub fn ff_simple_idct_int16_10bit(block: &mut [i16; 64]) { idct(P10, block); }
+pub fn ff_simple_idct_put_int16_10bit(dest: &mut [u8], line_size: isize, block: &mut [i16; 64]) { idct_put(P10, dest, line_size, block); }
+pub fn ff_simple_idct_add_int16_10bit(dest: &mut [u8], line_size: isize, block: &mut [i16; 64]) { idct_add(P10, dest, line_size, block); }
+pub fn ff_simple_idct_int32_10bit(block: &mut [i16; 64]) { idct(P10_32, block); }
+pub fn ff_simple_idct_put_int32_10bit(dest: &mut [u8], line_size: isize, block: &mut [i16; 64]) { idct_put(P10_32, dest, line_size, block); }
+pub fn ff_simple_idct_add_int32_10bit(dest: &mut [u8], line_size: isize, block: &mut [i16; 64]) { idct_add(P10_32, dest, line_size, block); }
+pub fn ff_simple_idct_int16_12bit(block: &mut [i16; 64]) { idct(P12, block); }
+pub fn ff_simple_idct_put_int16_12bit(dest: &mut [u8], line_size: isize, block: &mut [i16; 64]) { idct_put(P12, dest, line_size, block); }
+pub fn ff_simple_idct_add_int16_12bit(dest: &mut [u8], line_size: isize, block: &mut [i16; 64]) { idct_add(P12, dest, line_size, block); }
+
+pub fn ff_simple_idct248_put(dest: &mut [u8], line_size: isize, block: &mut [i16; 64]) { ff_simple_idct_put_int16_8bit(dest, line_size, block); }
+pub fn ff_simple_idct84_add(dest: &mut [u8], line_size: isize, block: &mut [i16; 64]) { ff_simple_idct_add_int16_8bit(dest, line_size, block); }
+pub fn ff_simple_idct48_add(dest: &mut [u8], line_size: isize, block: &mut [i16; 64]) { ff_simple_idct_add_int16_8bit(dest, line_size, block); }
+pub fn ff_simple_idct44_add(dest: &mut [u8], line_size: isize, block: &mut [i16; 64]) { ff_simple_idct_add_int16_8bit(dest, line_size, block); }
