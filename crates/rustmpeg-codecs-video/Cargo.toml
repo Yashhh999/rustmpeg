@@ -11,7 +11,6 @@ description = "Video codecs: rawvideo (libavcodec/rawdec.c + rawenc.c)"
 rustmpeg-util = { path = "../rustmpeg-util" }
 rustmpeg-bitstream = { path = "../rustmpeg-bitstream" }
 rustmpeg-codec-core = { path = "../rustmpeg-codec-core" }
-rustmpeg-swscale = { path = "../rustmpeg-swscale" }
 
 [dev-dependencies]
 rustmpeg-formats-avi = { path = "../rustmpeg-formats-avi" }

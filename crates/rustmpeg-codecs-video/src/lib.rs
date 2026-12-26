@@ -443,3 +443,12 @@ pub mod mathtables;
 pub mod prores_raw;
 pub mod reverse;
 pub use prores_raw::ProResRawDecoder;
+
+pub mod sanm;
+pub use sanm::SanmDecoder;
+
+pub mod snow;
+pub use snow::SnowDecoder;
+
+pub mod svq3;
+pub use svq3::Svq3Decoder;
