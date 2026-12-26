@@ -6378,9 +6378,9 @@
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-332: hpeldsp.rs (codec-core) - full hpel_template/pel_template C reference callbacks for both bit depths, ff_hpeldsp_init table + aliases. Oracle: gcc-compiled verbatim C harness transcripts (oracle_core9). Traps: table slot pointer identity, tight stride width+1, h=0/h=8."
   },
   {
    "c_file": "libavcodec/hq_common.c",
@@ -11157,9 +11157,9 @@
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-332: qpeldsp.rs (codec-core) - qpel_template C reference callbacks + ff_crop_tab from mathtables.c. Oracle: gcc-compiled verbatim C harness transcripts (oracle_core9)."
   },
   {
    "c_file": "libavcodec/qpfile_parser.c",
@@ -13038,9 +13038,9 @@
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-332: tpeldsp.rs (codec-core) - tpel_template C reference callbacks + ff_tpeldsp_init. Oracle: gcc-compiled verbatim C harness transcripts (oracle_core9)."
   },
   {
    "c_file": "libavcodec/truemotion1.c",
