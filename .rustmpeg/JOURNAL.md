@@ -4330,3 +4330,7 @@
 ## wave-337 - Verified registration of already-ported demuxers (2026-12-27)
 - [DONE] libavformat/aqtitledec.c, mpsubdec.c, stldec.c, dvbsub.c (rustmpeg-formats-subs, exit 0 / 233 tests) and libavformat/argo_asf.c, rawvideodec.c (rustmpeg-formats-raw, exit 0 / 66 test binaries). These modules were ported in earlier waves but left PENDING; verified green and registered.
 - Model situation: openrouter/subquadratic/subq-savant-1.5 caps at ~3 in-flight requests (format-core/filter agents rejected with "exceed available credits given in-flight requests"); opencode-go/subq-savant-1.5 hit its monthly limit; bare subq/ alias does not exist. Scaling the swarm with opencode/deepseek-v4.1-flash-free (free, unlimited) instead.
+
+## wave-337 - SIMD batch 8 (blockdsp/bswapdsp/lossless_audiodsp AVX2) (2026-12-27)
+- [DONE] libavcodec/x86/blockdsp.asm, bswapdsp.asm, lossless_audiodsp.asm -> rustmpeg-simd (oracle_simd12, 8 tests; crate exit 0, 174 tests). First batch on opencode/deepseek-v4.1-flash-free (free model) after subq-1.5 quota caps.
+- Traps: fill_block_tab AVX2 only h%4==0 (asm unconditional 4-row writes); bswap_buf exact 16/8/4/2/1 word tail decomposition; scalarproduct_and_madd_int16 order%16==0, int32 order%8==0; scalar pmullw low-16 truncation via wrapping_mul; bswap16_buf has no x86 asm (not added).

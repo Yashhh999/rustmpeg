@@ -33776,7 +33776,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": "assembly kernel -> std::arch intrinsics"
+   "notes": "assembly kernel -> std::arch intrinsics wave-337 SIMD batch 8 (deepseek-free): AVX2 blockdsp (clear_block/clear_blocks/fill_block_tab_8/16, h%4==0 gate), bswapdsp (bswap_buf exact 16/8/4/2/1 tail), lossless_audiodsp (scalarproduct_and_madd_int16/int32, order%16/%8 gates) -> rustmpeg-simd; oracle_simd12 8 tests, crate exit 0 (174 tests)."
   },
   {
    "c_file": "libavcodec/x86/bswapdsp.asm",
@@ -33785,7 +33785,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": "assembly kernel -> std::arch intrinsics"
+   "notes": "assembly kernel -> std::arch intrinsics wave-337 SIMD batch 8 (deepseek-free): AVX2 blockdsp (clear_block/clear_blocks/fill_block_tab_8/16, h%4==0 gate), bswapdsp (bswap_buf exact 16/8/4/2/1 tail), lossless_audiodsp (scalarproduct_and_madd_int16/int32, order%16/%8 gates) -> rustmpeg-simd; oracle_simd12 8 tests, crate exit 0 (174 tests)."
   },
   {
    "c_file": "libavcodec/x86/cavs_qpel.asm",
@@ -34217,7 +34217,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": "assembly kernel -> std::arch intrinsics"
+   "notes": "assembly kernel -> std::arch intrinsics wave-337 SIMD batch 8 (deepseek-free): AVX2 blockdsp (clear_block/clear_blocks/fill_block_tab_8/16, h%4==0 gate), bswapdsp (bswap_buf exact 16/8/4/2/1 tail), lossless_audiodsp (scalarproduct_and_madd_int16/int32, order%16/%8 gates) -> rustmpeg-simd; oracle_simd12 8 tests, crate exit 0 (174 tests)."
   },
   {
    "c_file": "libavcodec/x86/lossless_videodsp.asm",
