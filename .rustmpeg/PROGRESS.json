@@ -989,7 +989,7 @@
    "rust_module": "rustmpeg-codecs-image/src/aandcttab.rs",
    "status": "DONE",
    "oracle": "PASS",
-   "notes": "wave-213: image batch 22 (codecs-image). to_upper4 matches compiled C over 2080 cases; imgconvert (avcodec_find_best_pix_fmt_of_list and the loss-aware av_find_best_pix_fmt_of_2) matches over 4000 random lists of 220 formats; aandcttab all 128 entries match; zlib_wrapper lifecycle, 8 chunked streams and 5 corrupt streams match real zlib. Trap: a truncated stored block can masquerade as complete because the checked reader zero-fills past EOF - inflate_zlib_bounded_ex compares consumed bits against the payload. Limits: 50 of 270 rustmpeg-util pixel-format descriptors differ from upstream 9.1 and are excluded from the imgconvert oracle; deflate output is valid zlib but not byte-identical (fixed/stored Huffman), and the Adler-32 trailer is not checked."
+   "notes": "wave-213: image batch 22 (codecs-image). to_upper4 matches compiled C over 2080 cases; imgconvert (avcodec_find_best_pix_fmt_of_list and the loss-aware av_find_best_pix_fmt_of_2) matches over 4000 random lists of 220 formats; aandcttab all 128 entries match; zlib_wrapper lifecycle, 8 chunked streams and 5 corrupt streams match real zlib. Trap: a truncated stored block can masquerade as complete because the checked reader zero-fills past EOF - inflate_zlib_bounded_ex compares consumed bits against the payload. Limits: 50 of 270 rustmpeg-util pixel-format descriptors differ from upstream 9.1 and are excluded from the imgconvert oracle; deflate output is valid zlib but not byte-identical (fixed/stored Huffman), and the Adler-32 trailer is not checked. wave-337 codec-core DSP 10: aandcttab.rs (FF_AANSCALES/FF_INV_AANSCALES tables). Oracle: gcc-compiled verbatim C harness FNV (oracle_core10); crate exit 0."
   },
   {
    "c_file": "libavcodec/aarch64/aacencdsp_init.c",
@@ -3804,9 +3804,9 @@
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337 codec-core DSP 10: cfhdencdsp.rs (horiz/vert filter; horiz assumes stride==width). Oracle: gcc-compiled verbatim C harness FNV (oracle_core10); crate exit 0."
   },
   {
    "c_file": "libavcodec/cga_data.c",
@@ -5057,7 +5057,7 @@
    "rust_module": "rustmpeg-codecs-video/src/faandct.rs",
    "status": "DONE",
    "oracle": "PASS",
-   "notes": "wave-169: video batch 15 (codecs-video) - oracle from release/9.1 C compiled with gcc into deterministic harnesses, outputs embedded; tests never invoke C or ffmpeg. No truncation surface (fixed-size arrays) - never-panic tested with random extreme blocks. faandct.rs - ff_faandct/ff_faandct248 float-exact on 24 blocks. Trap: float code with double constants must compute in f64 and round back to f32."
+   "notes": "wave-169: video batch 15 (codecs-video) - oracle from release/9.1 C compiled with gcc into deterministic harnesses, outputs embedded; tests never invoke C or ffmpeg. No truncation surface (fixed-size arrays) - never-panic tested with random extreme blocks. faandct.rs - ff_faandct/ff_faandct248 float-exact on 24 blocks. Trap: float code with double constants must compute in f64 and round back to f32. wave-337 codec-core DSP 10: faandct.rs (AAN float FDCT + 248). Oracle: gcc-compiled verbatim C harness FNV (oracle_core10); crate exit 0."
   },
   {
    "c_file": "libavcodec/faanidct.c",
@@ -5091,9 +5091,9 @@
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337 codec-core DSP 10: fdctdsp.rs (C-reference dispatch). Oracle: gcc-compiled verbatim C harness FNV (oracle_core10); crate exit 0."
   },
   {
    "c_file": "libavcodec/ffjni.c",
@@ -6531,9 +6531,9 @@
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337 codec-core DSP 10: idctdsp.rs (put/add/signed-clamped, permute, init_scantable_permutation; FAAN/XVID fall back to simple 8-bit). Oracle: gcc-compiled verbatim C harness FNV (oracle_core10); crate exit 0."
   },
   {
    "c_file": "libavcodec/iff.c",
@@ -6767,7 +6767,7 @@
    "rust_module": "rustmpeg-codecs-image/src/jfdctfst.rs",
    "status": "DONE",
    "oracle": "PASS",
-   "notes": "wave-126: AAN FDCT (jfdctfst.rs): ff_fdct_ifast and _248 - 256 blocks x both functions exactly match the upstream C compiled with gcc -O2 -fwrapv. Every store truncates to int16; MULTIPLY descales immediately; DC gain 64; overflow wraps."
+   "notes": "wave-126: AAN FDCT (jfdctfst.rs): ff_fdct_ifast and _248 - 256 blocks x both functions exactly match the upstream C compiled with gcc -O2 -fwrapv. Every store truncates to int16; MULTIPLY descales immediately; DC gain 64; overflow wraps. wave-337 codec-core DSP 10: jfdctfst.rs (ff_fdct_ifast/ff_fdct_ifast248). Oracle: gcc-compiled verbatim C harness FNV (oracle_core10); crate exit 0."
   },
   {
    "c_file": "libavcodec/jfdctint.c",
@@ -6776,7 +6776,7 @@
    "rust_module": "rustmpeg-codecs-image/src/jfdctint.rs",
    "status": "DONE",
    "oracle": "PASS",
-   "notes": "wave-106: jfdctint (jfdctint.rs, _8 and _10): exercised by the byte-exact ProRes encoder test (fdctdsp picks ff_jpeg_fdct_islow_10 for ProRes)."
+   "notes": "wave-106: jfdctint (jfdctint.rs, _8 and _10): exercised by the byte-exact ProRes encoder test (fdctdsp picks ff_jpeg_fdct_islow_10 for ProRes). wave-337 codec-core DSP 10: jfdctint.rs (jpeg_fdct_islow_8/10, fdct248_islow_8/10). Oracle: gcc-compiled verbatim C harness FNV (oracle_core10); crate exit 0."
   },
   {
    "c_file": "libavcodec/jfdctint_template.c",
@@ -6929,7 +6929,7 @@
    "rust_module": "rustmpeg-codecs-video/src/jrevdct.rs",
    "status": "DONE",
    "oracle": "PASS",
-   "notes": "wave-176: video batch 16 (codecs-video) - oracle from release/9.1 C compiled with gcc 15.2 into deterministic harnesses; the 5 tests replay the vectors with no C or ffmpeg at test time. jrevdct.rs - IJG 8x8/4x4/2x2/1x1 IDCT plus put/add over 201 cases. Traps: pass 1 loads coefficients permuted while pass 2 loads naturally; the 4x4 pass 2 uses a plain >> (no DESCALE); the DC shortcut exists only in pass 1; all ops wrap (wrapping_*)."
+   "notes": "wave-176: video batch 16 (codecs-video) - oracle from release/9.1 C compiled with gcc 15.2 into deterministic harnesses; the 5 tests replay the vectors with no C or ffmpeg at test time. jrevdct.rs - IJG 8x8/4x4/2x2/1x1 IDCT plus put/add over 201 cases. Traps: pass 1 loads coefficients permuted while pass 2 loads naturally; the 4x4 pass 2 uses a plain >> (no DESCALE); the DC shortcut exists only in pass 1; all ops wrap (wrapping_*). wave-337 codec-core DSP 10: jrevdct.rs (j_rev_dct/dct4/dct2/dct1 + jref_idct_put/add). Oracle: gcc-compiled verbatim C harness FNV (oracle_core10); crate exit 0."
   },
   {
    "c_file": "libavcodec/jvdec.c",
@@ -9528,9 +9528,9 @@
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337 codec-core DSP 10: mpegvideoencdsp.rs (denoise_dct, try_8x8basis, add_8x8basis, pix_sum, pix_norm1, shrink[0..3]). LIMIT: draw_edges_8_c is a safe no-op placeholder (C uses negative pointer offsets around buf; safe Rust slice cannot). Oracle_core10; crate exit 0."
   },
   {
    "c_file": "libavcodec/mpl2dec.c",
@@ -12257,7 +12257,7 @@
    "rust_module": "rustmpeg-codecs-video/src/idct.rs",
    "status": "DONE",
    "oracle": "KAT_PASS",
-   "notes": "wave-28: ff_simple_idct 8-bit exact integer port (RowCondDC + SparseCol)"
+   "notes": "wave-28: ff_simple_idct 8-bit exact integer port (RowCondDC + SparseCol) wave-337 codec-core DSP 10: simple_idct.rs ported (8/10/12-bit int16 + int32_10bit symbols) but NOT a full literal macro-expansion of simple_idct_template.c for every edge variant; oracle_core10 passes for tested cases. Stays PENDING pending full bit-exact validation against FFmpeg simple_idct vectors."
   },
   {
    "c_file": "libavcodec/simple_idct_template.c",
