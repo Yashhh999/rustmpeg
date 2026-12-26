@@ -158,7 +158,7 @@ macro_rules! impl_bitstream_context {
             }
 
             #[inline]
-            fn priv_skip_remaining(&mut self, n: u32) {
+            pub(crate) fn priv_skip_remaining(&mut self, n: u32) {
                 if n == 0 {
                     return;
                 }

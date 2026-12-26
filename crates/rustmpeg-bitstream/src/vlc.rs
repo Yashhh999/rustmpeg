@@ -759,10 +759,10 @@ fn get_data(table: VlcData<'_>, i: usize, wrap: usize) -> Option<u32> {
 /// `VLCcode` from `vlc.c` (`code` is always left-aligned: first
 /// bit-to-be-read in the MSB).
 #[derive(Debug, Clone, Copy)]
-struct InitCode {
-    bits: u8,
-    symbol: i32,
-    code: u32,
+pub(crate) struct InitCode {
+    pub(crate) bits: u8,
+    pub(crate) symbol: i32,
+    pub(crate) code: u32,
 }
 
 /// `ZERO_ELEM` analogue of C's zero-initialized table memory (upstream
@@ -870,13 +870,16 @@ fn build_table_literal(
     Ok(table_index)
 }
 
-/// `vlc_common_end` + `build_table` for an owned table.
-fn vlc_finish(
+/// `vlc_common_end` + `build_table` for an owned table. Returns the
+/// table plus the **mutated** `VLCcode` buffer: upstream `build_table`
+/// rewrites `codes[i].bits` / `codes[i].code` in place for every
+/// subtable level, and `vlc_multi_gen` reads that mutated buffer.
+pub(crate) fn vlc_finish_with_codes(
     nb_bits: i32,
     mut codes: Vec<InitCode>,
     entries: Vec<VlcCode>,
     flags: i32,
-) -> Result<VlcTable, i32> {
+) -> Result<(VlcTable, Vec<InitCode>), i32> {
     if !(1..=30).contains(&nb_bits) {
         // Upstream has no check for nb_bits <= 0 (UB); > 30 fails in
         // build_table. The safe port rejects the whole range.
@@ -886,12 +889,25 @@ fn vlc_finish(
     let mut table = Vec::new();
     build_table_literal(&mut table, root_bits, &mut codes, flags)?;
     let max_len = entries.iter().map(|e| e.len).max().unwrap_or(0);
-    Ok(VlcTable {
-        bits: root_bits,
-        table,
-        max_len,
-        entries,
-    })
+    Ok((
+        VlcTable {
+            bits: root_bits,
+            table,
+            max_len,
+            entries,
+        },
+        codes,
+    ))
+}
+
+/// `vlc_common_end` + `build_table` for an owned table.
+pub(crate) fn vlc_finish(
+    nb_bits: i32,
+    codes: Vec<InitCode>,
+    entries: Vec<VlcCode>,
+    flags: i32,
+) -> Result<VlcTable, i32> {
+    Ok(vlc_finish_with_codes(nb_bits, codes, entries, flags)?.0)
 }
 
 /// `ff_vlc_init_sparse` from release/9.1 with the full `VLC_INIT_*`
@@ -967,10 +983,12 @@ pub fn ff_vlc_init_sparse_flags(
     vlc_finish(nb_bits, buf, entries, flags)
 }
 
-/// `ff_vlc_init_from_lengths` from release/9.1 with flags, `lens_wrap`
-/// (in elements) and wrapped symbols. `VLC_INIT_INPUT_LE` is ignored,
-/// as upstream documents.
-pub fn ff_vlc_init_from_lengths_flags(
+/// The canonical code-assignment loop shared by
+/// `ff_vlc_init_from_lengths` and `ff_vlc_init_multi_from_lengths`
+/// (`vlc_common_init` + the `buf[j]` fill in release/9.1 `vlc.c`).
+///
+/// `nb_bits` must already be validated to be in `1..=30`.
+pub(crate) fn vlc_codes_from_lengths(
     nb_bits: i32,
     nb_codes: usize,
     lens: &[i8],
@@ -978,11 +996,7 @@ pub fn ff_vlc_init_from_lengths_flags(
     symbols: Option<VlcData<'_>>,
     symbols_wrap: usize,
     offset: i32,
-    flags: i32,
-) -> Result<VlcTable, i32> {
-    if !(1..=30).contains(&nb_bits) {
-        return Err(AVERROR_INVALIDDATA);
-    }
+) -> Result<Vec<InitCode>, i32> {
     let len_max = 32.min(3 * nb_bits);
     let mut code: u64 = 0;
     let mut buf: Vec<InitCode> = Vec::new();
@@ -1021,7 +1035,27 @@ pub fn ff_vlc_init_from_lengths_flags(
             return Err(AVERROR_INVALIDDATA);
         }
     }
+    Ok(buf)
+}
 
+/// `ff_vlc_init_from_lengths` from release/9.1 with flags, `lens_wrap`
+/// (in elements) and wrapped symbols. `VLC_INIT_INPUT_LE` is ignored,
+/// as upstream documents.
+pub fn ff_vlc_init_from_lengths_flags(
+    nb_bits: i32,
+    nb_codes: usize,
+    lens: &[i8],
+    lens_wrap: usize,
+    symbols: Option<VlcData<'_>>,
+    symbols_wrap: usize,
+    offset: i32,
+    flags: i32,
+) -> Result<VlcTable, i32> {
+    if !(1..=30).contains(&nb_bits) {
+        return Err(AVERROR_INVALIDDATA);
+    }
+    let buf =
+        vlc_codes_from_lengths(nb_bits, nb_codes, lens, lens_wrap, symbols, symbols_wrap, offset)?;
     let entries = buf
         .iter()
         .map(|c| VlcCode {

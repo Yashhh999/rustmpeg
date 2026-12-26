@@ -405,9 +405,11 @@ mod tests {
         for _ in 0..2000 {
             seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
             let mut buf = [0u8; 8];
-            // low 32 bits carry the pattern; clear the fast-path bits.
+            // The FIRST 32 bits carry the pattern (both the reference and
+            // the implementation read `show_bits_long(32)` from bit 0);
+            // clear the fast-path bits so the slow path is taken.
             let v = seed & 0x557F_FFFF;
-            buf[4..8].copy_from_slice(&v.to_be_bytes());
+            buf[0..4].copy_from_slice(&v.to_be_bytes());
             let want = ref_interleaved_se_slow(&buf);
             if want == i32::MIN {
                 continue; // fast path or INVALID_VLC — skip

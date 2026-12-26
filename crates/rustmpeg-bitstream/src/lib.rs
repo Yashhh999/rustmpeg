@@ -9,14 +9,17 @@
 #![forbid(unsafe_code)]
 
 pub mod bitstream;
+pub mod bitstream_vlc;
 pub mod bytestream;
 pub mod golomb;
 pub mod inflate;
 pub mod golomb_tables;
 pub mod mathops;
+pub mod mathops_extra;
 pub mod rangecoder;
 pub mod reader;
 pub mod unary;
+pub mod vlc_multi;
 pub mod writer;
 
 pub use golomb::{
@@ -44,3 +47,12 @@ pub use vlc::{
 };
 
 pub use bitstream::{BitstreamContextBe, BitstreamContextLe};
+
+pub use mathops_extra::{
+    ff_sqrt, fastdiv, pack_2s16, pack_2s8, pack_2u8, pack_2u16, pack_4s8, pack_4u8, FF_INVERSE,
+    FF_SQRT_TAB, MAX_NEG_CROP,
+};
+pub use vlc_multi::{
+    ff_vlc_free_multi, ff_vlc_init_multi_from_lengths, VLCBaseType, VLC_MULTI_MAX_SYMBOLS,
+    VlcMulti, VlcMultiElem, RL_VLC_ELEM,
+};
