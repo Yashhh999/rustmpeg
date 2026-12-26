@@ -4445,3 +4445,8 @@
 ## wave-337 - Bitstream golomb interleaved se sign fix (2026-12-27)
 - [DONE] libavcodec/golomb.h get_interleaved_se_golomb SLOW-path sign bug FIXED in rustmpeg-bitstream golomb.rs. C sign is `-(buf & 1)` (original buf low bit); the port computed `(v & 1)` where v=buf_masked-1 => OPPOSITE parity => flipped sign. Found by the SVQ3 bit-exact investigation (real bug affecting Dirac/SVQ3 and any interleaved-se user). Added interleaved_se_slow_path_sign test: 2000 deterministic slow-path buffers vs independent bit-indexed C transcription (regression guard). Crate exit 0.
 - Note: the fast path (table) was already correct; only the slow accumulation path had the sign flip.
+
+## wave-337 - Codec-core DSP 12 (simple_idct 10/12/int32 + 248/84/48/44) (2026-12-27)
+- [DONE] libavcodec/simple_idct.c + simple_idct_template.c: 10/12/int32_10bit VALIDATED vs gcc C harness; DC-only shortcut gated by dc_shortcut (IN_IDCT_DEPTH==16 only, int32_10bit must NOT use it); 248_put/84_add/48_add/44_add ported (no longer stubs) + validated. oracle_core12; crate exit 0 (211 tests).
+- [PARTIAL] libavcodec/avdct.c improved (AVDCT_OPTIONS metadata, alloc/init, avcodec_dct_alloc/init); not a full AVClass runtime. libavcodec/mpegutils.c unchanged (draw_horiz_band/print_debug_info2 need missing infra).
+- Traps: simple_idct 248 second-column source offset (block+8+i); idct4row unsigned/wrapping semantics; dc_shortcut depth gate.

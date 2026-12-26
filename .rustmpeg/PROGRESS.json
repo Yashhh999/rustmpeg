@@ -2555,7 +2555,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": " wave-337 codec-core 11: PARTIAL - avdct.rs portable surface (AVDCT{dct_algo,idct_algo,bits_per_sample} + init_from_avctx wiring ff_idctdsp_init/ff_fdctdsp_init/ff_pixblockdsp_init). AVClass/AVOption registration not ported (no matching infra). Stays PENDING."
+   "notes": " wave-337 codec-core 11: PARTIAL - avdct.rs portable surface (AVDCT{dct_algo,idct_algo,bits_per_sample} + init_from_avctx wiring ff_idctdsp_init/ff_fdctdsp_init/ff_pixblockdsp_init). AVClass/AVOption registration not ported (no matching infra). Stays PENDING. wave-337 codec-core 12: improved - AVDCT_OPTIONS metadata, avcodec_dct_get_class_name, AVDCT::alloc/init + avcodec_dct_alloc/init (seeds AVCodecContext via set_option_int idct/dct/bits_per_raw_sample then wires DSP init). Still not a full AVClass/AVOption runtime object (crate option system is AVCodecContext-specific)."
   },
   {
    "c_file": "libavcodec/avrndec.c",
@@ -12257,16 +12257,16 @@
    "rust_module": "rustmpeg-codecs-video/src/idct.rs",
    "status": "DONE",
    "oracle": "KAT_PASS",
-   "notes": "wave-28: ff_simple_idct 8-bit exact integer port (RowCondDC + SparseCol) wave-337 codec-core DSP 10: simple_idct.rs ported (8/10/12-bit int16 + int32_10bit symbols) but NOT a full literal macro-expansion of simple_idct_template.c for every edge variant; oracle_core10 passes for tested cases. Stays PENDING pending full bit-exact validation against FFmpeg simple_idct vectors. wave-337 codec-core 11: 8-bit DC-only fast path + column rounding fixed to match C template (DC_SHIFT temp, (1<<(COL_SHIFT-1))/W4 bias), wrapping i32 arithmetic; oracle_core11 8-bit validated (64 blocks + 16 DC). 10/12/int32_10bit structurally fixed but not separately C-validated; 248/84/48/44 remain stubs."
+   "notes": "wave-28: ff_simple_idct 8-bit exact integer port (RowCondDC + SparseCol) wave-337 codec-core DSP 10: simple_idct.rs ported (8/10/12-bit int16 + int32_10bit symbols) but NOT a full literal macro-expansion of simple_idct_template.c for every edge variant; oracle_core10 passes for tested cases. Stays PENDING pending full bit-exact validation against FFmpeg simple_idct vectors. wave-337 codec-core 11: 8-bit DC-only fast path + column rounding fixed to match C template (DC_SHIFT temp, (1<<(COL_SHIFT-1))/W4 bias), wrapping i32 arithmetic; oracle_core11 8-bit validated (64 blocks + 16 DC). 10/12/int32_10bit structurally fixed but not separately C-validated; 248/84/48/44 remain stubs. wave-337 codec-core 12: 10/12/int32_10bit VALIDATED vs gcc C harness (oracle_core12); DC-only shortcut gated by dc_shortcut (IN_IDCT_DEPTH==16 only); 248_put/84_add/48_add/44_add ported (no longer stubs) + validated. FULLY DONE."
   },
   {
    "c_file": "libavcodec/simple_idct_template.c",
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337 codec-core 12: validated via simple_idct.rs 10/12/int32 + 248/84/48/44 gcc C-harness oracles (oracle_core12)."
   },
   {
    "c_file": "libavcodec/sinewin.c",
