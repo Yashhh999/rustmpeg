@@ -22497,9 +22497,9 @@
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337 formats-raw (Ling): cinedec.rs literal port (Phantom Cine). oracle_raw_cinedec 3 tests + 29 fixtures ffprobe-9.1 parity; crate exit 0."
   },
   {
    "c_file": "libavformat/codec2.c",

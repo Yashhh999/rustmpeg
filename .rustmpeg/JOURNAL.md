@@ -4519,3 +4519,8 @@
 ## wave-337 - Raw ty demuxer (2026-12-27)
 - [DONE] libavformat/ty.c -> rustmpeg-formats-raw ty.rs (TiVo TY stream). oracle_raw_ty 2 tests + 14 fixtures ffprobe-9.1 parity; crate exit 0.
 - Traps: short-PES desync bug (AVERROR_INVALIDDATA before cur_chunk_pos advances); av_new_packet wipes pkt->pts (audio continuation loses PTS); S1 pes_length=11 strips fewer than 14-byte SA PES header; ret<=0 loop swallows demux errors; 16-bit rec count when chunk[3]&0x80; extended records marker 0x80 rec_size=0; probe strict i+12<buf_size; S2 AC3 >1536 bytes lose 2 padding bytes; ty_read_header peeks up to 3 chunks then rewinds.
+
+## wave-337 - Raw cinedec + CRC muxer bug (2026-12-27)
+- [DONE] libavformat/cinedec.c -> rustmpeg-formats-raw cinedec.rs (Phantom Cine). oracle_raw_cinedec 3 tests + 29 fixtures ffprobe-9.1 parity; crate exit 0.
+- PRE-EXISTING BUG: oracle_crc_mux_byte_identical fails at HEAD (CrcMuxer output != tests/crc/crc_frames.crc.txt). CrcMuxer is rustmpeg-formats-raw/src/crc.rs. Needs investigation.
+- Traps: (!avio_rl32(pb) ^ vflip) precedence; BMP_RGB+bFlipV=0 DOES set BottomUp extradata; avio_seek returns Result<i64,i32>; AVPacket no PartialEq; CC_LEAD rejected by final else.
