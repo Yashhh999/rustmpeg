@@ -4441,3 +4441,7 @@
 ## wave-337 - Filter 71 (dcshift/extrastereo/apulsator/acrusher) (2026-12-27)
 - [DONE] libavfilter/af_dcshift.c (s32p), af_extrastereo.c (flt stereo), af_apulsator.c (dbl stereo, LFO modes), af_acrusher.c (dbl, lin/log bit+LFO+sample reduction) -> rustmpeg-filter filters71.rs. oracle_filters71 8 byte-exact tests vs ffmpeg 9.1; crate exit 0.
 - Traps: acrusher log mode 1-ulp libm variance on complex cases (pinned default-log + linear byte-exact); asupercut/asubboost/aemphasis/vibrato/flanger/chorus use uninitialized C heap state -> not byte-exact oracle-stable (rejected); extrastereo/apulsator stereo-only; packed vs planar per C.
+
+## wave-337 - Bitstream golomb interleaved se sign fix (2026-12-27)
+- [DONE] libavcodec/golomb.h get_interleaved_se_golomb SLOW-path sign bug FIXED in rustmpeg-bitstream golomb.rs. C sign is `-(buf & 1)` (original buf low bit); the port computed `(v & 1)` where v=buf_masked-1 => OPPOSITE parity => flipped sign. Found by the SVQ3 bit-exact investigation (real bug affecting Dirac/SVQ3 and any interleaved-se user). Added interleaved_se_slow_path_sign test: 2000 deterministic slow-path buffers vs independent bit-indexed C transcription (regression guard). Crate exit 0.
+- Note: the fast path (table) was already correct; only the slow accumulation path had the sign flip.
