@@ -24567,9 +24567,9 @@
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337 formats-raw (Ling): mvdec.rs literal port (Silicon Graphics Movie). oracle_raw_mvdec 4 tests + 22 fixtures ffprobe-9.1 parity; crate exit 0."
   },
   {
    "c_file": "libavformat/mvi.c",

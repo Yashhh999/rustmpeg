@@ -4524,3 +4524,7 @@
 - [DONE] libavformat/cinedec.c -> rustmpeg-formats-raw cinedec.rs (Phantom Cine). oracle_raw_cinedec 3 tests + 29 fixtures ffprobe-9.1 parity; crate exit 0.
 - PRE-EXISTING BUG: oracle_crc_mux_byte_identical fails at HEAD (CrcMuxer output != tests/crc/crc_frames.crc.txt). CrcMuxer is rustmpeg-formats-raw/src/crc.rs. Needs investigation.
 - Traps: (!avio_rl32(pb) ^ vflip) precedence; BMP_RGB+bFlipV=0 DOES set BottomUp extradata; avio_seek returns Result<i64,i32>; AVPacket no PartialEq; CC_LEAD rejected by final else.
+
+## wave-337 - Raw mvdec (2026-12-27)
+- [DONE] libavformat/mvdec.c -> rustmpeg-formats-raw mvdec.rs (Silicon Graphics Movie). oracle_raw_mvdec 4 tests + 22 fixtures ffprobe-9.1 parity; crate exit 0.
+- Traps: ffprobe SAR uses ':' but time_base uses '/'; v2 audio never sets bits_per_coded_sample; av_dict_set empty value still creates entry; read_table double-skip quirk; EAGAIN once then EOF; v2 index audio pos, video pos+asize (wrapping u32); avpriv_set_pts_info swaps num/den.
