@@ -10952,7 +10952,7 @@
    "rust_module": "crates/rustmpeg-codecs-video/src/prores.rs",
    "status": "DONE",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " proresdsp.rs (prores_idct_put_10 SSE2/AVX2, _12 AVX2, bayer scalar; gcc real C 12k+131k cases 0 mismatches). oracle_simd_prores 14 tests."
   },
   {
    "c_file": "libavcodec/proresenc_anatoliy.c",
@@ -24227,7 +24227,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337 (Ling):  mlvdec.rs (Magic Lantern Video). oracle_raw_mlv 1 test + 27 fixtures ffprobe-9.1 parity; crate exit 0. crate exit 0."
   },
   {
    "c_file": "libavformat/mm.c",
@@ -34307,7 +34307,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": "assembly kernel -> std::arch intrinsics"
+   "notes": "assembly kernel -> std::arch intrinsics wave-337 (Ling):  proresdsp.rs (prores_idct_put_10 SSE2/AVX2, _12 AVX2, bayer scalar; gcc real C 12k+131k cases 0 mismatches). oracle_simd_prores 14 tests. crate exit 0."
   },
   {
    "c_file": "libavcodec/x86/qpel.asm",
@@ -34397,7 +34397,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": "assembly kernel -> std::arch intrinsics"
+   "notes": "assembly kernel -> std::arch intrinsics wave-337 (Ling):  snowdsp.rs (snow_inner_add_yblock SSE2/AVX2; release/9.1 C ref lives in snow.c). oracle_simd_snowdsp 10 tests. crate exit 0."
   },
   {
    "c_file": "libavcodec/x86/svq1enc.asm",
