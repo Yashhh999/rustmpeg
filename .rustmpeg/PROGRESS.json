@@ -26799,9 +26799,9 @@
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337 formats-raw (Ling): ty.rs literal port (TiVo TY stream). oracle_raw_ty 2 tests + 14 fixtures ffprobe-9.1 parity; crate exit 0."
   },
   {
    "c_file": "libavformat/udp.c",

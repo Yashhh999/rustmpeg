@@ -4515,3 +4515,7 @@
 ## wave-337 - SIMD diracdsp (2026-12-27)
 - [DONE] libavcodec/x86/diracdsp.asm + diracdsp.c -> rustmpeg-simd diracdsp.rs (22 kernel families). oracle_simd_diracdsp 26 tests; crate exit 0.
 - Traps: the 21 tap (3*(7*(s0+s1)+s-2+s3) not standalone); packsswb+paddb vs paddw+packuswb (8-bit rect must saturate-first); packus_epi16 reads SIGNED i16 (unsigned min_epu16(255) clamp before byte pack); C over-writes (roundup4/roundup2/W+1/width+8) replicated; i32::MAX+512 wraps; dequant int16 truncates not saturates; inter-row canary gaps.
+
+## wave-337 - Raw ty demuxer (2026-12-27)
+- [DONE] libavformat/ty.c -> rustmpeg-formats-raw ty.rs (TiVo TY stream). oracle_raw_ty 2 tests + 14 fixtures ffprobe-9.1 parity; crate exit 0.
+- Traps: short-PES desync bug (AVERROR_INVALIDDATA before cur_chunk_pos advances); av_new_packet wipes pkt->pts (audio continuation loses PTS); S1 pes_length=11 strips fewer than 14-byte SA PES header; ret<=0 loop swallows demux errors; 16-bit rec count when chunk[3]&0x80; extended records marker 0x80 rec_size=0; probe strict i+12<buf_size; S2 AC3 >1536 bytes lose 2 padding bytes; ty_read_header peeks up to 3 chunks then rewinds.
