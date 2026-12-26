@@ -9305,7 +9305,7 @@
    "rust_module": "crates/rustmpeg-codecs-audio/src/mp3.rs (+mp3_tables.rs); demux crates/rustmpeg-formats-mp3/src/lib.rs",
    "status": "DONE",
    "oracle": "KAT_PASS",
-   "notes": "Wave-17: Layer I/II/III float decoder + reservoir, IMDCT36/12, antialias, synth filterbank (literal ports); oracle_mp3 corr=1.00000 rel~1e-4 mono/stereo/MP2; demuxer probe/Xing/Info, packets+frames+streams byte-identical vs oracle ffprobe 9.1; CLI mp3->wav \u00c2\u00b11 LSB."
+   "notes": "Wave-17: Layer I/II/III float decoder + reservoir, IMDCT36/12, antialias, synth filterbank (literal ports); oracle_mp3 corr=1.00000 rel~1e-4 mono/stereo/MP2; demuxer probe/Xing/Info, packets+frames+streams byte-identical vs oracle ffprobe 9.1; CLI mp3->wav \u00c2\u00b11 LSB. wave-337 (Ling):  mpegaudio_parser.rs (MpegAudioParser, ff_mpa_decode_header/check_header). oracle_audio_parsers 9 tests ffprobe-9.1 byte-identical. crate exit 0."
   },
   {
    "c_file": "libavcodec/mpegaudio_tablegen.c",
@@ -13841,7 +13841,7 @@
    "rust_module": "rustmpeg-formats-ogg/src/vorbis.rs",
    "status": "DONE",
    "oracle": "PASS",
-   "notes": "wave-55: Vorbis parser pieces (mode/block size setup, packet duration) used by the Ogg demuxer; Oracle-covered through the Ogg fixtures."
+   "notes": "wave-55: Vorbis parser pieces (mode/block size setup, packet duration) used by the Ogg demuxer; Oracle-covered through the Ogg fixtures. wave-337 (Ling):  vorbis_parser.rs (VorbisParser, av_vorbis_parse_*). oracle_audio_parsers 9 tests. crate exit 0."
   },
   {
    "c_file": "libavcodec/vorbisdec.c",
@@ -33767,7 +33767,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": "assembly kernel -> std::arch intrinsics"
+   "notes": "assembly kernel -> std::arch intrinsics wave-337 (Ling):  bitpacked.rs (unpack_yuv422p10 SSSE3/AVX2/AVX512ICL). oracle_simd_bitpacked 16 tests. crate exit 0."
   },
   {
    "c_file": "libavcodec/x86/blockdsp.asm",
@@ -33803,7 +33803,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": "assembly kernel -> std::arch intrinsics"
+   "notes": "assembly kernel -> std::arch intrinsics wave-337 (Ling):  cavsidct.rs (cavs_idct8/add SSE2/AVX2; 32-bit lanes C not asm). oracle_simd_cavsidct 11 tests + nasm-assembled asm vs C empirical. crate exit 0."
   },
   {
    "c_file": "libavcodec/x86/celt_pvq_search.asm",
@@ -33938,7 +33938,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": "assembly kernel -> std::arch intrinsics"
+   "notes": "assembly kernel -> std::arch intrinsics wave-337 (Ling):  h263_loopfilter.rs (h263_v/h_loop_filter SSE2/AVX2). oracle_simd_h263lf 29 tests + gcc C SHA-256 identical. crate exit 0."
   },
   {
    "c_file": "libavcodec/x86/h264_chromamc.asm",
@@ -34451,7 +34451,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": "assembly kernel -> std::arch intrinsics"
+   "notes": "assembly kernel -> std::arch intrinsics wave-337 (Ling):  v210.rs (v210_planar_unpack SSSE3/AVX2 + v210enc pack 10/8-bit). oracle_simd_v210 32 tests + BYTE-IDENTICAL to real ffmpeg 9.1 encode/decode. crate exit 0."
   },
   {
    "c_file": "libavcodec/x86/v210enc.asm",
@@ -34532,7 +34532,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": "assembly kernel -> std::arch intrinsics"
+   "notes": "assembly kernel -> std::arch intrinsics wave-337 (Ling):  vp8dsp.rs (put_vp8_pixels/epel/bilinear SSSE3/SSE2, vp8_idct/wht SSE2; 32-bit lanes C not asm). oracle_simd_vp8dsp 17 tests. crate exit 0."
   },
   {
    "c_file": "libavcodec/x86/vp8dsp_loopfilter.asm",
@@ -34730,7 +34730,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": "assembly kernel -> std::arch intrinsics"
+   "notes": "assembly kernel -> std::arch intrinsics wave-337 (Ling):  xvididct.rs (ff_xvid_idct/xvid_idct_put/add SSE2/AVX2; 32-bit lanes C not asm; truncating narrow). oracle_simd_xvid 14 tests + 600 C golden vectors. crate exit 0."
   },
   {
    "c_file": "libavfilter/aarch64/vf_bwdif_neon.S",
