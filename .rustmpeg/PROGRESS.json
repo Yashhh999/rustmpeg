@@ -23534,7 +23534,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337 (Ling):  ifv.rs (IFV CCTV DVR). oracle_raw_ifv 4 tests + 9 fixtures; crate exit 0. crate exit 0."
   },
   {
    "c_file": "libavformat/ilbc.c",
@@ -24587,7 +24587,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337 (Ling):  mvrdec.rs (MVR CCTV). oracle_raw_mvr 2 tests + 7 fixtures; crate exit 0. crate exit 0."
   },
   {
    "c_file": "libavformat/mxf.c",
@@ -25352,7 +25352,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337 (Ling):  rtc.rs (WebRTC helpers from MASTER not release/9.1 - rtc.c is not a demuxer; SDP/ICE/STUN/DTLS/SRTP key export). oracle_raw_rtc 25 tests; crate exit 0. crate exit 0."
   },
   {
    "c_file": "libavformat/rtmpcrypt.c",
