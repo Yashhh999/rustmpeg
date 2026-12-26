@@ -24065,7 +24065,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337 (Ling):  luodatdec.rs (Video CCTV DAT). oracle_raw_luodat 3 tests + 7 fixtures; crate exit 0. crate exit 0."
   },
   {
    "c_file": "libavformat/lvfdec.c",
@@ -26351,7 +26351,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337 (Ling):  swf.rs (shared TAG_* enum, codec tags). crate exit 0."
   },
   {
    "c_file": "libavformat/swfdec.c",
@@ -26360,7 +26360,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337 (Ling):  swfdec.rs (SwfDemuxer). crate exit 0."
   },
   {
    "c_file": "libavformat/swfenc.c",
@@ -26369,7 +26369,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337 (Ling):  swfenc.rs (SwfMuxer + AVM2). oracle_raw_swf 8 tests + byte-identical roundtrips; crate exit 0. crate exit 0."
   },
   {
    "c_file": "libavformat/takdec.c",
@@ -34460,7 +34460,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": "assembly kernel -> std::arch intrinsics"
+   "notes": "assembly kernel -> std::arch intrinsics wave-337 (Ling):  v210enc.rs (v210_planar_pack_10/8 SSSE3/AVX2 + full row drivers; unsigned clip to match C). oracle_simd_v210enc 20 tests; crate exit 0. crate exit 0."
   },
   {
    "c_file": "libavcodec/x86/vc1dsp_inv_trans.asm",
@@ -34487,7 +34487,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": "assembly kernel -> std::arch intrinsics"
+   "notes": "assembly kernel -> std::arch intrinsics wave-337 (Ling):  vc1dsp_mc.rs (fpel/hor/ver/two_pass SSE2/SSSE3/AVX2, chroma8, sprite; 32-bit two-pass to match C). oracle_simd_vc1mc 17 tests; crate exit 0. crate exit 0."
   },
   {
    "c_file": "libavcodec/x86/videodsp.asm",
