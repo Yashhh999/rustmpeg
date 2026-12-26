@@ -4454,3 +4454,8 @@
 ## wave-337 - SIMD batch 12 (flacdsp/huffyuvdsp) (2026-12-27)
 - [DONE] libavcodec/x86/flacdsp.asm, huffyuvdsp.asm (+ C refs) -> rustmpeg-simd flacdsp.rs/huffyuvdsp.rs. oracle_simd16 8 differential tests; crate exit 0 (48 lib + 174 oracle).
 - Traps: flacdsp lpc_16/32/33 scalar dispatch (asm 2-sample schedule higher-risk); wasted_32 SSE2 pslld, wasted_33 SSE4.1 pmovsxdq/psllq; huffyuv add_int16 SSE2/AVX2, median_pred scalar (SSE4 intricate), left_pred_bgr32 SSE2 prefix-sum; wrapping_shr/shl to avoid debug-shift panics; flacdsp decorrelate already in codecs-audio (not duplicated).
+
+## wave-337 - CLI tf_mermaid + formats-raw 3 (avs2/avs3/vvc/apv/gif) (2026-12-27)
+- [DONE] fftools/textformat/tf_mermaid.c -> rustmpeg-cli tf_mermaid.rs. oracle_cli_mermaid 2 tests + 7 unit; crate exit 0 (140 lib). ffprobe 9.1 recognizes mermaid but rejects non-graph use ("can only draw filter graphs"); ffmpeg -print_graphs_format mermaid is the structural oracle.
+- [DONE] libavformat/avs2dec.c, avs3dec.c, vvcdec.c, apvdec.c, gifdec.c -> rustmpeg-formats-raw (5 modules). oracle_raw_batch 16 ffprobe-9.1 parity; crate exit 0 (104 lib).
+- Traps: AVS3 probe gated on .avs3 extension upstream (byte-only probe returns EXT+1, documented); GIF header scan/loop rewind simplified to AvioRead; APV seekback emulation; EVC (evcdec.c) NOT ported (needs evc_frame_merge BSF/AU-merge infra).

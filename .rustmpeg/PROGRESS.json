@@ -573,9 +573,9 @@
    "library": "fftools",
    "target_crate": "rustmpeg-cli",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": " wave-337: upstream ffprobe rejects the mermaid formatters; not ported by design, stays PENDING."
+   "notes": " wave-337: upstream ffprobe rejects the mermaid formatters; not ported by design, stays PENDING. wave-337 cli 4: tf_mermaid.rs (AVDiagramType/Config, MermaidContext, init directives, section header/footer, descriptors mermaid/mermaidhtml). oracle_cli_mermaid 2 tests (ffprobe recognizes mermaid but rejects non-graph; ffmpeg -print_graphs_format mermaid structure) + 7 unit tests; crate exit 0 (140 lib). ffplay*.c stays PENDING (SDL player, skip by design)."
   },
   {
    "c_file": "fftools/textformat/tf_xml.c",
@@ -21984,9 +21984,9 @@
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337 formats-raw 3: apvdec.rs literal port; oracle_raw_batch ffprobe-9.1 parity; crate exit 0 (104 lib + 16 oracle)."
   },
   {
    "c_file": "libavformat/apvenc.c",
@@ -22272,18 +22272,18 @@
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337 formats-raw 3: avs2dec.rs literal port; oracle_raw_batch ffprobe-9.1 parity; crate exit 0 (104 lib + 16 oracle)."
   },
   {
    "c_file": "libavformat/avs3dec.c",
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337 formats-raw 3: avs3dec.rs literal port; oracle_raw_batch ffprobe-9.1 parity; crate exit 0 (104 lib + 16 oracle)."
   },
   {
    "c_file": "libavformat/bethsoftvid.c",
@@ -23163,9 +23163,9 @@
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337 formats-raw 3: gifdec.rs literal port; oracle_raw_batch ffprobe-9.1 parity; crate exit 0 (104 lib + 16 oracle)."
   },
   {
    "c_file": "libavformat/golomb_tab.c",
@@ -27042,9 +27042,9 @@
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337 formats-raw 3: vvcdec.rs literal port; oracle_raw_batch ffprobe-9.1 parity; crate exit 0 (104 lib + 16 oracle)."
   },
   {
    "c_file": "libavformat/w64.c",
