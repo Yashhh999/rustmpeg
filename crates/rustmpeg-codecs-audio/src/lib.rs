@@ -187,6 +187,9 @@ pub mod ahx_parser;
 pub mod xma_parser;
 pub mod hca;
 pub mod dcaenc;
+pub mod eac3enc;
+pub mod ac4_parser;
+pub mod opus_parser;
 pub mod mlpenc;
 
 pub use pcm::{pcm_desc, PcmDecoder, PcmEncoder, PCM_TABLE};
@@ -266,6 +269,9 @@ pub use opus::OpusDecoder;
 
 pub use hca::HcaDecoder;
 pub use dcaenc::DcaEncoder;
+pub use eac3enc::Eac3Encoder;
+pub use ac4_parser::Ac4Parser;
+pub use opus_parser::OpusParser;
 pub use mlpenc::MlpEncoder;
 
 pub use dca::{DcaDecoder, DcaParser};
