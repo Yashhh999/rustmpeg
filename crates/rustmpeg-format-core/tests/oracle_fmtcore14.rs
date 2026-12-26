@@ -125,7 +125,7 @@ int main(void) {
         .collect();
 
     let mut actual: Vec<u32> = Vec::new();
-    let vals: [u32; 16] = [
+    let vals: [u32; 15] = [
         0x0000_0000,
         0xffff_ffff,
         0x6162_6364,
