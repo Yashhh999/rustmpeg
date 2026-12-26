@@ -4319,7 +4319,7 @@
    "rust_module": "rustmpeg-codecs-video/src/dirac.rs",
    "status": "DONE",
    "oracle": "PASS",
-   "notes": "wave-67: Dirac/VC-2 decoder (codecs-video/src/dirac.rs + dirac_tables.rs): arithmetic decoder, wavelet transform incl. Deslauriers-Dubuc, OBMC motion compensation, reference reordering/delay, slices, 8/10/12-bit 4:2:0/4:2:2/4:4:4. Oracle: every frame pixel-exact on FATE vts.profile-main (30/30), vts.profile-vc2-low-delay (30/30), and 4 VC-2 encoder streams (8/10/12-bit, HQ Golomb). Traps: unsigned-macro precedence in Daub9/7, arith byte base relative to the subband slice, IDWT top-padding buf_off, av_clip_uintp2 final mask, Golomb LUT flush byte, int16 truncation everywhere."
+   "notes": "wave-67: Dirac/VC-2 decoder (codecs-video/src/dirac.rs + dirac_tables.rs): arithmetic decoder, wavelet transform incl. Deslauriers-Dubuc, OBMC motion compensation, reference reordering/delay, slices, 8/10/12-bit 4:2:0/4:2:2/4:4:4. Oracle: every frame pixel-exact on FATE vts.profile-main (30/30), vts.profile-vc2-low-delay (30/30), and 4 VC-2 encoder streams (8/10/12-bit, HQ Golomb). Traps: unsigned-macro precedence in Daub9/7, arith byte base relative to the subband slice, IDWT top-padding buf_off, av_clip_uintp2 final mask, Golomb LUT flush byte, int16 truncation everywhere. wave-337 SIMD (Ling): dirac_dwt.rs (12 lifting macros, 11 vertical + 7 horizontal kernels, i16/i32; SSE2/AVX2; 32-bit lanes to match C not asm 16-bit; truncating i32->i16 pack via bias trick). oracle_simd_diracdwt 12 tests + gcc real dirac_dwt_template.c 788/788; crate exit 0."
   },
   {
    "c_file": "libavcodec/dirac_dwt_template.c",
@@ -4328,7 +4328,7 @@
    "rust_module": "rustmpeg-codecs-video/src/dirac.rs",
    "status": "DONE",
    "oracle": "PASS",
-   "notes": "wave-67: Dirac/VC-2 decoder (codecs-video/src/dirac.rs + dirac_tables.rs): arithmetic decoder, wavelet transform incl. Deslauriers-Dubuc, OBMC motion compensation, reference reordering/delay, slices, 8/10/12-bit 4:2:0/4:2:2/4:4:4. Oracle: every frame pixel-exact on FATE vts.profile-main (30/30), vts.profile-vc2-low-delay (30/30), and 4 VC-2 encoder streams (8/10/12-bit, HQ Golomb). Traps: unsigned-macro precedence in Daub9/7, arith byte base relative to the subband slice, IDWT top-padding buf_off, av_clip_uintp2 final mask, Golomb LUT flush byte, int16 truncation everywhere."
+   "notes": "wave-67: Dirac/VC-2 decoder (codecs-video/src/dirac.rs + dirac_tables.rs): arithmetic decoder, wavelet transform incl. Deslauriers-Dubuc, OBMC motion compensation, reference reordering/delay, slices, 8/10/12-bit 4:2:0/4:2:2/4:4:4. Oracle: every frame pixel-exact on FATE vts.profile-main (30/30), vts.profile-vc2-low-delay (30/30), and 4 VC-2 encoder streams (8/10/12-bit, HQ Golomb). Traps: unsigned-macro precedence in Daub9/7, arith byte base relative to the subband slice, IDWT top-padding buf_off, av_clip_uintp2 final mask, Golomb LUT flush byte, int16 truncation everywhere. wave-337 SIMD (Ling): dirac_dwt.rs (12 lifting macros, 11 vertical + 7 horizontal kernels, i16/i32; SSE2/AVX2; 32-bit lanes to match C not asm 16-bit; truncating i32->i16 pack via bias trick). oracle_simd_diracdwt 12 tests + gcc real dirac_dwt_template.c 788/788; crate exit 0."
   },
   {
    "c_file": "libavcodec/dirac_parser.c",
@@ -33857,7 +33857,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": "assembly kernel -> std::arch intrinsics"
+   "notes": "assembly kernel -> std::arch intrinsics wave-337 SIMD (Ling): dirac_dwt.rs (12 lifting macros, 11 vertical + 7 horizontal kernels, i16/i32; SSE2/AVX2; 32-bit lanes to match C not asm 16-bit; truncating i32->i16 pack via bias trick). oracle_simd_diracdwt 12 tests + gcc real dirac_dwt_template.c 788/788; crate exit 0."
   },
   {
    "c_file": "libavcodec/x86/diracdsp.asm",

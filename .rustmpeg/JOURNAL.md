@@ -4539,3 +4539,7 @@
 - [DONE] libavcodec/opus/dsp.c (release/9.1 moved from opusdsp.c) -> opusdsp.rs. oracle_simd_opus 16 tests; crate exit 0.
 - [DONE] libavcodec/x86/mlpdsp.asm -> mlpdsp.rs. oracle_simd_mlp 15 tests; crate exit 0.
 - Traps: synth_filter j ASCENDING (C) not descending (asm) for bit-exactness; no FMA3 (single rounding); opus deemphasis serial IIR lane-by-lane (on par with scalar); opus postfilter SIMD gating period>=6 (SSE2)/>=10 (AVX2); mlp dispatch gates.
+
+## wave-337 - SIMD dirac_dwt (2026-12-27)
+- [DONE] libavcodec/x86/dirac_dwt.asm + dirac_dwt.c/h/template.c -> rustmpeg-simd dirac_dwt.rs. oracle_simd_diracdwt 12 tests + gcc real C 788/788; crate exit 0.
+- Traps: C vs asm overflow (C 32-bit unsigned intermediates truncate at store; asm 16-bit lanes) - port follows C, widens to 32-bit; truncating i32->i16 pack (bias trick &0xFFFF/-0x8000/packssdw/xor 0x8000); AVX2 per-lane ordering (unpacklo/hi + packs_epi32 paired widen_lo/widen_hi, permute2x128 fixup); tmp_off honored by SIMD; daub97i logical vs arithmetic shift; avpriv_mirror loop version; dd137i w=2 reads b[-1] (UB, returns early).
