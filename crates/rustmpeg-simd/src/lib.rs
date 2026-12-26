@@ -17,8 +17,10 @@ pub mod blockdsp;
 pub mod bswapdsp;
 pub mod dispatch;
 pub mod exrdsp;
+pub mod flacdsp;
 pub mod g722dsp;
 pub mod hpeldsp;
+pub mod huffyuvdsp;
 pub mod kernels;
 pub mod lossless_audiodsp;
 pub mod lossless_videodsp;
@@ -100,7 +102,15 @@ pub use audiodsp::{
 pub use exrdsp::{
     predictor, predictor_scalar, reorder_pixels, reorder_pixels_scalar,
 };
+pub use flacdsp::{
+    lpc_16, lpc_16_scalar, lpc_32, lpc_32_scalar, lpc_33, lpc_33_scalar, wasted_32,
+    wasted_32_scalar, wasted_33, wasted_33_scalar,
+};
 pub use g722dsp::{apply_qmf, apply_qmf_scalar};
+pub use huffyuvdsp::{
+    add_hfyu_left_pred_bgr32, add_hfyu_left_pred_bgr32_scalar, add_hfyu_median_pred_int16,
+    add_hfyu_median_pred_int16_scalar, add_int16, add_int16_scalar,
+};
 pub use takdsp::{
     decorrelate_ls, decorrelate_ls_scalar, decorrelate_sf, decorrelate_sf_scalar,
     decorrelate_sm, decorrelate_sm_scalar, decorrelate_sr, decorrelate_sr_scalar,
