@@ -4360,3 +4360,7 @@
 ## wave-337 - Swscale continuation 13: XYZ12LE/BE (2026-12-27)
 - [DONE] XYZ12LE/BE swscale I/O -> xyz.rs (gamma 2.6/2.2 matrices, xyz12_to_rgb48/rgb48_to_xyz12), wired via same-endian RGB48 pipeline mapping in sws.rs. 13 new byte-exact fixtures (677 total). oracle_swscale 10 tests; crate exit 0.
 - Verified upstream: RGBAF32/GBRAP32 have NO swscale I/O in 9.1 (skipped); GBRPF16/GBRAPF16 are input-only upstream (outputs stay rejected). XYZ12<->XYZ12 is byte-layout bswap (no gamma).
+
+## wave-337 - SIMD batch 9 (g722dsp/ttadsp/takdsp) (2026-12-27)
+- [DONE] libavcodec/x86/g722dsp.asm, ttadsp.asm, takdsp.asm (+ C refs g722dsp.c/ttadsp.c/takdsp.c) -> rustmpeg-simd g722dsp.rs/ttadsp.rs/takdsp.rs. oracle_simd13 3 exhaustive differential tests (per-lane sensitivity, all tails/residues, canaries, stateful sequences); crate exit 0 (174 tests).
+- Traps: G722 SSE2 only (matches FFmpeg); TTA SSE4.1+SSSE3 (pmulld/psignd/palignr), decoder-style filter_process only (encoder variant separate); TAK SF exact C cast/shift/mul order ((unsigned)((int)(dfactor*(unsigned)(b>>dshift)+128)>>8)<<dshift then b-a), dshift>=32 UB in C/panic in Rust (never produced, tested 0..16); TTA qm is uint32_t with mixed-sign mul/add; all unaligned loads/stores.

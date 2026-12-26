@@ -5498,7 +5498,7 @@
    "rust_module": "crates/rustmpeg-codecs-audio/src/g722.rs",
    "status": "DONE",
    "oracle": "KAT_PASS",
-   "notes": "Wave-21: QMF apply_qmf C path port."
+   "notes": "Wave-21: QMF apply_qmf C path port. wave-337 SIMD batch 9 (iceman): g722dsp (apply_qmf 24-tap QMF, SSE2 pmaddwd), ttadsp (filter_process hybrid filter, SSE4.1+SSSE3 pmulld/psignd/palignr), takdsp (decorrelate ls/sr/sm/sf, SSE2/SSE4.1/AVX2) -> rustmpeg-simd; oracle_simd13 3 exhaustive differential tests; crate exit 0 (174 tests). TTA encoder variant not ported (separate symbol)."
   },
   {
    "c_file": "libavcodec/g722enc.c",
@@ -12590,7 +12590,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337 SIMD batch 9 (iceman): g722dsp (apply_qmf 24-tap QMF, SSE2 pmaddwd), ttadsp (filter_process hybrid filter, SSE4.1+SSSE3 pmulld/psignd/palignr), takdsp (decorrelate ls/sr/sm/sf, SSE2/SSE4.1/AVX2) -> rustmpeg-simd; oracle_simd13 3 exhaustive differential tests; crate exit 0 (174 tests). TTA encoder variant not ported (separate symbol)."
   },
   {
    "c_file": "libavcodec/targa.c",
@@ -13121,7 +13121,7 @@
    "rust_module": "crates/rustmpeg-codecs-audio/src/tta.rs",
    "status": "DONE",
    "oracle": "KAT_PASS",
-   "notes": "Wave-18: filter_process_c literal port."
+   "notes": "Wave-18: filter_process_c literal port. wave-337 SIMD batch 9 (iceman): g722dsp (apply_qmf 24-tap QMF, SSE2 pmaddwd), ttadsp (filter_process hybrid filter, SSE4.1+SSSE3 pmulld/psignd/palignr), takdsp (decorrelate ls/sr/sm/sf, SSE2/SSE4.1/AVX2) -> rustmpeg-simd; oracle_simd13 3 exhaustive differential tests; crate exit 0 (174 tests). TTA encoder variant not ported (separate symbol)."
   },
   {
    "c_file": "libavcodec/ttaenc.c",
@@ -33929,7 +33929,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": "assembly kernel -> std::arch intrinsics"
+   "notes": "assembly kernel -> std::arch intrinsics wave-337 SIMD batch 9 (iceman): g722dsp (apply_qmf 24-tap QMF, SSE2 pmaddwd), ttadsp (filter_process hybrid filter, SSE4.1+SSSE3 pmulld/psignd/palignr), takdsp (decorrelate ls/sr/sm/sf, SSE2/SSE4.1/AVX2) -> rustmpeg-simd; oracle_simd13 3 exhaustive differential tests; crate exit 0 (174 tests). TTA encoder variant not ported (separate symbol)."
   },
   {
    "c_file": "libavcodec/x86/h263_loopfilter.asm",
@@ -34424,7 +34424,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": "assembly kernel -> std::arch intrinsics"
+   "notes": "assembly kernel -> std::arch intrinsics wave-337 SIMD batch 9 (iceman): g722dsp (apply_qmf 24-tap QMF, SSE2 pmaddwd), ttadsp (filter_process hybrid filter, SSE4.1+SSSE3 pmulld/psignd/palignr), takdsp (decorrelate ls/sr/sm/sf, SSE2/SSE4.1/AVX2) -> rustmpeg-simd; oracle_simd13 3 exhaustive differential tests; crate exit 0 (174 tests). TTA encoder variant not ported (separate symbol)."
   },
   {
    "c_file": "libavcodec/x86/ttadsp.asm",
@@ -34433,7 +34433,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": "assembly kernel -> std::arch intrinsics"
+   "notes": "assembly kernel -> std::arch intrinsics wave-337 SIMD batch 9 (iceman): g722dsp (apply_qmf 24-tap QMF, SSE2 pmaddwd), ttadsp (filter_process hybrid filter, SSE4.1+SSSE3 pmulld/psignd/palignr), takdsp (decorrelate ls/sr/sm/sf, SSE2/SSE4.1/AVX2) -> rustmpeg-simd; oracle_simd13 3 exhaustive differential tests; crate exit 0 (174 tests). TTA encoder variant not ported (separate symbol)."
   },
   {
    "c_file": "libavcodec/x86/utvideodsp.asm",
