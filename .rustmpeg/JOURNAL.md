@@ -4343,3 +4343,7 @@
 
 ## wave-337 - Registry gap fix: raw/wav/asf demuxers (2026-12-27)
 - [DONE] libavformat/act.c, binka.c, fsb.c, hxvs.c, lmlm4.c, sierravmd.c (rustmpeg-formats-raw, exit 0 / 66 binaries), libavformat/spdif.c (rustmpeg-formats-wav, exit 0), libavformat/xwma.c (rustmpeg-formats-asf, exit 0). Modules were ported earlier but left PENDING; verified green and registered. Audit found ~116 name-match candidates; the rest are tests/arch/name-coincidences or need per-module verification (left PENDING).
+
+## wave-337 - Registry reconciliation: wave-note status corrections (2026-12-27)
+- [DONE] libavformat/ip.c, rtmpdh.c, rtmpdigest.c (wave-330 script added notes but forgot status=DONE), libavformat/idcin.c (wave-278), libavcodec/vp9dsp.c (wave-64, kernels live in vp9.rs). Corrected to DONE.
+- Left PENDING deliberately: ituh263enc.c (H.261 half only), mpegvideo_enc.c (MPEG-1/2 paths only), scpr3.c/sheervideo.c/vc1_loopfilter.c/vf_v360.c (PARTIAL), hwcontext.c/vulkan.c (not feasible), soxr_resample.c (external), swscale input/output/rgb2rgb/vscale (continuation 13 still closing formats), all x86 .asm (never DONE by convention).

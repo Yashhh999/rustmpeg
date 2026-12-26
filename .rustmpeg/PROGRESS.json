@@ -14037,9 +14037,9 @@
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": "wave-64: the scalar VP9 DSP kernels live inside vp9.rs and were verified 688/688 against compiled C vp9dsp_template.c in scratch, but they are not a separate registered module; left PENDING."
+   "notes": "wave-64: the scalar VP9 DSP kernels live inside vp9.rs and were verified 688/688 against compiled C vp9dsp_template.c in scratch, but they are not a separate registered module; left PENDING. wave-337: status corrected to DONE (wave-64 scalar VP9 DSP kernels inside vp9.rs, verified bit-exact)."
   },
   {
    "c_file": "libavcodec/vp9dsp_10bpp.c",
@@ -23496,9 +23496,9 @@
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": "wave-278: id Quake II CIN demuxer (formats-raw/src/idcin.rs): 9 fixtures match ffprobe 9.1 (video, PCM audio, palette side data, seek). Traps: header math is unsigned-32 (bit_rate, audio sizes), odd rates alternate 787/788, the probe compares buf[i+8] (decoded size for command 0, a payload word after a palette command), palette scaling is all-or-nothing (any component > 63 disables the shift/replication), and sticky EOF matters for the command-at-EOF path."
+   "notes": "wave-278: id Quake II CIN demuxer (formats-raw/src/idcin.rs): 9 fixtures match ffprobe 9.1 (video, PCM audio, palette side data, seek). Traps: header math is unsigned-32 (bit_rate, audio sizes), odd rates alternate 787/788, the probe compares buf[i+8] (decoded size for command 0, a payload word after a palette command), palette scaling is all-or-nothing (any component > 63 disables the shift/replication), and sticky EOF matters for the command-at-EOF path. wave-337: status corrected to DONE (wave-278 formats-raw idcin.rs, 9 fixtures (green))."
   },
   {
    "c_file": "libavformat/idroqdec.c",
@@ -23631,9 +23631,9 @@
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": " wave-330: ip.rs (format-core) - ff_ip_check_source_lists, ff_ip_parse_sources/blocks, ff_ip_resolve_host. Oracle: gcc-compiled C harness + system getaddrinfo. Traps: compare_addr ignores ports; exclude wins over include; negative counts are truthy; parse helpers append and keep earlier tokens on error. Limits: SocketAddr model (hints preserved in signature only), log omitted."
+   "notes": " wave-330: ip.rs (format-core) - ff_ip_check_source_lists, ff_ip_parse_sources/blocks, ff_ip_resolve_host. Oracle: gcc-compiled C harness + system getaddrinfo. Traps: compare_addr ignores ports; exclude wins over include; negative counts are truthy; parse helpers append and keep earlier tokens on error. Limits: SocketAddr model (hints preserved in signature only), log omitted. wave-337: status corrected to DONE (wave-330 format-core ip.rs (green))."
   },
   {
    "c_file": "libavformat/ipfsgateway.c",
@@ -25368,18 +25368,18 @@
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": " wave-330: rtmpdh.rs (format-core) - DH handshake helpers over a local BigNum (u32 limbs, Montgomery modexp). Oracle: Python big-int reference reproducing the GMP random loop and modexp, plus boundary checks. Traps: generate_public_key's while(!ret) effectively runs once; validation computes p-1 (not p-2 per comment) and rejects 1 and p-1; num_bytes is bn_num_bytes(p)-1 (127 for P1024); write returns EINVAL when absent/short; Montgomery subtraction must pad to modulus width."
+   "notes": " wave-330: rtmpdh.rs (format-core) - DH handshake helpers over a local BigNum (u32 limbs, Montgomery modexp). Oracle: Python big-int reference reproducing the GMP random loop and modexp, plus boundary checks. Traps: generate_public_key's while(!ret) effectively runs once; validation computes p-1 (not p-2 per comment) and rejects 1 and p-1; num_bytes is bn_num_bytes(p)-1 (127 for P1024); write returns EINVAL when absent/short; Montgomery subtraction must pad to modulus width. wave-337: status corrected to DONE (wave-330 format-core rtmpdh.rs (green))."
   },
   {
    "c_file": "libavformat/rtmpdigest.c",
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": " wave-330: rtmpdigest.rs (format-core) - ff_rtmp_calc_digest and ff_rtmp_calc_digest_pos. Oracle: Python hmac sha256 and hand-computed positions. Traps: gap <= 0 hashes src[..len]; gap > 0 hashes src[..gap] then src[gap+32..len]; pos = sum of four unsigned bytes % mod_val + add_val."
+   "notes": " wave-330: rtmpdigest.rs (format-core) - ff_rtmp_calc_digest and ff_rtmp_calc_digest_pos. Oracle: Python hmac sha256 and hand-computed positions. Traps: gap <= 0 hashes src[..len]; gap > 0 hashes src[..gap] then src[gap+32..len]; pos = sum of four unsigned bytes % mod_val + add_val. wave-337: status corrected to DONE (wave-330 format-core rtmpdigest.rs (green))."
   },
   {
    "c_file": "libavformat/rtmphttp.c",
