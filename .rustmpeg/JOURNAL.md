@@ -4487,3 +4487,7 @@
 - [COVERED] h264chroma_template.c by h264chroma.rs. [404] jfdct.c, dct.c (skip by design).
 - Traps: SUINT=unsigned (production) every butterfly wraps mod 2^32, final (int)(z0+z3)>>6 arithmetic shift of wrapped u32; dctcoef i16 for 8-bit but i32 for >8-bit (C signature lies); stride in bytes halved >>1 for >8-bit; add8_422 reuses block+i*16; luma DC dequant first butterfly signed int second SUINT; chroma_dc >>7 no +128; IntraX8 left_sum/top_sum uint16 wraparound, setup memset(avg) truncates int->u8, loop filter u8 compound assignments, spatial_compensation_5/7 non-obvious edge offsets (i32 to avoid usize underflow).
 - Technique: verbatim upstream C via include_str! (zero transcription risk) + gcc FNV oracle.
+
+## wave-337 - SIMD jpeg2000dsp (2026-12-27)
+- [DONE] libavcodec/x86/jpeg2000dsp.asm + jpeg2000dsp.c -> rustmpeg-simd jpeg2000dsp.rs (ict_float SSE/AVX, rct_int SSE2/AVX2, ict_int scalar-only per upstream). oracle_simd_j2k 16 tests; crate exit 0.
+- Traps: FMA3/4 NOT ported (single rounding vs C two-rounding breaks bit-exactness; LLVM does not auto-contract a+b*c into FMA - verified 0 vfmadd); ict_int scalar-only (upstream never overrides FF_DWT97_INT); tails scalar (asm relies on 64-byte padding tail); LLVM does not preserve NaN payloads (a-b -> a+(-b) rewrite) - NaN-aware comparison, finite values bit-exact; i32 hex literals use i32::MIN/wrapping_neg; in-crate tests use crate::dispatch not rustmpeg_simd::dispatch.

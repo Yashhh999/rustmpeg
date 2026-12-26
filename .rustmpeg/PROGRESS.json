@@ -6830,7 +6830,7 @@
    "rust_module": "rustmpeg-codecs-image/src/jpeg2000.rs",
    "status": "DONE",
    "oracle": "PASS",
-   "notes": "wave-54: RCT (wrapping u32 >>2), ICT int (u32 multiplies), ICT float inverse MCT. Oracle byte-exact."
+   "notes": "wave-54: RCT (wrapping u32 >>2), ICT int (u32 multiplies), ICT float inverse MCT. Oracle byte-exact. wave-337 SIMD (Ling): jpeg2000dsp.rs (ict_float SSE/AVX, rct_int SSE2/AVX2, ict_int scalar-only per upstream; FMA3/4 deliberately NOT ported - single rounding breaks bit-exactness; tails scalar). oracle_simd_j2k 16 tests (independent C transcription, all tails/lanes/canaries/unaligned/edge values, forced CPU flags); crate exit 0."
   },
   {
    "c_file": "libavcodec/jpeg2000dwt.c",
@@ -34208,7 +34208,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": "assembly kernel -> std::arch intrinsics"
+   "notes": "assembly kernel -> std::arch intrinsics wave-337 SIMD (Ling): jpeg2000dsp.rs (ict_float SSE/AVX, rct_int SSE2/AVX2, ict_int scalar-only per upstream; FMA3/4 deliberately NOT ported - single rounding breaks bit-exactness; tails scalar). oracle_simd_j2k 16 tests (independent C transcription, all tails/lanes/canaries/unaligned/edge values, forced CPU flags); crate exit 0."
   },
   {
    "c_file": "libavcodec/x86/lossless_audiodsp.asm",
