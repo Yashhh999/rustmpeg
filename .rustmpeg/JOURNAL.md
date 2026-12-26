@@ -4347,3 +4347,9 @@
 ## wave-337 - Registry reconciliation: wave-note status corrections (2026-12-27)
 - [DONE] libavformat/ip.c, rtmpdh.c, rtmpdigest.c (wave-330 script added notes but forgot status=DONE), libavformat/idcin.c (wave-278), libavcodec/vp9dsp.c (wave-64, kernels live in vp9.rs). Corrected to DONE.
 - Left PENDING deliberately: ituh263enc.c (H.261 half only), mpegvideo_enc.c (MPEG-1/2 paths only), scpr3.c/sheervideo.c/vc1_loopfilter.c/vf_v360.c (PARTIAL), hwcontext.c/vulkan.c (not feasible), soxr_resample.c (external), swscale input/output/rgb2rgb/vscale (continuation 13 still closing formats), all x86 .asm (never DONE by convention).
+
+## wave-337 - CLI text writers + bitstream unary/bytestream (2026-12-27)
+- [DONE] fftools/textformat/tw_stdout.c, tw_buffer.c, tw_avio.c -> rustmpeg-cli avtextwriter.rs (oracle_cli_textwriters 3 tests, byte-identical vs ffprobe 9.1 stdout/-o/file; crate exit 0).
+- [DONE] libavcodec/unary.h + libavcodec/bytestream.h -> rustmpeg-bitstream unary.rs/bytestream.rs (gcc-compiled verbatim C harness FNV oracle, oracle_bitstream 4 tests; crate exit 0). NOTE: unary.h/bytestream.h are not separate PROGRESS entries (registry tracks only 10 selected libavcodec .h files); work committed regardless.
+- [DONE] fftools/textformat/avtextformat.c, tf_flat/json/compact/ini/default/xml.c verified covered by textformat.rs (byte-identical vs ffprobe 9.1). tf_mermaid.c stays PENDING (upstream rejects mermaid).
+- Traps: bytestream checked get returns 0 + clamps cursor on overread; checked put sets eof; _u variants safe-clamped (documented divergence from C UB); seek invalid whence -> -22; avtextwriter empty filename -> -22, open failure -> -5.

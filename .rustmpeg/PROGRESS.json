@@ -519,54 +519,54 @@
    "library": "fftools",
    "target_crate": "rustmpeg-cli",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337: verified covered by rustmpeg-cli textformat.rs (byte-identical stdout vs ffprobe 9.1); crate exit 0."
   },
   {
    "c_file": "fftools/textformat/tf_compact.c",
    "library": "fftools",
    "target_crate": "rustmpeg-cli",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337: verified covered by rustmpeg-cli textformat.rs (byte-identical stdout vs ffprobe 9.1); crate exit 0."
   },
   {
    "c_file": "fftools/textformat/tf_default.c",
    "library": "fftools",
    "target_crate": "rustmpeg-cli",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337: verified covered by rustmpeg-cli textformat.rs (byte-identical stdout vs ffprobe 9.1); crate exit 0."
   },
   {
    "c_file": "fftools/textformat/tf_flat.c",
    "library": "fftools",
    "target_crate": "rustmpeg-cli",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337: verified covered by rustmpeg-cli textformat.rs (byte-identical stdout vs ffprobe 9.1); crate exit 0."
   },
   {
    "c_file": "fftools/textformat/tf_ini.c",
    "library": "fftools",
    "target_crate": "rustmpeg-cli",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337: verified covered by rustmpeg-cli textformat.rs (byte-identical stdout vs ffprobe 9.1); crate exit 0."
   },
   {
    "c_file": "fftools/textformat/tf_json.c",
    "library": "fftools",
    "target_crate": "rustmpeg-cli",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337: verified covered by rustmpeg-cli textformat.rs (byte-identical stdout vs ffprobe 9.1); crate exit 0."
   },
   {
    "c_file": "fftools/textformat/tf_mermaid.c",
@@ -575,43 +575,43 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337: upstream ffprobe rejects the mermaid formatters; not ported by design, stays PENDING."
   },
   {
    "c_file": "fftools/textformat/tf_xml.c",
    "library": "fftools",
    "target_crate": "rustmpeg-cli",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337: verified covered by rustmpeg-cli textformat.rs (byte-identical stdout vs ffprobe 9.1); crate exit 0."
   },
   {
    "c_file": "fftools/textformat/tw_avio.c",
    "library": "fftools",
    "target_crate": "rustmpeg-cli",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337: avtextwriter.rs (rustmpeg-cli) literal port; oracle_cli_textwriters 3 tests byte-identical vs ffprobe 9.1 (stdout/-o/file); crate exit 0."
   },
   {
    "c_file": "fftools/textformat/tw_buffer.c",
    "library": "fftools",
    "target_crate": "rustmpeg-cli",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337: avtextwriter.rs (rustmpeg-cli) literal port; oracle_cli_textwriters 3 tests byte-identical vs ffprobe 9.1 (stdout/-o/file); crate exit 0."
   },
   {
    "c_file": "fftools/textformat/tw_stdout.c",
    "library": "fftools",
    "target_crate": "rustmpeg-cli",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337: avtextwriter.rs (rustmpeg-cli) literal port; oracle_cli_textwriters 3 tests byte-identical vs ffprobe 9.1 (stdout/-o/file); crate exit 0."
   },
   {
    "c_file": "fftools/thread_queue.c",
