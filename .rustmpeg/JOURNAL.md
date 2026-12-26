@@ -4364,3 +4364,8 @@
 ## wave-337 - SIMD batch 9 (g722dsp/ttadsp/takdsp) (2026-12-27)
 - [DONE] libavcodec/x86/g722dsp.asm, ttadsp.asm, takdsp.asm (+ C refs g722dsp.c/ttadsp.c/takdsp.c) -> rustmpeg-simd g722dsp.rs/ttadsp.rs/takdsp.rs. oracle_simd13 3 exhaustive differential tests (per-lane sensitivity, all tails/residues, canaries, stateful sequences); crate exit 0 (174 tests).
 - Traps: G722 SSE2 only (matches FFmpeg); TTA SSE4.1+SSSE3 (pmulld/psignd/palignr), decoder-style filter_process only (encoder variant separate); TAK SF exact C cast/shift/mul order ((unsigned)((int)(dfactor*(unsigned)(b>>dshift)+128)>>8)<<dshift then b-a), dshift>=32 UB in C/panic in Rust (never produced, tested 0..16); TTA qm is uint32_t with mixed-sign mul/add; all unaligned loads/stores.
+
+## wave-337 - Filter 69 (adecorrelate) + image parser oracle coverage (2026-12-27)
+- [DONE] libavfilter/af_adecorrelate.c -> rustmpeg-filter filters69.rs (DBLP, stages 1..16, seed via av_lfg_init/av_lfg_get, ff_exp10=exp2(M_LOG2_10*x) NOT pow(10,x); seed=-1 falls back to 0 for determinism since av_get_random_seed not exposed). oracle_filters69 6 byte-exact tests vs ffmpeg 9.1 (-cpuflags 0 -filter_threads 1); crate exit 0 (340 lib tests).
+- [DONE] jpegxl_parser/dvdsub_parser/dvbsub_parser/dvd_nav_parser: oracle_image28.rs coverage (real 262-byte JXL fixture via libjxl -distance 0; parser reassembly/PCI+DSI LBA/segment scan edge cases). The 4 modules were already ported; this adds differential coverage.
+- Note: many libavfilter PENDING entries are stale (already implemented) or infeasible in the push-chain FilterInstance model (multi-IO/GPU/neural/source-sink). Agent selected by actual code presence, not PROGRESS status.

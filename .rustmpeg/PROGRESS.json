@@ -4634,7 +4634,7 @@
    "rust_module": null,
    "status": "DONE",
    "oracle": "PENDING",
-   "notes": " wave-337: verified complete (rustmpeg-codecs-image dvbsub_parser.rs, committed literal port); registered."
+   "notes": " wave-337: verified complete (rustmpeg-codecs-image dvbsub_parser.rs, committed literal port); registered. wave-337: oracle_image28.rs coverage added (real JXL fixture + parser reassembly/edge cases)."
   },
   {
    "c_file": "libavcodec/dvbsubdec.c",
@@ -4661,7 +4661,7 @@
    "rust_module": null,
    "status": "DONE",
    "oracle": "PENDING",
-   "notes": " wave-337: verified complete (rustmpeg-codecs-image dvd_nav_parser.rs, committed literal port); registered."
+   "notes": " wave-337: verified complete (rustmpeg-codecs-image dvd_nav_parser.rs, committed literal port); registered. wave-337: oracle_image28.rs coverage added (real JXL fixture + parser reassembly/edge cases)."
   },
   {
    "c_file": "libavcodec/dvdata.c",
@@ -4697,7 +4697,7 @@
    "rust_module": null,
    "status": "DONE",
    "oracle": "PENDING",
-   "notes": " wave-337: verified complete (rustmpeg-codecs-image dvdsub_parser.rs, committed literal port); registered."
+   "notes": " wave-337: verified complete (rustmpeg-codecs-image dvdsub_parser.rs, committed literal port); registered. wave-337: oracle_image28.rs coverage added (real JXL fixture + parser reassembly/edge cases)."
   },
   {
    "c_file": "libavcodec/dvdsubdec.c",
@@ -6911,7 +6911,7 @@
    "rust_module": null,
    "status": "DONE",
    "oracle": "PENDING",
-   "notes": " wave-337: verified complete (rustmpeg-codecs-image jpegxl_parser.rs, committed literal port); registered."
+   "notes": " wave-337: verified complete (rustmpeg-codecs-image jpegxl_parser.rs, committed literal port); registered. wave-337: oracle_image28.rs coverage added (real JXL fixture + parser reassembly/edge cases)."
   },
   {
    "c_file": "libavcodec/jpegxs_parser.c",
@@ -16305,9 +16305,9 @@
    "library": "libavfilter",
    "target_crate": "rustmpeg-filter",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337 filter 69: filters69.rs (adecorrelate, DBLP, stages 1..16 + seed via av_lfg, ff_exp10=exp2(M_LOG2_10*x)); oracle_filters69 6 byte-exact tests vs ffmpeg 9.1; crate exit 0 (340 lib tests)."
   },
   {
    "c_file": "libavfilter/af_adelay.c",
