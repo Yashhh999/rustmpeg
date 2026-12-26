@@ -1,4 +1,4 @@
-//! `rustmpeg-codec-core` â€” libavcodec core surface: codec IDs, stream
+﻿//! `rustmpeg-codec-core` Ã¢â‚¬â€ libavcodec core surface: codec IDs, stream
 //! parameters, and the send/receive Decoder/Encoder/Parser/BSF traits
 //! with a first-match registry (mirroring `avcodec_find_decoder/encoder`).
 //!
@@ -39,6 +39,16 @@ pub mod traits;
 pub mod utils;
 pub mod version;
 pub mod videodsp;
+pub mod aandcttab;
+pub mod cfhdencdsp;
+pub mod faandct;
+pub mod fdctdsp;
+pub mod idctdsp;
+pub mod jfdctfst;
+pub mod jfdctint;
+pub mod jrevdct;
+pub mod mpegvideoencdsp;
+pub mod simple_idct;
 
 pub use codec_desc::{
     avcodec_descriptor_get, avcodec_descriptor_get_by_name, avcodec_descriptor_next,
@@ -60,3 +70,4 @@ pub use traits::{
     BitstreamFilter, CodecRegistry, Decoder, Encoder, IdentityPcmDecoder, IdentityPcmEncoder,
     Parser, AVERROR_EAGAIN,
 };
+
