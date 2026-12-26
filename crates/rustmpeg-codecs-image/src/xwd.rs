@@ -156,6 +156,15 @@ impl XwdDecoder {
             return Err(rustmpeg_util::AVERROR_PATCHWELCOME);
         }
         let bpp_bytes = (bpp + 7) / 8;
+        // Visible bytes per scan-line. Upstream copies `rsize` bytes (which
+        // includes scan-line padding up to `bpad`) into a frame whose
+        // linesize is at least `rsize`; the padding lands in the inter-row
+        // gap and is never read as pixels. This port builds a tight frame
+        // with linesize `width * bpp_bytes`, so only the `row_bytes` visible
+        // bytes may be copied — copying `rsize` would overflow the plane
+        // whenever `bpad` rounds the row up (e.g. 24-bit, bpad 32, width % 4
+        // != 0).
+        let row_bytes = (width * bpp + 7) / 8;
         let mut plane = vec![0u8; width * height * bpp_bytes];
         if pix_fmt == AV_PIX_FMT_PAL8 {
             // palette entries consumed during header walk below via pos
@@ -175,8 +184,8 @@ impl XwdDecoder {
             frame.height = height as i32;
             for row in 0..height {
                 let s = pos + row * lsize;
-                plane[row * width * bpp_bytes..row * width * bpp_bytes + rsize]
-                    .copy_from_slice(&data[s..s + rsize]);
+                plane[row * width * bpp_bytes..row * width * bpp_bytes + row_bytes]
+                    .copy_from_slice(&data[s..s + row_bytes]);
             }
             frame.linesize[0] = (width * bpp_bytes) as i32;
             frame.buf[0] = Some(AVBuffer::from_bytes(&plane));
@@ -185,8 +194,8 @@ impl XwdDecoder {
         }
         for row in 0..height {
             let s = pos + row * lsize;
-            plane[row * width * bpp_bytes..row * width * bpp_bytes + rsize]
-                .copy_from_slice(&data[s..s + rsize]);
+            plane[row * width * bpp_bytes..row * width * bpp_bytes + row_bytes]
+                .copy_from_slice(&data[s..s + row_bytes]);
         }
         let mut frame = AVFrame::new();
         frame.format = pix_fmt;
