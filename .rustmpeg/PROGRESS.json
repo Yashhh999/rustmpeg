@@ -1464,9 +1464,9 @@
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-335: Ac4Parser -> ac4_parser.rs. FATE ac4 samples (stereo/5.1/2ch-2997fps + crc-bad/gap-fail) byte-identical packets vs ffprobe -f ac4. oracle_audio_batch23."
   },
   {
    "c_file": "libavcodec/acelp_filters.c",
@@ -4839,9 +4839,9 @@
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-335: Eac3Encoder -> rustmpeg-codecs-audio eac3enc.rs (+eac3_data.c tables). Byte-identical packets vs ffmpeg 9.1 eac3 encoder (4 fixtures: mono 44.1k, stereo 48k 192k/4000k, 5.1 448k). oracle_audio_batch23."
   },
   {
    "c_file": "libavcodec/eac3dec.c",
@@ -4857,9 +4857,9 @@
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-335: Eac3Encoder -> rustmpeg-codecs-audio eac3enc.rs (+eac3_data.c tables). Byte-identical packets vs ffmpeg 9.1 eac3 encoder (4 fixtures: mono 44.1k, stereo 48k 192k/4000k, 5.1 448k). oracle_audio_batch23."
   },
   {
    "c_file": "libavcodec/eacmv.c",
@@ -10113,9 +10113,9 @@
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-335: OpusParser -> opus_parser.rs. MPEG-TS PES chunks -> byte-identical Opus packets + 48kHz durations vs ffmpeg 9.1. oracle_audio_batch23."
   },
   {
    "c_file": "libavcodec/opus/pvq.c",

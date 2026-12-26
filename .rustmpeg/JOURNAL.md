@@ -4323,3 +4323,6 @@
 
 ## wave-334 - MP4 continuation 11: HEVC open-GOP key points + multi-stsd + seek path (2026-12-24)
 - [DONE] libavformat/mov.c continuation 11 -> rustmpeg-formats-mp4. mov_skip_multiple_stsd video_codec_id; duplicate-stsd rejection in mov_read_stsd + stsd_version; HEVC open-GOP: mov_read_sgpd (sync grouping), mov_read_sbgp (sync table), build_open_gop_key_points, is_open_key_sample, can_seek_to_key_sample; mov_seek_stream/mov_read_seek/mov_get_skip_samples exposed as read_seek_stream/read_seek_file. oracle_mov_extra10 (5 fixtures: hevc_base/open_gop/sync_idr, multi_tag, dup_stsd) generated from ffmpeg 9.1; whole crate exit 0 (168 tests). Agent hit credit limit after finishing but before reporting; verified green on arrival.
+
+## wave-335 - Audio codecs batch 23: EAC3 encoder + AC-4 parser + Opus parser (2026-12-24)
+- [DONE] libavcodec/eac3enc.c + eac3_data.c -> Eac3Encoder (eac3enc.rs): byte-identical packets vs ffmpeg 9.1 eac3 (mono 44.1k 96k, stereo 48k 192k/4000k 1blk, 5.1 448k). libavcodec/ac4_parser.c -> Ac4Parser (FATE ac4 samples incl. crc-bad/gap-fail error paths). libavcodec/opus/parser.c -> OpusParser (MPEG-TS PES chunks -> byte-identical packets + 48kHz durations). oracle_audio_batch23; whole crate exit 0 (90 test binaries). Agent hit credit limit after finishing but before reporting; verified green on arrival.
