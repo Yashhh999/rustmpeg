@@ -22643,7 +22643,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337 format-core 13: PARTIAL - pure helpers ported (demux_utils.rs: ff_itunes_parse_smpb, ff_add_param_change_bytes, ff_generate_avci_extradata, ff_find_stream_index_by_id; mux_utils.rs: ff_parse_creation_time_metadata, ff_standardize_creation_time). AVFormatContext/AVIO-coupled functions not ported (handled by demux/mux modules). Stays PENDING."
   },
   {
    "c_file": "libavformat/derf.c",
@@ -24560,7 +24560,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337 format-core 13: PARTIAL - pure helpers ported (demux_utils.rs: ff_itunes_parse_smpb, ff_add_param_change_bytes, ff_generate_avci_extradata, ff_find_stream_index_by_id; mux_utils.rs: ff_parse_creation_time_metadata, ff_standardize_creation_time). AVFormatContext/AVIO-coupled functions not ported (handled by demux/mux modules). Stays PENDING."
   },
   {
    "c_file": "libavformat/mvdec.c",
@@ -26916,9 +26916,9 @@
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337 format-core 13: version.rs (63.16.100, avformat_version/configuration/license/ffversion). Oracle_fmtcore13; crate exit 0."
   },
   {
    "c_file": "libavformat/vividas.c",
@@ -30048,9 +30048,9 @@
    "library": "libswscale",
    "target_crate": "rustmpeg-swscale",
    "rust_module": null,
-   "status": "PENDING",
+   "status": "DONE",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337 swscale 14: options.rs (SwsDither/AlphaBlend/Intent/Scaler enums, SWS_BACKEND_* masks, SWSCALE_OPTIONS AVOption table). Crate exit 0."
   },
   {
    "c_file": "libswscale/output.c",
@@ -30194,7 +30194,7 @@
    "rust_module": "rustmpeg-swscale/src/scale.rs (initFilter bilinear/bicubic/point)",
    "status": "DONE",
    "oracle": "KAT_PASS",
-   "notes": "wave-2"
+   "notes": "wave-2 wave-337 swscale 14: ACTUALLY IMPLEMENTED now (was DONE but missing) - slice.rs (SwsPlane/SwsSlice, alloc/free/rotate/init/fill_ones/get_min_buffer_size; safe-Rust Vec lines, U/V logical adjacency). Not wired into hot path."
   },
   {
    "c_file": "libswscale/swscale.c",
