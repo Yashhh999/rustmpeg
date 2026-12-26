@@ -493,6 +493,9 @@ pub fn create_filter(spec: &str) -> Result<Box<dyn FilterInstance>, i32> {
         "gblur" => Ok(crate::filters5::GBlurFilter::parse(args)? as Box<dyn FilterInstance>),
         "compand" => Ok(crate::filters5::CompandFilter::parse(args)? as Box<dyn FilterInstance>),
         "aecho" => Ok(crate::filters5::AechoFilter::parse(args)? as Box<dyn FilterInstance>),
+        "adecorrelate" => {
+            Ok(crate::filters69::ADecorrelateFilter::parse(args)? as Box<dyn FilterInstance>)
+        }
         "fps" | "setsar" | "settb" | "trim" | "atrim" => Err(-22),
         _ => Err(-22),
     }
