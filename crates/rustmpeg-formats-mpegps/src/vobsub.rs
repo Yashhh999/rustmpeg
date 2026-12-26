@@ -940,7 +940,8 @@ impl InputFormat for VobSubDemuxer {
         ts: i64,
         by_bytes: bool,
     ) -> Result<(), i32> {
-        // av_seek_frame(): stream_index -1, min_ts INT64_MIN, max_ts INT64_MAX.
+        // The full-window seek ffprobe -read_intervals performs:
+        // avformat_seek_file(s, -1, -INT64_MAX, ts, INT64_MAX, 0).
         let flags = if by_bytes { AVSEEK_FLAG_BYTE } else { 0 };
         self.read_seek2(ctx, -1, i64::MIN, ts, i64::MAX, flags)
     }

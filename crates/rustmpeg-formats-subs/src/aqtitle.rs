@@ -77,6 +77,21 @@ impl AqTitleDemuxer {
     }
 }
 
+impl AqTitleDemuxer {
+    /// `aqt_read_seek` (`ff_subtitles_queue_seek`) as wired by `.read_seek2`.
+    pub fn read_seek2(
+        &mut self,
+        _ctx: &mut AVFormatContext,
+        stream_index: i32,
+        min_ts: i64,
+        ts: i64,
+        max_ts: i64,
+        flags: i32,
+    ) -> Result<(), i32> {
+        self.q.seek(stream_index, min_ts, ts, max_ts, flags)
+    }
+}
+
 impl InputFormat for AqTitleDemuxer {
     fn probe(&self, data: &[u8]) -> i32 {
         Self::probe_bytes(data)
@@ -169,7 +184,7 @@ impl InputFormat for AqTitleDemuxer {
 
     fn read_seek(
         &mut self,
-        _ctx: &mut AVFormatContext,
+        ctx: &mut AVFormatContext,
         _io: &mut dyn AvioRead,
         ts: i64,
         by_bytes: bool,
@@ -179,7 +194,16 @@ impl InputFormat for AqTitleDemuxer {
         } else {
             0
         };
-        self.q.seek(-1, i64::MIN, ts, i64::MAX, flags)
+        self.read_seek2(ctx, -1, i64::MIN, ts, i64::MAX, flags)
+    }
+
+    fn read_trailer(
+        &mut self,
+        _ctx: &mut AVFormatContext,
+        _io: &mut dyn AvioRead,
+    ) -> Result<(), i32> {
+        self.q.clear();
+        Ok(())
     }
 }
 

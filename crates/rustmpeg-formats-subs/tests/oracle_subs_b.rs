@@ -70,6 +70,75 @@ const fn pkt(pts: i64, duration: i64, pos: i64, data: &'static [u8]) -> Pkt {
     }
 }
 
+/// Independent literal transcription of the full-window path of upstream
+/// `ff_subtitles_queue_seek()` (`libavformat/subtitles.c`, release/9.1)
+/// with `min_ts = INT64_MIN`, `max_ts = INT64_MAX`, `flags = 0` and
+/// `stream_index = -1`, as performed by `ffprobe -read_intervals`:
+///
+/// ```c
+/// int i, idx = search_sub_ts(q, ts);
+/// for (i = idx; i < q->nb_subs && q->subs[i]->pts < min_ts; i++) ...
+/// for (i = idx; i > 0 && q->subs[i]->pts > max_ts; i--) ...
+/// ts_selected = q->subs[idx]->pts;
+/// if (ts_selected < min_ts || ts_selected > max_ts) return AVERROR(ERANGE);
+/// for (i = idx - 1; i >= 0; i--) {
+///     int64_t pts = q->subs[i]->pts;
+///     if (q->subs[i]->duration <= 0 || ...) continue;
+///     if (pts >= min_ts && pts > ts_selected - q->subs[i]->duration) idx = i;
+///     else break;
+/// }
+/// if (stream_index == -1)
+///     while (idx > 0 && q->subs[idx - 1]->pts == q->subs[idx]->pts) idx--;
+/// q->current_sub_idx = idx;
+/// ```
+///
+/// The two window loops are no-ops for the full window (no `pts` can be
+/// below `INT64_MIN` or above `INT64_MAX`) and the window check never
+/// fires, so only `search_sub_ts`, the look-back and the same-timestamp
+/// rewind remain. `pkts` is the finalized queue in delivery order.
+fn reference_full_window_index(pkts: &[Pkt], ts: i64) -> usize {
+    // search_sub_ts(): the adjacent-pair base case returns the earlier
+    // entry (by pts), NOT the one closest to ts.
+    let (mut s1, mut s2) = (0usize, pkts.len() - 1);
+    let mut idx = loop {
+        if s1 == s2 {
+            break s1;
+        }
+        if s1 == s2 - 1 {
+            break if pkts[s1].pts <= pkts[s2].pts { s1 } else { s2 };
+        }
+        let mid = (s1 + s2) / 2;
+        if pkts[mid].pts <= ts {
+            s1 = mid;
+        } else {
+            s2 = mid;
+        }
+    };
+    // Look back for overlapping subtitles; ts_selected is frozen before
+    // the walk. duration <= 0 skips (continue) without breaking.
+    let ts_selected = pkts[idx].pts;
+    let mut i = idx as i64 - 1;
+    while i >= 0 {
+        let j = i as usize;
+        if pkts[j].duration <= 0 {
+            i -= 1;
+            continue;
+        }
+        if pkts[j].pts > ts_selected - pkts[j].duration {
+            idx = j;
+            i -= 1;
+        } else {
+            break;
+        }
+    }
+    // stream_index == -1: focus on the smallest file position for a same
+    // timestamp (the queue is ordered by pts then pos).
+    while idx > 0 && pkts[idx - 1].pts == pkts[idx].pts {
+        idx -= 1;
+    }
+    idx
+}
+
 // ---------------------------------------------------------------------------
 // MicroDVD (time base 125/2997 unless a real FPS line is present)
 // ---------------------------------------------------------------------------
@@ -427,21 +496,22 @@ fn check(f: &Fixture) {
             assert_eq!(p.data(), first.data, "{} seek data", f.name);
         }
 
-        // A seek to the last packet's exact PTS can be refused with
-        // AVERROR(ERANGE): upstream search_sub_ts() returns the entry
-        // *before* ts when the two are adjacent, and the min/max window
-        // check then rejects it. Both outcomes are upstream-exact.
+        // A seek to the last packet's exact PTS uses the full window that
+        // `ffprobe -read_intervals` performs (`avformat_seek_file(s, -1,
+        // -INT64_MAX, ts, INT64_MAX, 0)`), so it always succeeds on a
+        // non-empty queue. `search_sub_ts()` returns the entry *before* ts
+        // when the two are adjacent; the overlapping-subtitle look-back and
+        // the same-timestamp rewind then apply. The expected index comes
+        // from an independent literal transcription of the C state machine
+        // (`reference_full_window_index` below).
         let target = f.packets.last().unwrap();
-        match demux.read_seek(&mut ctx, &mut io, target.pts, false) {
-            Ok(()) => {
-                let p = demux.read_packet(&mut ctx, &mut io).unwrap();
-                assert_eq!(p.pts, target.pts, "{} last-seek pts", f.name);
-                if unique_pts {
-                    assert_eq!(p.data(), target.data, "{} last-seek data", f.name);
-                }
-            }
-            Err(e) => assert_eq!(e, -34, "{} last-seek error", f.name),
-        }
+        demux
+            .read_seek(&mut ctx, &mut io, target.pts, false)
+            .unwrap_or_else(|e| panic!("{} last-seek: {e}", f.name));
+        let want = reference_full_window_index(f.packets, target.pts);
+        let p = demux.read_packet(&mut ctx, &mut io).unwrap();
+        assert_eq!(p.pts, f.packets[want].pts, "{} last-seek pts", f.name);
+        assert_eq!(p.data(), f.packets[want].data, "{} last-seek data", f.name);
 
         // AVSEEK_FLAG_BYTE -> AVERROR(ENOSYS).
         assert_eq!(demux.read_seek(&mut ctx, &mut io, 0, true).unwrap_err(), -38);

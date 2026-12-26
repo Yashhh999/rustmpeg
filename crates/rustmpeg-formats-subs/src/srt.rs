@@ -9,10 +9,16 @@
 //! - The SRT demuxer's `AV_PKT_DATA_SUBTITLE_POSITION` side data is emitted
 //!   exactly like C (little-endian x1, y1, x2, y2) and the muxer writes the
 //!   `X1:... X2:... Y1:... Y2:...` suffix back.
-//! - SRT has no `read_seek2` upstream (`ff_subtitles_read_seek` is only wired
-//!   for webvtt/ass), but the generic queue seek is still exposed here and
-//!   reused by the other two demuxers because the `InputFormat` trait has a
-//!   `read_seek` slot for every format.
+//! - `ff_srt_demuxer` wires `.read_seek2 = ff_subtitles_read_seek`, so
+//!   [`SrtDemuxer::read_seek2`] exposes the full C callback (stream_index,
+//!   min_ts, ts, max_ts, flags including `AVSEEK_FLAG_BYTE`/`AVSEEK_FLAG_FRAME`);
+//!   the `InputFormat::read_seek` slot is a shorthand for a full-window seek
+//!   (`stream_index = -1`, `min_ts = i64::MIN`, `max_ts = i64::MAX`), matching
+//!   upstream `avformat_seek_file(s, -1, -INT64_MAX, ts, INT64_MAX, 0)` as
+//!   performed by `ffprobe -read_intervals` (the full-window seek).
+//! - `ff_srt_demuxer` also wires `.read_close = ff_subtitles_read_close`;
+//!   [`SrtDemuxer::read_trailer`] (the local close hook) calls the equivalent
+//!   `ff_subtitles_queue_clean`.
 //! - `st->start_time` is not set by `srt_read_header` in C: the generic
 //!   `libavformat` packet path fills it from the first (queue-sorted) packet.
 //!   This port has no generic packet layer, so `read_header` assigns it after
@@ -316,6 +322,111 @@ pub(crate) mod subtitles {
         PosTs,
     }
 
+    /// `strcmp` equality on packet payloads: compare up to the first NUL byte
+    /// (C packet buffers are zero padded, so a missing NUL means the end of
+    /// the data).
+    pub(crate) fn c_str_eq(a: &[u8], b: &[u8]) -> bool {
+        let ae = a.iter().position(|&x| x == 0).unwrap_or(a.len());
+        let be = b.iter().position(|&x| x == 0).unwrap_or(b.len());
+        a[..ae] == b[..be]
+    }
+
+    /// `ff_subtitles_queue_seek(q, s, stream_index, min_ts, ts, max_ts,
+    /// flags)` from `libavformat/subtitles.c`. Shared by the crate's queue
+    /// backends (the shared [`SubQueue`] and the per-format copies in
+    /// MicroDVD/JACOsub/SAMI/SCC) so every `read_seek2` callback follows the
+    /// exact C state machine.
+    pub(crate) fn queue_seek(
+        subs: &[AVPacket],
+        current: &mut usize,
+        stream_index: i32,
+        min_ts: i64,
+        ts: i64,
+        max_ts: i64,
+        flags: i32,
+    ) -> Result<(), i32> {
+        if flags & AVSEEK_FLAG_BYTE != 0 {
+            return Err(AVERROR_ENOSYS);
+        }
+        if flags & AVSEEK_FLAG_FRAME != 0 {
+            if ts < 0 || ts >= subs.len() as i64 {
+                return Err(AVERROR_ERANGE);
+            }
+            *current = ts as usize;
+            return Ok(());
+        }
+        if subs.is_empty() {
+            return Err(AVERROR_ERANGE);
+        }
+        // search_sub_ts()
+        let mut s1 = 0usize;
+        let mut s2 = subs.len() - 1;
+        let mut idx = loop {
+            if s1 == s2 {
+                break s1;
+            }
+            if s1 == s2 - 1 {
+                break if subs[s1].pts <= subs[s2].pts {
+                    s1
+                } else {
+                    s2
+                };
+            }
+            let mid = (s1 + s2) / 2;
+            if subs[mid].pts <= ts {
+                s1 = mid;
+            } else {
+                s2 = mid;
+            }
+        };
+        let mut i = idx;
+        while i < subs.len() && subs[i].pts < min_ts {
+            if stream_index == -1 || subs[i].stream_index == stream_index {
+                idx = i;
+            }
+            i += 1;
+        }
+        let mut i = idx;
+        while i > 0 && subs[i].pts > max_ts {
+            if stream_index == -1 || subs[i].stream_index == stream_index {
+                idx = i;
+            }
+            i -= 1;
+        }
+        let ts_selected = subs[idx].pts;
+        if ts_selected < min_ts || ts_selected > max_ts {
+            return Err(AVERROR_ERANGE);
+        }
+        // Look back for overlapping subtitles.
+        let mut i = idx as i64 - 1;
+        while i >= 0 {
+            let j = i as usize;
+            let pts = subs[j].pts;
+            if subs[j].duration <= 0
+                || (stream_index != -1 && subs[j].stream_index != stream_index)
+            {
+                i -= 1;
+                continue;
+            }
+            if pts >= min_ts && pts > ts_selected - subs[j].duration {
+                idx = j;
+            } else {
+                break;
+            }
+            i -= 1;
+        }
+        // If the queue holds multiple subtitle streams and no stream index
+        // was given, focus on the smallest file position for a same timestamp
+        // (the queue is ordered by pts then pos).
+        if stream_index == -1 {
+            while idx > 0 && subs[idx - 1].pts == subs[idx].pts {
+                idx -= 1;
+            }
+        }
+        *current = idx;
+        Ok(())
+    }
+
     /// `FFDemuxSubtitlesQueue`.
     #[derive(Debug, Default)]
     pub(crate) struct SubQueue {
@@ -375,8 +486,8 @@ pub(crate) mod subtitles {
             }
         }
 
-        /// `drop_dups`: the C string compare is byte equality for these
-        /// formats because subtitle payloads never contain NUL.
+        /// `drop_dups`: same pts/duration/stream and equal C strings
+        /// (`strcmp`, so only the bytes before the first NUL matter).
         fn drop_dups(&mut self) {
             let mut kept: Vec<AVPacket> = Vec::with_capacity(self.subs.len());
             for p in self.subs.drain(..) {
@@ -384,13 +495,19 @@ pub(crate) mod subtitles {
                     last.pts == p.pts
                         && last.duration == p.duration
                         && last.stream_index == p.stream_index
-                        && last.data() == p.data()
+                        && c_str_eq(last.data(), p.data())
                 });
                 if !dup {
                     kept.push(p);
                 }
             }
             self.subs = kept;
+        }
+
+        /// `ff_subtitles_queue_clean`: empty the queue and reset the cursor.
+        pub(crate) fn clear(&mut self) {
+            self.subs.clear();
+            self.current = 0;
         }
 
         /// `ff_subtitles_queue_read_packet`.
@@ -404,33 +521,6 @@ pub(crate) mod subtitles {
             Ok(pkt)
         }
 
-        /// `search_sub_ts`.
-        fn search_ts(&self, ts: i64) -> Option<usize> {
-            if self.subs.is_empty() {
-                return None;
-            }
-            let mut s1 = 0usize;
-            let mut s2 = self.subs.len() - 1;
-            loop {
-                if s1 == s2 {
-                    return Some(s1);
-                }
-                if s1 == s2 - 1 {
-                    return Some(if self.subs[s1].pts <= self.subs[s2].pts {
-                        s1
-                    } else {
-                        s2
-                    });
-                }
-                let mid = (s1 + s2) / 2;
-                if self.subs[mid].pts <= ts {
-                    s1 = mid;
-                } else {
-                    s2 = mid;
-                }
-            }
-        }
-
         /// `ff_subtitles_queue_seek`.
         pub(crate) fn seek(
             &mut self,
@@ -440,62 +530,15 @@ pub(crate) mod subtitles {
             max_ts: i64,
             flags: i32,
         ) -> Result<(), i32> {
-            if flags & AVSEEK_FLAG_BYTE != 0 {
-                return Err(AVERROR_ENOSYS);
-            }
-            if flags & AVSEEK_FLAG_FRAME != 0 {
-                if ts < 0 || ts >= self.subs.len() as i64 {
-                    return Err(AVERROR_ERANGE);
-                }
-                self.current = ts as usize;
-                return Ok(());
-            }
-            let Some(mut idx) = self.search_ts(ts) else {
-                return Err(AVERROR_ERANGE);
-            };
-            let mut i = idx;
-            while i < self.subs.len() && self.subs[i].pts < min_ts {
-                if stream_index == -1 || self.subs[i].stream_index == stream_index {
-                    idx = i;
-                }
-                i += 1;
-            }
-            let mut i = idx;
-            while i > 0 && self.subs[i].pts > max_ts {
-                if stream_index == -1 || self.subs[i].stream_index == stream_index {
-                    idx = i;
-                }
-                i -= 1;
-            }
-            let ts_selected = self.subs[idx].pts;
-            if ts_selected < min_ts || ts_selected > max_ts {
-                return Err(AVERROR_ERANGE);
-            }
-            // Look back for overlapping subtitles.
-            let mut i = idx as i64 - 1;
-            while i >= 0 {
-                let j = i as usize;
-                let pts = self.subs[j].pts;
-                if self.subs[j].duration <= 0
-                    || (stream_index != -1 && self.subs[j].stream_index != stream_index)
-                {
-                    i -= 1;
-                    continue;
-                }
-                if pts >= min_ts && pts > ts_selected - self.subs[j].duration {
-                    idx = j;
-                } else {
-                    break;
-                }
-                i -= 1;
-            }
-            if stream_index == -1 {
-                while idx > 0 && self.subs[idx - 1].pts == self.subs[idx].pts {
-                    idx -= 1;
-                }
-            }
-            self.current = idx;
-            Ok(())
+            queue_seek(
+                &self.subs,
+                &mut self.current,
+                stream_index,
+                min_ts,
+                ts,
+                max_ts,
+                flags,
+            )
         }
     }
 }
@@ -809,6 +852,20 @@ impl SrtDemuxer {
         }
         0
     }
+
+    /// `ff_subtitles_read_seek` as wired by `.read_seek2`: the full C
+    /// callback `(stream_index, min_ts, ts, max_ts, flags)`.
+    pub fn read_seek2(
+        &mut self,
+        _ctx: &mut AVFormatContext,
+        stream_index: i32,
+        min_ts: i64,
+        ts: i64,
+        max_ts: i64,
+        flags: i32,
+    ) -> Result<(), i32> {
+        self.q.seek(stream_index, min_ts, ts, max_ts, flags)
+    }
 }
 
 /// `strstr` over a byte slice.
@@ -914,7 +971,7 @@ impl InputFormat for SrtDemuxer {
 
     fn read_seek(
         &mut self,
-        _ctx: &mut AVFormatContext,
+        ctx: &mut AVFormatContext,
         _io: &mut dyn AvioRead,
         ts: i64,
         by_bytes: bool,
@@ -924,7 +981,16 @@ impl InputFormat for SrtDemuxer {
         } else {
             0
         };
-        self.q.seek(-1, i64::MIN, ts, i64::MAX, flags)
+        self.read_seek2(ctx, -1, i64::MIN, ts, i64::MAX, flags)
+    }
+
+    fn read_trailer(
+        &mut self,
+        _ctx: &mut AVFormatContext,
+        _io: &mut dyn AvioRead,
+    ) -> Result<(), i32> {
+        self.q.clear();
+        Ok(())
     }
 }
 

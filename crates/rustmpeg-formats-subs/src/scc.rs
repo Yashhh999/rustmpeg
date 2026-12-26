@@ -383,75 +383,24 @@ impl SubQueue {
     }
 
     /// `ff_subtitles_queue_seek`.
-    fn seek(&mut self, ts: i64, by_bytes: bool) -> Result<(), i32> {
-        const AVSEEK_FLAG_BYTE: i32 = 2;
-        const AVSEEK_FLAG_FRAME: i32 = 8;
-        const ERANGE: i32 = -34;
-        const ENOSYS: i32 = -38;
-        let flags = if by_bytes { AVSEEK_FLAG_BYTE } else { 0 };
-        let (min_ts, max_ts) = (ts, ts);
-        if flags & AVSEEK_FLAG_BYTE != 0 {
-            return Err(ENOSYS);
-        }
-        if flags & AVSEEK_FLAG_FRAME != 0 {
-            if ts < 0 || ts >= self.subs.len() as i64 {
-                return Err(ERANGE);
-            }
-            self.current = ts as usize;
-            return Ok(());
-        }
-        if self.subs.is_empty() {
-            return Err(ERANGE);
-        }
-        let (mut s1, mut s2) = (0usize, self.subs.len() - 1);
-        let mut idx = loop {
-            if s1 == s2 {
-                break s1;
-            }
-            if s1 == s2 - 1 {
-                break if self.subs[s1].pts <= self.subs[s2].pts { s1 } else { s2 };
-            }
-            let mid = (s1 + s2) / 2;
-            if self.subs[mid].pts <= ts {
-                s1 = mid;
-            } else {
-                s2 = mid;
-            }
-        };
-        let mut i = idx;
-        while i < self.subs.len() && self.subs[i].pts < min_ts {
-            idx = i;
-            i += 1;
-        }
-        let mut i = idx as i64;
-        while i > 0 && self.subs[i as usize].pts > max_ts {
-            idx = i as usize;
-            i -= 1;
-        }
-        let ts_selected = self.subs[idx].pts;
-        if ts_selected < min_ts || ts_selected > max_ts {
-            return Err(ERANGE);
-        }
-        let mut i = idx as i64 - 1;
-        while i >= 0 {
-            let sub = &self.subs[i as usize];
-            if sub.duration <= 0 {
-                i -= 1;
-                continue;
-            }
-            if sub.pts >= min_ts && sub.pts > ts_selected - sub.duration {
-                idx = i as usize;
-                i -= 1;
-            } else {
-                break;
-            }
-        }
-        // stream_index == -1: focus on the first entry for a same timestamp.
-        while idx > 0 && self.subs[idx - 1].pts == self.subs[idx].pts {
-            idx -= 1;
-        }
-        self.current = idx;
-        Ok(())
+    /// `ff_subtitles_queue_seek` (shared C state machine).
+    fn seek(
+        &mut self,
+        stream_index: i32,
+        min_ts: i64,
+        ts: i64,
+        max_ts: i64,
+        flags: i32,
+    ) -> Result<(), i32> {
+        crate::srt::subtitles::queue_seek(
+            &self.subs,
+            &mut self.current,
+            stream_index,
+            min_ts,
+            ts,
+            max_ts,
+            flags,
+        )
     }
 }
 
@@ -495,6 +444,21 @@ impl SccDemuxer {
         } else {
             0
         }
+    }
+}
+
+impl SccDemuxer {
+    /// `ff_subtitles_read_seek` as wired by `.read_seek2`.
+    pub fn read_seek2(
+        &mut self,
+        _ctx: &mut AVFormatContext,
+        stream_index: i32,
+        min_ts: i64,
+        ts: i64,
+        max_ts: i64,
+        flags: i32,
+    ) -> Result<(), i32> {
+        self.q.seek(stream_index, min_ts, ts, max_ts, flags)
     }
 }
 
@@ -623,12 +587,27 @@ impl InputFormat for SccDemuxer {
 
     fn read_seek(
         &mut self,
-        _ctx: &mut AVFormatContext,
+        ctx: &mut AVFormatContext,
         _io: &mut dyn AvioRead,
         ts: i64,
         by_bytes: bool,
     ) -> Result<(), i32> {
-        self.q.seek(ts, by_bytes)
+        let flags = if by_bytes {
+            crate::srt::subtitles::AVSEEK_FLAG_BYTE
+        } else {
+            0
+        };
+        self.read_seek2(ctx, -1, i64::MIN, ts, i64::MAX, flags)
+    }
+
+    fn read_trailer(
+        &mut self,
+        _ctx: &mut AVFormatContext,
+        _io: &mut dyn AvioRead,
+    ) -> Result<(), i32> {
+        self.q.subs.clear();
+        self.q.current = 0;
+        Ok(())
     }
 }
 

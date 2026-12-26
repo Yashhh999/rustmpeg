@@ -23,6 +23,7 @@ pub mod registration;
 pub mod sami;
 pub mod sbg;
 pub mod scc;
+pub mod seek;
 pub mod srt;
 pub mod stl;
 pub mod subfile;
