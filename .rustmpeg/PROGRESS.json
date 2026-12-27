@@ -6029,7 +6029,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337 (Ling): h264weight.rs (weight/biweight 16/8/4/2 AVX2/SSE2/scalar; 32-bit lanes to match C full domain). oracle_simd_h264weight 14 tests + gcc C oracle 718k cases SHA256 identical; crate exit 0."
   },
   {
    "c_file": "libavcodec/h264idct.c",
@@ -34037,7 +34037,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": "assembly kernel -> std::arch intrinsics"
+   "notes": "assembly kernel -> std::arch intrinsics wave-337 (Ling): h264weight.rs (weight/biweight 16/8/4/2 AVX2/SSE2/scalar; 32-bit lanes to match C full domain). oracle_simd_h264weight 14 tests + gcc C oracle 718k cases SHA256 identical; crate exit 0."
   },
   {
    "c_file": "libavcodec/x86/h264_weight_10bit.asm",
