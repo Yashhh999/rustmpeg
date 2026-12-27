@@ -79,8 +79,11 @@ fn oracle_crc_mux_byte_identical() {
         }
         mux.write_trailer(&mut octx, &mut out).unwrap();
 
+        // The reference is a one-line text file captured on Windows; normalize
+        // CRLF -> LF so the comparison is independent of core.autocrlf.
         let expected =
             std::fs::read(f.reference).unwrap_or_else(|e| panic!("{}: {e}", f.reference));
+        let expected: Vec<u8> = expected.into_iter().filter(|&b| b != b'\r').collect();
         assert_eq!(out.into_bytes(), expected, "{}: mux output", f.name);
     }
 }
