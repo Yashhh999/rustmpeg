@@ -1690,16 +1690,22 @@ mod tests {
     #[test]
     fn plane_selection_matches_c_switch() {
         assert_eq!(planes_for_planar(0), (1, &[0i32][..]));
-        assert_eq!(planes_for_planar(1), (3, &[plane::Y, plane::U, plane::V]));
-        assert_eq!(planes_for_planar(2), (1, &[plane::Y]));
-        assert_eq!(planes_for_planar(3), (3, &[plane::G, plane::B, plane::R]));
+        assert_eq!(
+            planes_for_planar(1),
+            (3, &[plane::Y, plane::U, plane::V][..])
+        );
+        assert_eq!(planes_for_planar(2), (1, &[plane::Y][..]));
+        assert_eq!(
+            planes_for_planar(3),
+            (3, &[plane::G, plane::B, plane::R][..])
+        );
         assert_eq!(
             planes_for_planar(4),
-            (4, &[plane::Y, plane::U, plane::V, plane::A])
+            (4, &[plane::Y, plane::U, plane::V, plane::A][..])
         );
         assert_eq!(
             planes_for_planar(5),
-            (4, &[plane::G, plane::B, plane::R, plane::A])
+            (4, &[plane::G, plane::B, plane::R, plane::A][..])
         );
         // C plane constants are bit flags.
         assert_eq!(plane::Y, 1);
