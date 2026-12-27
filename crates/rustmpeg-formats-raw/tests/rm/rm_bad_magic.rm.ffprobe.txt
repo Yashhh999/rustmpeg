@@ -1,0 +1,3 @@
+[rc=1]
+[stderr]
+rm_bad_magic.rm: Invalid data found when processing input

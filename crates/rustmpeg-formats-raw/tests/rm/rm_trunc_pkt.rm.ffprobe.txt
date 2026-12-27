@@ -1,0 +1,15 @@
+[FORMAT]
+filename=rm_trunc_pkt.rm
+nb_streams=0
+nb_programs=0
+nb_stream_groups=0
+format_name=rm
+format_long_name=RealMedia
+start_time=N/A
+duration=1.000000
+size=198
+bit_rate=1584
+probe_score=100
+[/FORMAT]
+[rc=0]
+[stderr]
