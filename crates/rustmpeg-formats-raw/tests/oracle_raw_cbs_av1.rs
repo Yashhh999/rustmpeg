@@ -48,13 +48,14 @@ use std::process::Command;
 use rustmpeg_bitstream::GetBitContext;
 use rustmpeg_codec_core::codec_id::AV_CODEC_ID_AV1;
 use rustmpeg_formats_raw::cbs_av1::{
-    av_log2, cbs_av1_get_relative_dist, cbs_av1_read_increment, cbs_av1_read_leb128,
-    cbs_av1_read_ns, cbs_av1_read_subexp, cbs_av1_read_uvlc, cbs_av1_tile_log2, lavf_cbs_close,
-    lavf_cbs_fragment_free, lavf_cbs_init, lavf_cbs_read, AV1RawFrameHeader, AV1RawOBU,
-    AV1RawOBUContent, AV1RawSequenceHeader, AV1_OBU_FRAME, AV1_OBU_FRAME_HEADER,
-    AV1_OBU_SEQUENCE_HEADER, AV1_OBU_TEMPORAL_DELIMITER, AV1_OBU_TILE_GROUP,
-    CodedBitstreamContext, CodedBitstreamFragment,
+    av_clip_uintp2, av_log2, cbs_av1_get_relative_dist, cbs_av1_read_increment,
+    cbs_av1_read_leb128, cbs_av1_read_ns, cbs_av1_read_subexp, cbs_av1_read_uvlc,
+    cbs_av1_tile_log2, lavf_cbs_close, lavf_cbs_fragment_free, lavf_cbs_init, lavf_cbs_read,
+    lavf_cbs_read_extradata, AV1RawFrameHeader, AV1RawOBU, AV1RawOBUContent, AV1RawSequenceHeader,
+    AV1_OBU_FRAME, AV1_OBU_FRAME_HEADER, AV1_OBU_SEQUENCE_HEADER, AV1_OBU_TEMPORAL_DELIMITER,
+    CodedBitstreamAV1Context, CodedBitstreamContext, CodedBitstreamFragment,
 };
+use rustmpeg_codec_core::codec_par::AVCodecParameters;
 use rustmpeg_util::error::AVERROR_INVALIDDATA;
 
 // ---------------------------------------------------------------------------
@@ -550,7 +551,10 @@ fn av1_codec_configuration_record() {
     let mut ctx = lavf_cbs_init(AV_CODEC_ID_AV1, None).unwrap();
     let mut frag = CodedBitstreamFragment::default();
     // header = true: the high bit marks the AV1CodecConfigurationRecord.
-    let err = lavf_cbs_read(&mut ctx, &mut frag, None, &data);
+    // The generic layer's header=true entry point is read_extradata.
+    let mut par = AVCodecParameters::default();
+    par.extradata = data.clone();
+    let err = lavf_cbs_read_extradata(&mut ctx, &mut frag, &par);
     assert_eq!(err, 0);
     assert_eq!(frag.units.len(), 1);
     assert_eq!(frag.units[0].type_, AV1_OBU_SEQUENCE_HEADER as u32);
@@ -564,7 +568,9 @@ fn av1_codec_configuration_record() {
     // A 4-byte record with no OBUs is accepted.
     let mut ctx = lavf_cbs_init(AV_CODEC_ID_AV1, None).unwrap();
     let mut frag = CodedBitstreamFragment::default();
-    let err = lavf_cbs_read(&mut ctx, &mut frag, None, &[0x81, 0x00, 0x0c, 0x00]);
+    let mut par = AVCodecParameters::default();
+    par.extradata = vec![0x81, 0x00, 0x0c, 0x00];
+    let err = lavf_cbs_read_extradata(&mut ctx, &mut frag, &par);
     assert_eq!(err, 0);
     assert_eq!(frag.units.len(), 0);
     lavf_cbs_fragment_free(&mut frag);
@@ -577,7 +583,9 @@ fn av1_codec_configuration_record() {
     ] {
         let mut ctx = lavf_cbs_init(AV_CODEC_ID_AV1, None).unwrap();
         let mut frag = CodedBitstreamFragment::default();
-        let err = lavf_cbs_read(&mut ctx, &mut frag, None, &bad);
+        let mut par = AVCodecParameters::default();
+        par.extradata = bad;
+        let err = lavf_cbs_read_extradata(&mut ctx, &mut frag, &par);
         assert_eq!(err, AVERROR_INVALIDDATA);
         lavf_cbs_fragment_free(&mut frag);
         close_ctx(ctx);
@@ -689,4 +697,243 @@ fn ffprobe_oracle() {
         close_ctx(ctx);
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
+}
+
+// ---------------------------------------------------------------------------
+// extra coverage: av_clip_uintp2, redundant frame headers, operating point
+// ---------------------------------------------------------------------------
+
+/// Reference `cbs_av1_write_leb128` encoder (test-side oracle).
+fn enc_leb128(value: u64) -> Vec<u8> {
+    let len = (av_log2(value as u32) + 7) / 7;
+    let mut out = Vec::new();
+    for i in 0..len {
+        let mut byte = ((value >> (7 * i)) & 0x7f) as u8;
+        if i < len - 1 {
+            byte |= 0x80;
+        }
+        out.push(byte);
+    }
+    out
+}
+
+#[test]
+fn av_clip_uintp2_known() {
+    // av_clip_uintp2 saturates (negative -> 0, too large -> mask); it does
+    // not wrap.  The C helper is `(~a) >> 31 & mask` on the out-of-range
+    // branch.
+    assert_eq!(av_clip_uintp2(0, 8), 0);
+    assert_eq!(av_clip_uintp2(200, 8), 200);
+    assert_eq!(av_clip_uintp2(255, 8), 255);
+    assert_eq!(av_clip_uintp2(256, 8), 255);
+    assert_eq!(av_clip_uintp2(300, 8), 255);
+    assert_eq!(av_clip_uintp2(-1, 8), 0);
+    assert_eq!(av_clip_uintp2(-256, 8), 0);
+    assert_eq!(av_clip_uintp2(i32::MAX, 8), 255);
+    assert_eq!(av_clip_uintp2(i32::MIN, 8), 0);
+    assert_eq!(av_clip_uintp2(0x1_0000, 16), 0xffff);
+    assert_eq!(av_clip_uintp2(5, 32), 5);
+    assert_eq!(av_clip_uintp2(-5, 32), 0);
+}
+
+#[test]
+fn uvlc_leb128_ns_edge_cases() {
+    // uvlc: 32 zero bits are rejected (standard vs libaom conflict).
+    let mut g = GetBitContext::init_get_bits(&[0u8; 8]);
+    let mut v = 0u32;
+    assert_eq!(
+        cbs_av1_read_uvlc(&mut g, "k", &mut v, 0, u32::MAX),
+        AVERROR_INVALIDDATA
+    );
+    // uvlc: truncated code.
+    let mut g = GetBitContext::init_get_bits(&[0x00u8]);
+    assert_eq!(
+        cbs_av1_read_uvlc(&mut g, "k", &mut v, 0, u32::MAX),
+        AVERROR_INVALIDDATA
+    );
+    // uvlc: out of range.
+    let mut g = GetBitContext::init_get_bits(&[0x80u8]);
+    assert_eq!(
+        cbs_av1_read_uvlc(&mut g, "k", &mut v, 1, 2),
+        AVERROR_INVALIDDATA
+    );
+
+    // leb128: eight continuation bytes decode to 0 (the C loop exits after
+    // 8 bytes without a terminating byte).
+    let mut g = GetBitContext::init_get_bits(&[0x80u8; 8]);
+    let mut w = 0u64;
+    assert_eq!(cbs_av1_read_leb128(&mut g, "k", &mut w), 0);
+    assert_eq!(w, 0);
+    // leb128: 56 payload bits exceed u32::MAX.
+    let mut g = GetBitContext::init_get_bits(&[0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x7f]);
+    assert_eq!(
+        cbs_av1_read_leb128(&mut g, "k", &mut w),
+        AVERROR_INVALIDDATA
+    );
+    // leb128: truncated.
+    let mut g = GetBitContext::init_get_bits(&[0x80u8]);
+    assert_eq!(
+        cbs_av1_read_leb128(&mut g, "k", &mut w),
+        AVERROR_INVALIDDATA
+    );
+
+    // ns(1) consumes zero bits and yields 0.
+    let mut g = GetBitContext::init_get_bits(&[0xffu8]);
+    let mut v = 99u32;
+    assert_eq!(cbs_av1_read_ns(&mut g, 1, "k", &mut v), 0);
+    assert_eq!(v, 0);
+    assert_eq!(g.get_bits_count(), 0);
+    // ns(3): "0"->0, "10"->1, "11"->2.
+    for (bits, want) in [(0x00u8, 0u32), (0x80, 1), (0xc0, 2)] {
+        let arr = [bits];
+        let mut g = GetBitContext::init_get_bits(&arr);
+        assert_eq!(cbs_av1_read_ns(&mut g, 3, "k", &mut v), 0);
+        assert_eq!(v, want);
+    }
+    // ns(0) is an av_assert0.
+    let mut g = GetBitContext::init_get_bits(&[0u8]);
+    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        cbs_av1_read_ns(&mut g, 0, "k", &mut v)
+    }));
+    assert!(r.is_err());
+
+    // subexp: range_max < 8 trips the read_increment assert.
+    let mut g = GetBitContext::init_get_bits(&[0u8]);
+    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        cbs_av1_read_subexp(&mut g, 7, "k", &mut v)
+    }));
+    assert!(r.is_err());
+}
+
+#[test]
+fn redundant_frame_header_obu() {
+    // Parse key_64x48 to capture the last frame header bits, then re-emit
+    // them as a FRAME_HEADER OBU followed by a REDUNDANT_FRAME_HEADER OBU:
+    // the redundant path re-reads the stored bits and verifies equality.
+    let data = hex(KEY_64X48);
+    let (ctx, mut frag) = parse(&data);
+    let av1ctx = ctx
+        .priv_data_as::<CodedBitstreamAV1Context>()
+        .expect("priv");
+    let n_bits = av1ctx.frame_header_size;
+    let fh_bytes = av1ctx.frame_header.clone();
+    assert!(n_bits > 0);
+    assert_eq!(fh_bytes.len(), (n_bits + 7) / 8);
+    assert!(av1ctx.frame_header_ref.is_some());
+    drop(av1ctx);
+    lavf_cbs_fragment_free(&mut frag);
+    close_ctx(ctx);
+
+    // Rebuild the payload: frame header bits + trailing bits.
+    let full = n_bits / 8;
+    let rem = n_bits % 8;
+    let mut payload = fh_bytes[..full].to_vec();
+    if rem == 0 {
+        payload.push(0x80);
+    } else {
+        let keep = 0xffu8 << (8 - rem);
+        let one = 1u8 << (7 - rem);
+        payload.push((fh_bytes[full] & keep) | one);
+    }
+
+    let mut fh_obu = vec![0x1a]; // FRAME_HEADER, has_size
+    fh_obu.extend_from_slice(&enc_leb128(payload.len() as u64));
+    fh_obu.extend_from_slice(&payload);
+    let mut rf_obu = vec![0x3a]; // REDUNDANT_FRAME_HEADER, has_size
+    rf_obu.extend_from_slice(&enc_leb128(payload.len() as u64));
+    rf_obu.extend_from_slice(&payload);
+
+    // TD + SEQ + FRAME_HEADER: seen_frame_header becomes 1.
+    let mut first = hex("1200");
+    first.extend_from_slice(&data[2..14]); // the sequence header OBU
+    first.extend_from_slice(&fh_obu);
+    let mut ctx = lavf_cbs_init(AV_CODEC_ID_AV1, None).unwrap();
+    let mut frag = CodedBitstreamFragment::default();
+    let err = lavf_cbs_read(&mut ctx, &mut frag, None, &first);
+    assert_eq!(err, 0);
+    assert_eq!(frag.nb_units, 3);
+    let av1ctx = ctx
+        .priv_data_as::<CodedBitstreamAV1Context>()
+        .unwrap();
+    assert_eq!(av1ctx.seen_frame_header, 1);
+    assert_eq!(av1ctx.frame_header_size, n_bits);
+    assert!(av1ctx.frame_header_ref.is_some());
+
+    // The redundant OBU verifies bit-for-bit.
+    let mut frag = CodedBitstreamFragment::default();
+    let err = lavf_cbs_read(&mut ctx, &mut frag, None, &rf_obu);
+    assert_eq!(err, 0);
+    assert_eq!(frag.nb_units, 1);
+    assert!(frag.units[0].content_as::<AV1RawOBU>().is_some());
+
+    // A single flipped bit is rejected.
+    let mut bad = rf_obu.clone();
+    let last = bad.len() - 1;
+    bad[last] ^= 0x01;
+    let mut frag = CodedBitstreamFragment::default();
+    let err = lavf_cbs_read(&mut ctx, &mut frag, None, &bad);
+    assert_eq!(err, AVERROR_INVALIDDATA);
+
+    // A non-redundant repeated frame header is rejected.
+    let mut frag = CodedBitstreamFragment::default();
+    let err = lavf_cbs_read(&mut ctx, &mut frag, None, &fh_obu);
+    assert_eq!(err, AVERROR_INVALIDDATA);
+
+    lavf_cbs_fragment_free(&mut frag);
+    close_ctx(ctx);
+}
+
+#[test]
+fn operating_point_drop_eagain() {
+    // TD with extension flag: temporal_id 1, spatial_id 0.
+    let data = hex("162000");
+    let (frag, err) = {
+        let mut ctx = lavf_cbs_init(AV_CODEC_ID_AV1, None).unwrap();
+        let mut frag = CodedBitstreamFragment::default();
+        let err = lavf_cbs_read(&mut ctx, &mut frag, None, &data);
+        (frag, err)
+    };
+    assert_eq!(err, 0);
+    assert_eq!(frag.nb_units, 1);
+    let obu = frag.units[0].content_as::<AV1RawOBU>().unwrap();
+    assert_eq!(obu.header.obu_type, 2);
+    assert_eq!(obu.header.obu_extension_flag, 1);
+    assert_eq!(obu.header.temporal_id, 1);
+    assert_eq!(obu.header.spatial_id, 0);
+    assert_eq!(obu.obu_size, 0);
+
+    // With operating_point_idc selecting only temporal layer 0, a
+    // non-TD/SEQ OBU whose extension header is not in the operating point
+    // is dropped with EAGAIN (the generic layer skips decomposition).  A
+    // FRAME_HEADER OBU with temporal_id 1 and an empty payload: the EAGAIN
+    // check runs before the payload is parsed.
+    let drop_data = hex("1e2000");
+    let mut ctx = lavf_cbs_init(AV_CODEC_ID_AV1, None).unwrap();
+    ctx.priv_data_as_mut::<CodedBitstreamAV1Context>()
+        .unwrap()
+        .operating_point_idc = 1;
+    let mut frag = CodedBitstreamFragment::default();
+    let err = lavf_cbs_read(&mut ctx, &mut frag, None, &drop_data);
+    assert_eq!(err, 0);
+    assert_eq!(frag.nb_units, 1);
+    assert!(frag.units[0].content_as::<AV1RawOBU>().is_none());
+    close_ctx(ctx);
+}
+
+#[test]
+fn obu_without_size_field() {
+    // Sequence header OBU without a size field: obu_size = rest of fragment.
+    let mut data = hex("08");
+    data.extend_from_slice(&hex("00000002aff79b5f2008"));
+    let mut ctx = lavf_cbs_init(AV_CODEC_ID_AV1, None).unwrap();
+    let mut frag = CodedBitstreamFragment::default();
+    let err = lavf_cbs_read(&mut ctx, &mut frag, None, &data);
+    assert_eq!(err, 0);
+    assert_eq!(frag.nb_units, 1);
+    let obu = frag.units[0].content_as::<AV1RawOBU>().unwrap();
+    assert_eq!(obu.header.obu_has_size_field, 0);
+    assert_eq!(obu.obu_size, 10);
+    assert!(matches!(obu.obu, AV1RawOBUContent::SequenceHeader(_)));
+    lavf_cbs_fragment_free(&mut frag);
+    close_ctx(ctx);
 }

@@ -31,10 +31,12 @@
 //!   lives in the same arena as the document and is dropped with it.
 //! * **Nested demuxer registry**: FFmpeg probes the fragment bytes against the
 //!   full demuxer registry. This crate only knows its own demuxers, so the
-//!   fragment format is probed against [`SUB_DEMUXERS`] (the same local set
-//!   `concatdec.c`'s port uses, minus rawvideo). A DASH manifest whose
-//!   fragments are in a format outside that set (e.g. `mp4`, `webm`, `ts`)
-//!   fails with `AVERROR_DEMUXER_NOT_FOUND` at `reopen_demux_for_component`.
+//!   fragment format is probed against [`SUB_DEMUXERS`] (a local set of
+//!   probe-able demuxers from this crate: `yuv4mpegpipe`, `gif`, `ico`, `adx`,
+//!   `tak`, `vqf`, `wsd`, `siff`, `smjpeg`, `msf`, `pvf`, `rso`, `sox`, `ast`,
+//!   `aea`, `filmstrip`). A DASH manifest whose fragments are in a format
+//!   outside that set (e.g. `mp4`, `webm`, `ts`) fails with
+//!   `AVERROR_DEMUXER_NOT_FOUND` at `reopen_demux_for_component`.
 //! * **Protocols**: only `file:` and the Rust-side `mem:` (hex) protocol can be
 //!   opened (the local URL layer has no network). `open_url` keeps the
 //!   upstream protocol/extension validation (`allowed_extensions`); http(s)
@@ -417,12 +419,14 @@ fn xml_decode_entities(s: &str) -> Option<String> {
 /// `xmlReadMemory(buf, len, url, NULL, 0)` (well-formedness-strict subset).
 /// Returns the document arena or `AVERROR_INVALIDDATA`.
 fn xml_read_memory(src: &[u8]) -> Result<XmlDoc, i32> {
+    eprintln!("DBG xml_read_memory: len={}", src.len());
     let mut p = XmlParser {
         doc: XmlDoc::default(),
         src,
         pos: 0,
     };
     p.parse()?;
+    eprintln!("DBG xml_read_memory: parse ok, nodes={}", p.doc.nodes.len());
     Ok(p.doc)
 }
 
@@ -1638,7 +1642,8 @@ fn open_url(
         && url_b.len() > 7 + proto_name_len
         && url_b[7..7 + proto_name_len] == *proto_name.as_bytes()
         && url_b[7 + proto_name_len] == b':';
-    if !prefix_ok && !crypto_ok && (proto_name != "file" || !url.starts_with("file,")) {
+    // C: `strcmp(proto_name, "file") || !strncmp(url, "file,", 5)`
+    if !prefix_ok && !crypto_ok && (proto_name != "file" || url.starts_with("file,")) {
         return AVERROR_INVALIDDATA;
     }
 
@@ -1786,8 +1791,11 @@ fn get_val_from_nodes_tab(doc: &XmlDoc, nodes: &[usize], attrname: &str) -> Opti
 /// `find_child_node_by_name()` (dashdec.c).
 fn find_child_node_by_name(doc: &XmlDoc, rootnode: Option<usize>, nodename: &str) -> Option<usize> {
     let mut node = rootnode?;
+    eprintln!("DBG find_child_node_by_name({nodename}): root={node}");
     node = doc.xml_first_element_child(node)?;
+    eprintln!("DBG find_child_node_by_name: first child={node}");
     loop {
+        eprintln!("DBG find_child_node_by_name: check node={} name={}", node, doc.nodes[node].name);
         if av_strcasecmp(&doc.nodes[node].name, nodename) == 0 {
             return Some(node);
         }
@@ -2202,6 +2210,7 @@ fn parse_manifest_representation(
     adaptionset_segmentlist_node: Option<usize>,
     adaptionset_supplementalproperty_node: Option<usize>,
 ) -> i32 {
+    eprintln!("DBG parse_manifest_representation({node}): start");
     let mut ret: i32 = 0;
     let representation_node = node;
     let mut type_ = AVMEDIA_TYPE_UNKNOWN;
@@ -2218,6 +2227,7 @@ fn parse_manifest_representation(
     if type_ == AVMEDIA_TYPE_UNKNOWN {
         type_ = get_content_type(doc, adaptionset_node);
     }
+    eprintln!("DBG parse_manifest_representation: type={type_}");
     if type_ != AVMEDIA_TYPE_VIDEO
         && type_ != AVMEDIA_TYPE_AUDIO
         && type_ != AVMEDIA_TYPE_SUBTITLE
@@ -2256,6 +2266,7 @@ fn parse_manifest_representation(
     ];
 
     ret = resolve_content_path(doc, url, &mut c.max_url_size, &baseurl_nodes, 4);
+    eprintln!("DBG parse_manifest_representation: resolve_content_path ret={ret}");
     if ret <= 0 {
         return ret;
     }
@@ -2496,8 +2507,10 @@ fn parse_manifest_adaptationset(
     }
 
     let mut node = doc.xml_first_element_child(adaptionset_node);
+    eprintln!("DBG parse_manifest_adaptationset({adaptionset_node}): loop start first={:?}", node);
     while let Some(n) = node {
         let name = doc.nodes[n].name.clone();
+        eprintln!("DBG parse_manifest_adaptationset: node {} name={}", n, name);
         if av_strcasecmp(&name, "SegmentTemplate") == 0 {
             fragment_template_node = Some(n);
         } else if av_strcasecmp(&name, "ContentComponent") == 0 {
@@ -2509,6 +2522,7 @@ fn parse_manifest_adaptationset(
         } else if av_strcasecmp(&name, "SupplementalProperty") == 0 {
             adaptionset_supplementalproperty_node = Some(n);
         } else if av_strcasecmp(&name, "Representation") == 0 {
+            eprintln!("DBG parse_manifest_adaptationset: -> representation({n})");
             ret = parse_manifest_representation(
                 doc,
                 c,
@@ -2525,6 +2539,7 @@ fn parse_manifest_adaptationset(
                 adaptionset_segmentlist_node,
                 adaptionset_supplementalproperty_node,
             );
+            eprintln!("DBG parse_manifest_adaptationset: <- representation ret={ret}");
             if ret < 0 {
                 break;
             }
@@ -2615,6 +2630,7 @@ fn parse_manifest(
 
     let mut data: Vec<u8> = Vec::new();
     ret = read_manifest_all(io, &mut data);
+    eprintln!("DBG parse_manifest: read_manifest_all ret={ret} len={}", data.len());
     if ret < 0 {
         // "Unable to read to manifest '%s'"
         if close_in {
@@ -2640,6 +2656,7 @@ fn parse_manifest(
             return AVERROR_INVALIDDATA;
         }
     };
+    eprintln!("DBG parse_manifest: xml_read_memory ok, nodes={}", doc.nodes.len());
 
     let root_element = doc.root;
     let mut node = root_element;
@@ -2660,6 +2677,7 @@ fn parse_manifest(
         }
         return AVERROR_INVALIDDATA;
     }
+    eprintln!("DBG parse_manifest: root ok, name={}", doc.nodes[root].name);
 
     let val = doc.xml_get_prop(root, "type");
     let Some(val) = val else {
@@ -2669,6 +2687,7 @@ fn parse_manifest(
         }
         return AVERROR_INVALIDDATA;
     };
+    eprintln!("DBG parse_manifest: type={}", val);
     if av_strcasecmp(&val, "dynamic") == 0 {
         c.is_live = true;
     }
@@ -2677,6 +2696,7 @@ fn parse_manifest(
     for attr in &doc.nodes[root].attrs {
         let name = attr.name.clone();
         let val = attr.value.clone();
+        eprintln!("DBG parse_manifest: mpd attr {}={}", name, val);
         if av_strcasecmp(&name, "availabilityStartTime") == 0 {
             c.availability_start_time = get_utc_date_time_insec(&val);
         } else if av_strcasecmp(&name, "availabilityEndTime") == 0 {
@@ -2696,19 +2716,24 @@ fn parse_manifest(
         }
     }
 
+    eprintln!("DBG parse_manifest: -> find_child_node_by_name BaseURL");
     let tmp_node = find_child_node_by_name(&doc, Some(root), "BaseURL");
+    eprintln!("DBG parse_manifest: <- find_child_node_by_name BaseURL = {:?}", tmp_node);
     let mpd_baseurl_node: usize = match tmp_node {
         Some(t) => doc.xml_copy_node(t),
         None => doc.xml_new_node("BaseURL"),
     };
+    eprintln!("DBG parse_manifest: mpd_baseurl_node={mpd_baseurl_node}");
 
     // at now we can handle only one period, with the longest duration
     let mut period_node: Option<usize> = None;
     let mut period_duration_sec: u32 = 0;
     let mut period_start_sec: u32 = 0;
     node = doc.xml_first_element_child(root);
+    eprintln!("DBG parse_manifest: period loop start, first child={:?}", node);
     while let Some(n) = node {
         let name = doc.nodes[n].name.clone();
+        eprintln!("DBG parse_manifest: period-loop node {} name={}", n, name);
         if av_strcasecmp(&name, "Period") == 0 {
             period_duration_sec = 0;
             period_start_sec = 0;
@@ -2746,8 +2771,10 @@ fn parse_manifest(
     let mut period_segmenttemplate_node: Option<usize> = None;
     let mut period_segmentlist_node: Option<usize> = None;
     let mut adaptionset_node = doc.xml_first_element_child(period_node);
+    eprintln!("DBG parse_manifest: adaptionset loop start, first={:?}", adaptionset_node);
     while let Some(an) = adaptionset_node {
         let name = doc.nodes[an].name.clone();
+        eprintln!("DBG parse_manifest: adaptionset-loop node {} name={}", an, name);
         if av_strcasecmp(&name, "BaseURL") == 0 {
             period_baseurl_node = Some(an);
         } else if av_strcasecmp(&name, "SegmentTemplate") == 0 {
@@ -2755,6 +2782,7 @@ fn parse_manifest(
         } else if av_strcasecmp(&name, "SegmentList") == 0 {
             period_segmentlist_node = Some(an);
         } else if av_strcasecmp(&name, "AdaptationSet") == 0 {
+            eprintln!("DBG parse_manifest: -> parse_manifest_adaptationset({})", an);
             ret = parse_manifest_adaptationset(
                 &mut doc,
                 c,
@@ -2765,6 +2793,7 @@ fn parse_manifest(
                 period_segmenttemplate_node,
                 period_segmentlist_node,
             );
+            eprintln!("DBG parse_manifest: <- parse_manifest_adaptationset ret={ret}");
         }
         adaptionset_node = doc.xml_next_element_sibling(an);
     }
@@ -3867,6 +3896,48 @@ impl DashDemuxer {
             }
         }
 
+        // Build the per-representation runtimes ([`Comp`]) from the parsed
+        // representation lists. The C `struct representation` carries the
+        // nested demuxer runtime inline; this port splits it out so the
+        // read callback and the nested demuxer call never double-borrow.
+        {
+            let (videos, audios, subtitles) = {
+                let c = self.ctx.borrow();
+                (
+                    c.videos.iter().map(|p| p.clone()).collect::<Vec<_>>(),
+                    c.audios.iter().map(|p| p.clone()).collect::<Vec<_>>(),
+                    c.subtitles.iter().map(|p| p.clone()).collect::<Vec<_>>(),
+                )
+            };
+            self.videos = videos
+                .into_iter()
+                .map(|pls| Comp {
+                    pls,
+                    ctx: None,
+                    demux: None,
+                    pb: None,
+                })
+                .collect();
+            self.audios = audios
+                .into_iter()
+                .map(|pls| Comp {
+                    pls,
+                    ctx: None,
+                    demux: None,
+                    pb: None,
+                })
+                .collect();
+            self.subtitles = subtitles
+                .into_iter()
+                .map(|pls| Comp {
+                    pls,
+                    ctx: None,
+                    demux: None,
+                    pb: None,
+                })
+                .collect();
+        }
+
         /* If this isn't a live stream, fill the total duration of the stream. */
         {
             let c = self.ctx.borrow();
@@ -4407,6 +4478,405 @@ impl InputFormat for DashDemuxer {
             c.subtitles.clear();
         }
         Ok(())
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Unit tests
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rustmpeg_format_core::avio::MemoryIo;
+    use rustmpeg_format_core::context::AVFormatContext;
+
+    fn tl(starttime: i64, repeat: i64, duration: i64) -> Timeline {
+        Timeline {
+            starttime,
+            repeat,
+            duration,
+        }
+    }
+
+    #[test]
+    fn duration_insec_iso8601() {
+        assert_eq!(get_duration_insec("PT1M30S"), 90);
+        assert_eq!(get_duration_insec("PT1H"), 3600);
+        assert_eq!(get_duration_insec("P1D"), 86400);
+        assert_eq!(get_duration_insec("PT0S"), 0);
+        assert_eq!(get_duration_insec("P1DT2H3M4S"), 93784);
+        assert_eq!(get_duration_insec("PT1.5S"), 1);
+        assert_eq!(get_duration_insec("PT"), 0);
+        assert_eq!(get_duration_insec("garbage"), 0);
+        assert_eq!(get_duration_insec("P0D"), 0);
+    }
+
+    #[test]
+    fn utc_date_time_insec() {
+        assert_eq!(get_utc_date_time_insec("1970-01-01T00:00:00Z"), 0);
+        assert_eq!(get_utc_date_time_insec("2024-01-01T00:00:00Z"), 1_704_067_200);
+        assert_eq!(get_utc_date_time_insec("2000-02-29T12:00:00Z"), 951_825_600);
+        // wrong format: the C code logs and builds a tm from zeros (year 0).
+        let _ = get_utc_date_time_insec("not-a-date");
+    }
+
+    #[test]
+    fn segment_start_time_based_on_timeline() {
+        // Two S elements: {t=0,d=10} then {t=20,d=10,r=2}. The second S's
+        // starttime overrides the accumulated time (a discontinuity).
+        let mut pls = PlsIo::default();
+        pls.first_seq_no = 0;
+        pls.timelines = vec![tl(0, 0, 10), tl(20, 2, 10)];
+        assert_eq!(get_segment_start_time_based_on_timeline(&pls, 0), 0);
+        assert_eq!(get_segment_start_time_based_on_timeline(&pls, 1), 20);
+        assert_eq!(get_segment_start_time_based_on_timeline(&pls, 2), 30);
+        assert_eq!(get_segment_start_time_based_on_timeline(&pls, 3), 40);
+        // beyond the end: the C loop falls through and returns the last start_time
+        assert_eq!(get_segment_start_time_based_on_timeline(&pls, 4), 50);
+        assert_eq!(get_segment_start_time_based_on_timeline(&pls, 9), 50);
+        // repeat == -1 mode
+        let mut pls2 = PlsIo::default();
+        pls2.first_seq_no = 0;
+        pls2.timelines = vec![tl(0, -1, 10)];
+        assert_eq!(get_segment_start_time_based_on_timeline(&pls2, 3), 30);
+        // first_seq_no offset
+        let mut pls3 = PlsIo::default();
+        pls3.first_seq_no = 5;
+        pls3.timelines = vec![tl(0, 0, 10)];
+        assert_eq!(get_segment_start_time_based_on_timeline(&pls3, 5), 0);
+        assert_eq!(get_segment_start_time_based_on_timeline(&pls3, 6), 10);
+    }
+
+    #[test]
+    fn next_seg_no_from_timelines() {
+        let mut pls = PlsIo::default();
+        pls.first_seq_no = 0;
+        pls.timelines = vec![tl(0, 0, 10), tl(20, 2, 10)];
+        assert_eq!(calc_next_seg_no_from_timelines(&pls, 0), 1);
+        assert_eq!(calc_next_seg_no_from_timelines(&pls, 5), 1);
+        assert_eq!(calc_next_seg_no_from_timelines(&pls, 15), 1);
+        assert_eq!(calc_next_seg_no_from_timelines(&pls, 25), 2);
+        assert_eq!(calc_next_seg_no_from_timelines(&pls, 35), 3);
+        // past the end: -1
+        assert_eq!(calc_next_seg_no_from_timelines(&pls, 45), -1);
+        assert_eq!(calc_next_seg_no_from_timelines(&pls, 1000), -1);
+    }
+
+    #[test]
+    fn max_seg_no() {
+        // n_fragments mode
+        let mut pls = PlsIo::default();
+        pls.first_seq_no = 5;
+        pls.fragments = vec![Fragment::default(); 3];
+        let c = DashCtx::default();
+        assert_eq!(calc_max_seg_no(&pls, &c), 7);
+        // n_timelines mode
+        let mut pls = PlsIo::default();
+        pls.first_seq_no = 0;
+        pls.timelines = vec![tl(0, 0, 10), tl(20, 2, 10)];
+        assert_eq!(calc_max_seg_no(&pls, &c), 3);
+        // fragment_duration mode (VOD)
+        let mut pls = PlsIo::default();
+        pls.first_seq_no = 0;
+        pls.fragment_duration = 10;
+        pls.fragment_timescale = 1;
+        let mut c = DashCtx::default();
+        c.media_presentation_duration = 100;
+        assert_eq!(calc_max_seg_no(&pls, &c), 10);
+        // repeat == -1 mode uses av_rescale(period_duration, timescale, duration)
+        let mut pls = PlsIo::default();
+        pls.first_seq_no = 0;
+        pls.timelines = vec![tl(0, -1, 10)];
+        pls.fragment_timescale = 1;
+        let mut c = DashCtx::default();
+        c.period_duration = 100;
+        assert_eq!(calc_max_seg_no(&pls, &c), 10);
+    }
+
+    #[test]
+    fn probe_scores() {
+        assert_eq!(dash_probe(b"<MPD></MPD>"), 0);
+        assert_eq!(
+            dash_probe(b"<MPD profiles=\"urn:mpeg:dash:profile:isoff-live:2011\"></MPD>"),
+            100
+        );
+        assert_eq!(
+            dash_probe(b"<MPD profiles=\"urn:mpeg:dash:profile:isoff-on-demand:2011\"></MPD>"),
+            100
+        );
+        assert_eq!(dash_probe(b"<MPD profiles=\"dash:profile:x\"></MPD>"), 100);
+        assert_eq!(dash_probe(b"<mpd profiles=\"DASH:PROFILE:x\"></mpd>"), 100);
+        assert_eq!(dash_probe(b"not a manifest"), 0);
+    }
+
+    #[test]
+    fn fragment_range_parsing() {
+        let f = get_fragment(None).unwrap();
+        assert_eq!(f.size, -1);
+        assert_eq!(f.url_offset, 0);
+        let f = get_fragment(Some("100-200")).unwrap();
+        assert_eq!(f.url_offset, 100);
+        assert_eq!(f.size, 101);
+        // no '-' -> NULL (the C av_strtok saveptr is NULL)
+        assert!(get_fragment(Some("100")).is_none());
+        assert!(get_fragment(Some("")).is_none());
+        // trailing '-' -> saveptr is the empty string (size wraps negative)
+        let f = get_fragment(Some("100-")).unwrap();
+        assert_eq!(f.url_offset, 100);
+        assert_eq!(f.size, -122);
+    }
+
+    #[test]
+    fn fill_tmpl_params() {
+        assert_eq!(
+            dash_fill_tmpl_params("seg$Number$.m4s", 0, 5, 0, 0),
+            "seg5.m4s"
+        );
+        assert_eq!(
+            dash_fill_tmpl_params("seg$Number%05d$.m4s", 0, 5, 0, 0),
+            "seg00005.m4s"
+        );
+        assert_eq!(
+            dash_fill_tmpl_params("seg$Time$.m4s", 0, 0, 0, 12345),
+            "seg12345.m4s"
+        );
+        assert_eq!(
+            dash_fill_tmpl_params("seg$Time%03d$.m4s", 0, 0, 0, 42),
+            "seg042.m4s"
+        );
+        assert_eq!(
+            dash_fill_tmpl_params("seg$$Number$.m4s", 0, 5, 0, 0),
+            "seg$Number$.m4s"
+        );
+        assert_eq!(
+            dash_fill_tmpl_params("seg$Bandwidth$.m4s", 0, 0, 0, 0),
+            "seg0.m4s"
+        );
+        assert_eq!(
+            dash_fill_tmpl_params("seg$RepresentationID$.m4s", 7, 0, 0, 0),
+            "seg7.m4s"
+        );
+        assert_eq!(dash_fill_tmpl_params("plain", 0, 0, 0, 0), "plain");
+    }
+
+    #[test]
+    fn xml_parse_simple() {
+        let doc = xml_read_memory(b"<MPD type=\"static\"><Period><BaseURL>http://x/</BaseURL></Period></MPD>")
+            .unwrap();
+        let root = doc.root.unwrap();
+        assert_eq!(doc.nodes[root].name, "MPD");
+        assert_eq!(doc.xml_get_prop(root, "type").as_deref(), Some("static"));
+        let period = doc.xml_first_element_child(root).unwrap();
+        assert_eq!(doc.nodes[period].name, "Period");
+        let base = doc.xml_first_element_child(period).unwrap();
+        assert_eq!(doc.nodes[base].name, "BaseURL");
+        assert_eq!(
+            doc.xml_node_get_content(base).as_deref(),
+            Some("http://x/")
+        );
+    }
+
+    #[test]
+    fn xml_entities_and_cdata() {
+        let doc = xml_read_memory(b"<a>x&amp;y&#65;&#x42;<![CDATA[raw<&]]></a>").unwrap();
+        let root = doc.root.unwrap();
+        assert_eq!(
+            doc.xml_node_get_content(root).as_deref(),
+            Some("x&yABraw<&")
+        );
+    }
+
+    #[test]
+    fn xml_malformed() {
+        assert!(xml_read_memory(b"<a><b></a>").is_err());
+        assert!(xml_read_memory(b"not xml").is_err());
+        assert!(xml_read_memory(b"<a>&undefined;</a>").is_err());
+        assert!(xml_read_memory(b"").is_err());
+    }
+
+    #[test]
+    fn xml_node_set_content_verbatim() {
+        let mut doc = xml_read_memory(b"<a>&amp;</a>").unwrap();
+        let root = doc.root.unwrap();
+        // parser decodes &amp; -> &
+        assert_eq!(doc.xml_node_get_content(root).as_deref(), Some("&"));
+        // xmlNodeSetContent stores the escaped string verbatim (no re-parse)
+        doc.xml_node_set_content(root, "&amp;");
+        assert_eq!(doc.xml_node_get_content(root).as_deref(), Some("&amp;"));
+    }
+
+    #[test]
+    fn make_absolute_url_cases() {
+        assert_eq!(
+            make_absolute_url("http://example.com/dash/", "seg.m4s"),
+            "http://example.com/dash/seg.m4s"
+        );
+        assert_eq!(
+            make_absolute_url("http://example.com/dash/", "/seg.m4s"),
+            "http://example.com/seg.m4s"
+        );
+        assert_eq!(
+            make_absolute_url("http://example.com/dash/", "http://other.com/x"),
+            "http://other.com/x"
+        );
+        assert_eq!(
+            make_absolute_url("http://example.com/dash/", "../up.m4s"),
+            "http://example.com/up.m4s"
+        );
+        assert_eq!(make_absolute_url("", "a/b"), "/a/b");
+    }
+
+    #[test]
+    fn add_url_size_aligns() {
+        let mut sz = 0i32;
+        assert_eq!(add_url_size(&mut sz, 1), 0);
+        assert_eq!(sz, 64);
+        assert_eq!(add_url_size(&mut sz, 1), 0);
+        assert_eq!(sz, 128);
+        // overflow -> ERANGE
+        let mut sz = i32::MAX;
+        assert_eq!(add_url_size(&mut sz, 1), AVERROR_ERANGE);
+    }
+
+    /// A full VOD manifest parse: SegmentTemplate, 2 representations (video +
+    /// audio), checking the parsed representation fields.
+    #[test]
+    fn parse_manifest_vod_segmenttemplate() {
+        let mpd = b"<?xml version=\"1.0\"?>
+<MPD xmlns=\"urn:mpeg:DASH:schema:MPD:2011\" type=\"static\" mediaPresentationDuration=\"PT10S\" minBufferTime=\"PT1S\" profiles=\"urn:mpeg:dash:profile:isoff-live:2011\">
+  <Period>
+    <AdaptationSet mimeType=\"video/raw\">
+      <Representation id=\"v1\" bandwidth=\"1000\">
+        <SegmentTemplate media=\"video$Number$.m4s\" startNumber=\"0\" duration=\"5\" timescale=\"1\"/>
+      </Representation>
+    </AdaptationSet>
+    <AdaptationSet mimeType=\"audio/raw\">
+      <Representation id=\"a1\" bandwidth=\"2000\">
+        <SegmentTemplate media=\"audio$Number$.m4s\" startNumber=\"0\" duration=\"5\" timescale=\"1\"/>
+      </Representation>
+    </AdaptationSet>
+  </Period>
+</MPD>";
+        let mut ctx = AVFormatContext::new("manifest.mpd");
+        let mut c = DashCtx::default();
+        c.max_url_size = MAX_URL_SIZE;
+        let mut io = MemoryIo::from_slice(mpd);
+        let ret = parse_manifest(&mut c, "manifest.mpd", Some(&mut io));
+        assert_eq!(ret, 0);
+        assert!(!c.is_live);
+        assert_eq!(c.media_presentation_duration, 10);
+        assert_eq!(c.min_buffer_time, 1);
+        assert_eq!(c.videos.len(), 1);
+        assert_eq!(c.audios.len(), 1);
+        {
+            let v = c.videos[0].borrow();
+            assert_eq!(v.id.as_deref(), Some("v1"));
+            assert_eq!(v.bandwidth, 1000);
+            assert_eq!(v.fragment_duration, 5);
+            assert_eq!(v.fragment_timescale, 1);
+            assert_eq!(v.first_seq_no, 0);
+            assert_eq!(v.url_template.as_deref(), Some("video$Number$.m4s"));
+        }
+        {
+            let a = c.audios[0].borrow();
+            assert_eq!(a.id.as_deref(), Some("a1"));
+            assert_eq!(a.bandwidth, 2000);
+            assert_eq!(a.url_template.as_deref(), Some("audio$Number$.m4s"));
+        }
+    }
+
+    /// SegmentTimeline parsing: `<S t="0" d="10" r="2"/>`.
+    #[test]
+    fn parse_manifest_segment_timeline() {
+        let mpd = b"<MPD type=\"static\" mediaPresentationDuration=\"PT10S\">
+  <Period>
+    <AdaptationSet mimeType=\"video/raw\">
+      <Representation id=\"v1\" bandwidth=\"1\">
+        <SegmentTemplate media=\"v$Number$.m4s\" startNumber=\"0\" timescale=\"1\">
+          <SegmentTimeline><S t=\"0\" d=\"10\" r=\"2\"/></SegmentTimeline>
+        </SegmentTemplate>
+      </Representation>
+    </AdaptationSet>
+  </Period>
+</MPD>";
+        let mut ctx = AVFormatContext::new("manifest.mpd");
+        let mut c = DashCtx::default();
+        c.max_url_size = MAX_URL_SIZE;
+        let mut io = MemoryIo::from_slice(mpd);
+        let ret = parse_manifest(&mut c, "manifest.mpd", Some(&mut io));
+        assert_eq!(ret, 0);
+        assert_eq!(c.videos.len(), 1);
+        let v = c.videos[0].borrow();
+        assert_eq!(v.n_timelines(), 1);
+        assert_eq!(v.timelines[0].starttime, 0);
+        assert_eq!(v.timelines[0].repeat, 2);
+        assert_eq!(v.timelines[0].duration, 10);
+        // calc_max_seg_no: first + n_timelines - 1 + repeat = 0 + 1 - 1 + 2 = 2
+        assert_eq!(calc_max_seg_no(&v, &c), 2);
+    }
+
+    /// SegmentList with Initialization + SegmentURL media ranges.
+    #[test]
+    fn parse_manifest_segment_list() {
+        let mpd = b"<MPD type=\"static\" mediaPresentationDuration=\"PT10S\">
+  <Period>
+    <AdaptationSet mimeType=\"video/raw\">
+      <Representation id=\"v1\" bandwidth=\"1\">
+        <SegmentList timescale=\"1\" duration=\"5\">
+          <Initialization sourceURL=\"init.mp4\"/>
+          <SegmentURL media=\"seg0.m4s\" mediaRange=\"0-99\"/>
+          <SegmentURL media=\"seg1.m4s\"/>
+        </SegmentList>
+      </Representation>
+    </AdaptationSet>
+  </Period>
+</MPD>";
+        let mut ctx = AVFormatContext::new("manifest.mpd");
+        let mut c = DashCtx::default();
+        c.max_url_size = MAX_URL_SIZE;
+        let mut io = MemoryIo::from_slice(mpd);
+        let ret = parse_manifest(&mut c, "manifest.mpd", Some(&mut io));
+        assert_eq!(ret, 0);
+        assert_eq!(c.videos.len(), 1);
+        let v = c.videos[0].borrow();
+        assert_eq!(v.n_fragments(), 2);
+        assert!(v.init_section.is_some());
+        let init = v.init_section.as_ref().unwrap();
+        assert_eq!(init.url.as_deref(), Some("init.mp4"));
+        assert_eq!(v.fragments[0].url.as_deref(), Some("seg0.m4s"));
+        assert_eq!(v.fragments[0].url_offset, 0);
+        assert_eq!(v.fragments[0].size, 100);
+        assert_eq!(v.fragments[1].url.as_deref(), Some("seg1.m4s"));
+        assert_eq!(v.fragments[1].size, -1);
+    }
+
+    /// resolve_content_path / get_content_url: BaseURL resolution and the
+    /// $RepresentationID$ / $Bandwidth$ substitution.
+    #[test]
+    fn resolve_content_path_and_content_url() {
+        let mpd = b"<MPD type=\"static\" mediaPresentationDuration=\"PT10S\">
+  <BaseURL>http://example.com/dash/</BaseURL>
+  <Period>
+    <AdaptationSet mimeType=\"video/raw\">
+      <Representation id=\"v1\" bandwidth=\"1000\">
+        <SegmentTemplate media=\"$RepresentationID$/$Bandwidth$/seg$Number$.m4s\" startNumber=\"0\" duration=\"5\" timescale=\"1\"/>
+      </Representation>
+    </AdaptationSet>
+  </Period>
+</MPD>";
+        let mut ctx = AVFormatContext::new("manifest.mpd");
+        let mut c = DashCtx::default();
+        c.max_url_size = MAX_URL_SIZE;
+        let mut io = MemoryIo::from_slice(mpd);
+        let ret = parse_manifest(&mut c, "manifest.mpd", Some(&mut io));
+        assert_eq!(ret, 0);
+        assert_eq!(c.videos.len(), 1);
+        let v = c.videos[0].borrow();
+        // The template had $RepresentationID$/$Bandwidth$ substituted by
+        // get_content_url (against the resolved BaseURL).
+        let tmpl = v.url_template.as_deref().unwrap();
+        assert!(tmpl.contains("v1/1000/seg$Number$.m4s"), "template: {tmpl}");
     }
 }
 

@@ -83,6 +83,17 @@
 //!   the C code holds `OutputStream *` / `AdaptationSet *` pointers across
 //!   calls that in Rust would alias `&mut DASHContext`; the state machine is
 //!   otherwise line-for-line.
+//! * `dash_check_bitstream` (the `.check_bitstream` callback) is not modelled:
+//!   the local `OutputFormat` trait has no `check_bitstream` and the
+//!   inner-muxer abstraction carries no bitstream filter. It only forwards to
+//!   the inner mp4/webm muxer's `check_bitstream` and moves the BSF, which is
+//!   meaningless without the real inner muxer.
+//! * The `AVOption options[]` table and the `ff_dash_muxer` registration are
+//!   not ported: the local model has no AVOption/AVClass machinery, so the
+//!   options are plain `pub` fields on [`DashMuxer`] / [`DASHContext`] with
+//!   the upstream defaults (e.g. `seg_duration = 5000000`, `use_template =
+//!   use_timeline = 1`, `extra_window_size = 5`, `write_prft = -1`,
+//!   `profile = MPD_PROFILE_DASH`, `min/max_playback_rate = 1/1`).
 
 #![allow(
     clippy::cast_possible_truncation,
@@ -2297,7 +2308,6 @@ impl DashMuxer {
         }
         let mut state = State::NewSet;
         let mut p = p.as_str();
-        let mut ret = 0;
         while !p.is_empty() {
             if p.starts_with(' ') {
                 p = &p[1..];
@@ -2350,7 +2360,7 @@ impl DashMuxer {
                     p = &p[1..];
                 }
                 let mut usecs: i64 = 0;
-                ret = av_parse_time(&mut usecs, str_, true);
+                let ret = av_parse_time(&mut usecs, str_, true);
                 if ret < 0 {
                     return Err(ret);
                 }
@@ -3044,7 +3054,7 @@ impl DashMuxer {
 
         let mut ret: i32 = 0;
         for i in 0..s.streams.len() {
-            let mut range_length = 0;
+            let range_length;
             let mut index_length = 0;
             if c.streams[i].packets_written == 0 {
                 continue;

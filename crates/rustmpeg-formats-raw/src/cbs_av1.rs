@@ -71,7 +71,8 @@
 //!   syntax functions can read it while mutating other context fields
 //!   (safe Rust cannot hold a `&` into one field and a `&mut` into
 //!   another through the same `&mut`).  The sequence header is immutable
-//!   after being read, so the copy is unobservable.
+//!   after being read in the standard CBS flow, so the copy is unobservable
+//!   there (see the Documented limits below for the edge case).
 //! * C pointers into the input buffer (`AV1RawTileData.data`,
 //!   `AV1RawTileGroup.data`, `av1ctx->frame_header`) become owned
 //!   `Vec<u8>` copies.  The bytes are identical; only the zero-copy
@@ -108,6 +109,12 @@
 //! * `av_log` diagnostics are dropped (no logging in this crate).
 //! * `AVERROR(ENOMEM)` allocation failures are not modellable (`Vec`
 //!   aborts on OOM); the corresponding error paths disappear.
+//! * `av1ctx->sequence_header` is a value copy taken when a sequence
+//!   header unit is read (or written).  C points into the unit content, so
+//!   mutating a previously-read sequence header unit's content is visible
+//!   to later frame-header parsing; the Rust copy is not.  The standard
+//!   read→modify→write flow (which rewrites the sequence header unit) is
+//!   unaffected.
 //!
 //! # Traps
 //!
@@ -133,11 +140,12 @@
 //!   truncated to `int`; it is reproduced with wrapping `u64` then `as
 //!   i32`.  `nb_bits <= 0` is `AVERROR_INVALIDDATA`.
 //! * The redundant frame header path re-reads the stored header with
-//!   `init_get_bits(&fh, av1ctx->frame_header, av1ctx->frame_header_size)` —
-//!   passing a **bit** count as a **byte** count (an upstream quirk that
-//!   only over-declares the reader size; the loop reads exactly
-//!   `frame_header_size` bits).  The port reads those bits directly from
-//!   the stored bytes with zero fill past the end, which is bit-identical.
+//!   `init_get_bits(&fh, av1ctx->frame_header, av1ctx->frame_header_size)`
+//!   — `frame_header_size` is a **bit** count passed where `init_get_bits`
+//!   expects a **byte** count (an upstream quirk that over-declares the
+//!   reader size 8x; the loop reads exactly `frame_header_size` bits, all
+//!   within the stored bytes).  The port reads those bits directly from the
+//!   stored bytes with zero fill past the end, which is bit-identical.
 //! * `frame_header_copy[i]` in the redundant path is only the trace name
 //!   argument of `xf`; the value is the local `val` (see the C macro
 //!   expansion).  No struct field is involved.
@@ -167,7 +175,17 @@
     clippy::unnecessary_cast,
     clippy::doc_markdown,
     clippy::unreadable_literal,
+    clippy::needless_range_loop,
+    clippy::unused_self,
+    clippy::redundant_field_names,
+    clippy::single_char_pattern,
+    clippy::bool_assert_comparison,
+    clippy::len_zero,
+    clippy::nonminimal_bool,
+    clippy::ptr_arg,
+    clippy::type_complexity,
     dead_code,
+    unused_macros,
     unused_variables,
     unused_assignments,
     unused_mut
@@ -194,13 +212,8 @@ pub use rustmpeg_codecs_video::cbs::{
     CodedBitstreamUnitTypeDescriptor,
 };
 use rustmpeg_codecs_video::cbs::{
-    ff_cbs_alloc_unit_content, ff_cbs_append_unit_data, ff_cbs_close, ff_cbs_delete_unit,
-    ff_cbs_discard_units, ff_cbs_fragment_free, ff_cbs_fragment_reset, ff_cbs_init,
-    ff_cbs_insert_unit_content, ff_cbs_make_unit_refcounted, ff_cbs_make_unit_writable,
-    ff_cbs_read, ff_cbs_read_extradata, ff_cbs_read_extradata_from_codec, ff_cbs_read_packet,
-    ff_cbs_read_packet_side_data, ff_cbs_register_type, ff_cbs_trace_header,
-    ff_cbs_write_extradata, ff_cbs_write_fragment_data, ff_cbs_write_packet, max_int_bits,
-    max_uint_bits, min_int_bits,
+    ff_cbs_alloc_unit_content, ff_cbs_append_unit_data, ff_cbs_init, ff_cbs_register_type,
+    max_int_bits, max_uint_bits, min_int_bits,
 };
 
 // ---------------------------------------------------------------------------
@@ -916,6 +929,28 @@ pub fn av_log2(v: u32) -> i32 {
     31 - (v | 1).leading_zeros() as i32
 }
 
+/// `av_clip_uintp2(int a, int p)` (libavutil/common.h): clip a signed
+/// integer to the unsigned power-of-two range `[0, 2^p)`.  C saturates
+/// (negative -> 0, too large -> mask); it does **not** wrap.
+#[inline]
+pub fn av_clip_uintp2(a: i32, p: i32) -> u32 {
+    if p <= 0 {
+        return 0;
+    }
+    if p >= 32 {
+        // C is UB for p == 32 (shift by 32); clip to the full u32 range.
+        return if a < 0 { 0 } else { a as u32 };
+    }
+    let mask = (1u32 << p) - 1;
+    if a & !(mask as i32) != 0 {
+        // (~a) >> 31 & mask: 0 for a < 0, mask for a > mask.
+        let hi = ((!a) >> 31) as u32 & mask;
+        hi
+    } else {
+        a as u32
+    }
+}
+
 /// `cbs_av1_tile_log2`.
 pub fn cbs_av1_tile_log2(blksize: i32, target: i32) -> i32 {
     let mut k = 0;
@@ -953,8 +988,9 @@ pub fn cbs_av1_get_payload_bytes_left(gbc: &GetBitContext<'_>) -> usize {
 
 /// Read `n` MSB-first bits at bit offset `pos` of `data`, zero-filling past
 /// the end (the checked `GetBitContext` contract).  Used by the redundant
-/// frame header comparison, whose C reader is declared with an 8x-too-large
-/// size (a bit count passed as a byte count).
+/// frame header comparison, which re-reads the stored frame header bits
+/// with `init_get_bits(&fh, frame_header, frame_header_size)` (a bit
+/// count, as `init_get_bits` takes a bit size).
 fn get_bits_at(data: &[u8], pos: usize, n: i32) -> u32 {
     let mut v = 0u32;
     for k in 0..n {
@@ -1814,7 +1850,8 @@ pub fn cbs_av1_set_frame_refs(
     let mut used_frame = [0i8; AV1_NUM_REF_FRAMES];
     let mut shifted_order_hints = [0i16; AV1_NUM_REF_FRAMES];
 
-    ref_frame_idx[AV1_REF_FRAME_LAST - AV1_REF_FRAME_LAST] = current.last_frame_idx as i8;
+    // C: ref_frame_idx[AV1_REF_FRAME_LAST - AV1_REF_FRAME_LAST] = ...
+    ref_frame_idx[0] = current.last_frame_idx as i8;
     ref_frame_idx[AV1_REF_FRAME_GOLDEN - AV1_REF_FRAME_LAST] = current.golden_frame_idx as i8;
 
     for i in 0..AV1_NUM_REF_FRAMES {
@@ -3335,6 +3372,31 @@ pub fn cbs_av1_uncompressed_header(
 
     // Init coeff CDFs / load previous segments.
 
+    let err = cbs_av1_tile_info(av1ctx, gbc, current, &seq);
+    if err < 0 {
+        return err;
+    }
+
+    let err = cbs_av1_quantization_params(av1ctx, gbc, current, &seq);
+    if err < 0 {
+        return err;
+    }
+
+    let err = cbs_av1_segmentation_params(av1ctx, gbc, current);
+    if err < 0 {
+        return err;
+    }
+
+    let err = cbs_av1_delta_q_params(av1ctx, gbc, current);
+    if err < 0 {
+        return err;
+    }
+
+    let err = cbs_av1_delta_lf_params(av1ctx, gbc, current);
+    if err < 0 {
+        return err;
+    }
+
     av1ctx.coded_lossless = 1;
     for i in 0..AV1_MAX_SEGMENTS {
         let qindex;
@@ -3344,8 +3406,8 @@ pub fn cbs_av1_uncompressed_header(
         } else {
             qindex = i32::from(current.base_q_idx);
         }
-        // av_clip_uintp2(qindex, 8)
-        let qindex = qindex & 0xff;
+        // av_clip_uintp2(qindex, 8) — saturation, not masking.
+        let qindex = av_clip_uintp2(qindex, 8);
 
         if qindex != 0
             || current.delta_q_y_dc != 0
@@ -3430,14 +3492,15 @@ pub fn cbs_av1_read_frame_header_obu(
 
         // av_assert0(av1ctx->frame_header_ref && av1ctx->frame_header)
         assert!(
-            av1ctx.frame_header_size > 0 && !av1ctx.frame_header.is_empty(),
+            av1ctx.frame_header_ref.is_some() && !av1ctx.frame_header.is_empty(),
             "redundant frame header without a stored frame header"
         );
 
         // C: init_get_bits(&fh, av1ctx->frame_header, av1ctx->frame_header_size)
-        // — a bit count passed as a byte count (upstream quirk).  The loop
-        // reads exactly frame_header_size bits, so reading them directly
-        // from the stored bytes with zero fill is bit-identical.
+        // — frame_header_size is a bit count, as init_get_bits takes a bit
+        // size.  The loop reads exactly frame_header_size bits, so reading
+        // them directly from the stored bytes with zero fill is
+        // bit-identical.
         let mut i = 0usize;
         while i < av1ctx.frame_header_size {
             let b = (av1ctx.frame_header_size - i).min(8) as i32;
@@ -3484,13 +3547,18 @@ pub fn cbs_av1_read_frame_header_obu(
 
             av1ctx.frame_header_size = fh_bits as usize;
 
-            // C: with rw_buffer_ref, ref the input buffer and point into it;
-            // otherwise allocate a copy.  Both yield the same bytes; the
-            // Rust port always owns a copy.
-            let _ = rw_buffer_ref;
             let mut bytes = vec![0u8; fh_bytes as usize];
             let avail = gbc.buffer().len().saturating_sub(start).min(fh_bytes as usize);
             bytes[..avail].copy_from_slice(&gbc.buffer()[start..start + avail]);
+            // C: with rw_buffer_ref, `frame_header_ref = av_buffer_ref
+            // (rw_buffer_ref)` and `frame_header` points into it; otherwise
+            // a fresh `av_buffer_alloc` + memcpy.  The Rust port owns the
+            // byte copy either way, and refs the input buffer when given
+            // one so the unit buffer stays alive exactly like C.
+            av1ctx.frame_header_ref = match rw_buffer_ref {
+                Some(buf) => Some(buf.clone()),
+                None => Some(AVBuffer::from_bytes(&bytes)),
+            };
             av1ctx.frame_header = bytes;
         }
     }
@@ -3821,8 +3889,10 @@ pub fn cbs_av1_read_unit(
             }
 
             // av_refstruct_replace(&av1ctx->sequence_header_ref, unit->content_ref)
+            // is deferred until after the content write below: cloning the
+            // ref first would break Arc::get_mut exclusivity in
+            // content_as_mut (C uses a raw pointer, no exclusivity needed).
             av1ctx.sequence_header = Some(seq.clone());
-            av1ctx.sequence_header_ref = unit.content_ref.clone();
             content = AV1RawOBUContent::SequenceHeader(seq);
         }
         AV1_OBU_TEMPORAL_DELIMITER => {
@@ -3838,7 +3908,7 @@ pub fn cbs_av1_read_unit(
                 &mut gbc,
                 &mut fh,
                 header.obu_type == AV1_OBU_REDUNDANT_FRAME_HEADER,
-                None,
+                data_buf.as_ref(),
             );
             if err < 0 {
                 return err;
@@ -3906,6 +3976,13 @@ pub fn cbs_av1_read_unit(
     obu.header = header;
     obu.obu_size = obu_size;
     obu.obu = content;
+
+    // av_refstruct_replace(&av1ctx->sequence_header_ref, unit->content_ref):
+    // deferred from the switch so the content write above keeps
+    // content_ref exclusive.
+    if header.obu_type == AV1_OBU_SEQUENCE_HEADER {
+        av1ctx.sequence_header_ref = unit.content_ref.clone();
+    }
 
     0
 }

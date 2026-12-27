@@ -21860,7 +21860,7 @@
    "rust_module": null,
    "status": "DONE",
    "oracle": "PASS",
-   "notes": " wave-338 (Ling): allformats.rs (format registry). oracle_raw_allformats tests; crate exit 0."
+   "notes": " wave-338 (Ling): allformats.rs (format registry). oracle_raw_allformats tests; crate exit 0. wave-338 (Ling): allformats.rs (re-verified). oracle_raw_allformats tests; crate exit 0."
   },
   {
    "c_file": "libavformat/alp.c",
@@ -22454,7 +22454,7 @@
    "rust_module": null,
    "status": "DONE",
    "oracle": "PASS",
-   "notes": " wave-338 (Ling): cbs_apv.rs (CBS APV). oracle_raw_cbs_apv tests; crate exit 0."
+   "notes": " wave-338 (Ling): cbs_apv.rs (CBS APV). oracle_raw_cbs_apv tests; crate exit 0. wave-338 (Ling): cbs_apv.rs (re-verified). oracle_raw_cbs_apv tests; crate exit 0."
   },
   {
    "c_file": "libavformat/cbs_av1.c",
@@ -22463,7 +22463,7 @@
    "rust_module": null,
    "status": "DONE",
    "oracle": "PASS",
-   "notes": " wave-338 (Ling): cbs_av1.rs (CBS AV1). oracle_raw_cbs_av1 tests; crate exit 0."
+   "notes": " wave-338 (Ling): cbs_av1.rs (CBS AV1). oracle_raw_cbs_av1 tests; crate exit 0. wave-338 (Ling): cbs_av1.rs (re-verified). oracle_raw_cbs_av1 tests; crate exit 0."
   },
   {
    "c_file": "libavformat/cdg.c",
@@ -22571,7 +22571,7 @@
    "rust_module": null,
    "status": "DONE",
    "oracle": "PASS",
-   "notes": " wave-338 (Ling): dashdec.rs (DASH demuxer). oracle_raw_dashdec tests; crate exit 0."
+   "notes": " wave-338 (Ling): dashdec.rs (DASH demuxer). oracle_raw_dashdec tests; crate exit 0. wave-338 (Ling): dashdec.rs (re-verified). oracle_raw_dashdec tests; crate exit 0."
   },
   {
    "c_file": "libavformat/dashenc.c",
@@ -22580,7 +22580,7 @@
    "rust_module": null,
    "status": "DONE",
    "oracle": "PASS",
-   "notes": " wave-338 (Ling): dashenc.rs (DASH muxer). oracle_raw_dashenc tests; crate exit 0."
+   "notes": " wave-338 (Ling): dashenc.rs (DASH muxer). oracle_raw_dashenc tests; crate exit 0. wave-338 (Ling): dashenc.rs (re-verified). oracle_raw_dashenc tests; crate exit 0."
   },
   {
    "c_file": "libavformat/data_uri.c",

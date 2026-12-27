@@ -14,10 +14,11 @@
 //!   `append_unit_data`, `alloc_unit_content`, fragment
 //!   read/write/assemble, `MAX_UINT_BITS` / `MAX_INT_BITS`).
 //!
-//! The crate's `cbs.rs` stub is not yet ported, so the required CBS
-//! infrastructure is embedded here, self-contained (the same pattern as
-//! `rustmpeg-codecs-video`'s `cbs_h265.rs`).  Everything is safe Rust
-//! (`#![forbid(unsafe_code)]` in lib.rs): no raw pointers, no `unsafe`.
+//! The required CBS infrastructure is embedded here, self-contained (the
+//! same pattern as `rustmpeg-codecs-video`'s `cbs_h265.rs`), so this
+//! module does not depend on the crate's `cbs.rs`.  Everything is safe
+//! Rust (`#![forbid(unsafe_code)]` in lib.rs): no raw pointers, no
+//! `unsafe`.
 //!
 //! # Ownership model (differences forced by safe Rust)
 //!
@@ -207,7 +208,7 @@ macro_rules! av_log_verbose {
 /// `uint32_t` range expressions (including `UINT32_MAX`) transcribe
 /// without literal-inference ambiguity.
 pub fn cbs_read_unsigned(
-    ctx: &CodedBitstreamContext,
+    _ctx: &CodedBitstreamContext,
     gbc: &mut GetBitContext,
     width: i32,
     name: &str,
@@ -239,17 +240,17 @@ pub fn cbs_read_unsigned(
 
 /// `ff_cbs_read_simple_unsigned` (cbs.c).
 pub fn cbs_read_simple_unsigned(
-    ctx: &CodedBitstreamContext,
+    _ctx: &CodedBitstreamContext,
     gbc: &mut GetBitContext,
     width: i32,
     name: &str,
 ) -> Result<u32, i32> {
-    cbs_read_unsigned(ctx, gbc, width, name, 0, u32::MAX)
+    cbs_read_unsigned(_ctx, gbc, width, name, 0, u32::MAX)
 }
 
 /// `ff_cbs_write_unsigned` (cbs.c).
 pub fn cbs_write_unsigned(
-    ctx: &CodedBitstreamContext,
+    _ctx: &CodedBitstreamContext,
     pbc: &mut PutBitContext,
     width: i32,
     name: &str,
@@ -281,13 +282,13 @@ pub fn cbs_write_unsigned(
 
 /// `ff_cbs_write_simple_unsigned` (cbs.c).
 pub fn cbs_write_simple_unsigned(
-    ctx: &CodedBitstreamContext,
+    _ctx: &CodedBitstreamContext,
     pbc: &mut PutBitContext,
     width: i32,
     name: &str,
     value: u32,
 ) -> Result<(), i32> {
-    cbs_write_unsigned(ctx, pbc, width, name, value, 0, max_uint_bits(width))
+    cbs_write_unsigned(_ctx, pbc, width, name, value, 0, max_uint_bits(width))
 }
 
 /// `ff_cbs_trace_header` (cbs.c).  Trace output is not ported (see module
@@ -723,15 +724,17 @@ impl ApvContent {
     /// Zero-initialized content for a unit type, or None where C's
     /// `cbs_find_unit_type_desc` returns NULL (AVERROR_ENOSYS).
     fn for_type(type_: u32) -> Option<ApvContent> {
+        // C switches on the uint32_t unit type; the PBU type constants are
+        // u8 in the structs but the case labels are plain ints.
         match type_ {
-            APV_PBU_PRIMARY_FRAME as u32..=APV_PBU_ALPHA_FRAME as u32 => {
-                Some(ApvContent::Frame(APVRawFrame::default()))
-            }
-            APV_PBU_ACCESS_UNIT_INFORMATION as u32 => {
-                Some(ApvContent::AuInfo(APVRawAUInfo::default()))
-            }
-            APV_PBU_METADATA as u32 => Some(ApvContent::Metadata(APVRawMetadata::default())),
-            APV_PBU_FILLER as u32 => Some(ApvContent::Filler(APVRawFiller::default())),
+            // APV_PBU_PRIMARY_FRAME..=APV_PBU_ALPHA_FRAME
+            1..=27 => Some(ApvContent::Frame(APVRawFrame::default())),
+            // APV_PBU_ACCESS_UNIT_INFORMATION
+            65 => Some(ApvContent::AuInfo(APVRawAUInfo::default())),
+            // APV_PBU_METADATA
+            66 => Some(ApvContent::Metadata(APVRawMetadata::default())),
+            // APV_PBU_FILLER
+            67 => Some(ApvContent::Filler(APVRawFiller::default())),
             _ => None,
         }
     }
@@ -1423,11 +1426,12 @@ pub fn cbs_apv_read_tile_header(
     Ok(())
 }
 
-/// `cbs_apv_write_tile_header`.
+/// `cbs_apv_write_tile_header`.  C takes a non-const pointer but the
+/// function never mutates the header; the Rust port takes `&`.
 pub fn cbs_apv_write_tile_header(
     ctx: &mut CodedBitstreamContext,
     rw: &mut PutBitContext,
-    current: &mut APVRawTileHeader,
+    current: &APVRawTileHeader,
     tile_idx: i32,
     tile_size: u32,
 ) -> Result<(), i32> {
@@ -1539,7 +1543,7 @@ pub fn cbs_apv_write_tile(
     tile_idx: i32,
     tile_size: u32,
 ) -> Result<(), i32> {
-    cbs_apv_write_tile_header(ctx, rw, &mut current.tile_header.clone(), tile_idx, tile_size)?;
+    cbs_apv_write_tile_header(ctx, rw, &current.tile_header, tile_idx, tile_size)?;
 
     let num_comp = ctx.priv_data.num_comp;
     let mut data_size: u32 = 0;
@@ -1918,7 +1922,7 @@ pub fn cbs_apv_write_metadata_cll(
 pub fn cbs_apv_read_metadata_filler(
     ctx: &mut CodedBitstreamContext,
     rw: &mut GetBitContext,
-    current: &mut APVRawMetadataFiller,
+    _current: &mut APVRawMetadataFiller,
     payload_size: usize,
 ) -> Result<(), i32> {
     header!(ctx, "Filler Metadata");
@@ -1933,7 +1937,7 @@ pub fn cbs_apv_read_metadata_filler(
 pub fn cbs_apv_write_metadata_filler(
     ctx: &mut CodedBitstreamContext,
     rw: &mut PutBitContext,
-    current: &mut APVRawMetadataFiller,
+    _current: &mut APVRawMetadataFiller,
     payload_size: usize,
 ) -> Result<(), i32> {
     header!(ctx, "Filler Metadata");
@@ -2046,11 +2050,12 @@ pub fn cbs_apv_write_metadata_undefined(
 
     if current.data_size != payload_size {
         // Upstream copy-paste bug: the message prints payload_size - 16
-        // (the user_defined variant) instead of payload_size.  Preserved.
+        // (the user_defined variant) instead of payload_size.  Preserved
+        // (wrapping, exactly like the C size_t subtraction).
         av_log_error!(
             "Write size mismatch: payload {} but expecting {}\n",
             current.data_size,
-            payload_size - 16
+            payload_size.wrapping_sub(16)
         );
         return Err(AVERROR_EINVAL);
     }
@@ -2166,7 +2171,6 @@ pub fn cbs_apv_read_metadata(
             pl.payload_type = pl.payload_type.wrapping_add(255);
             metadata_bytes_left = metadata_bytes_left.wrapping_sub(1);
         }
-        tmp = 0;
         xu!(
             read, ctx, rw, 8, "metadata_payload_type", tmp, 0, 254, 0
         );
@@ -2179,7 +2183,6 @@ pub fn cbs_apv_read_metadata(
             pl.payload_size = pl.payload_size.wrapping_add(255);
             metadata_bytes_left = metadata_bytes_left.wrapping_sub(1);
         }
-        tmp = 0;
         xu!(
             read, ctx, rw, 8, "metadata_payload_size", tmp, 0, 254, 0
         );
@@ -2389,21 +2392,22 @@ fn cbs_apv_read_unit(
     unit: &mut CodedBitstreamUnit,
 ) -> Result<(), i32> {
     // C: init_get_bits(&gbc, unit->data, 8 * unit->data_size) — the
-    // overflow check is part of init_get_bits.
+    // overflow check is part of init_get_bits.  (The reader is set up
+    // after alloc_unit_content so the safe borrow checker sees no
+    // overlapping borrows; init_get_bits has no side effects.)
     let bit_size = 8u64.wrapping_mul(unit.data_size as u64) as i32;
     if bit_size >= i32::MAX - 512 || bit_size < 0 {
         return Err(AVERROR_INVALIDDATA);
     }
-    let mut gbc = GetBitContext::init_get_bits(&unit.data);
 
     ff_cbs_alloc_unit_content(ctx, unit)?;
 
+    let mut gbc = GetBitContext::init_get_bits(&unit.data);
+
     match unit.r#type {
-        APV_PBU_PRIMARY_FRAME
-        | APV_PBU_NON_PRIMARY_FRAME
-        | APV_PBU_PREVIEW_FRAME
-        | APV_PBU_DEPTH_FRAME
-        | APV_PBU_ALPHA_FRAME => {
+        // APV_PBU_PRIMARY_FRAME | APV_PBU_NON_PRIMARY_FRAME |
+        // APV_PBU_PREVIEW_FRAME | APV_PBU_DEPTH_FRAME | APV_PBU_ALPHA_FRAME
+        1 | 2 | 25 | 26 | 27 => {
             let ApvContent::Frame(frame) = unit
                 .content
                 .as_mut()
@@ -2419,7 +2423,8 @@ fn cbs_apv_read_unit(
             // lifetime-extension reference is not needed and stays None.
             frame.tile_data_ref = None;
         }
-        APV_PBU_ACCESS_UNIT_INFORMATION => {
+        // APV_PBU_ACCESS_UNIT_INFORMATION
+        65 => {
             let ApvContent::AuInfo(au_info) = unit
                 .content
                 .as_mut()
@@ -2429,7 +2434,8 @@ fn cbs_apv_read_unit(
             };
             cbs_apv_read_au_info(ctx, &mut gbc, au_info)?;
         }
-        APV_PBU_METADATA => {
+        // APV_PBU_METADATA
+        66 => {
             let ApvContent::Metadata(md) = unit
                 .content
                 .as_mut()
@@ -2439,7 +2445,8 @@ fn cbs_apv_read_unit(
             };
             cbs_apv_read_metadata(ctx, &mut gbc, md)?;
         }
-        APV_PBU_FILLER => {
+        // APV_PBU_FILLER
+        67 => {
             let ApvContent::Filler(filler) = unit
                 .content
                 .as_mut()
@@ -2462,11 +2469,9 @@ fn cbs_apv_write_unit(
     pbc: &mut PutBitContext,
 ) -> Result<(), i32> {
     match unit.r#type {
-        APV_PBU_PRIMARY_FRAME
-        | APV_PBU_NON_PRIMARY_FRAME
-        | APV_PBU_PREVIEW_FRAME
-        | APV_PBU_DEPTH_FRAME
-        | APV_PBU_ALPHA_FRAME => {
+        // APV_PBU_PRIMARY_FRAME | APV_PBU_NON_PRIMARY_FRAME |
+        // APV_PBU_PREVIEW_FRAME | APV_PBU_DEPTH_FRAME | APV_PBU_ALPHA_FRAME
+        1 | 2 | 25 | 26 | 27 => {
             let ApvContent::Frame(frame) = unit
                 .content
                 .as_mut()
@@ -2476,7 +2481,8 @@ fn cbs_apv_write_unit(
             };
             cbs_apv_write_frame(ctx, pbc, frame)?;
         }
-        APV_PBU_ACCESS_UNIT_INFORMATION => {
+        // APV_PBU_ACCESS_UNIT_INFORMATION
+        65 => {
             let ApvContent::AuInfo(au_info) = unit
                 .content
                 .as_mut()
@@ -2486,7 +2492,8 @@ fn cbs_apv_write_unit(
             };
             cbs_apv_write_au_info(ctx, pbc, au_info)?;
         }
-        APV_PBU_METADATA => {
+        // APV_PBU_METADATA
+        66 => {
             let ApvContent::Metadata(md) = unit
                 .content
                 .as_mut()
@@ -2496,7 +2503,8 @@ fn cbs_apv_write_unit(
             };
             cbs_apv_write_metadata(ctx, pbc, md)?;
         }
-        APV_PBU_FILLER => {
+        // APV_PBU_FILLER
+        67 => {
             let ApvContent::Filler(filler) = unit
                 .content
                 .as_mut()
@@ -2807,19 +2815,6 @@ mod tests {
             .collect()
     }
 
-    /// Read one PBU from a fragment built by `ff_cbs_read_packet`.
-    fn read_units(data: &[u8]) -> (CodedBitstreamContext, CodedBitstreamFragment) {
-        let mut ctx = ff_cbs_init_apv();
-        let mut frag = CodedBitstreamFragment::default();
-        ff_cbs_read_packet(&mut ctx, &mut frag, data).expect("read packet");
-        (ctx, frag)
-    }
-
-    fn roundtrip(data: &[u8]) -> Vec<u8> {
-        let (mut ctx, mut frag) = read_units(data);
-        ff_cbs_write_packet(&mut ctx, &mut frag).expect("write packet")
-    }
-
     #[test]
     fn max_bits_helpers() {
         assert_eq!(max_uint_bits(1), 1);
@@ -2865,14 +2860,32 @@ mod tests {
         // 512/16 = 32 MBs wide, 256/16 = 16 MBs high; 16x8 MB tiles -> 2x2.
         assert_eq!(ctx.priv_data.num_tiles, 4);
 
-        // Single 20x20 tile grid cap.
+        // 1x1 MB tiles on a 20x16 MB frame -> the 20x20 grid cap (320
+        // tiles) is reached exactly.
+        let fi = APVRawFrameInfo {
+            frame_width: 320,
+            frame_height: 256,
+            ..Default::default()
+        };
         let ti = APVRawTileInfo {
             tile_width_in_mbs: 1,
             tile_height_in_mbs: 1,
             ..Default::default()
         };
         cbs_apv_derive_tile_info(&mut ctx, &fi, &ti).unwrap();
-        assert_eq!(ctx.priv_data.num_tiles, 32 * 16);
+        assert_eq!(ctx.priv_data.num_tiles, 20 * 16);
+
+        // 32 tile columns > APV_MAX_TILE_COLS: C av_assert0 aborts, the
+        // port rejects.
+        let fi = APVRawFrameInfo {
+            frame_width: 512,
+            frame_height: 256,
+            ..Default::default()
+        };
+        assert_eq!(
+            cbs_apv_derive_tile_info(&mut ctx, &fi, &ti),
+            Err(AVERROR_INVALIDDATA)
+        );
 
         // Zero tile width: C would SIGFPE, the port rejects.
         let ti = APVRawTileInfo {
@@ -2906,15 +2919,15 @@ mod tests {
 
     #[test]
     fn frame_info_roundtrip() {
-        // profile=33, level=30, band=8, width=64, height=48, 422, 10-bit
-        let bytes = hex("211e40000040000030220000000000");
+        // profile=33, level=30, band=2, width=64, height=48, 422, 10-bit
+        let bytes = hex("211e40000040000030220000");
         let mut ctx = ff_cbs_init_apv();
         let mut gbc = GetBitContext::init_get_bits(&bytes);
         let mut fi = APVRawFrameInfo::default();
         cbs_apv_read_frame_info(&mut ctx, &mut gbc, &mut fi).unwrap();
         assert_eq!(fi.profile_idc, 33);
         assert_eq!(fi.level_idc, 30);
-        assert_eq!(fi.band_idc, 8);
+        assert_eq!(fi.band_idc, 2);
         assert_eq!(fi.reserved_zero_5bits, 0);
         assert_eq!(fi.frame_width, 64);
         assert_eq!(fi.frame_height, 48);
@@ -2931,7 +2944,7 @@ mod tests {
     #[test]
     fn frame_info_rejects_420() {
         // chroma_format_idc = 1 (4:2:0) is not allowed.
-        let bytes = hex("211e40000040000030120000000000");
+        let bytes = hex("211e40000040000030120000");
         let mut ctx = ff_cbs_init_apv();
         let mut gbc = GetBitContext::init_get_bits(&bytes);
         let mut fi = APVRawFrameInfo::default();
@@ -2943,9 +2956,10 @@ mod tests {
 
     #[test]
     fn metadata_mdcv_roundtrip() {
-        // MDCV payload: 3x (x,y) u16, white point u16 x2, max/min lum u32.
+        // MDCV payload: 3x (x,y) u16, white point u16 x2, max/min lum u32
+        // = 24 bytes.
         let payload = hex(
-            "0000000000000000000000000000000000000000000000000000000000000000",
+            "000000000000000000000000000000000000000000000000",
         );
         let mut ctx = ff_cbs_init_apv();
         let mut gbc = GetBitContext::init_get_bits(&payload);
@@ -2989,9 +3003,7 @@ mod tests {
     fn au_info_roundtrip() {
         // num_frames=1, pbu_type=1, group_id=1, reserved=0, then a
         // 64x48 422 10-bit frame_info, then reserved_zero_8bits_2.
-        let bytes = hex(
-            "0001010100211e40000040000030220000000000",
-        );
+        let bytes = hex("0001010100211e4000004000003022000000");
         let mut ctx = ff_cbs_init_apv();
         let mut gbc = GetBitContext::init_get_bits(&bytes);
         let mut au = APVRawAUInfo::default();
@@ -3013,7 +3025,7 @@ mod tests {
         frag.data = hex("deadbeef00000008");
         frag.data_size = frag.data.len();
         assert_eq!(
-            FF_CBS_TYPE_APV.split_fragment(&mut ctx, &mut frag, false),
+            (FF_CBS_TYPE_APV.split_fragment)(&mut ctx, &mut frag, false),
             Err(AVERROR_INVALIDDATA)
         );
     }
@@ -3025,22 +3037,22 @@ mod tests {
         // header=true: extradata fragments are ignored.
         frag.data = hex("deadbeef");
         frag.data_size = frag.data.len();
-        FF_CBS_TYPE_APV
-            .split_fragment(&mut ctx, &mut frag, true)
+        (FF_CBS_TYPE_APV
+            .split_fragment)(&mut ctx, &mut frag, true)
             .unwrap();
         assert!(frag.units.is_empty());
         // empty: ignored.
         frag.data.clear();
         frag.data_size = 0;
-        FF_CBS_TYPE_APV
-            .split_fragment(&mut ctx, &mut frag, false)
+        (FF_CBS_TYPE_APV
+            .split_fragment)(&mut ctx, &mut frag, false)
             .unwrap();
         assert!(frag.units.is_empty());
         // < 4 bytes: invalid.
-        frag.data = hex("aPv");
+        frag.data = hex("615076");
         frag.data_size = frag.data.len();
         assert_eq!(
-            FF_CBS_TYPE_APV.split_fragment(&mut ctx, &mut frag, false),
+            (FF_CBS_TYPE_APV.split_fragment)(&mut ctx, &mut frag, false),
             Err(AVERROR_INVALIDDATA)
         );
     }
@@ -3053,7 +3065,7 @@ mod tests {
         frag.data = hex("6150763100000008");
         frag.data_size = frag.data.len();
         assert_eq!(
-            FF_CBS_TYPE_APV.split_fragment(&mut ctx, &mut frag, false),
+            (FF_CBS_TYPE_APV.split_fragment)(&mut ctx, &mut frag, false),
             Err(AVERROR_INVALIDDATA)
         );
 
@@ -3062,7 +3074,7 @@ mod tests {
         frag.data = hex("615076310000000400000000");
         frag.data_size = frag.data.len();
         assert_eq!(
-            FF_CBS_TYPE_APV.split_fragment(&mut ctx, &mut frag, false),
+            (FF_CBS_TYPE_APV.split_fragment)(&mut ctx, &mut frag, false),
             Err(AVERROR_INVALIDDATA)
         );
 
@@ -3071,7 +3083,7 @@ mod tests {
         frag.data = hex("615076310000001000000000");
         frag.data_size = frag.data.len();
         assert_eq!(
-            FF_CBS_TYPE_APV.split_fragment(&mut ctx, &mut frag, false),
+            (FF_CBS_TYPE_APV.split_fragment)(&mut ctx, &mut frag, false),
             Err(AVERROR_INVALIDDATA)
         );
     }
@@ -3084,7 +3096,7 @@ mod tests {
         unit.data = vec![0u8; 8];
         unit.data_size = 8;
         assert_eq!(
-            FF_CBS_TYPE_APV.read_unit(&mut ctx, &mut unit),
+            (FF_CBS_TYPE_APV.read_unit)(&mut ctx, &mut unit),
             Err(AVERROR_ENOSYS)
         );
     }
@@ -3133,8 +3145,8 @@ mod tests {
         let mut th = APVRawTileHeader {
             tile_header_size: 20,
             tile_index: 0,
-            tile_data_size: [10, 10, 10],
-            tile_qp: [20, 20, 20],
+            tile_data_size: [10, 10, 10, 0],
+            tile_qp: [20, 20, 20, 0],
             reserved_zero_8bits: 0,
         };
         cbs_apv_write_tile_header(&mut ctx, &mut pb, &mut th, 0, 50).unwrap();
