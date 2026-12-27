@@ -5804,7 +5804,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337 (Ling):  h2645_parse.rs (ff_h2645_extract_rbsp/packet_split). oracle_fmtcore17 5 tests; crate exit 0. crate exit 0."
   },
   {
    "c_file": "libavcodec/h2645_sei.c",
@@ -22769,7 +22769,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337 (Ling):  dv.rs (AVDVProfile, dv_extract_*, avpriv_dv_init_demux). oracle_fmtcore17 5 tests; crate exit 0. crate exit 0."
   },
   {
    "c_file": "libavformat/dvbsub.c",
@@ -24398,7 +24398,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337 (Ling):  mpegps.rs (mpegps_probe, check_pes, ff_parse_pes_pts). crate exit 0."
   },
   {
    "c_file": "libavformat/mpeg4audio_sample_rates.c",
@@ -25424,7 +25424,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337 (Ling):  rtpdec.rs (RTPDemuxContext, ff_rtp_parse_*). crate exit 0."
   },
   {
    "c_file": "libavformat/rtpdec_ac3.c",
@@ -25685,7 +25685,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337 (Ling):  rtpenc.rs (RTPMuxContext, ff_rtp_send_*). crate exit 0."
   },
   {
    "c_file": "libavformat/rtpenc_aac.c",
@@ -34199,7 +34199,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": "assembly kernel -> std::arch intrinsics"
+   "notes": "assembly kernel -> std::arch intrinsics wave-337 (Ling):  imdct36.rs (36-point IMDCT; upstream asm NOT bit-exact with C ~46% - port vectorizes C operation order). oracle_simd_imdct36 4 tests + gcc C oracle; crate exit 0. crate exit 0."
   },
   {
    "c_file": "libavcodec/x86/jpeg2000dsp.asm",
