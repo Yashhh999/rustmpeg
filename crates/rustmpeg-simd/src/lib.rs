@@ -45,6 +45,30 @@ pub mod vc1dsp_mc;
 pub mod h263_loopfilter;
 pub mod diracdsp;
 pub mod dirac_dwt;
+pub mod proresdsp;
+pub mod jpeg2000dsp;
+pub mod rv34dsp;
+pub mod rv40dsp;
+pub mod xvididct;
+pub mod v210;
+pub mod mlpdsp;
+pub mod opusdsp;
+pub mod synth_filter;
+pub mod imdct36;
+pub mod dnxhdenc;
+pub mod bitpacked;
+pub mod v210enc;
+pub mod cavsidct;
+pub mod cavs_qpel;
+pub mod snowdsp;
+pub mod vp6dsp;
+pub mod vp8dsp;
+pub mod h264dsp;
+pub mod h264qpel;
+pub mod h264intrapred;
+pub mod h264deblock;
+pub mod h264weight;
+pub mod vorbisdsp;
 
 pub use blockdsp::{
     clear_block, clear_block_scalar, clear_blocks, clear_blocks_scalar, fill_block_tab_16,
