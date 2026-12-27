@@ -22121,7 +22121,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-338 (Ling): astcenc.rs (AstcMuxer, ff_astc_muxer). oracle_raw_astcenc 6 tests + 10 unit tests + 2 real ffmpeg fixtures; crate exit 0."
   },
   {
    "c_file": "libavformat/astdec.c",
