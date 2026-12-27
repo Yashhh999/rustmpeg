@@ -2526,9 +2526,9 @@
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
    "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": " wave-338 (Ling): av1_parser.rs (av1_parser_parse, cbs_av1 split/read). oracle_video_av1_parser 11 tests + 15 unit tests; crate exit 0."
   },
   {
    "c_file": "libavcodec/av1dec.c",
@@ -2645,7 +2645,7 @@
    "rust_module": null,
    "status": "DONE",
    "oracle": "PASS",
-   "notes": " wave-338 (Ling): bgmc.rs (ff_bgmc_decode_init/end/decode, CF_TABLES_1/2/3, LUT). oracle_video_bgmc 7 tests + 8 unit tests + gcc C oracle 68 cases; crate exit 0."
+   "notes": " wave-338 (Ling): bgmc.rs (ff_bgmc_decode_init/end/decode, CF_TABLES_1/2/3, LUT). oracle_video_bgmc 7 tests + 8 unit tests + gcc C oracle 68 cases; crate exit 0. wave-338 (Ling): bgmc.rs (ff_bgmc_decode_init/end/decode, CF_TABLES). oracle_video_bgmc 7 tests + 8 unit tests + gcc C oracle 68 cases; crate exit 0."
   },
   {
    "c_file": "libavcodec/bink.c",
@@ -3489,9 +3489,9 @@
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
    "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": " wave-338 (Ling): cbs.rs (CbsRw trait, NAL split, SEI, fragment API). oracle_video_cbs tests; crate exit 0."
   },
   {
    "c_file": "libavcodec/cbs_apv.c",
@@ -3534,9 +3534,9 @@
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
    "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": " wave-338 (Ling): cbs_bsf.rs (ff_cbs_bsf_generic_filter/init/close + cbs.c subset). oracle_video_cbs_bsf 28 tests + 6 unit tests; crate exit 0."
   },
   {
    "c_file": "libavcodec/cbs_h264.c",
@@ -4119,9 +4119,9 @@
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
    "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": " wave-337 (Ling): dca_lbr.rs/dca_xll.rs/dca_ext_tables.rs (DTS Express + DTS-HD MA, integrated into DcaDecoder). oracle_audio27 13 tests + 845 crate tests; crate exit 0."
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": " wave-337 (Ling): dca_lbr.rs/dca_xll.rs/dca_ext_tables.rs (DTS Express + DTS-HD MA, integrated into DcaDecoder). oracle_audio27 13 tests + 845 crate tests; crate exit 0. wave-338 (Ling): dca_lbr.rs (DTS Express LBR decoder, 3109 lines). oracle_video_dca_lbr 16 tests + 3 unit tests, sample-exact; crate exit 0."
   },
   {
    "c_file": "libavcodec/dca_parser.c",
@@ -9501,9 +9501,9 @@
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
    "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": " wave-338 (Ling): mpegvideo_parser.rs (mpeg1_find_frame_end, extract_headers, MpegVideoParser). oracle_video_mpegvideo_parser 2 tests + 15 unit tests + gcc C oracle; crate exit 0."
   },
   {
    "c_file": "libavcodec/mpegvideo_unquantize.c",
