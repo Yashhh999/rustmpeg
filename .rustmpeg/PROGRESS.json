@@ -22310,7 +22310,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-338 (Ling): bink.rs (BinkDemuxer, ff_bink_demuxer, Bink1/Bink2/SMUS). oracle_raw_bink 5 tests + 6 unit tests + 15 fixtures; crate exit 0."
   },
   {
    "c_file": "libavformat/binka.c",
