@@ -13859,7 +13859,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337 (Ling): vorbisdsp.rs (vorbis_inverse_coupling scalar/SSE2/AVX2; C-exact select formulation - upstream asm diverges on -0.0). oracle_simd_vorbisdsp 13 tests + real-asm differential 9800 cases; crate exit 0 (803 tests)."
   },
   {
    "c_file": "libavcodec/vorbisenc.c",
@@ -34505,7 +34505,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": "assembly kernel -> std::arch intrinsics"
+   "notes": "assembly kernel -> std::arch intrinsics wave-337 (Ling): vorbisdsp.rs (vorbis_inverse_coupling scalar/SSE2/AVX2; C-exact select formulation - upstream asm diverges on -0.0). oracle_simd_vorbisdsp 13 tests + real-asm differential 9800 cases; crate exit 0 (803 tests)."
   },
   {
    "c_file": "libavcodec/x86/vp3dsp.asm",
