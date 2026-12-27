@@ -21959,7 +21959,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-338 (Ling): apngenc.rs (ApngMuxer, apng_find_chunk/apng_write_chunk, acTL patch). oracle_raw_apngenc 4 tests + 12 unit tests + 12 fixtures; crate exit 0."
   },
   {
    "c_file": "libavformat/aptxdec.c",
@@ -22328,7 +22328,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-338 (Ling): bintext.rs (bin/xbin/adf/idf demuxers, BinDemuxState). oracle_raw_bintext 3 tests + 12 unit tests + 7 fixtures; crate exit 0."
   },
   {
    "c_file": "libavformat/bit.c",
