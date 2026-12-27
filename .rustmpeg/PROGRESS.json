@@ -9287,7 +9287,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-338 (Ling): mpeg_er.rs (set_erpic, ff_mpeg_er_frame_start, mpeg_er_decode_mb, ff_mpeg_er_init + error_resilience/me_cmp/mpegvideo_dec/mpegvideo_motion dependency ports). oracle_video_mpeg_er 15 tests + 20 unit tests; crate exit 0."
   },
   {
    "c_file": "libavcodec/mpegaudio.c",
@@ -14102,7 +14102,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-338 (Ling): vp9prob.rs (adapt_prob, ff_vp9_adapt_probs, FF_INVERSE/fastdiv). oracle_video_vp9prob 5 tests + 3 unit tests + gcc C oracle 1163 vectors/56 scenarios; crate exit 0."
   },
   {
    "c_file": "libavcodec/vp9recon.c",
@@ -27872,7 +27872,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-338 (Ling): hwcontext_drm.rs (drm_device_free/create, drm_get_buffer, drm_map/unmap_frame, transfer, ff_hwcontext_type_drm). oracle_util_hwcontext_drm 24 tests + 23 unit tests + gcc C oracle; crate exit 0."
   },
   {
    "c_file": "libavutil/hwcontext_dxva2.c",
