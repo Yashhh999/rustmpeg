@@ -21662,7 +21662,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-338 (Ling): a64.rs (A64Muxer, ff_a64_muxer). oracle_raw_a64 4 tests + 12 unit tests + 7 fixtures; crate exit 0."
   },
   {
    "c_file": "libavformat/aacdec.c",
@@ -22373,7 +22373,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-338 (Ling): bonk.rs (BonkDemuxer + ID3v2 subset). oracle_raw_bonk 1 test + 24 unit tests + 11 fixtures; crate exit 0."
   },
   {
    "c_file": "libavformat/brstm.c",
