@@ -25271,7 +25271,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337 (Ling): rm.rs/rmdec.rs/rmenc.rs (RealMedia demux+mux, RDT/IVR stubs). oracle_raw_rm 3 tests + 19 unit tests + 9 fixtures; byte-identical remux; crate exit 0."
   },
   {
    "c_file": "libavformat/rmdec.c",
@@ -25280,7 +25280,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337 (Ling): rm.rs/rmdec.rs/rmenc.rs (RealMedia demux+mux, RDT/IVR stubs). oracle_raw_rm 3 tests + 19 unit tests + 9 fixtures; byte-identical remux; crate exit 0."
   },
   {
    "c_file": "libavformat/rmenc.c",
@@ -25289,7 +25289,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337 (Ling): rm.rs/rmdec.rs/rmenc.rs (RealMedia demux+mux, RDT/IVR stubs). oracle_raw_rm 3 tests + 19 unit tests + 9 fixtures; byte-identical remux; crate exit 0."
   },
   {
    "c_file": "libavformat/rmsipr.c",
