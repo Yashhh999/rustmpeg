@@ -22508,7 +22508,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-338 (Ling): codec2.rs (Codec2Demuxer/Codec2RawDemuxer/Codec2Muxer + codec2utils.h). oracle_raw_codec2 5 tests + 11 unit tests + 15 fixtures; crate exit 0."
   },
   {
    "c_file": "libavformat/codecstring.c",
