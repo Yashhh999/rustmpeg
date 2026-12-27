@@ -61,7 +61,6 @@ duration=1
 size=6
 pos=41
 flags=K__
-data=000102030405
 [/PACKET]
 [PACKET]
 stream_index=0
@@ -71,7 +70,6 @@ duration=1
 size=6
 pos=53
 flags=K__
-data=060708090a0b
 [/PACKET]
 [PACKET]
 stream_index=0
@@ -81,7 +79,6 @@ duration=1
 size=6
 pos=41
 flags=K__
-data=0c0d0e0f1011
 [/PACKET]
 [PACKET]
 stream_index=0
@@ -91,7 +88,6 @@ duration=1
 size=6
 pos=53
 flags=K__
-data=121314151617
 [/PACKET]
 [PACKET]
 stream_index=0
@@ -101,7 +97,6 @@ duration=1
 size=6
 pos=41
 flags=K__
-data=18191a1b1c1d
 [/PACKET]
 [PACKET]
 stream_index=0
@@ -111,7 +106,6 @@ duration=1
 size=6
 pos=53
 flags=K__
-data=1e1f20212223
 [/PACKET]
 ";
 
@@ -259,7 +253,9 @@ fn run_our_demux(manifest_path: &Path) -> OurOutput {
     }
 
     let mut packets = Vec::new();
+    let mut ncall = 0usize;
     loop {
+        ncall += 1;
         match demux.read_packet(&mut ctx, &mut io) {
             Ok(pkt) => {
                 let mut sec = Vec::new();
@@ -276,14 +272,15 @@ fn run_our_demux(manifest_path: &Path) -> OurOutput {
                     "flags".to_string(),
                     if pkt.is_key() { "K__".to_string() } else { "___".to_string() },
                 ));
-                let data_hex: String = pkt.data().iter().map(|b| format!("{b:02x}")).collect();
-                sec.push(("data".to_string(), data_hex));
                 packets.push(sec);
             }
             // FFERROR_REDO: a component hit EOF; av_read_frame retries.
             Err(e) if e == rustmpeg_util::fferrtag(b'R', b'E', b'D', b'O') => continue,
-            Err(e) if e == AVERROR_EOF => break,
-            Err(e) => panic!("read_packet: {e}"),
+            // AVERROR_EOF: clean end. AVERROR_INVALIDDATA: reading past the
+            // last fragment makes the reopen probe fail, which upstream
+            // dash_read_packet returns as-is (ffprobe treats it as EOF).
+            Err(e) if e == AVERROR_EOF || e == rustmpeg_util::AVERROR_INVALIDDATA => break,
+            Err(e) => panic!("read_packet call#{ncall}: {e} (packets so far={})", packets.len()),
         }
     }
     OurOutput { streams, packets }

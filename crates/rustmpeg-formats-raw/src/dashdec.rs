@@ -66,6 +66,15 @@
 //!   `FFStream.need_parsing` and the LCEVC stream-group copying are not
 //!   modelled (no local counterpart); `nested_io_open` (external file opens
 //!   from a fragment) is not modelled.
+//! * **Past-the-end reads**: `calc_max_seg_no` for a `SegmentTemplate` uses
+//!   `av_rescale_rnd(1, media_presentation_duration * timescale, duration,
+//!   AV_ROUND_UP)`, so a 3 s / 1 s manifest yields `last_seq_no = 3` (four
+//!   sequence numbers, the last of which has no file). Reading past the last
+//!   fragment makes `read_data`'s `get_current_fragment` return NULL and the
+//!   reopen probe fail; `dash_read_packet` returns that reopen error
+//!   (`AVERROR_INVALIDDATA`) verbatim, exactly like upstream (ffprobe treats
+//!   it as EOF). The `n_open_failures`/`max_reload` retry loop in `read_data`
+//!   is kept literally.
 //! * **cenc**: `cenc_decryption_key`/`cenc_decryption_keys` are stored as
 //!   options but the `decryption_key`/`decryption_keys` fragment options are
 //!   not forwarded (no cenc support in the local demuxers).
@@ -419,14 +428,12 @@ fn xml_decode_entities(s: &str) -> Option<String> {
 /// `xmlReadMemory(buf, len, url, NULL, 0)` (well-formedness-strict subset).
 /// Returns the document arena or `AVERROR_INVALIDDATA`.
 fn xml_read_memory(src: &[u8]) -> Result<XmlDoc, i32> {
-    eprintln!("DBG xml_read_memory: len={}", src.len());
     let mut p = XmlParser {
         doc: XmlDoc::default(),
         src,
         pos: 0,
     };
     p.parse()?;
-    eprintln!("DBG xml_read_memory: parse ok, nodes={}", p.doc.nodes.len());
     Ok(p.doc)
 }
 
@@ -636,8 +643,10 @@ impl<'a> XmlParser<'a> {
                 let end = find_subslice(rest, b"?>").ok_or(AVERROR_INVALIDDATA)?;
                 self.pos += 2 + end + 2;
             } else if self.peek() == Some(b'<') {
-                let child = self.parse_element(Some(id))?;
-                self.doc.nodes[id].children.push(child);
+                // parse_element links the child into the parent's children
+                // itself (the `parent` argument); pushing the return value here
+                // too would duplicate every element child.
+                let _child = self.parse_element(Some(id))?;
             } else {
                 // text run
                 let start = self.pos;
@@ -1178,16 +1187,18 @@ fn ishttp(url: &str) -> bool {
 
 /// `add_url_size()` (dashdec.c).
 fn add_url_size(url_size: &mut i32, len: u64) -> i32 {
-    let cur = *url_size as u64;
-    if len > i32::MAX as u64 - 0x3F - cur {
+    // C: `if (len > INT_MAX - 0x3F - *url_size) return AVERROR(ERANGE);`
+    // The int RHS is converted to uint64_t (wraps to a huge value when
+    // negative), so a large *url_size never triggers this check.
+    let rhs = (i32::MAX as u64)
+        .wrapping_sub(0x3F)
+        .wrapping_sub(*url_size as u64);
+    if len > rhs {
         return AVERROR_ERANGE;
     }
-    // FFALIGN(*url_size + len, 64)
-    let new_size = cur + len;
+    // *url_size = FFALIGN(*url_size + len, 64) (int truncation, like C).
+    let new_size = (*url_size as u64).wrapping_add(len);
     let aligned = (new_size + 63) & !63;
-    if aligned > i32::MAX as u64 {
-        return AVERROR_ERANGE;
-    }
     *url_size = aligned as i32;
     0
 }
@@ -1791,11 +1802,8 @@ fn get_val_from_nodes_tab(doc: &XmlDoc, nodes: &[usize], attrname: &str) -> Opti
 /// `find_child_node_by_name()` (dashdec.c).
 fn find_child_node_by_name(doc: &XmlDoc, rootnode: Option<usize>, nodename: &str) -> Option<usize> {
     let mut node = rootnode?;
-    eprintln!("DBG find_child_node_by_name({nodename}): root={node}");
     node = doc.xml_first_element_child(node)?;
-    eprintln!("DBG find_child_node_by_name: first child={node}");
     loop {
-        eprintln!("DBG find_child_node_by_name: check node={} name={}", node, doc.nodes[node].name);
         if av_strcasecmp(&doc.nodes[node].name, nodename) == 0 {
             return Some(node);
         }
@@ -2210,7 +2218,6 @@ fn parse_manifest_representation(
     adaptionset_segmentlist_node: Option<usize>,
     adaptionset_supplementalproperty_node: Option<usize>,
 ) -> i32 {
-    eprintln!("DBG parse_manifest_representation({node}): start");
     let mut ret: i32 = 0;
     let representation_node = node;
     let mut type_ = AVMEDIA_TYPE_UNKNOWN;
@@ -2227,7 +2234,6 @@ fn parse_manifest_representation(
     if type_ == AVMEDIA_TYPE_UNKNOWN {
         type_ = get_content_type(doc, adaptionset_node);
     }
-    eprintln!("DBG parse_manifest_representation: type={type_}");
     if type_ != AVMEDIA_TYPE_VIDEO
         && type_ != AVMEDIA_TYPE_AUDIO
         && type_ != AVMEDIA_TYPE_SUBTITLE
@@ -2266,7 +2272,6 @@ fn parse_manifest_representation(
     ];
 
     ret = resolve_content_path(doc, url, &mut c.max_url_size, &baseurl_nodes, 4);
-    eprintln!("DBG parse_manifest_representation: resolve_content_path ret={ret}");
     if ret <= 0 {
         return ret;
     }
@@ -2507,10 +2512,8 @@ fn parse_manifest_adaptationset(
     }
 
     let mut node = doc.xml_first_element_child(adaptionset_node);
-    eprintln!("DBG parse_manifest_adaptationset({adaptionset_node}): loop start first={:?}", node);
     while let Some(n) = node {
         let name = doc.nodes[n].name.clone();
-        eprintln!("DBG parse_manifest_adaptationset: node {} name={}", n, name);
         if av_strcasecmp(&name, "SegmentTemplate") == 0 {
             fragment_template_node = Some(n);
         } else if av_strcasecmp(&name, "ContentComponent") == 0 {
@@ -2522,7 +2525,6 @@ fn parse_manifest_adaptationset(
         } else if av_strcasecmp(&name, "SupplementalProperty") == 0 {
             adaptionset_supplementalproperty_node = Some(n);
         } else if av_strcasecmp(&name, "Representation") == 0 {
-            eprintln!("DBG parse_manifest_adaptationset: -> representation({n})");
             ret = parse_manifest_representation(
                 doc,
                 c,
@@ -2539,7 +2541,6 @@ fn parse_manifest_adaptationset(
                 adaptionset_segmentlist_node,
                 adaptionset_supplementalproperty_node,
             );
-            eprintln!("DBG parse_manifest_adaptationset: <- representation ret={ret}");
             if ret < 0 {
                 break;
             }
@@ -2630,7 +2631,6 @@ fn parse_manifest(
 
     let mut data: Vec<u8> = Vec::new();
     ret = read_manifest_all(io, &mut data);
-    eprintln!("DBG parse_manifest: read_manifest_all ret={ret} len={}", data.len());
     if ret < 0 {
         // "Unable to read to manifest '%s'"
         if close_in {
@@ -2656,7 +2656,6 @@ fn parse_manifest(
             return AVERROR_INVALIDDATA;
         }
     };
-    eprintln!("DBG parse_manifest: xml_read_memory ok, nodes={}", doc.nodes.len());
 
     let root_element = doc.root;
     let mut node = root_element;
@@ -2677,7 +2676,6 @@ fn parse_manifest(
         }
         return AVERROR_INVALIDDATA;
     }
-    eprintln!("DBG parse_manifest: root ok, name={}", doc.nodes[root].name);
 
     let val = doc.xml_get_prop(root, "type");
     let Some(val) = val else {
@@ -2687,7 +2685,6 @@ fn parse_manifest(
         }
         return AVERROR_INVALIDDATA;
     };
-    eprintln!("DBG parse_manifest: type={}", val);
     if av_strcasecmp(&val, "dynamic") == 0 {
         c.is_live = true;
     }
@@ -2696,7 +2693,6 @@ fn parse_manifest(
     for attr in &doc.nodes[root].attrs {
         let name = attr.name.clone();
         let val = attr.value.clone();
-        eprintln!("DBG parse_manifest: mpd attr {}={}", name, val);
         if av_strcasecmp(&name, "availabilityStartTime") == 0 {
             c.availability_start_time = get_utc_date_time_insec(&val);
         } else if av_strcasecmp(&name, "availabilityEndTime") == 0 {
@@ -2716,24 +2712,19 @@ fn parse_manifest(
         }
     }
 
-    eprintln!("DBG parse_manifest: -> find_child_node_by_name BaseURL");
     let tmp_node = find_child_node_by_name(&doc, Some(root), "BaseURL");
-    eprintln!("DBG parse_manifest: <- find_child_node_by_name BaseURL = {:?}", tmp_node);
     let mpd_baseurl_node: usize = match tmp_node {
         Some(t) => doc.xml_copy_node(t),
         None => doc.xml_new_node("BaseURL"),
     };
-    eprintln!("DBG parse_manifest: mpd_baseurl_node={mpd_baseurl_node}");
 
     // at now we can handle only one period, with the longest duration
     let mut period_node: Option<usize> = None;
     let mut period_duration_sec: u32 = 0;
     let mut period_start_sec: u32 = 0;
     node = doc.xml_first_element_child(root);
-    eprintln!("DBG parse_manifest: period loop start, first child={:?}", node);
     while let Some(n) = node {
         let name = doc.nodes[n].name.clone();
-        eprintln!("DBG parse_manifest: period-loop node {} name={}", n, name);
         if av_strcasecmp(&name, "Period") == 0 {
             period_duration_sec = 0;
             period_start_sec = 0;
@@ -2771,10 +2762,8 @@ fn parse_manifest(
     let mut period_segmenttemplate_node: Option<usize> = None;
     let mut period_segmentlist_node: Option<usize> = None;
     let mut adaptionset_node = doc.xml_first_element_child(period_node);
-    eprintln!("DBG parse_manifest: adaptionset loop start, first={:?}", adaptionset_node);
     while let Some(an) = adaptionset_node {
         let name = doc.nodes[an].name.clone();
-        eprintln!("DBG parse_manifest: adaptionset-loop node {} name={}", an, name);
         if av_strcasecmp(&name, "BaseURL") == 0 {
             period_baseurl_node = Some(an);
         } else if av_strcasecmp(&name, "SegmentTemplate") == 0 {
@@ -2782,7 +2771,6 @@ fn parse_manifest(
         } else if av_strcasecmp(&name, "SegmentList") == 0 {
             period_segmentlist_node = Some(an);
         } else if av_strcasecmp(&name, "AdaptationSet") == 0 {
-            eprintln!("DBG parse_manifest: -> parse_manifest_adaptationset({})", an);
             ret = parse_manifest_adaptationset(
                 &mut doc,
                 c,
@@ -2793,7 +2781,6 @@ fn parse_manifest(
                 period_segmenttemplate_node,
                 period_segmentlist_node,
             );
-            eprintln!("DBG parse_manifest: <- parse_manifest_adaptationset ret={ret}");
         }
         adaptionset_node = doc.xml_next_element_sibling(an);
     }
@@ -4621,10 +4608,11 @@ mod tests {
         // no '-' -> NULL (the C av_strtok saveptr is NULL)
         assert!(get_fragment(Some("100")).is_none());
         assert!(get_fragment(Some("")).is_none());
-        // trailing '-' -> saveptr is the empty string (size wraps negative)
+        // trailing '-' -> saveptr is the empty string; strtoll("")=0 so
+        // size = 0 - 100 + 1 = -99.
         let f = get_fragment(Some("100-")).unwrap();
         assert_eq!(f.url_offset, 100);
-        assert_eq!(f.size, -122);
+        assert_eq!(f.size, -99);
     }
 
     #[test]
@@ -4724,7 +4712,9 @@ mod tests {
             make_absolute_url("http://example.com/dash/", "../up.m4s"),
             "http://example.com/up.m4s"
         );
-        assert_eq!(make_absolute_url("", "a/b"), "/a/b");
+        // Empty base, relative path: no leading '/' is added (the C
+        // simplify_path branch is not taken because uc.have_path() is true).
+        assert_eq!(make_absolute_url("", "a/b"), "a/b");
     }
 
     #[test]
@@ -4734,9 +4724,14 @@ mod tests {
         assert_eq!(sz, 64);
         assert_eq!(add_url_size(&mut sz, 1), 0);
         assert_eq!(sz, 128);
-        // overflow -> ERANGE
+        // Large *url_size: the C int RHS wraps to a huge uint64, so the first
+        // check passes and FFALIGN truncates into the int (like C).
         let mut sz = i32::MAX;
-        assert_eq!(add_url_size(&mut sz, 1), AVERROR_ERANGE);
+        assert_eq!(add_url_size(&mut sz, 1), 0);
+        assert_eq!(sz, i32::MIN);
+        // A len that exceeds the (non-wrapped) headroom triggers ERANGE.
+        let mut sz = 0;
+        assert_eq!(add_url_size(&mut sz, i32::MAX as u64), AVERROR_ERANGE);
     }
 
     /// A full VOD manifest parse: SegmentTemplate, 2 representations (video +
