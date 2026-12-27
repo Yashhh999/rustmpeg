@@ -1931,22 +1931,25 @@ pub fn decode_mode(ctx: &mut Vp9Context, c: &mut VpxRangeCoder, td: &mut TileDat
                 td.left_mv_ctx[row7 * 2 + n] = [mv0, mv1];
             }
         }
+    }
 
-        for yy in 0..h4 {
-            let o = (row + yy) * ctx.sb_cols * 8 + col;
-            for xx in 0..w4 {
-                let m = &mut ctx.mv[o + xx];
-                if b.intra != 0 {
-                    m.ref_ = [-1, -1];
-                } else if b.comp != 0 {
-                    m.ref_ = [b.ref_[0] as i8, b.ref_[1] as i8];
-                    m.mv[0] = b.mv[3][0];
-                    m.mv[1] = b.mv[3][1];
-                } else {
-                    m.ref_[0] = b.ref_[0] as i8;
-                    m.ref_[1] = -1;
-                    m.mv[0] = b.mv[3][0];
-                }
+    // Whole-frame MV cache ("FIXME kinda ugly" in the C).  Unconditional in
+    // the C: for keyframes/intraonly frames this writes ref = -1 for every
+    // 8x8 cell (a dead store, but part of the 1:1 port).
+    for yy in 0..h4 {
+        let o = (row + yy) * ctx.sb_cols * 8 + col;
+        for xx in 0..w4 {
+            let m = &mut ctx.mv[o + xx];
+            if b.intra != 0 {
+                m.ref_ = [-1, -1];
+            } else if b.comp != 0 {
+                m.ref_ = [b.ref_[0] as i8, b.ref_[1] as i8];
+                m.mv[0] = b.mv[3][0];
+                m.mv[1] = b.mv[3][1];
+            } else {
+                m.ref_[0] = b.ref_[0] as i8;
+                m.ref_[1] = -1;
+                m.mv[0] = b.mv[3][0];
             }
         }
     }

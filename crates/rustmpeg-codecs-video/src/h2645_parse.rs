@@ -502,7 +502,7 @@ pub fn ff_h2645_extract_rbsp(
 
     // The C HAVE_FAST_UNALIGNED && HAVE_FAST_64BIT path.
     let mut i: i64 = 0;
-    let mut len = i64::from(length);
+    let len = i64::from(length);
     while i + 1 < len {
         let v = rn64(src, i);
         if (!v & v.wrapping_sub(0x0100_0100_0100_0101)) & 0x8000_8000_8000_8080 == 0 {
@@ -521,7 +521,6 @@ pub fn ff_h2645_extract_rbsp(
             if at(src, i + 2) == 1 {
                 // startcode, so we must be past the end
                 length = i as i32;
-                len = i64::from(length);
             }
             break;
         }
@@ -960,7 +959,7 @@ pub fn ff_h2645_packet_split(
             }
 
             // av_fast_realloc(pkt->nals, &pkt->nal_buffer_size, new_size * sizeof(*pkt->nals))
-            let req = u64::from(new_size) * C_H2645NAL_SIZE;
+            let req = u64::from(new_size as u32) * C_H2645NAL_SIZE;
             if req > u64::from(pkt.nal_buffer_size) {
                 let max_size = i32::MAX as u64;
                 if req > max_size {

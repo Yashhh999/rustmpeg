@@ -610,14 +610,24 @@ fn trace_write_log_direct() {
 fn trace_header_only_when_enabled() {
     let _guard = TRACE_LOCK.lock().unwrap();
     av_log_set_callback(Some(capture_log));
+    // Drain leftovers; concurrent non-trace tests' error logs may still be
+    // captured, so filter for the header line rather than checking emptiness.
+    capture_take();
     let mut ctx = mock_ctx();
     rustmpeg_codecs_video::cbs::ff_cbs_trace_header(&mut ctx, "header");
-    assert!(CAPTURE.lock().unwrap().is_empty());
+    assert!(
+        !CAPTURE
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|l| l.contains("header")),
+        "trace_header logged while disabled"
+    );
     ctx.trace_enable = true;
     rustmpeg_codecs_video::cbs::ff_cbs_trace_header(&mut ctx, "header");
-    assert_eq!(
-        CAPTURE.lock().unwrap().last().map(String::as_str),
-        Some("header\n")
+    assert!(
+        CAPTURE.lock().unwrap().iter().any(|l| l == "header\n"),
+        "trace_header did not log when enabled"
     );
 }
 
@@ -1299,6 +1309,9 @@ fn reconstruct_subscripts(name: &str) -> (String, Option<Vec<i32>>) {
 /// `ff_cbs_trace_read_log` replaying the same bits.
 #[test]
 fn ffmpeg_trace_headers_oracle() {
+    // The capture callback is process-global; serialize with the other trace
+    // tests (acquired before the callback is installed below).
+    let _guard = TRACE_LOCK.lock().unwrap();
     let Some(bin) = find_real_ffmpeg() else {
         eprintln!("ffmpeg_trace_headers_oracle: no real ffmpeg on PATH, skipping");
         return;

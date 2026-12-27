@@ -47,6 +47,7 @@
     clippy::cast_sign_loss,
     clippy::doc_markdown,
     clippy::needless_raw_string_hashes,
+    clippy::too_many_arguments,
     clippy::too_many_lines,
     clippy::type_complexity
 )]
@@ -1727,10 +1728,15 @@ fn rv34dsp_edge_cases() {
     assert_eq!(&d[..4], &[0xA5u8; 4], "leading canary clobbered");
     assert_eq!(&d[12..], &[0xA5u8; 4], "trailing canary clobbered");
 
-    // idct_dc_add with stride 1: 4x4 block overlaps into 7 bytes.
+    // idct_dc_add with stride 1: the 4x4 block overlaps into 7 bytes and
+    // the sequential read-modify-write order matters:
+    //   i=0: 2 2 2 2 . . . .
+    //   i=1: . 4 4 4 2 . . .
+    //   i=2: . . 6 6 4 2 . .
+    //   i=3: . . . 8 6 4 2 .
     let mut d = [0u8; 8];
     rv34_idct_dc_add_c(&mut d, 1, 10);
-    assert_eq!(d, [102u8; 8]);
+    assert_eq!(d, [2, 4, 6, 8, 6, 4, 2, 0]);
 }
 
 /// Real-FFmpeg oracle validation (see module docs for why a differential

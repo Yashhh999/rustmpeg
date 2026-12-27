@@ -94,7 +94,7 @@
 //!   writers are not part of this file.
 //! * Allocation failure is modelled with the process-wide `av_max_alloc`
 //!   limit where the crate does so (`av_refstruct_alloc_ext`); `Vec`
-//!  growth otherwise aborts on OOM.
+//!   growth otherwise aborts on OOM.
 //!
 //! # Traps
 //!
@@ -130,6 +130,7 @@
     clippy::missing_panics_doc,
     clippy::must_use_candidate,
     clippy::similar_names,
+    clippy::too_many_arguments, // C-faithful signatures (CBS_FUNC read/write_*)
     clippy::too_many_lines,
     clippy::doc_markdown
 )]
@@ -261,6 +262,7 @@ pub struct CodedBitstreamUnitTypeDescriptor {
 /// `data_ref`/`data_offset`/`data_size` model C's `uint8_t *data` +
 /// `size_t data_size` + `AVBufferRef *data_ref`: the unit data is the
 /// `data_size` bytes at `data_offset` inside `data_ref`.
+#[derive(Default)]
 pub struct CodedBitstreamUnit {
     /// Codec-specific type of this unit (`type`).
     pub type_: CodedBitstreamUnitType,
@@ -278,20 +280,6 @@ pub struct CodedBitstreamUnit {
     pub content: Option<CbsContent>,
     /// Reference-counted backing of the decomposed form (`content_ref`).
     pub content_ref: Option<CbsContentRef>,
-}
-
-impl Default for CodedBitstreamUnit {
-    fn default() -> Self {
-        Self {
-            type_: 0,
-            data_ref: None,
-            data_offset: 0,
-            data_size: 0,
-            data_bit_padding: 0,
-            content: None,
-            content_ref: None,
-        }
-    }
 }
 
 impl std::fmt::Debug for CodedBitstreamUnit {
@@ -362,6 +350,7 @@ impl CodedBitstreamUnit {
 }
 
 /// `CodedBitstreamFragment` (cbs.h).
+#[derive(Default)]
 pub struct CodedBitstreamFragment {
     /// Reference to the buffer containing the fragment data (`data_ref`).
     pub data_ref: Option<AVBuffer>,
@@ -380,20 +369,6 @@ pub struct CodedBitstreamFragment {
     /// `Vec` keeps `len == nb_units`; the C sentinel-free array is mirrored
     /// by the slice length.
     pub units: Vec<CodedBitstreamUnit>,
-}
-
-impl Default for CodedBitstreamFragment {
-    fn default() -> Self {
-        Self {
-            data_ref: None,
-            data_offset: 0,
-            data_size: 0,
-            data_bit_padding: 0,
-            nb_units: 0,
-            nb_units_allocated: 0,
-            units: Vec::new(),
-        }
-    }
 }
 
 impl std::fmt::Debug for CodedBitstreamFragment {
@@ -714,10 +689,10 @@ pub fn ff_cbs_flush(ctx: &mut CodedBitstreamContext) {
 
 /// `CBS_FUNC(close)` (cbs.c).
 pub fn ff_cbs_close(ctx: &mut Option<Box<CodedBitstreamContext>>) {
-    if let Some(mut ctx) = ctx.take() {
-        if let Some(codec) = ctx.codec {
-            codec.close(&mut ctx);
-        }
+    if let Some(mut ctx) = ctx.take()
+        && let Some(codec) = ctx.codec
+    {
+        codec.close(&mut ctx);
         // write_buffer / priv_data are dropped here.
     }
 }
@@ -771,10 +746,10 @@ fn cbs_read_fragment_content(
     for i in 0..frag.nb_units.max(0) as usize {
         let unit = &mut frag.units[i];
 
-        if let Some(types) = &ctx.decompose_unit_types {
-            if !types.contains(&unit.type_) {
-                continue;
-            }
+        if let Some(types) = &ctx.decompose_unit_types
+            && !types.contains(&unit.type_)
+        {
+            continue;
         }
 
         // av_refstruct_unref(&unit->content_ref); unit->content = NULL;
@@ -1775,18 +1750,16 @@ fn cbs_find_unit_type_desc(
         if desc.nb_unit_types == 0 {
             break;
         }
-        if desc.nb_unit_types == CBS_UNIT_TYPE_RANGE {
-            if let CbsUnitTypeSpec::Range { start, end } = desc.unit_type {
-                if unit.type_ >= start && unit.type_ <= end {
-                    return Some(desc);
-                }
-            }
-        } else if let CbsUnitTypeSpec::List(list) = desc.unit_type {
-            for j in 0..desc.nb_unit_types as usize {
-                if list[j] == unit.type_ {
-                    return Some(desc);
-                }
-            }
+        if desc.nb_unit_types == CBS_UNIT_TYPE_RANGE
+            && let CbsUnitTypeSpec::Range { start, end } = desc.unit_type
+            && unit.type_ >= start
+            && unit.type_ <= end
+        {
+            return Some(desc);
+        } else if let CbsUnitTypeSpec::List(list) = desc.unit_type
+            && list[..desc.nb_unit_types as usize].contains(&unit.type_)
+        {
+            return Some(desc);
         }
     }
     None
@@ -1933,10 +1906,10 @@ pub fn ff_cbs_make_unit_writable(
     );
     // C: void *ref = unit->content_ref;
     //    if (ref && av_refstruct_exclusive(ref)) return 0;
-    if let Some(r) = &unit.content_ref {
-        if r.exclusive() {
-            return 0;
-        }
+    if let Some(r) = &unit.content_ref
+        && r.exclusive()
+    {
+        return 0;
     }
     // C: err = cbs_clone_unit_content(ctx, unit); if (err < 0) return err;
     //    av_refstruct_unref(&ref);
@@ -3076,14 +3049,24 @@ mod tests {
             CAPTURE.lock().unwrap().push(msg.to_string());
         }
         av_log_set_callback(Some(capture));
+        // Drain leftovers; concurrent tests' error logs may still be captured,
+        // so filter for the header line rather than checking emptiness.
+        CAPTURE.lock().unwrap().clear();
         let mut ctx = mock_ctx();
         ff_cbs_trace_header(&mut ctx, "header");
-        assert!(CAPTURE.lock().unwrap().is_empty());
+        assert!(
+            !CAPTURE
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|l| l.contains("header")),
+            "trace_header logged while disabled"
+        );
         ctx.trace_enable = true;
         ff_cbs_trace_header(&mut ctx, "header");
-        assert_eq!(
-            CAPTURE.lock().unwrap().last().map(String::as_str),
-            Some("header\n")
+        assert!(
+            CAPTURE.lock().unwrap().iter().any(|l| l == "header\n"),
+            "trace_header did not log when enabled"
         );
     }
 

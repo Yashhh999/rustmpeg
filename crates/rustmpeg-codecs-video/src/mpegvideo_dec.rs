@@ -2395,7 +2395,7 @@ fn frame_planes(f: &AVFrame) -> (&[u8], &[u8], &[u8]) {
 
 /// Reference picture selector for the motion functions.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum RefPic {
+pub enum RefPic {
     Last,
     Next,
     Cur,

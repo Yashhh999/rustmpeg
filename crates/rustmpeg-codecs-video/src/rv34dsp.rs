@@ -222,16 +222,18 @@ pub fn rv34_idct_add_c(dst: &mut [u8], stride: isize, block: &mut [i16]) {
     let stride = nonneg_stride(stride);
     debug_assert!(dst.len() >= 3 * stride + 4);
     for i in 0..4 {
-        let z0 = 13 * (temp[4 * 0 + i] + temp[4 * 2 + i]) + 0x200;
-        let z1 = 13 * (temp[4 * 0 + i] - temp[4 * 2 + i]) + 0x200;
-        let z2 = 7 * temp[4 * 1 + i] - 17 * temp[4 * 3 + i];
-        let z3 = 17 * temp[4 * 1 + i] + 7 * temp[4 * 3 + i];
+        // C: temp[4*0+i] / temp[4*2+i] / temp[4*1+i] / temp[4*3+i] - the
+        // transposed (column-pass) reads of the row-transform output.
+        let z0 = 13 * (temp[i] + temp[8 + i]) + 0x200;
+        let z1 = 13 * (temp[i] - temp[8 + i]) + 0x200;
+        let z2 = 7 * temp[4 + i] - 17 * temp[12 + i];
+        let z3 = 17 * temp[4 + i] + 7 * temp[12 + i];
 
         let row = i * stride;
-        dst[row] = av_clip_uint8(dst[row] as i32 + ((z0 + z3) >> 10));
-        dst[row + 1] = av_clip_uint8(dst[row + 1] as i32 + ((z1 + z2) >> 10));
-        dst[row + 2] = av_clip_uint8(dst[row + 2] as i32 + ((z1 - z2) >> 10));
-        dst[row + 3] = av_clip_uint8(dst[row + 3] as i32 + ((z0 - z3) >> 10));
+        dst[row] = av_clip_uint8(i32::from(dst[row]) + ((z0 + z3) >> 10));
+        dst[row + 1] = av_clip_uint8(i32::from(dst[row + 1]) + ((z1 + z2) >> 10));
+        dst[row + 2] = av_clip_uint8(i32::from(dst[row + 2]) + ((z1 - z2) >> 10));
+        dst[row + 3] = av_clip_uint8(i32::from(dst[row + 3]) + ((z0 - z3) >> 10));
     }
 }
 
@@ -247,10 +249,11 @@ pub fn rv34_inv_transform_noround_c(block: &mut [i16]) {
     let mut temp = [0i32; 16];
     rv34_row_transform(&mut temp, block);
     for i in 0..4 {
-        let z0 = 39 * (temp[4 * 0 + i] + temp[4 * 2 + i]);
-        let z1 = 39 * (temp[4 * 0 + i] - temp[4 * 2 + i]);
-        let z2 = 21 * temp[4 * 1 + i] - 51 * temp[4 * 3 + i];
-        let z3 = 51 * temp[4 * 1 + i] + 21 * temp[4 * 3 + i];
+        // C: temp[4*0+i] / temp[4*2+i] / temp[4*1+i] / temp[4*3+i].
+        let z0 = 39 * (temp[i] + temp[8 + i]);
+        let z1 = 39 * (temp[i] - temp[8 + i]);
+        let z2 = 21 * temp[4 + i] - 51 * temp[12 + i];
+        let z3 = 51 * temp[4 + i] + 21 * temp[12 + i];
 
         block[i * 4] = ((z0 + z3) >> 11) as i16;
         block[i * 4 + 1] = ((z1 + z2) >> 11) as i16;
@@ -270,7 +273,7 @@ pub fn rv34_idct_dc_add_c(dst: &mut [u8], stride: isize, dc: i32) {
     debug_assert!(dst.len() >= 3 * stride + 4);
     for i in 0..4 {
         for j in 0..4 {
-            let v = dst[i * stride + j] as i32 + dc;
+            let v = i32::from(dst[i * stride + j]) + dc;
             dst[i * stride + j] = av_clip_uint8(v);
         }
     }
@@ -284,7 +287,7 @@ pub fn rv34_inv_transform_dc_noround_c(block: &mut [i16]) {
     debug_assert!(block.len() >= 16);
     // C: `int16_t dc = (13 * 13 * 3 * block[0]) >> 11;` - shift on int,
     // then truncation to int16_t, then splat.
-    let dc = (DC_NOROUND_MUL.wrapping_mul(block[0] as i32) >> 11) as i16;
+    let dc = (DC_NOROUND_MUL.wrapping_mul(i32::from(block[0])) >> 11) as i16;
     block[..16].fill(dc);
 }
 
@@ -327,57 +330,58 @@ mod tests {
 
     #[test]
     fn kat_idct_dc_add() {
-        let mut d = [100u8; 64];
-        rv34_idct_dc_add_c(&mut d, 16, 0);
-        assert_eq!(d, [100u8; 64]); // (0 + 0x200) >> 10 = 0
+        // stride 4: the 4x4 block fills the 16-byte buffer contiguously.
+        let mut d = [100u8; 16];
+        rv34_idct_dc_add_c(&mut d, 4, 0);
+        assert_eq!(d, [100u8; 16]); // (0 + 0x200) >> 10 = 0
 
-        let mut d = [100u8; 64];
-        rv34_idct_dc_add_c(&mut d, 16, 10);
-        assert_eq!(d, [102u8; 64]); // (1690 + 512) >> 10 = 2
+        let mut d = [100u8; 16];
+        rv34_idct_dc_add_c(&mut d, 4, 10);
+        assert_eq!(d, [102u8; 16]); // (1690 + 512) >> 10 = 2
 
-        let mut d = [100u8; 64];
-        rv34_idct_dc_add_c(&mut d, 16, -10);
-        assert_eq!(d, [98u8; 64]); // (-1690 + 512) >> 10 = -2
+        let mut d = [100u8; 16];
+        rv34_idct_dc_add_c(&mut d, 4, -10);
+        assert_eq!(d, [98u8; 16]); // (-1690 + 512) >> 10 = -2
 
-        let mut d = [0u8; 64];
-        rv34_idct_dc_add_c(&mut d, 16, 100_000);
-        assert_eq!(d, [255u8; 64]); // clips high
+        let mut d = [0u8; 16];
+        rv34_idct_dc_add_c(&mut d, 4, 100_000);
+        assert_eq!(d, [255u8; 16]); // clips high
 
-        let mut d = [255u8; 64];
-        rv34_idct_dc_add_c(&mut d, 16, -100_000);
-        assert_eq!(d, [0u8; 64]); // clips low
+        let mut d = [255u8; 16];
+        rv34_idct_dc_add_c(&mut d, 4, -100_000);
+        assert_eq!(d, [0u8; 16]); // clips low
 
         // i32::MIN: 169 * i32::MIN wraps to i32::MIN (-fwrapv), +0x200,
         // >> 10 = -2097152, clips to 0.
-        let mut d = [200u8; 64];
-        rv34_idct_dc_add_c(&mut d, 16, i32::MIN);
-        assert_eq!(d, [0u8; 64]);
+        let mut d = [200u8; 16];
+        rv34_idct_dc_add_c(&mut d, 4, i32::MIN);
+        assert_eq!(d, [0u8; 16]);
     }
 
     #[test]
     fn kat_idct_add() {
         // Zero block: no pixel change, block zeroed.
-        let mut d = [42u8; 64];
+        let mut d = [42u8; 16];
         let mut b = [0i16; 16];
-        rv34_idct_add_c(&mut d, 16, &mut b);
-        assert_eq!(d, [42u8; 64]);
+        rv34_idct_add_c(&mut d, 4, &mut b);
+        assert_eq!(d, [42u8; 16]);
         assert_eq!(b, [0i16; 16]);
 
         // block[0] = 100: every pixel += 17 (13*1300 + 0x200 = 17412,
         // 17412 >> 10 = 17), block zeroed.
-        let mut d = [0u8; 64];
+        let mut d = [0u8; 16];
         let mut b = [0i16; 16];
         b[0] = 100;
-        rv34_idct_add_c(&mut d, 16, &mut b);
-        assert_eq!(d, [17u8; 64]);
+        rv34_idct_add_c(&mut d, 4, &mut b);
+        assert_eq!(d, [17u8; 16]);
         assert_eq!(b, [0i16; 16]);
 
         // Negative result clips to 0.
-        let mut d = [0u8; 64];
+        let mut d = [0u8; 16];
         let mut b = [0i16; 16];
         b[0] = -100;
-        rv34_idct_add_c(&mut d, 16, &mut b);
-        assert_eq!(d, [0u8; 64]);
+        rv34_idct_add_c(&mut d, 4, &mut b);
+        assert_eq!(d, [0u8; 16]);
     }
 
     #[test]

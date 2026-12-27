@@ -836,3 +836,531 @@ fn unit_sei_reset() {
     assert!(sei.itut_t35.lcevc.is_none());
     assert!(sei.film_grain_characteristics.is_none());
 }
+
+// ---------------------------------------------------------------------------
+// Unit tests: ff_h2645_sei_to_frame / ff_h2645_sei_to_context
+// ---------------------------------------------------------------------------
+
+fn empty_avctx() -> rustmpeg_codec_core::AVCodecContext {
+    rustmpeg_codec_core::avcodec::avcodec_alloc_context3(None)
+}
+
+#[test]
+fn unit_to_frame_stereo3d() {
+    let payload = hex_bytes(PAYLOAD_FPSBS);
+    let (ret, mut sei) = decode_message(
+        SEI_TYPE_FRAME_PACKING_ARRANGEMENT,
+        &payload,
+        AV_CODEC_ID_H264,
+    );
+    assert_eq!(ret, FF_H2645_SEI_MESSAGE_HANDLED);
+    let mut frame = AVFrame::new();
+    frame.width = 16;
+    frame.height = 16;
+    let avctx = empty_avctx();
+    let vui = H2645VUI::default();
+    let ret = ff_h2645_sei_to_frame(&mut frame, &mut sei, AV_CODEC_ID_H264, &avctx, &vui, 8, 8, 0);
+    assert_eq!(ret, 0);
+    let sd = av_frame_get_side_data(&frame, frame_side_data::STEREO3D).expect("stereo3d");
+    let stereo = rustmpeg_util::stereo3d::AVStereo3D::from_bytes(sd.data()).unwrap();
+    assert_eq!(stereo.type_, rustmpeg_util::stereo3d::stereo3d_type::AV_STEREO3D_SIDEBYSIDE);
+    assert_eq!(stereo.flags, 0);
+    assert_eq!(stereo.view, rustmpeg_util::stereo3d::stereo3d_view::AV_STEREO3D_VIEW_PACKED);
+}
+
+#[test]
+fn unit_to_frame_stereo3d_invert_temporal() {
+    let payload = hex_bytes(PAYLOAD_FPTEMP);
+    let (ret, mut sei) = decode_message(
+        SEI_TYPE_FRAME_PACKING_ARRANGEMENT,
+        &payload,
+        AV_CODEC_ID_H264,
+    );
+    assert_eq!(ret, FF_H2645_SEI_MESSAGE_HANDLED);
+    let mut frame = AVFrame::new();
+    let avctx = empty_avctx();
+    let vui = H2645VUI::default();
+    let ret = ff_h2645_sei_to_frame(&mut frame, &mut sei, AV_CODEC_ID_H264, &avctx, &vui, 8, 8, 0);
+    assert_eq!(ret, 0);
+    let sd = av_frame_get_side_data(&frame, frame_side_data::STEREO3D).unwrap();
+    let stereo = rustmpeg_util::stereo3d::AVStereo3D::from_bytes(sd.data()).unwrap();
+    assert_eq!(
+        stereo.type_,
+        rustmpeg_util::stereo3d::stereo3d_type::AV_STEREO3D_FRAMESEQUENCE
+    );
+    assert_eq!(
+        stereo.view,
+        rustmpeg_util::stereo3d::stereo3d_view::AV_STEREO3D_VIEW_LEFT
+    );
+}
+
+#[test]
+fn unit_to_frame_stereo3d_invert_flag() {
+    let payload = hex_bytes(PAYLOAD_FPTB);
+    let (ret, mut sei) = decode_message(
+        SEI_TYPE_FRAME_PACKING_ARRANGEMENT,
+        &payload,
+        AV_CODEC_ID_H264,
+    );
+    assert_eq!(ret, FF_H2645_SEI_MESSAGE_HANDLED);
+    let mut frame = AVFrame::new();
+    let avctx = empty_avctx();
+    let vui = H2645VUI::default();
+    let ret = ff_h2645_sei_to_frame(&mut frame, &mut sei, AV_CODEC_ID_H264, &avctx, &vui, 8, 8, 0);
+    assert_eq!(ret, 0);
+    let sd = av_frame_get_side_data(&frame, frame_side_data::STEREO3D).unwrap();
+    let stereo = rustmpeg_util::stereo3d::AVStereo3D::from_bytes(sd.data()).unwrap();
+    assert_eq!(
+        stereo.type_,
+        rustmpeg_util::stereo3d::stereo3d_type::AV_STEREO3D_TOPBOTTOM
+    );
+    assert_eq!(
+        stereo.flags,
+        rustmpeg_util::stereo3d::AV_STEREO3D_FLAG_INVERT
+    );
+}
+
+#[test]
+fn unit_to_frame_displaymatrix() {
+    let payload = hex_bytes(PAYLOAD_DO90);
+    let (ret, mut sei) = decode_message(
+        SEI_TYPE_DISPLAY_ORIENTATION,
+        &payload,
+        AV_CODEC_ID_H264,
+    );
+    assert_eq!(ret, FF_H2645_SEI_MESSAGE_HANDLED);
+    let mut frame = AVFrame::new();
+    let avctx = empty_avctx();
+    let vui = H2645VUI::default();
+    let ret = ff_h2645_sei_to_frame(&mut frame, &mut sei, AV_CODEC_ID_H264, &avctx, &vui, 8, 8, 0);
+    assert_eq!(ret, 0);
+    let sd = av_frame_get_side_data(&frame, frame_side_data::DISPLAYMATRIX).unwrap();
+    assert_eq!(sd.size(), 36);
+    let mut m = [0i32; 9];
+    for i in 0..9 {
+        m[i] = i32::from_ne_bytes(sd.data()[i * 4..i * 4 + 4].try_into().unwrap());
+    }
+    // FFmpeg 9.1 oracle: 90 degrees counter-clockwise.
+    assert_eq!(m, [0, -65536, 0, 65536, 0, 0, 0, 0, 1 << 30]);
+}
+
+#[test]
+fn unit_to_frame_displaymatrix_flip() {
+    let payload = hex_bytes(PAYLOAD_DOFLIP);
+    let (ret, mut sei) = decode_message(
+        SEI_TYPE_DISPLAY_ORIENTATION,
+        &payload,
+        AV_CODEC_ID_H264,
+    );
+    assert_eq!(ret, FF_H2645_SEI_MESSAGE_HANDLED);
+    let mut frame = AVFrame::new();
+    let avctx = empty_avctx();
+    let vui = H2645VUI::default();
+    let ret = ff_h2645_sei_to_frame(&mut frame, &mut sei, AV_CODEC_ID_H264, &avctx, &vui, 8, 8, 0);
+    assert_eq!(ret, 0);
+    let sd = av_frame_get_side_data(&frame, frame_side_data::DISPLAYMATRIX).unwrap();
+    let mut m = [0i32; 9];
+    for i in 0..9 {
+        m[i] = i32::from_ne_bytes(sd.data()[i * 4..i * 4 + 4].try_into().unwrap());
+    }
+    // hflip=vflip=1, rotation 0 -> -180 degrees.
+    assert_eq!(m, [-65536, 0, 0, 0, -65536, 0, 0, 0, 1 << 30]);
+}
+
+#[test]
+fn unit_to_frame_displaymatrix_absent() {
+    // present but all-zero orientation -> no side data.
+    let (ret, mut sei) = decode_message(SEI_TYPE_DISPLAY_ORIENTATION, &[0x00], AV_CODEC_ID_H264);
+    assert_eq!(ret, FF_H2645_SEI_MESSAGE_HANDLED);
+    assert_eq!(sei.display_orientation.present, 1);
+    let mut frame = AVFrame::new();
+    let avctx = empty_avctx();
+    let vui = H2645VUI::default();
+    let ret = ff_h2645_sei_to_frame(&mut frame, &mut sei, AV_CODEC_ID_H264, &avctx, &vui, 8, 8, 0);
+    assert_eq!(ret, 0);
+    assert!(av_frame_get_side_data(&frame, frame_side_data::DISPLAYMATRIX).is_none());
+}
+
+#[test]
+fn unit_to_frame_film_grain() {
+    let payload = hex_bytes(PAYLOAD_FG);
+    let (ret, mut sei) = decode_message(
+        SEI_TYPE_FILM_GRAIN_CHARACTERISTICS,
+        &payload,
+        AV_CODEC_ID_H264,
+    );
+    assert_eq!(ret, FF_H2645_SEI_MESSAGE_HANDLED);
+    let mut frame = AVFrame::new();
+    frame.width = 16;
+    frame.height = 16;
+    let avctx = empty_avctx();
+    let vui = H2645VUI::default();
+    let ret = ff_h2645_sei_to_frame(&mut frame, &mut sei, AV_CODEC_ID_H264, &avctx, &vui, 8, 8, 0);
+    assert_eq!(ret, 0);
+    let sd = av_frame_get_side_data(&frame, frame_side_data::FILM_GRAIN_PARAMS).unwrap();
+    let fgp = rustmpeg_util::film_grain_params::AVFilmGrainParams::from_bytes(sd.data()).unwrap();
+    assert_eq!(fgp.type_, rustmpeg_util::film_grain_params::film_grain_type::H274);
+    assert_eq!(fgp.seed, 0);
+    assert_eq!(fgp.width, 16);
+    assert_eq!(fgp.height, 16);
+    assert_eq!(fgp.subsampling_x, 0);
+    assert_eq!(fgp.subsampling_y, 0);
+    assert_eq!(fgp.bit_depth_luma, 8);
+    assert_eq!(fgp.bit_depth_chroma, 8);
+    match &fgp.codec {
+        rustmpeg_util::film_grain_params::AVFilmGrainCodecParams::H274(h) => {
+            assert_eq!(h.model_id, 0);
+            assert_eq!(h.blending_mode_id, 0);
+            assert_eq!(h.log2_scale_factor, 0);
+            assert_eq!(h.component_model_present, [1, 0, 0]);
+            assert_eq!(h.num_intensity_intervals, [1, 0, 0]);
+            assert_eq!(h.num_model_values, [1, 0, 0]);
+            assert_eq!(h.intensity_interval_lower_bound[0][0], 0);
+            assert_eq!(h.intensity_interval_upper_bound[0][0], 255);
+            assert_eq!(h.comp_model_value[0][0][0], 0);
+        }
+        _ => panic!("expected H274"),
+    }
+    // H.264: present = !!repetition_period = 0 after the first emission.
+    assert_eq!(sei.film_grain_characteristics.as_ref().unwrap().data().present, 0);
+}
+
+#[test]
+fn unit_to_frame_mastering_content_ambient() {
+    let mut sei = H2645SEI::default();
+    let mut frame = AVFrame::new();
+    let avctx = empty_avctx();
+    let vui = H2645VUI::default();
+
+    // Mastering display.
+    let payload = hex_bytes(PAYLOAD_MASTERING);
+    let mut gb = GetBitContext::init_get_bits(&payload);
+    let mut gbyte = GetByteContext::init(&payload);
+    assert_eq!(
+        ff_h2645_sei_message_decode(
+            &mut sei,
+            SEI_TYPE_MASTERING_DISPLAY_COLOUR_VOLUME,
+            AV_CODEC_ID_H264,
+            &mut gb,
+            &mut gbyte,
+            None,
+        ),
+        FF_H2645_SEI_MESSAGE_HANDLED
+    );
+    // Content light.
+    let payload = hex_bytes(PAYLOAD_CONTENT_LIGHT);
+    let mut gb = GetBitContext::init_get_bits(&payload);
+    let mut gbyte = GetByteContext::init(&payload);
+    assert_eq!(
+        ff_h2645_sei_message_decode(
+            &mut sei,
+            SEI_TYPE_CONTENT_LIGHT_LEVEL_INFO,
+            AV_CODEC_ID_H264,
+            &mut gb,
+            &mut gbyte,
+            None,
+        ),
+        FF_H2645_SEI_MESSAGE_HANDLED
+    );
+    // Ambient.
+    let payload = hex_bytes(PAYLOAD_AMBIENT);
+    let mut gb = GetBitContext::init_get_bits(&payload);
+    let mut gbyte = GetByteContext::init(&payload);
+    assert_eq!(
+        ff_h2645_sei_message_decode(
+            &mut sei,
+            SEI_TYPE_AMBIENT_VIEWING_ENVIRONMENT,
+            AV_CODEC_ID_H264,
+            &mut gb,
+            &mut gbyte,
+            None,
+        ),
+        FF_H2645_SEI_MESSAGE_HANDLED
+    );
+
+    let ret = ff_h2645_sei_to_frame(&mut frame, &mut sei, AV_CODEC_ID_H264, &avctx, &vui, 8, 8, 0);
+    assert_eq!(ret, 0);
+
+    let md_sd = av_frame_get_side_data(&frame, frame_side_data::MASTERING_DISPLAY_METADATA).unwrap();
+    let md = rustmpeg_util::mastering_display_metadata::AVMasteringDisplayMetadata::from_bytes(md_sd.data()).unwrap();
+    assert_eq!(md.has_primaries, 1);
+    assert_eq!(md.has_luminance, 1);
+    // r,g,b reorder: metadata[i] = sei.display_primaries[[2,0,1][i]].
+    assert_eq!(md.display_primaries[0], [AVRational::make_q(3400, 50000), AVRational::make_q(1600, 50000)]);
+    assert_eq!(md.display_primaries[1], [AVRational::make_q(13250, 50000), AVRational::make_q(34500, 50000)]);
+    assert_eq!(md.display_primaries[2], [AVRational::make_q(7500, 50000), AVRational::make_q(3000, 50000)]);
+    assert_eq!(md.white_point[0], AVRational::make_q(15635, 50000));
+    assert_eq!(md.white_point[1], AVRational::make_q(16450, 50000));
+    assert_eq!(md.max_luminance, AVRational::make_q(10000000, 10000));
+    assert_eq!(md.min_luminance, AVRational::make_q(50, 10000));
+
+    let cl_sd = av_frame_get_side_data(&frame, frame_side_data::CONTENT_LIGHT_LEVEL).unwrap();
+    let cl = rustmpeg_util::mastering_display_metadata::AVContentLightMetadata::from_bytes(cl_sd.data()).unwrap();
+    assert_eq!(cl.max_cll, 1000);
+    assert_eq!(cl.max_fall, 400);
+
+    let av_sd = av_frame_get_side_data(&frame, frame_side_data::AMBIENT_VIEWING_ENVIRONMENT).unwrap();
+    let av = rustmpeg_util::ambient_viewing_environment::AVAmbientViewingEnvironment::from_bytes(av_sd.data()).unwrap();
+    assert_eq!(av.ambient_illuminance, AVRational::make_q(10000, 10000));
+    assert_eq!(av.ambient_light_x, AVRational::make_q(15635, 50000));
+    assert_eq!(av.ambient_light_y, AVRational::make_q(16450, 50000));
+}
+
+#[test]
+fn unit_to_context() {
+    let payload = hex_bytes(PAYLOAD_CONTENT_LIGHT);
+    let (ret, mut sei) = decode_message(
+        SEI_TYPE_CONTENT_LIGHT_LEVEL_INFO,
+        &payload,
+        AV_CODEC_ID_H264,
+    );
+    assert_eq!(ret, FF_H2645_SEI_MESSAGE_HANDLED);
+    let avctx = empty_avctx();
+    let mut decoded = Vec::new();
+    let ret = ff_h2645_sei_to_context(&avctx, &mut sei, &mut decoded);
+    assert_eq!(ret, 0);
+    assert_eq!(decoded.len(), 1);
+    assert_eq!(decoded[0].type_, frame_side_data::CONTENT_LIGHT_LEVEL);
+    let cl = rustmpeg_util::mastering_display_metadata::AVContentLightMetadata::from_bytes(decoded[0].data()).unwrap();
+    assert_eq!(cl.max_cll, 1000);
+}
+
+// ---------------------------------------------------------------------------
+// Live FFmpeg 9.1 oracle tests
+// ---------------------------------------------------------------------------
+
+/// Decode the HDR SEI set, attach to a frame, and return the side data.
+fn decode_hdr_to_frame() -> AVFrame {
+    let mut sei = H2645SEI::default();
+    let mut frame = AVFrame::new();
+    frame.width = 16;
+    frame.height = 16;
+    let avctx = empty_avctx();
+    let vui = H2645VUI::default();
+    for (type_, payload) in [
+        (
+            SEI_TYPE_MASTERING_DISPLAY_COLOUR_VOLUME,
+            PAYLOAD_MASTERING,
+        ),
+        (SEI_TYPE_CONTENT_LIGHT_LEVEL_INFO, PAYLOAD_CONTENT_LIGHT),
+        (SEI_TYPE_AMBIENT_VIEWING_ENVIRONMENT, PAYLOAD_AMBIENT),
+        (
+            SEI_TYPE_ALTERNATIVE_TRANSFER_CHARACTERISTICS,
+            PAYLOAD_ALT_TRANSFER,
+        ),
+    ] {
+        let payload = hex_bytes(payload);
+        let mut gb = GetBitContext::init_get_bits(&payload);
+        let mut gbyte = GetByteContext::init(&payload);
+        assert_eq!(
+            ff_h2645_sei_message_decode(
+                &mut sei,
+                type_,
+                AV_CODEC_ID_H264,
+                &mut gb,
+                &mut gbyte,
+                None,
+            ),
+            FF_H2645_SEI_MESSAGE_HANDLED
+        );
+    }
+    let ret = ff_h2645_sei_to_frame(&mut frame, &mut sei, AV_CODEC_ID_H264, &avctx, &vui, 8, 8, 0);
+    assert_eq!(ret, 0);
+    frame
+}
+
+#[test]
+fn oracle_ffprobe_hdr() {
+    let Some(ffprobe) = find_tool("ffprobe") else {
+        eprintln!("skip: no system ffprobe on PATH");
+        return;
+    };
+    let stream = build_stream(SEI_NAL_HDR);
+    let text = ffprobe_side_data(&ffprobe, &stream, "hdr");
+    let kvs = parse_kv(&text);
+
+    // Ambient viewing environment.
+    assert_eq!(kv_get(&kvs, "ambient_illuminance"), Some("10000/10000"));
+    assert_eq!(kv_get(&kvs, "ambient_light_x"), Some("15635/50000"));
+    assert_eq!(kv_get(&kvs, "ambient_light_y"), Some("16450/50000"));
+    // Mastering display (r,g,b reorder).
+    assert_eq!(kv_get(&kvs, "red_x"), Some("3400/50000"));
+    assert_eq!(kv_get(&kvs, "red_y"), Some("1600/50000"));
+    assert_eq!(kv_get(&kvs, "green_x"), Some("13250/50000"));
+    assert_eq!(kv_get(&kvs, "green_y"), Some("34500/50000"));
+    assert_eq!(kv_get(&kvs, "blue_x"), Some("7500/50000"));
+    assert_eq!(kv_get(&kvs, "blue_y"), Some("3000/50000"));
+    assert_eq!(kv_get(&kvs, "white_point_x"), Some("15635/50000"));
+    assert_eq!(kv_get(&kvs, "white_point_y"), Some("16450/50000"));
+    assert_eq!(kv_get(&kvs, "min_luminance"), Some("50/10000"));
+    assert_eq!(kv_get(&kvs, "max_luminance"), Some("10000000/10000"));
+    // Content light.
+    assert_eq!(kv_get(&kvs, "max_content"), Some("1000"));
+    assert_eq!(kv_get(&kvs, "max_average"), Some("400"));
+
+    // Our decoder must produce the same values.
+    let frame = decode_hdr_to_frame();
+    let md = rustmpeg_util::mastering_display_metadata::AVMasteringDisplayMetadata::from_bytes(
+        av_frame_get_side_data(&frame, frame_side_data::MASTERING_DISPLAY_METADATA)
+            .unwrap()
+            .data(),
+    )
+    .unwrap();
+    assert_eq!(md.display_primaries[0][0], AVRational::make_q(3400, 50000));
+    assert_eq!(md.display_primaries[0][1], AVRational::make_q(1600, 50000));
+    assert_eq!(md.display_primaries[1][0], AVRational::make_q(13250, 50000));
+    assert_eq!(md.display_primaries[1][1], AVRational::make_q(34500, 50000));
+    assert_eq!(md.display_primaries[2][0], AVRational::make_q(7500, 50000));
+    assert_eq!(md.display_primaries[2][1], AVRational::make_q(3000, 50000));
+    assert_eq!(md.white_point[0], AVRational::make_q(15635, 50000));
+    assert_eq!(md.white_point[1], AVRational::make_q(16450, 50000));
+    assert_eq!(md.min_luminance, AVRational::make_q(50, 10000));
+    assert_eq!(md.max_luminance, AVRational::make_q(10000000, 10000));
+
+    let cl = rustmpeg_util::mastering_display_metadata::AVContentLightMetadata::from_bytes(
+        av_frame_get_side_data(&frame, frame_side_data::CONTENT_LIGHT_LEVEL)
+            .unwrap()
+            .data(),
+    )
+    .unwrap();
+    assert_eq!(cl.max_cll, 1000);
+    assert_eq!(cl.max_fall, 400);
+
+    let av = rustmpeg_util::ambient_viewing_environment::AVAmbientViewingEnvironment::from_bytes(
+        av_frame_get_side_data(&frame, frame_side_data::AMBIENT_VIEWING_ENVIRONMENT)
+            .unwrap()
+            .data(),
+    )
+    .unwrap();
+    assert_eq!(av.ambient_illuminance, AVRational::make_q(10000, 10000));
+    assert_eq!(av.ambient_light_x, AVRational::make_q(15635, 50000));
+    assert_eq!(av.ambient_light_y, AVRational::make_q(16450, 50000));
+}
+
+#[test]
+fn oracle_ffprobe_display_orientation() {
+    let Some(ffprobe) = find_tool("ffprobe") else {
+        eprintln!("skip: no system ffprobe on PATH");
+        return;
+    };
+    for (tag, nal, expected) in [
+        ("do90", SEI_NAL_DO90, [0, -65536, 0, 65536, 0, 0, 0, 0, 1 << 30]),
+        ("doflip", SEI_NAL_DOFLIP, [-65536, 0, 0, 0, -65536, 0, 0, 0, 1 << 30]),
+    ] {
+        let stream = build_stream(nal);
+        let text = ffprobe_side_data(&ffprobe, &stream, tag);
+        assert!(
+            text.contains("side_data_type=3x3 displaymatrix"),
+            "{tag}: displaymatrix present:\n{text}"
+        );
+
+        // Our decoder produces the same matrix.
+        let payload = match tag {
+            "do90" => PAYLOAD_DO90,
+            _ => PAYLOAD_DOFLIP,
+        };
+        let payload = hex_bytes(payload);
+        let (ret, mut sei) = decode_message(
+            SEI_TYPE_DISPLAY_ORIENTATION,
+            &payload,
+            AV_CODEC_ID_H264,
+        );
+        assert_eq!(ret, FF_H2645_SEI_MESSAGE_HANDLED);
+        let mut frame = AVFrame::new();
+        let avctx = empty_avctx();
+        let vui = H2645VUI::default();
+        let ret = ff_h2645_sei_to_frame(&mut frame, &mut sei, AV_CODEC_ID_H264, &avctx, &vui, 8, 8, 0);
+        assert_eq!(ret, 0);
+        let sd = av_frame_get_side_data(&frame, frame_side_data::DISPLAYMATRIX).unwrap();
+        let mut m = [0i32; 9];
+        for i in 0..9 {
+            m[i] = i32::from_ne_bytes(sd.data()[i * 4..i * 4 + 4].try_into().unwrap());
+        }
+        assert_eq!(m, expected, "{tag}");
+    }
+}
+
+#[test]
+fn oracle_ffprobe_frame_packing() {
+    let Some(ffprobe) = find_tool("ffprobe") else {
+        eprintln!("skip: no system ffprobe on PATH");
+        return;
+    };
+    for (tag, nal) in [
+        ("fpsbs", SEI_NAL_FPSBS),
+        ("fptb", SEI_NAL_FPTB),
+        ("fptemp", SEI_NAL_FPTEMP),
+    ] {
+        let stream = build_stream(nal);
+        let text = ffprobe_side_data(&ffprobe, &stream, tag);
+        assert!(
+            text.contains("side_data_type=Stereo 3D"),
+            "{tag}: stereo3d present:\n{text}"
+        );
+    }
+}
+
+#[test]
+fn oracle_ffprobe_film_grain() {
+    let Some(ffprobe) = find_tool("ffprobe") else {
+        eprintln!("skip: no system ffprobe on PATH");
+        return;
+    };
+    let stream = build_stream(SEI_NAL_FG);
+    let text = ffprobe_side_data(&ffprobe, &stream, "fg");
+    let kvs = parse_kv(&text);
+    assert_eq!(kv_get(&kvs, "side_data_type"), Some("Film grain parameters"));
+    assert_eq!(kv_get(&kvs, "type"), Some("h274"));
+    assert_eq!(kv_get(&kvs, "seed"), Some("0"));
+    assert_eq!(kv_get(&kvs, "width"), Some("16"));
+    assert_eq!(kv_get(&kvs, "height"), Some("16"));
+    assert_eq!(kv_get(&kvs, "subsampling_x"), Some("0"));
+    assert_eq!(kv_get(&kvs, "subsampling_y"), Some("0"));
+    assert_eq!(kv_get(&kvs, "model_id"), Some("0"));
+    assert_eq!(kv_get(&kvs, "blending_mode_id"), Some("0"));
+    assert_eq!(kv_get(&kvs, "log2_scale_factor"), Some("0"));
+    assert_eq!(kv_get(&kvs, "bit_depth_luma"), Some("8"));
+    assert_eq!(kv_get(&kvs, "intensity_interval_lower_bound"), Some("0"));
+    assert_eq!(kv_get(&kvs, "intensity_interval_upper_bound"), Some("255"));
+    assert_eq!(kv_get(&kvs, "comp_model_value"), Some("0"));
+
+    // Our decoder produces the same parameters.
+    let payload = hex_bytes(PAYLOAD_FG);
+    let (ret, mut sei) = decode_message(
+        SEI_TYPE_FILM_GRAIN_CHARACTERISTICS,
+        &payload,
+        AV_CODEC_ID_H264,
+    );
+    assert_eq!(ret, FF_H2645_SEI_MESSAGE_HANDLED);
+    let mut frame = AVFrame::new();
+    frame.width = 16;
+    frame.height = 16;
+    let avctx = empty_avctx();
+    let vui = H2645VUI::default();
+    let ret = ff_h2645_sei_to_frame(&mut frame, &mut sei, AV_CODEC_ID_H264, &avctx, &vui, 8, 8, 0);
+    assert_eq!(ret, 0);
+    let sd = av_frame_get_side_data(&frame, frame_side_data::FILM_GRAIN_PARAMS).unwrap();
+    let fgp = rustmpeg_util::film_grain_params::AVFilmGrainParams::from_bytes(sd.data()).unwrap();
+    assert_eq!(fgp.type_, rustmpeg_util::film_grain_params::film_grain_type::H274);
+    assert_eq!(fgp.width, 16);
+    assert_eq!(fgp.height, 16);
+}
+
+#[test]
+fn oracle_ffprobe_user_data_unregistered() {
+    let Some(ffprobe) = find_tool("ffprobe") else {
+        eprintln!("skip: no system ffprobe on PATH");
+        return;
+    };
+    for (tag, nal) in [
+        ("udunreg", SEI_NAL_UDUNREG),
+        ("x264", SEI_NAL_X264),
+    ] {
+        let stream = build_stream(nal);
+        let text = ffprobe_side_data(&ffprobe, &stream, tag);
+        assert!(
+            text.contains("side_data_type=H.26[45] User Data Unregistered SEI message"),
+            "{tag}: unregistered present:\n{text}"
+        );
+    }
+}

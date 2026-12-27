@@ -395,6 +395,7 @@ impl Harness {
 
         let mb_width = (width + 15) / 16;
         let mb_height = (height + 15) / 16;
+        let zigzag = s.intra_scantable.permutated;
         Self {
             s,
             t: Tables::new(),
@@ -413,7 +414,7 @@ impl Harness {
             mb_skipped: false,
             intra_matrix: MPEG1_INTRA_MATRIX,
             inter_matrix: MPEG1_DEFAULT_NON_INTRA_MATRIX,
-            zigzag: s.intra_scantable.permutated,
+            zigzag,
         }
     }
 
@@ -747,7 +748,9 @@ impl Harness {
     }
 
     fn decode_mb(&mut self, gb: &mut Gd, mb_skip_run: &mut i32) -> Result<(), i32> {
-        if (*mb_skip_run)-- != 0 {
+        let skip = *mb_skip_run;
+        *mb_skip_run -= 1;
+        if skip != 0 {
             // skipped MB (state set up by the caller)
             return Ok(());
         }
@@ -993,6 +996,12 @@ fn check_fixture(name: &str, pkts_hex: &str, ref_hex: &str, w: usize, h: usize, 
             m = m.max(dd);
         }
         eprintln!("{name} frame {fi}: maxdiff={m} ndiff={ndiff} first_bad={first_bad:?}");
+        if fi == 0 && name == "mpeg1_ip" {
+            eprintln!("  got luma row0: {:?}", &frame[..32]);
+            eprintln!("  exp luma row0: {:?}", &exp[..32]);
+            eprintln!("  got luma row1: {:?}", &frame[64..96]);
+            eprintln!("  exp luma row1: {:?}", &exp[64..96]);
+        }
         worst = worst.max(m);
     }
     assert!(worst <= maxdiff, "{name}: worst maxdiff {worst} > {maxdiff}");
@@ -1146,6 +1155,7 @@ fn public_surface_smoke() {
     let _ = mvd::ff_mpeg_flush;
     let _ = mvd::ff_mpv_reconstruct_mb;
     let _ = mvd::ff_mpv_motion;
+    let _ = mvd::RefPic::Last;
     let _ = mvd::put_h264_chroma_mc1;
     let _ = mvd::avg_h264_chroma_mc1;
     let _ = mvd::MpegEncContext::new;

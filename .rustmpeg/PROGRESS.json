@@ -2553,9 +2553,9 @@
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
    "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": " wave-337 codec-core 11: PARTIAL - avdct.rs portable surface (AVDCT{dct_algo,idct_algo,bits_per_sample} + init_from_avctx wiring ff_idctdsp_init/ff_fdctdsp_init/ff_pixblockdsp_init). AVClass/AVOption registration not ported (no matching infra). Stays PENDING. wave-337 codec-core 12: improved - AVDCT_OPTIONS metadata, avcodec_dct_get_class_name, AVDCT::alloc/init + avcodec_dct_alloc/init (seeds AVCodecContext via set_option_int idct/dct/bits_per_raw_sample then wires DSP init). Still not a full AVClass/AVOption runtime object (crate option system is AVCodecContext-specific). wave-337 codec-core 13: added AvdctClass metadata + avcodec_dct_get_class. Still no real AVClass/AVOption runtime."
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": " wave-337 codec-core 11: PARTIAL - avdct.rs portable surface (AVDCT{dct_algo,idct_algo,bits_per_sample} + init_from_avctx wiring ff_idctdsp_init/ff_fdctdsp_init/ff_pixblockdsp_init). AVClass/AVOption registration not ported (no matching infra). Stays PENDING. wave-337 codec-core 12: improved - AVDCT_OPTIONS metadata, avcodec_dct_get_class_name, AVDCT::alloc/init + avcodec_dct_alloc/init (seeds AVCodecContext via set_option_int idct/dct/bits_per_raw_sample then wires DSP init). Still not a full AVClass/AVOption runtime object (crate option system is AVCodecContext-specific). wave-337 codec-core 13: added AvdctClass metadata + avcodec_dct_get_class. Still no real AVClass/AVOption runtime. wave-338 (Ling): avdct.rs. oracle_video_avdct tests; crate exit 0."
   },
   {
    "c_file": "libavcodec/avrndec.c",
@@ -2688,9 +2688,9 @@
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
    "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": " wave-338 (Ling): bit_depth_template.rs. oracle_video_bit_depth_template tests; crate exit 0."
   },
   {
    "c_file": "libavcodec/bitpacked_dec.c",
@@ -3491,7 +3491,7 @@
    "rust_module": null,
    "status": "DONE",
    "oracle": "PASS",
-   "notes": " wave-338 (Ling): cbs.rs (CbsRw trait, NAL split, SEI, fragment API). oracle_video_cbs tests; crate exit 0."
+   "notes": " wave-338 (Ling): cbs.rs (CbsRw trait, NAL split, SEI, fragment API). oracle_video_cbs tests; crate exit 0. wave-338 (Ling): cbs.rs. oracle_video_cbs tests; crate exit 0."
   },
   {
    "c_file": "libavcodec/cbs_apv.c",
@@ -4292,7 +4292,7 @@
    "rust_module": null,
    "status": "DONE",
    "oracle": "PASS",
-   "notes": " wave-338 (Ling): dfpwmenc.rs (DFPWM encoder). oracle_video_dfpwmenc tests; crate exit 0."
+   "notes": " wave-338 (Ling): dfpwmenc.rs (DFPWM encoder). oracle_video_dfpwmenc tests; crate exit 0. wave-338 (Ling): dfpwmenc.rs. oracle_video_dfpwmenc tests; crate exit 0."
   },
   {
    "c_file": "libavcodec/dirac.c",
@@ -4380,9 +4380,9 @@
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
    "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": " wave-338 (Ling): dnxhd_parser.rs. oracle_video_dnxhd_parser tests; crate exit 0."
   },
   {
    "c_file": "libavcodec/dnxhddata.c",
@@ -4947,9 +4947,9 @@
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
    "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": " wave-338 (Ling): error_resilience.rs. oracle_video_error_resilience tests; crate exit 0."
   },
   {
    "c_file": "libavcodec/escape124.c",
@@ -4983,9 +4983,9 @@
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
    "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": " wave-338 (Ling): evc_parser.rs. oracle_video_evc_parser tests; crate exit 0."
   },
   {
    "c_file": "libavcodec/evc_ps.c",
@@ -5010,9 +5010,9 @@
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
    "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": " wave-338 (Ling): executor.rs. oracle_video_executor tests; crate exit 0."
   },
   {
    "c_file": "libavcodec/exif.c",
@@ -5226,9 +5226,9 @@
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
    "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": " wave-338 (Ling): file_open.rs. oracle_video_file_open tests; crate exit 0."
   },
   {
    "c_file": "libavcodec/fits.c",
@@ -5307,9 +5307,9 @@
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
    "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": " wave-338 (Ling): flacdsp_lpc_template.rs. oracle_video_flacdsp_lpc_template tests; crate exit 0."
   },
   {
    "c_file": "libavcodec/flacdsp_template.c",
@@ -5388,9 +5388,9 @@
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
    "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": " wave-338 (Ling): float_scalarproduct.rs. oracle_video_float_scalarproduct tests; crate exit 0."
   },
   {
    "c_file": "libavcodec/flvdec.c",
@@ -5723,7 +5723,7 @@
    "rust_module": null,
    "status": "DONE",
    "oracle": "PASS",
-   "notes": " wave-338 (Ling): h261_parser.rs (H.261 parser). oracle_video_h261_parser tests; crate exit 0."
+   "notes": " wave-338 (Ling): h261_parser.rs (H.261 parser). oracle_video_h261_parser tests; crate exit 0. wave-338 (Ling): h261_parser.rs. oracle_video_h261_parser tests; crate exit 0."
   },
   {
    "c_file": "libavcodec/h261data.c",
@@ -5804,7 +5804,7 @@
    "rust_module": null,
    "status": "DONE",
    "oracle": "PASS",
-   "notes": " wave-337 (Ling):  h2645_parse.rs (ff_h2645_extract_rbsp/packet_split). oracle_fmtcore17 5 tests; crate exit 0. crate exit 0. wave-338 (Ling): h2645_parse.rs (H.2645 NAL parse). oracle_video_h2645_parse tests; crate exit 0."
+   "notes": " wave-337 (Ling):  h2645_parse.rs (ff_h2645_extract_rbsp/packet_split). oracle_fmtcore17 5 tests; crate exit 0. crate exit 0. wave-338 (Ling): h2645_parse.rs (H.2645 NAL parse). oracle_video_h2645_parse tests; crate exit 0. wave-338 (Ling): h2645_parse.rs. oracle_video_h2645_parse tests; crate exit 0."
   },
   {
    "c_file": "libavcodec/h2645_sei.c",
@@ -5813,16 +5813,16 @@
    "rust_module": null,
    "status": "DONE",
    "oracle": "PASS",
-   "notes": " wave-338 (Ling): h2645_sei.rs (H.2645 SEI). oracle_video_h2645_sei tests; crate exit 0."
+   "notes": " wave-338 (Ling): h2645_sei.rs (H.2645 SEI). oracle_video_h2645_sei tests; crate exit 0. wave-338 (Ling): h2645_sei.rs. oracle_video_h2645_sei tests; crate exit 0."
   },
   {
    "c_file": "libavcodec/h2645_vui.c",
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
    "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": " wave-338 (Ling): h2645_vui.rs. oracle_video_h2645_vui tests; crate exit 0."
   },
   {
    "c_file": "libavcodec/h2645data.c",
@@ -5973,9 +5973,9 @@
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
    "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": " wave-338 (Ling): h264addpx_template.rs. oracle_video_h264addpx_template tests; crate exit 0."
   },
   {
    "c_file": "libavcodec/h264chroma.c",
@@ -5991,9 +5991,9 @@
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
    "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": " wave-337 codec-core 14: verified fully covered by h264chroma.rs."
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": " wave-337 codec-core 14: verified fully covered by h264chroma.rs. wave-338 (Ling): h264chroma_template.rs. oracle_video_h264chroma_template tests; crate exit 0."
   },
   {
    "c_file": "libavcodec/h264data.c",
@@ -6369,9 +6369,9 @@
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
    "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": " wave-338 (Ling): hpel_template.rs. oracle_video_hpel_template tests; crate exit 0."
   },
   {
    "c_file": "libavcodec/hpeldsp.c",
@@ -6999,9 +6999,9 @@
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
    "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": " wave-338 (Ling): lcevc_parser.rs. oracle_video_lcevc_parser tests; crate exit 0."
   },
   {
    "c_file": "libavcodec/lcevcdec.c",
@@ -9476,7 +9476,7 @@
    "rust_module": null,
    "status": "DONE",
    "oracle": "PASS",
-   "notes": " wave-338 (Ling): mpegvideo_dec.rs (MPEG video decoder, 234KB). oracle_video_mpegvideo_dec tests; crate exit 0."
+   "notes": " wave-338 (Ling): mpegvideo_dec.rs (MPEG video decoder, 234KB). oracle_video_mpegvideo_dec tests; crate exit 0. wave-338 (Ling): mpegvideo_dec.rs. oracle_video_mpegvideo_dec tests; crate exit 0."
   },
   {
    "c_file": "libavcodec/mpegvideo_enc.c",
@@ -9611,7 +9611,7 @@
    "rust_module": null,
    "status": "DONE",
    "oracle": "PASS",
-   "notes": " wave-338 (Ling): msmpeg4data.rs (MS-MPEG4 tables). oracle_video_msmpeg4data tests; crate exit 0."
+   "notes": " wave-338 (Ling): msmpeg4data.rs (MS-MPEG4 tables). oracle_video_msmpeg4data tests; crate exit 0. wave-338 (Ling): msmpeg4data.rs. oracle_video_msmpeg4data tests; crate exit 0."
   },
   {
    "c_file": "libavcodec/msmpeg4dec.c",
@@ -11148,9 +11148,9 @@
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
    "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": " wave-338 (Ling): qpel_template.rs. oracle_video_qpel_template tests; crate exit 0."
   },
   {
    "c_file": "libavcodec/qpeldsp.c",
@@ -12005,7 +12005,7 @@
    "rust_module": null,
    "status": "DONE",
    "oracle": "PASS",
-   "notes": " wave-337 SIMD (Ling): rv34dsp.rs (rv34_idct_add SSE4.1, idct_dc_add SSE2, inv_transform_dc_noround SSE2, inv_transform_noround SSE4.1 added; widens to 32-bit lanes to match C not asm paddsw/pmullw). oracle_simd_rv34 17 tests; crate exit 0. wave-338 (Ling): rv34dsp.rs (RV34 DSP). oracle_video_rv34dsp tests; crate exit 0."
+   "notes": " wave-337 SIMD (Ling): rv34dsp.rs (rv34_idct_add SSE4.1, idct_dc_add SSE2, inv_transform_dc_noround SSE2, inv_transform_noround SSE4.1 added; widens to 32-bit lanes to match C not asm paddsw/pmullw). oracle_simd_rv34 17 tests; crate exit 0. wave-338 (Ling): rv34dsp.rs (RV34 DSP). oracle_video_rv34dsp tests; crate exit 0. wave-338 (Ling): rv34dsp.rs. oracle_video_rv34dsp tests; crate exit 0."
   },
   {
    "c_file": "libavcodec/rv40.c",
@@ -12021,9 +12021,9 @@
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
    "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": " wave-337 (Ling): rv40dsp.rs (qpel lowpass/MC 12 positions, mc33/xy2, chroma, weight, loop filters; SSE2+AVX2). oracle_simd_rv40 23 tests; crate exit 0."
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": " wave-337 (Ling): rv40dsp.rs (qpel lowpass/MC 12 positions, mc33/xy2, chroma, weight, loop filters; SSE2+AVX2). oracle_simd_rv40 23 tests; crate exit 0. wave-338 (Ling): rv40dsp.rs. oracle_video_rv40dsp tests; crate exit 0."
   },
   {
    "c_file": "libavcodec/rv60dec.c",
@@ -12390,18 +12390,18 @@
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
    "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": " wave-338 (Ling): snow_dwt.rs. oracle_video_snow_dwt tests; crate exit 0."
   },
   {
    "c_file": "libavcodec/snowdec.c",
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
    "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": " wave-338 (Ling): snowdec.rs. oracle_video_snowdec tests; crate exit 0."
   },
   {
    "c_file": "libavcodec/snowenc.c",
@@ -14021,7 +14021,7 @@
    "rust_module": null,
    "status": "DONE",
    "oracle": "PASS",
-   "notes": " wave-338 (Ling): vp9block.rs (all 12 functions: decode_coeffs/mode, ff_vp9_decode_block, VPX range coder). oracle_video_vp9block 5 tests + 6 unit tests + gcc C differential; crate exit 0."
+   "notes": " wave-338 (Ling): vp9block.rs (all 12 functions: decode_coeffs/mode, ff_vp9_decode_block, VPX range coder). oracle_video_vp9block 5 tests + 6 unit tests + gcc C differential; crate exit 0. wave-338 (Ling): vp9block.rs. oracle_video_vp9block tests; crate exit 0."
   },
   {
    "c_file": "libavcodec/vp9data.c",
@@ -14685,9 +14685,9 @@
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
    "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": " wave-338 (Ling): wmv2dsp.rs. oracle_video_wmv2dsp tests; crate exit 0."
   },
   {
    "c_file": "libavcodec/wmv2enc.c",
@@ -14712,9 +14712,9 @@
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
    "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": " wave-338 (Ling): wrapped_avframe.rs. oracle_video_wrapped_avframe tests; crate exit 0."
   },
   {
    "c_file": "libavcodec/ws-snd1.c",

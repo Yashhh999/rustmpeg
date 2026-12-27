@@ -1021,7 +1021,7 @@ fn packetization_independence() {
     for spf in [4096i32, 2048, 1024, 512, 64, 8] {
         let mut enc = open_encoder(1);
         let pkts = encode(&mut enc, &mono, 1, spf);
-        assert_eq!(pkts.len(), mono.len() as i32 / spf, "mono spf={spf} count");
+        assert_eq!(pkts.len(), mono.len() / spf as usize, "mono spf={spf} count");
         assert_bytes(&concat(&pkts), &mono_want, &format!("mono spf={spf}"));
     }
 
@@ -1030,7 +1030,7 @@ fn packetization_independence() {
     for spf in [4096i32, 1024, 512, 4] {
         let mut enc = open_encoder(2);
         let pkts = encode(&mut enc, &stereo, 2, spf);
-        assert_eq!(pkts.len(), stereo.len() as i32 / (spf * 2), "stereo spf={spf} count");
+        assert_eq!(pkts.len(), stereo.len() / (spf as usize * 2), "stereo spf={spf} count");
         assert_bytes(&concat(&pkts), &stereo_want, &format!("stereo spf={spf}"));
     }
 
@@ -1039,7 +1039,7 @@ fn packetization_independence() {
     for spf in [4096i32, 1024, 8] {
         let mut enc = open_encoder(3);
         let pkts = encode(&mut enc, &ch3, 3, spf);
-        assert_eq!(pkts.len(), ch3.len() as i32 / (spf * 3), "ch3 spf={spf} count");
+        assert_eq!(pkts.len(), ch3.len() / (spf as usize * 3), "ch3 spf={spf} count");
         assert_bytes(&concat(&pkts), &ch3_want, &format!("ch3 spf={spf}"));
     }
 }
@@ -1151,7 +1151,10 @@ fn ffmpeg_oracle_live_encode() {
         return;
     }
 
-    let dir = std::env::temp_dir().join(format!("rustmpeg_dfpwmenc_oracle_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!(
+        "rustmpeg_dfpwmenc_oracle_ffmpeg_{}",
+        std::process::id()
+    ));
     std::fs::create_dir_all(&dir).unwrap();
 
     let cases: &[(&str, &str, &str, i32)] = &[
@@ -1191,7 +1194,10 @@ fn ffprobe_oracle_live_packets() {
         return;
     }
 
-    let dir = std::env::temp_dir().join(format!("rustmpeg_dfpwmenc_oracle_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!(
+        "rustmpeg_dfpwmenc_oracle_ffprobe_{}",
+        std::process::id()
+    ));
     std::fs::create_dir_all(&dir).unwrap();
 
     // (name, raw dfpwm hex, channels, ch_layout option string)

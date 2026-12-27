@@ -8,8 +8,9 @@
 //! literal, entry-for-entry port of the C object, under the exact C symbol
 //! name.  The extern tables referenced by `ff_rl_table[2]` /
 //! `ff_rl_table[5]` (`ff_mpeg4_intra_vlc` / `ff_inter_vlc` families,
-//! upstream `mpeg4data.h` / `h263data.h`) come from the crate's existing
-//! `mpeg4_tables.rs` (see *Mapping onto the local model*).
+//! upstream `mpeg4data.h` / `h263data.h`) are embedded as gcc-verified
+//! copies and cross-checked against the crate's `mpeg4_tables.rs` (see
+//! *Mapping onto the local model*).
 //!
 //! # Coverage
 //!
@@ -31,17 +32,19 @@
 //!
 //! * C `const uint16_t table_vlc[N][2]` is the same memory as the crate
 //!   `RLTable::table_vlc: &[u16]` flat `(code, len)` slice; the private VLC
-//!   tables are kept C-shaped (`[[u16; 2]; N]`) and flattened into private
-//!   statics with [`flatten_pairs`] for the `RLTable` wiring.
+//!   tables are kept C-shaped (`[[u16; 2]; N]`) and duplicated as flat
+//!   private statics for the `RLTable` wiring (a `const fn` flatten is not
+//!   possible: `2 * N` needs unstable `generic_const_exprs`).
 //! * C `RLTable` stores raw pointers into caller-owned storage. The crate's
 //!   [`RLTable`] (rustmpeg-codec-core) owns the same bytes as fixed arrays;
 //!   [`rl_table`] builds the C *static-initializer* state: `n`, `last` and
 //!   the three table pointers set, `index_run` / `max_level` / `max_run`
 //!   zeroed and `rl_vlc` all `None` (C's NULL).
-//! * `ff_rl_table[2]` / `ff_rl_table[5]` reference the `ff_mpeg4_intra_vlc` /
-//!   `ff_inter_vlc` families. `mpeg4_tables.rs` is not declared in
-//!   `lib.rs` (the decoder includes it via `#[path]`); this module does the
-//!   same so the port is self-contained, exactly like `mpeg4videoenc.rs`.
+//! * `ff_rl_table[2]` / `ff_rl_table[5]` reference the extern
+//!   `ff_mpeg4_intra_vlc` / `ff_inter_vlc` families (upstream `mpeg4data.h`
+//!   / `h263data.h`). The port embeds gcc-verified copies of those six
+//!   tables as flat statics; the crate's `mpeg4_tables.rs` carries the same
+//!   data and the unit tests cross-check entry for entry.
 //! * `ff_wmv2_inter_table` is an array of pointers; the Rust form is
 //!   `[&'static [[u32; 2]; 128]; 4]`, which indexes identically
 //!   (`ff_wmv2_inter_table[i][cbp][0/1]`).
@@ -92,14 +95,6 @@
 
 use rustmpeg_codec_core::rl::{RLTable, MAX_LEVEL, MAX_RUN};
 
-// `mpeg4_tables.rs` is not declared in `lib.rs` (the decoder includes it via
-// `#[path]`); this module does the same so the port is self-contained.  It
-// supplies the `ff_mpeg4_intra_vlc` / `ff_inter_vlc` families that
-// `ff_rl_table[2]` / `ff_rl_table[5]` reference (upstream `mpeg4data.h` /
-// `h263data.h`).
-#[path = "mpeg4_tables.rs"]
-mod mpeg4_tables;
-
 /// `NB_RL_TABLES` (msmpeg4data.h).
 pub const NB_RL_TABLES: usize = 6;
 /// `MSMPEG4_MV_TABLES_NB_ELEMS` (msmpeg4data.h): entries per motion-vector
@@ -107,7 +102,6 @@ pub const NB_RL_TABLES: usize = 6;
 pub const MSMPEG4_MV_TABLES_NB_ELEMS: usize = 1100;
 /// `WMV2_INTER_CBP_TABLE_COUNT` (msmpeg4data.h).
 pub const WMV2_INTER_CBP_TABLE_COUNT: usize = 4;
-
 
 /// `ff_v2_dc_lum_table[512][2]` (msmpeg4data.c): luminance DC VLC table,
 /// indexed by `level + 256`.  Non-const BSS in C, filled at runtime by
@@ -119,7 +113,6 @@ pub static ff_v2_dc_lum_table: [[u32; 2]; 512] = [[0; 2]; 512];
 /// table, indexed by `level + 256`.  Same runtime-fill story as
 /// [`ff_v2_dc_lum_table`].
 pub static ff_v2_dc_chroma_table: [[u32; 2]; 512] = [[0; 2]; 512];
-
 
 /// `ff_table_mb_non_intra[128][2]` (msmpeg4data.c): non-intra-picture
 /// macroblock coded-block-pattern + mb-type table, `(code, bits)` pairs.
@@ -157,7 +150,6 @@ pub static ff_table_mb_non_intra: [[u32; 2]; 128] = [
     [0x15, 5], [0x278, 10], [0x252, 10], [0x968, 12],
     [0x5, 5], [0xb, 10], [0x9c, 8], [0xe, 10],
 ];
-
 
 /// `table0_vlc[133][2]` / `table0_level[132]` / `table0_run[132]` (msmpeg4data.c): RL VLC table 0, intra luma low motion.
 static TABLE0_VLC: [[u16; 2]; 133] = [
@@ -220,7 +212,6 @@ static TABLE0_RUN: [i8; 132] = [
     10, 11, 11, 12, 12, 13, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22,
     23, 24, 25, 26,
 ];
-
 
 /// `table1_vlc[149][2]` / `table1_level[148]` / `table1_run[148]` (msmpeg4data.c): RL VLC table 1, intra chroma / P macroblocks.
 static TABLE1_VLC: [[u16; 2]; 149] = [
@@ -289,7 +280,6 @@ static TABLE1_RUN: [i8; 148] = [
     24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39,
     40, 41, 42, 43,
 ];
-
 
 /// `table2_vlc[186][2]` / `table2_level[185]` / `table2_run[185]` (msmpeg4data.c): RL VLC table 2, intra luma high motion.
 static TABLE2_VLC: [[u16; 2]; 186] = [
@@ -372,7 +362,6 @@ static TABLE2_RUN: [i8; 185] = [
     29, 30, 31, 32, 33, 34, 35, 36, 37,
 ];
 
-
 /// `table4_vlc[169][2]` / `table4_level[168]` / `table4_run[168]` (msmpeg4data.c): RL VLC table 4, inter high motion.
 static TABLE4_VLC: [[u16; 2]; 169] = [
     [0x0, 3], [0x3, 4], [0xb, 5], [0x14, 6],
@@ -448,31 +437,189 @@ static TABLE4_RUN: [i8; 168] = [
     29, 30, 31, 32, 33, 34, 35, 36,
 ];
 
+/// Flat `(code, len)` form of [`TABLE0_VLC`] for the `RLTable` wiring.
+static TABLE0_VLC_FLAT: [u16; 266] = [
+    1, 2, 6, 3, 15, 4, 22, 5, 32, 6, 24, 7, 8, 8, 154, 8,
+    86, 9, 318, 9, 240, 10, 933, 10, 119, 11, 495, 11, 154, 12, 93, 13,
+    1, 4, 17, 5, 2, 7, 11, 8, 18, 9, 470, 9, 638, 10, 401, 11,
+    234, 12, 988, 12, 315, 13, 4, 5, 20, 7, 158, 8, 9, 10, 428, 11,
+    482, 11, 970, 12, 95, 13, 23, 5, 78, 7, 94, 9, 243, 10, 429, 11,
+    236, 12, 1520, 13, 14, 6, 225, 8, 932, 10, 156, 12, 317, 13, 59, 6,
+    28, 9, 20, 11, 2494, 12, 6, 7, 122, 9, 400, 11, 311, 13, 27, 7,
+    8, 10, 1884, 11, 113, 7, 215, 10, 2495, 12, 7, 8, 175, 10, 1228, 11,
+    52, 8, 613, 10, 159, 12, 224, 8, 22, 11, 807, 12, 21, 9, 381, 11,
+    3771, 12, 20, 9, 246, 10, 484, 11, 203, 10, 2461, 12, 202, 10, 764, 12,
+    383, 11, 1229, 11, 765, 12, 1278, 11, 314, 13, 10, 4, 66, 7, 467, 9,
+    1245, 11, 18, 5, 232, 8, 76, 11, 310, 13, 57, 6, 612, 10, 3770, 12,
+    0, 7, 174, 10, 2460, 12, 31, 7, 1246, 11, 67, 7, 1244, 11, 3, 8,
+    971, 12, 6, 8, 2462, 12, 42, 8, 1521, 13, 15, 8, 2558, 12, 51, 8,
+    2559, 12, 152, 8, 2463, 12, 234, 8, 316, 13, 46, 8, 402, 11, 310, 9,
+    106, 9, 21, 11, 943, 10, 483, 11, 116, 11, 235, 12, 761, 12, 92, 13,
+    237, 12, 989, 12, 806, 12, 94, 13, 22, 7,
+];
 
-/// Flatten a C `uint16_t [N][2]` table into the flat `u16` form the crate's
-/// [`RLTable`] stores (C's `const uint16_t (*)[2]` is the same memory).
-const fn flatten_pairs<const N: usize>(pairs: &[[u16; 2]; N]) -> [u16; 2 * N] {
-    let mut flat = [0u16; 2 * N];
-    let mut i = 0;
-    while i < N {
-        flat[2 * i] = pairs[i][0];
-        flat[2 * i + 1] = pairs[i][1];
-        i += 1;
-    }
-    flat
-}
+/// Flat `(code, len)` form of [`TABLE1_VLC`] for the `RLTable` wiring.
+static TABLE1_VLC_FLAT: [u16; 298] = [
+    4, 3, 20, 5, 23, 7, 127, 8, 340, 9, 498, 10, 191, 11, 101, 12,
+    2730, 12, 1584, 13, 5527, 13, 951, 14, 11042, 14, 3046, 15, 11, 4, 55, 7,
+    98, 9, 7, 11, 358, 12, 206, 13, 5520, 13, 1526, 14, 3047, 15, 7, 5,
+    109, 8, 3, 11, 799, 12, 1522, 14, 2, 6, 97, 9, 85, 12, 479, 14,
+    26, 6, 30, 10, 2761, 12, 11043, 14, 30, 6, 31, 10, 2755, 12, 11051, 14,
+    6, 7, 4, 11, 760, 13, 25, 7, 6, 11, 1597, 13, 87, 7, 386, 11,
+    10914, 14, 4, 8, 384, 11, 1436, 14, 125, 8, 356, 12, 1901, 15, 2, 9,
+    397, 11, 5505, 13, 173, 8, 96, 12, 3175, 14, 28, 9, 238, 13, 3, 9,
+    719, 13, 217, 9, 5504, 13, 2, 11, 387, 11, 87, 12, 97, 12, 49, 11,
+    102, 12, 1585, 13, 1586, 13, 172, 13, 797, 12, 118, 12, 58, 11, 357, 12,
+    3174, 14, 3, 2, 84, 7, 683, 10, 22, 13, 1527, 14, 5, 4, 248, 9,
+    2729, 12, 95, 15, 4, 4, 28, 10, 5456, 13, 4, 5, 119, 11, 1900, 15,
+    14, 5, 10, 12, 12, 5, 1378, 11, 4, 6, 796, 12, 6, 6, 200, 13,
+    13, 6, 474, 13, 7, 6, 201, 13, 1, 7, 46, 14, 20, 7, 5526, 13,
+    10, 7, 2754, 12, 22, 7, 347, 14, 21, 7, 346, 14, 15, 8, 94, 15,
+    126, 8, 171, 8, 45, 9, 216, 9, 11, 9, 20, 10, 691, 10, 499, 10,
+    58, 10, 0, 10, 88, 10, 46, 9, 94, 10, 1379, 11, 236, 12, 84, 12,
+    2753, 12, 5462, 13, 762, 13, 385, 11, 5463, 13, 1437, 14, 10915, 14, 11050, 14,
+    478, 14, 1596, 13, 207, 13, 5524, 13, 13, 9,
+];
 
-static TABLE0_VLC_FLAT: [u16; 266] = flatten_pairs(&TABLE0_VLC);
-static TABLE1_VLC_FLAT: [u16; 298] = flatten_pairs(&TABLE1_VLC);
-static TABLE2_VLC_FLAT: [u16; 372] = flatten_pairs(&TABLE2_VLC);
-static TABLE4_VLC_FLAT: [u16; 338] = flatten_pairs(&TABLE4_VLC);
-static INTRA_VLC_FLAT: [u16; 206] = flatten_pairs(&mpeg4_tables::INTRA_VLC);
-static INTER_VLC_FLAT: [u16; 206] = flatten_pairs(&mpeg4_tables::INTER_VLC);
-static INTRA_RUN_FLAT: [i8; 102] = mpeg4_tables::INTRA_RUN;
-static INTRA_LEVEL_FLAT: [i8; 102] = mpeg4_tables::INTRA_LEVEL;
-static INTER_RUN_FLAT: [i8; 102] = mpeg4_tables::INTER_RUN;
-static INTER_LEVEL_FLAT: [i8; 102] = mpeg4_tables::INTER_LEVEL;
+/// Flat `(code, len)` form of [`TABLE2_VLC`] for the `RLTable` wiring.
+static TABLE2_VLC_FLAT: [u16; 372] = [
+    1, 2, 5, 3, 13, 4, 18, 5, 14, 6, 21, 7, 19, 8, 63, 8,
+    75, 9, 287, 9, 184, 10, 995, 10, 370, 11, 589, 12, 986, 12, 733, 13,
+    8021, 13, 1465, 14, 16046, 14, 0, 4, 16, 5, 8, 7, 32, 8, 41, 9,
+    500, 9, 563, 10, 480, 11, 298, 12, 989, 12, 1290, 13, 7977, 13, 2626, 14,
+    4722, 15, 5943, 15, 3, 5, 17, 7, 196, 8, 75, 10, 180, 11, 2004, 11,
+    837, 12, 727, 13, 1983, 13, 2360, 14, 3003, 14, 2398, 15, 19, 5, 120, 7,
+    105, 9, 562, 10, 1121, 11, 1004, 12, 1312, 13, 7978, 13, 15952, 14, 15953, 14,
+    5254, 15, 12, 6, 36, 9, 148, 11, 2240, 12, 3849, 14, 7920, 15, 61, 6,
+    83, 9, 416, 11, 726, 13, 3848, 14, 19, 7, 124, 9, 1985, 11, 1196, 14,
+    27, 7, 160, 10, 836, 12, 3961, 14, 121, 7, 993, 10, 724, 13, 8966, 14,
+    33, 8, 572, 10, 4014, 12, 9182, 14, 53, 8, 373, 11, 1971, 13, 197, 8,
+    372, 11, 1925, 13, 72, 9, 419, 11, 1182, 13, 44, 9, 250, 10, 2006, 11,
+    146, 10, 1484, 13, 7921, 15, 163, 10, 1005, 12, 2366, 14, 482, 11, 4723, 15,
+    1988, 11, 5255, 15, 657, 12, 659, 12, 3978, 12, 1289, 13, 1288, 13, 1933, 13,
+    1982, 13, 1932, 13, 1198, 14, 3002, 14, 8967, 14, 2970, 14, 5942, 15, 14, 4,
+    69, 7, 499, 9, 1146, 11, 1500, 13, 9183, 14, 25, 5, 40, 9, 374, 11,
+    1181, 13, 9181, 14, 48, 6, 162, 10, 751, 12, 1464, 14, 63, 6, 165, 10,
+    987, 12, 2367, 14, 68, 7, 1995, 11, 2399, 15, 99, 7, 963, 12, 21, 8,
+    2294, 12, 23, 8, 1176, 13, 44, 8, 1970, 13, 47, 8, 8020, 13, 141, 8,
+    1981, 13, 142, 8, 4482, 13, 251, 8, 1291, 13, 45, 8, 1984, 11, 121, 9,
+    8031, 13, 122, 9, 8022, 13, 561, 10, 996, 10, 417, 11, 323, 11, 503, 11,
+    367, 12, 658, 12, 743, 12, 364, 12, 365, 12, 988, 12, 3979, 12, 1177, 13,
+    984, 12, 1934, 13, 725, 13, 8030, 13, 7979, 13, 1935, 13, 1197, 14, 16047, 14,
+    9180, 14, 74, 9,
+];
 
+/// Flat `(code, len)` form of [`TABLE4_VLC`] for the `RLTable` wiring.
+static TABLE4_VLC_FLAT: [u16; 338] = [
+    0, 3, 3, 4, 11, 5, 20, 6, 63, 6, 93, 7, 162, 8, 172, 9,
+    366, 9, 522, 10, 738, 10, 1074, 11, 1481, 11, 2087, 12, 2900, 12, 1254, 13,
+    4191, 13, 5930, 13, 8370, 14, 11598, 14, 14832, 14, 16757, 15, 23198, 15, 4, 4,
+    30, 5, 66, 7, 182, 8, 371, 9, 917, 10, 1838, 11, 2964, 12, 5796, 13,
+    8371, 14, 11845, 14, 5, 5, 64, 7, 73, 9, 655, 10, 1483, 11, 1162, 13,
+    2525, 14, 29666, 15, 24, 5, 37, 8, 138, 10, 1307, 11, 3679, 12, 2505, 14,
+    5020, 15, 41, 6, 79, 9, 1042, 11, 1165, 13, 11841, 14, 56, 6, 270, 9,
+    1448, 11, 4188, 13, 14834, 14, 88, 7, 543, 10, 3710, 12, 14847, 14, 35, 8,
+    739, 10, 1253, 13, 11840, 14, 161, 8, 1470, 11, 2504, 14, 131, 8, 314, 11,
+    5921, 13, 68, 9, 630, 12, 14838, 14, 139, 10, 1263, 13, 23195, 15, 520, 10,
+    7422, 13, 921, 10, 7348, 13, 926, 10, 14835, 14, 1451, 11, 29667, 15, 1847, 11,
+    23199, 15, 2093, 12, 3689, 12, 3688, 12, 1075, 11, 2939, 12, 11768, 14, 11862, 14,
+    11863, 14, 14839, 14, 20901, 15, 3, 3, 42, 6, 228, 8, 654, 10, 1845, 11,
+    4184, 13, 7418, 13, 11769, 14, 16756, 15, 9, 4, 84, 8, 920, 10, 1163, 13,
+    5021, 15, 13, 4, 173, 9, 2086, 12, 11596, 14, 17, 5, 363, 9, 2943, 12,
+    20900, 15, 25, 5, 539, 10, 5885, 13, 29, 5, 916, 10, 10451, 14, 43, 6,
+    1468, 11, 23194, 15, 47, 6, 583, 12, 16, 7, 2613, 12, 62, 6, 2938, 12,
+    89, 7, 4190, 13, 38, 8, 2511, 14, 85, 8, 7349, 13, 87, 8, 3675, 12,
+    160, 8, 5224, 13, 368, 9, 144, 10, 462, 9, 538, 10, 536, 10, 360, 9,
+    542, 10, 580, 12, 1846, 11, 312, 11, 1305, 11, 3678, 12, 1836, 11, 2901, 12,
+    2524, 14, 8379, 14, 1164, 13, 5923, 13, 11844, 14, 5797, 13, 1304, 11, 14846, 14,
+    361, 9,
+];
+
+/// Embedded copy of the extern `ff_mpeg4_intra_vlc[103][2]` (mpeg4data.h),
+/// flat `(code, len)` form; referenced by `ff_rl_table[2]`.  Cross-checked
+/// against the crate's `mpeg4_tables::INTRA_VLC`.
+static INTRA_VLC_FLAT: [u16; 206] = [
+    2, 2, 6, 3, 15, 4, 13, 5, 12, 5, 21, 6, 19, 6, 18, 6,
+    23, 7, 31, 8, 30, 8, 29, 8, 37, 9, 36, 9, 35, 9, 33, 9,
+    33, 10, 32, 10, 15, 10, 14, 10, 7, 11, 6, 11, 32, 11, 33, 11,
+    80, 12, 81, 12, 82, 12, 14, 4, 20, 6, 22, 7, 28, 8, 32, 9,
+    31, 9, 13, 10, 34, 11, 83, 12, 85, 12, 11, 5, 21, 7, 30, 9,
+    12, 10, 86, 12, 17, 6, 27, 8, 29, 9, 11, 10, 16, 6, 34, 9,
+    10, 10, 13, 6, 28, 9, 8, 10, 18, 7, 27, 9, 84, 12, 20, 7,
+    26, 9, 87, 12, 25, 8, 9, 10, 24, 8, 35, 11, 23, 8, 25, 9,
+    24, 9, 7, 10, 88, 12, 7, 4, 12, 6, 22, 8, 23, 9, 6, 10,
+    5, 11, 4, 11, 89, 12, 15, 6, 22, 9, 5, 10, 14, 6, 4, 10,
+    17, 7, 36, 11, 16, 7, 37, 11, 19, 7, 90, 12, 21, 8, 91, 12,
+    20, 8, 19, 8, 26, 8, 21, 9, 20, 9, 19, 9, 18, 9, 17, 9,
+    38, 11, 39, 11, 92, 12, 93, 12, 94, 12, 95, 12, 3, 7,
+];
+
+/// Embedded copy of the extern `ff_mpeg4_intra_level[102]` (mpeg4data.h);
+/// referenced by `ff_rl_table[2]`.  Cross-checked against `mpeg4_tables::INTRA_LEVEL`.
+static INTRA_LEVEL_FLAT: [i8; 102] = [
+    1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16,
+    17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 1, 2, 3, 4, 5,
+    6, 7, 8, 9, 10, 1, 2, 3, 4, 5, 1, 2, 3, 4, 1, 2,
+    3, 1, 2, 3, 1, 2, 3, 1, 2, 3, 1, 2, 1, 2, 1, 1,
+    1, 1, 1, 1, 2, 3, 4, 5, 6, 7, 8, 1, 2, 3, 1, 2,
+    1, 2, 1, 2, 1, 2, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1,
+    1, 1, 1, 1, 1, 1,
+];
+
+/// Embedded copy of the extern `ff_mpeg4_intra_run[102]` (mpeg4data.h);
+/// referenced by `ff_rl_table[2]`.  Cross-checked against `mpeg4_tables::INTRA_RUN`.
+static INTRA_RUN_FLAT: [i8; 102] = [
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1,
+    1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4,
+    4, 5, 5, 5, 6, 6, 6, 7, 7, 7, 8, 8, 9, 9, 10, 11,
+    12, 13, 14, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 2, 2,
+    3, 3, 4, 4, 5, 5, 6, 6, 7, 8, 9, 10, 11, 12, 13, 14,
+    15, 16, 17, 18, 19, 20,
+];
+
+/// Embedded copy of the extern `ff_inter_vlc[103][2]` (h263data.h), flat
+/// `(code, len)` form; referenced by `ff_rl_table[5]`.  Cross-checked against
+/// the crate's `mpeg4_tables::INTER_VLC`.
+static INTER_VLC_FLAT: [u16; 206] = [
+    2, 2, 15, 4, 21, 6, 23, 7, 31, 8, 37, 9, 36, 9, 33, 10,
+    32, 10, 7, 11, 6, 11, 32, 11, 6, 3, 20, 6, 30, 8, 15, 10,
+    33, 11, 80, 12, 14, 4, 29, 8, 14, 10, 81, 12, 13, 5, 35, 9,
+    13, 10, 12, 5, 34, 9, 82, 12, 11, 5, 12, 10, 83, 12, 19, 6,
+    11, 10, 84, 12, 18, 6, 10, 10, 17, 6, 9, 10, 16, 6, 8, 10,
+    22, 7, 85, 12, 21, 7, 20, 7, 28, 8, 27, 8, 33, 9, 32, 9,
+    31, 9, 30, 9, 29, 9, 28, 9, 27, 9, 26, 9, 34, 11, 35, 11,
+    86, 12, 87, 12, 7, 4, 25, 9, 5, 11, 15, 6, 4, 11, 14, 6,
+    13, 6, 12, 6, 19, 7, 18, 7, 17, 7, 16, 7, 26, 8, 25, 8,
+    24, 8, 23, 8, 22, 8, 21, 8, 20, 8, 19, 8, 24, 9, 23, 9,
+    22, 9, 21, 9, 20, 9, 19, 9, 18, 9, 17, 9, 7, 10, 6, 10,
+    5, 10, 4, 10, 36, 11, 37, 11, 38, 11, 39, 11, 88, 12, 89, 12,
+    90, 12, 91, 12, 92, 12, 93, 12, 94, 12, 95, 12, 3, 7,
+];
+
+/// Embedded copy of the extern `ff_inter_level[102]` (h263data.h);
+/// referenced by `ff_rl_table[5]`.  Cross-checked against `mpeg4_tables::INTER_LEVEL`.
+static INTER_LEVEL_FLAT: [i8; 102] = [
+    1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 1, 2, 3, 4,
+    5, 6, 1, 2, 3, 4, 1, 2, 3, 1, 2, 3, 1, 2, 3, 1,
+    2, 3, 1, 2, 1, 2, 1, 2, 1, 2, 1, 1, 1, 1, 1, 1,
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 3, 1, 2, 1,
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+    1, 1, 1, 1, 1, 1,
+];
+
+/// Embedded copy of the extern `ff_inter_run[102]` (h263data.h);
+/// referenced by `ff_rl_table[5]`.  Cross-checked against `mpeg4_tables::INTER_RUN`.
+static INTER_RUN_FLAT: [i8; 102] = [
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1,
+    1, 1, 2, 2, 2, 2, 3, 3, 3, 4, 4, 4, 5, 5, 5, 6,
+    6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 12, 13, 14, 15, 16,
+    17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 0, 0, 0, 1, 1, 2,
+    3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18,
+    19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34,
+    35, 36, 37, 38, 39, 40,
+];
 
 /// `RLTable` in the C static-initializer state: `n`, `last` and the three
 /// table pointers set; the encoding/decoding scratch pointers (NULL in C)
@@ -510,14 +657,13 @@ const fn rl_table(
 /// `rl_vlc` are the C static-initializer zero/NULL state; `ff_rl_init()`
 /// (msmpeg4.c) fills them at runtime.
 pub static ff_rl_table: [RLTable<'static>; NB_RL_TABLES] = [
-    rl_table(132, 85, &TABLE0_VLC_FLAT[..], &TABLE0_RUN[..], &TABLE0_LEVEL[..]),
-    rl_table(185, 119, &TABLE2_VLC_FLAT[..], &TABLE2_RUN[..], &TABLE2_LEVEL[..]),
-    rl_table(102, 67, &INTRA_VLC_FLAT[..], &INTRA_RUN_FLAT[..], &INTRA_LEVEL_FLAT[..]),
-    rl_table(148, 81, &TABLE1_VLC_FLAT[..], &TABLE1_RUN[..], &TABLE1_LEVEL[..]),
-    rl_table(168, 99, &TABLE4_VLC_FLAT[..], &TABLE4_RUN[..], &TABLE4_LEVEL[..]),
-    rl_table(102, 58, &INTER_VLC_FLAT[..], &INTER_RUN_FLAT[..], &INTER_LEVEL_FLAT[..]),
+    rl_table(132, 85, &TABLE0_VLC_FLAT, &TABLE0_RUN, &TABLE0_LEVEL),
+    rl_table(185, 119, &TABLE2_VLC_FLAT, &TABLE2_RUN, &TABLE2_LEVEL),
+    rl_table(102, 67, &INTRA_VLC_FLAT, &INTRA_RUN_FLAT, &INTRA_LEVEL_FLAT),
+    rl_table(148, 81, &TABLE1_VLC_FLAT, &TABLE1_RUN, &TABLE1_LEVEL),
+    rl_table(168, 99, &TABLE4_VLC_FLAT, &TABLE4_RUN, &TABLE4_LEVEL),
+    rl_table(102, 58, &INTER_VLC_FLAT, &INTER_RUN_FLAT, &INTER_LEVEL_FLAT),
 ];
-
 
 /// `ff_msmp4_mv_table0[MSMPEG4_MV_TABLES_NB_ELEMS]` (msmpeg4data.c):
 /// motion-vector table 0, `E(mvx, mvy) = (mvx << 8) | mvy`; entry 0 is the
@@ -816,7 +962,6 @@ pub const ff_msmp4_mv_table1_lens: [u8; MSMPEG4_MV_TABLES_NB_ELEMS] = [
     14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 4,
 ];
 
-
 /// `ff_v2_mb_type[8][2]` (msmpeg4data.c): MSMPEG4v2 macroblock-type VLC,
 /// `(code, bits)` pairs.
 pub const ff_v2_mb_type: [[u8; 2]; 8] = [
@@ -854,7 +999,6 @@ pub const ff_old_ff_y_dc_scale_table: [u8; 32] = [
 pub const ff_table_inter_intra: [[u8; 2]; 4] = [
     [0x0, 1], [0x2, 2], [0x6, 3], [0x7, 3],
 ];
-
 
 /// `table_mb_non_intra2[128][2]` (msmpeg4data.c): WMV2 inter CBP table 0.
 static TABLE_MB_NON_INTRA2: [[u32; 2]; 128] = [
@@ -974,7 +1118,6 @@ pub static ff_wmv2_inter_table: [&'static [[u32; 2]; 128]; WMV2_INTER_CBP_TABLE_
     &ff_table_mb_non_intra,
 ];
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1031,13 +1174,13 @@ mod tests {
         assert_eq!(ff_rl_table[0].table_level, &TABLE0_LEVEL[..]);
         assert_eq!(ff_rl_table[1].table_vlc, &TABLE2_VLC_FLAT[..]);
         assert_eq!(ff_rl_table[2].table_vlc, &INTRA_VLC_FLAT[..]);
-        assert_eq!(ff_rl_table[2].table_run, &mpeg4_tables::INTRA_RUN[..]);
-        assert_eq!(ff_rl_table[2].table_level, &mpeg4_tables::INTRA_LEVEL[..]);
+        assert_eq!(ff_rl_table[2].table_run, &INTRA_RUN_FLAT[..]);
+        assert_eq!(ff_rl_table[2].table_level, &INTRA_LEVEL_FLAT[..]);
         assert_eq!(ff_rl_table[3].table_vlc, &TABLE1_VLC_FLAT[..]);
         assert_eq!(ff_rl_table[4].table_vlc, &TABLE4_VLC_FLAT[..]);
         assert_eq!(ff_rl_table[5].table_vlc, &INTER_VLC_FLAT[..]);
-        assert_eq!(ff_rl_table[5].table_run, &mpeg4_tables::INTER_RUN[..]);
-        assert_eq!(ff_rl_table[5].table_level, &mpeg4_tables::INTER_LEVEL[..]);
+        assert_eq!(ff_rl_table[5].table_run, &INTER_RUN_FLAT[..]);
+        assert_eq!(ff_rl_table[5].table_level, &INTER_LEVEL_FLAT[..]);
     }
 
     #[test]
@@ -1108,7 +1251,15 @@ mod tests {
         assert_eq!(TABLE_MB_NON_INTRA3, mt::TABLE_MB_NON_INTRA3);
         assert_eq!(TABLE_MB_NON_INTRA4, mt::TABLE_MB_NON_INTRA4);
         assert_eq!(ff_table_mb_non_intra, mt::TABLE_MB_NON_INTRA);
-        assert_eq!(INTRA_VLC_FLAT, flatten_pairs(&mt::MPEG4_INTRA_VLC));
-        assert_eq!(INTER_VLC_FLAT, flatten_pairs(&mt::INTER_VLC));
+        // the embedded extern-family copies must equal the crate's
+        // mpeg4data.h / h263data.h tables, entry for entry.
+        let intra_vlc: Vec<u16> = mt::MPEG4_INTRA_VLC.iter().flat_map(|&[a, b]| [a, b]).collect();
+        let inter_vlc: Vec<u16> = mt::INTER_VLC.iter().flat_map(|&[a, b]| [a, b]).collect();
+        assert_eq!(INTRA_VLC_FLAT.to_vec(), intra_vlc);
+        assert_eq!(INTRA_LEVEL_FLAT.to_vec(), mt::MPEG4_INTRA_LEVEL.to_vec());
+        assert_eq!(INTRA_RUN_FLAT.to_vec(), mt::MPEG4_INTRA_RUN.to_vec());
+        assert_eq!(INTER_VLC_FLAT.to_vec(), inter_vlc);
+        assert_eq!(INTER_LEVEL_FLAT.to_vec(), mt::INTER_LEVEL.to_vec());
+        assert_eq!(INTER_RUN_FLAT.to_vec(), mt::INTER_RUN.to_vec());
     }
 }

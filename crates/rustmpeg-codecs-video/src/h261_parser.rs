@@ -263,14 +263,15 @@ mod tests {
     #[test]
     fn find_frame_end_pic_split_across_chunks() {
         let mut p = H261Parser::new();
-        // First chunk ends with 00 00; the PSC straddles the boundary.
-        assert_eq!(p.find_frame_end(&[0, 0]), END_NOT_FOUND);
+        // First chunk ends with 00 01; the PSC straddles the boundary.
+        assert_eq!(p.find_frame_end(&[0, 1]), END_NOT_FOUND);
         assert_eq!(p.pc.frame_start_found, 0);
-        assert_eq!(p.pc.state, 0x0000_0000);
-        let b = [1, 0x00, 1, 2, 3, 0, 0, 1, 0x00];
-        // first loop: i=0 (0x01), i=1 (0x00) -> state 0x0100 -> PSC found,
-        // i -> 2; second loop: PSC at 8 -> return 6.
-        assert_eq!(p.find_frame_end(&b), 6);
+        assert_eq!(p.pc.state, 0x0000_0001);
+        // Second chunk: the leading 0x00 completes the PSC (state 0x0100).
+        let b = [0, 0xAA, 0xBB, 0, 1, 0, 0xCC];
+        // first loop: i=0 -> state 0x0100 -> PSC found, i -> 1;
+        // second loop: PSC at 5 -> return 3.
+        assert_eq!(p.find_frame_end(&b), 3);
     }
 
     #[test]
@@ -314,11 +315,11 @@ mod tests {
     #[test]
     fn parse_emits_no_side_info() {
         let (mut s, mut avctx) = ctx();
-        let data = [0u8, 0, 1, 0x00, 1, 2, 3, 0, 0, 1, 0x00, 4, 5];
+        let data = [0u8, 1, 0, 0xAA, 0xBB, 0, 1, 0, 0xCC];
         let (index, pkt) = av_parser_parse2(&mut s, &mut avctx, &data, 0, 0, 0).unwrap();
-        assert_eq!(index, 8);
+        assert_eq!(index, 5);
         let pkt = pkt.expect("first frame");
-        assert_eq!(pkt.data(), &data[..8]);
+        assert_eq!(pkt.data(), &data[..5]);
         // The H.261 parser writes no side info.
         assert_eq!(s.key_frame, -1);
         assert_eq!(s.pict_type, picture_type::I);

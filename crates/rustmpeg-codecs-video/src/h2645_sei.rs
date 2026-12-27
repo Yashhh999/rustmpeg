@@ -156,8 +156,7 @@ use rustmpeg_util::film_grain_params::{
     AVFilmGrainH274Params, AVFilmGrainParams,
 };
 use rustmpeg_util::frame::{
-    av_frame_new_side_data, av_frame_new_side_data_from_buf, av_frame_side_data_add,
-    av_frame_side_data_get, av_frame_side_data_remove, frame_side_data, AVBuffer, AVFrame,
+    av_frame_new_side_data, av_frame_new_side_data_from_buf, frame_side_data, AVBuffer, AVFrame,
     AVFrameSideData,
 };
 use rustmpeg_util::hdr_dynamic_metadata::{
@@ -166,12 +165,16 @@ use rustmpeg_util::hdr_dynamic_metadata::{
 };
 use rustmpeg_util::log::{av_log, AV_LOG_DEBUG, AV_LOG_VERBOSE};
 use rustmpeg_util::mastering_display_metadata::{
-    av_mastering_display_metadata_alloc, AVContentLightMetadata, AVMasteringDisplayMetadata,
+    av_content_light_metadata_alloc, av_mastering_display_metadata_alloc, AVContentLightMetadata,
+    AVMasteringDisplayMetadata,
 };
 use rustmpeg_util::opt::OptObject;
 use rustmpeg_util::rational::AVRational;
 use rustmpeg_util::refstruct::{
     av_refstruct_allocz, av_refstruct_replace, av_refstruct_unref, AVRefStruct,
+};
+use rustmpeg_util::side_data::{
+    av_frame_side_data_add, av_frame_side_data_get, av_frame_side_data_remove,
 };
 use rustmpeg_util::stereo3d::{
     av_stereo3d_create_side_data, stereo3d_type, stereo3d_view, AVStereo3D,
@@ -181,6 +184,19 @@ use crate::atsc_a53::ff_parse_a53_cc;
 
 /// `AVERROR(ENOMEM)`.
 const AVERROR_ENOMEM: i32 = averror(12);
+
+/// Unwrap an `av_*` allocation helper (`Option<T>`) or return
+/// `AVERROR(ENOMEM)`. The C allocation helpers return NULL on failure and the
+/// callers map that to `AVERROR(ENOMEM)`; these functions return `i32`, so the
+/// `?` operator is not available.
+macro_rules! alloc_or_enomem {
+    ($e:expr) => {
+        match $e {
+            Some(v) => v,
+            None => return AVERROR_ENOMEM,
+        }
+    };
+}
 
 /// `MKBETAG('D', 'T', 'G', '1')` (`itut35.c`).
 const MKBETAG_DTG1: u32 = 0x4454_4731;
@@ -373,7 +389,7 @@ pub struct H2645SEIAmbientViewingEnvironment {
 }
 
 /// `H2645SEIFilmGrainCharacteristics` (`h2645_sei.h`).
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct H2645SEIFilmGrainCharacteristics {
     /// `int present`.
     pub present: i32,
@@ -413,6 +429,36 @@ pub struct H2645SEIFilmGrainCharacteristics {
     pub repetition_period: i32,
     /// `int persistence_flag` (HEVC/VVC).
     pub persistence_flag: i32,
+}
+
+impl Default for H2645SEIFilmGrainCharacteristics {
+    /// Zeroed, like the C `memset(h, 0, sizeof(*h))` / `av_refstruct_allocz`.
+    ///
+    /// Manual because `[u8; 256]` / `[[i16; 6]; 256]` do not implement
+    /// `Default` (Rust only derives it for arrays up to length 32).
+    fn default() -> Self {
+        Self {
+            present: 0,
+            model_id: 0,
+            separate_colour_description_present_flag: 0,
+            bit_depth_luma: 0,
+            bit_depth_chroma: 0,
+            full_range: 0,
+            color_primaries: 0,
+            transfer_characteristics: 0,
+            matrix_coeffs: 0,
+            blending_mode_id: 0,
+            log2_scale_factor: 0,
+            comp_model_present_flag: [0; 3],
+            num_intensity_intervals: [0; 3],
+            num_model_values: [0; 3],
+            intensity_interval_lower_bound: std::array::from_fn(|_| [0; 256]),
+            intensity_interval_upper_bound: std::array::from_fn(|_| [0; 256]),
+            comp_model_value: std::array::from_fn(|_| std::array::from_fn(|_| [0; 6])),
+            repetition_period: 0,
+            persistence_flag: 0,
+        }
+    }
 }
 
 /// `H2645SEIMasteringDisplay` (`h2645_sei.h`).
@@ -656,7 +702,7 @@ fn ff_itut_t35_parse_payload_to_struct(
                 MKBETAG_DTG1 => {
                     // afd_data
                     av_buffer_unref(&mut metadata.afd);
-                    let mut buf = av_buffer_alloc(1).ok_or(AVERROR_ENOMEM)?;
+                    let mut buf = alloc_or_enomem!(av_buffer_alloc(1));
                     let b = itut_t35.payload.first().copied().unwrap_or(0) & 0xf;
                     if let Some(dst) = buf.data_mut() {
                         dst[0] = b;
@@ -684,8 +730,8 @@ fn ff_itut_t35_parse_payload_to_struct(
                     return ret;
                 }
                 av_buffer_unref(&mut metadata.hdr_plus);
-                let buf = av_buffer_create(hdr_plus.to_bytes(), None, None, 0)
-                    .ok_or(AVERROR_ENOMEM)?;
+                let buf =
+                    alloc_or_enomem!(av_buffer_create(hdr_plus.to_bytes(), None, None, 0));
                 metadata.hdr_plus = Some(buf);
                 0
             }
@@ -711,9 +757,12 @@ fn ff_itut_t35_parse_payload_to_struct(
                     return ret;
                 }
                 av_buffer_unref(&mut metadata.hdr_smpte2094_app5);
-                let buf =
-                    av_buffer_create(hdr_smpte2094_app5.to_bytes(), None, None, 0)
-                        .ok_or(AVERROR_ENOMEM)?;
+                let buf = alloc_or_enomem!(av_buffer_create(
+                    hdr_smpte2094_app5.to_bytes(),
+                    None,
+                    None,
+                    0
+                ));
                 metadata.hdr_smpte2094_app5 = Some(buf);
                 0
             }
@@ -722,8 +771,7 @@ fn ff_itut_t35_parse_payload_to_struct(
         ITU_T_T35_COUNTRY_CODE_UK => match itut_t35.provider_code {
             ITU_T_T35_PROVIDER_CODE_VNOVA => {
                 av_buffer_unref(&mut metadata.lcevc);
-                let mut buf =
-                    av_buffer_alloc(itut_t35.payload_size).ok_or(AVERROR_ENOMEM)?;
+                let mut buf = alloc_or_enomem!(av_buffer_alloc(itut_t35.payload_size));
                 if let Some(dst) = buf.data_mut() {
                     dst.copy_from_slice(itut_t35.payload);
                 }
@@ -776,7 +824,7 @@ fn decode_unregistered_user_data(
     user_data.extend_from_slice(src);
     user_data.push(0);
 
-    let mut buf_ref = av_buffer_alloc(size).ok_or(AVERROR_ENOMEM)?;
+    let mut buf_ref = alloc_or_enomem!(av_buffer_alloc(size));
     if let Some(dst) = buf_ref.data_mut() {
         dst.copy_from_slice(src);
     }
@@ -1097,8 +1145,11 @@ pub fn ff_h2645_sei_ctx_replace(dst: &mut H2645SEI, src: &H2645SEI) -> i32 {
         dst.unregistered.buf_ref = newbuf;
 
         for i in 0..src.unregistered.nb_buf_ref {
-            dst.unregistered.buf_ref[i] =
-                av_buffer_ref(src.unregistered.buf_ref[i].as_ref());
+            let src_buf = match src.unregistered.buf_ref[i].as_ref() {
+                Some(b) => b,
+                None => return AVERROR_ENOMEM,
+            };
+            dst.unregistered.buf_ref[i] = av_buffer_ref(src_buf);
             if dst.unregistered.buf_ref[i].is_none() {
                 return AVERROR_ENOMEM;
             }
@@ -1246,14 +1297,13 @@ fn h2645_sei_to_side_data(
 
     if sei.ambient_viewing_environment.present != 0 {
         let env = &sei.ambient_viewing_environment;
-        let mut dst_env =
-            av_ambient_viewing_environment_alloc(None).ok_or(AVERROR_ENOMEM)?;
+        let mut dst_env = alloc_or_enomem!(av_ambient_viewing_environment_alloc(None));
         dst_env.ambient_illuminance = AVRational::make_q(env.ambient_illuminance as i32, 10000);
         dst_env.ambient_light_x = AVRational::make_q(env.ambient_light_x as i32, 50000);
         dst_env.ambient_light_y = AVRational::make_q(env.ambient_light_y as i32, 50000);
 
-        let buf = av_buffer_create(dst_env.to_bytes(), None, None, 0).ok_or(AVERROR_ENOMEM)?;
-        let mut buf_opt = Some(buf);
+        let buf = alloc_or_enomem!(av_buffer_create(dst_env.to_bytes(), None, None, 0));
+        let mut buf_opt = Some(AVBuffer::from_bytes(buf.data()));
         let ret = ff_frame_new_side_data_from_buf_ext(
             sd,
             frame_side_data::AMBIENT_VIEWING_ENVIRONMENT,
@@ -1411,7 +1461,7 @@ pub fn ff_h2645_sei_to_frame(
         && fp.content_interpretation_type > 0
         && fp.content_interpretation_type < 3
     {
-        let stereo = av_stereo3d_create_side_data(frame).ok_or(AVERROR_ENOMEM)?;
+        let stereo = alloc_or_enomem!(av_stereo3d_create_side_data(frame));
         let mut stereo = AVStereo3D::from_bytes(stereo.data()).unwrap_or_default();
 
         stereo.type_ = match fp.arrangement_type {
@@ -1459,12 +1509,11 @@ pub fn ff_h2645_sei_to_frame(
         let o = &sei.display_orientation;
         let mut angle =
             (o.anticlockwise_rotation.wrapping_mul(360)) as f64 / (1i32 << 16) as f64;
-        let rotation = av_frame_new_side_data(
+        let rotation = alloc_or_enomem!(av_frame_new_side_data(
             frame,
             frame_side_data::DISPLAYMATRIX,
-            std::mem::size_of::<i32>() * 9,
-        )
-        .ok_or(AVERROR_ENOMEM)?;
+            std::mem::size_of::<i32>() * 9
+        ));
 
         /* av_display_rotation_set() expects the angle in the clockwise
          * direction, hence the first minus.
@@ -1526,8 +1575,8 @@ pub fn ff_h2645_sei_to_frame(
 
     if let Some(fgc_ref) = &sei.film_grain_characteristics {
         if fgc_ref.data().present != 0 {
-            let fgp_sd = av_film_grain_params_create_side_data(frame).ok_or(AVERROR_ENOMEM)?;
-            let mut fgp = AVFilmGrainParams::from_bytes(fgp_sd.data()).ok_or(AVERROR_ENOMEM)?;
+            let fgp_sd = alloc_or_enomem!(av_film_grain_params_create_side_data(frame));
+            let mut fgp = alloc_or_enomem!(AVFilmGrainParams::from_bytes(fgp_sd.data()));
             let fgc = fgc_ref.data();
 
             fgp.type_ = film_grain_type::H274;

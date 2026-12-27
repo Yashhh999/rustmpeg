@@ -169,7 +169,7 @@ pub fn au_compress(state: &mut DfpwmState, len: usize, outbuf: &mut [u8], inbuf:
 }
 
 /// `ff_dfpwm_encoder` — DFPWM1a encoder.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct DfpwmEncoder {
     state: DfpwmState,
     nb_channels: i32,
@@ -180,21 +180,6 @@ pub struct DfpwmEncoder {
     queue: VecDeque<AVPacket>,
     flushed: bool,
     opened: bool,
-}
-
-impl Default for DfpwmEncoder {
-    fn default() -> Self {
-        Self {
-            state: DfpwmState::new(),
-            nb_channels: 0,
-            frame_size: 0,
-            pad_samples: 0,
-            bits_per_coded_sample: 0,
-            queue: VecDeque::new(),
-            flushed: false,
-            opened: false,
-        }
-    }
 }
 
 impl DfpwmEncoder {
@@ -321,7 +306,6 @@ mod tests {
     use super::*;
     use rustmpeg_codec_core::codec_id::{AVMEDIA_TYPE_AUDIO, AV_CODEC_ID_DFPWM};
     use rustmpeg_codec_core::codec_par::{AVCodecParameters, ChannelLayout};
-    use rustmpeg_codec_core::traits::Encoder as _;
     use rustmpeg_util::{
         AVBuffer, AVChannelLayout, AVFrame, AVRational, AV_SAMPLE_FMT_FLTP, AV_SAMPLE_FMT_S16,
     };
