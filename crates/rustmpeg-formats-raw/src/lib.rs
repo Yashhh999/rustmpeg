@@ -521,3 +521,20 @@ pub mod cbs;
 pub mod cbs_apv;
 
 pub mod cbs_av1;
+
+pub mod av1;
+pub mod dtshddec;
+pub mod dv;
+pub mod dvdvideodec;
+pub mod dvenc;
+pub mod evcdec;
+pub mod ffmetaenc;
+pub mod fifo;
+pub mod framecrcenc;
+pub mod golomb_tab;
+pub mod h261dec;
+pub mod h263dec;
+pub mod imfdec;
+pub mod img2;
+pub mod img2dec;
+pub mod img2enc;
