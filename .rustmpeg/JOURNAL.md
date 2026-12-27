@@ -4543,3 +4543,77 @@
 ## wave-337 - SIMD dirac_dwt (2026-12-27)
 - [DONE] libavcodec/x86/dirac_dwt.asm + dirac_dwt.c/h/template.c -> rustmpeg-simd dirac_dwt.rs. oracle_simd_diracdwt 12 tests + gcc real C 788/788; crate exit 0.
 - Traps: C vs asm overflow (C 32-bit unsigned intermediates truncate at store; asm 16-bit lanes) - port follows C, widens to 32-bit; truncating i32->i16 pack (bias trick &0xFFFF/-0x8000/packssdw/xor 0x8000); AVX2 per-lane ordering (unpacklo/hi + packs_epi32 paired widen_lo/widen_hi, permute2x128 fixup); tmp_off honored by SIMD; daub97i logical vs arithmetic shift; avpriv_mirror loop version; dd137i w=2 reads b[-1] (UB, returns early).
+
+## wave-338 - Raw codec2 + Video g728_template (2026-12-27)
+- [DONE] libavformat/codec2.c -> rustmpeg-formats-raw codec2.rs (Codec2Demuxer/Codec2RawDemuxer/Codec2Muxer + codec2utils.h). oracle_raw_codec2 5 tests + 11 unit tests + 15 fixtures; crate exit 0.
+- [DONE] libavcodec/g728_template.c -> rustmpeg-codecs-video g728_template.rs (convolve/do_hybrid_window, g728dec.c instantiation). oracle_video_g728_template 5 tests + 4 unit tests + gcc C oracle 282 cases; crate exit 0.
+- Traps: codec2 trailing partial-frame duration=0 (compute_pkt_fields estimates later); probe checks minor>=8 but read_header only major; mode 4 reports 1400 bit/s. g728 LOCAL_ALIGNED declares aligned backing array + pointer; WNCF double promotion; thread_local VMUL_LEN to avoid test race.
+
+## wave-338 - Raw argo_cvg + Video mpegutils + Util hwcontext (2026-12-27)
+- [DONE] libavformat/argo_cvg.c -> argo_cvg.rs (read_checksum short-seek window fix, set_pts_info validity fix). oracle_raw_argo_cvg 6 tests + 7 unit tests; crate exit 0.
+- [DONE] libavcodec/mpegutils.c -> mpegutils.rs (AVMotionVector, add_mb, ff_draw_horiz_band, ff_print_debug_info2). oracle_video_mpegutils 8 tests + 6 unit tests + gcc C oracle 47 cases; crate exit 0.
+- [DONE] libavutil/hwcontext.c -> hwcontext.rs (29 functions, registry-based safe-Rust model). oracle_util_hwcontext 11 tests + 16 unit tests; crate exit 0.
+- Traps: argo_cvg ffio_read_size returns INVALIDDATA on short read; avio_seek forward-past-EOF SHORT_SEEK_THRESHOLD=32768 window. mpegutils HAS_MV_EXT arg order (index 2nd); mvs buffer 8 entries/MB; AVPictureType B==3. hwcontext priv reserved keyword -> r#priv; re-entrancy deadlocks; Mutex poisoning.
+
+## wave-338 - Raw bink + Video ac3dec_data + Raw bintext + Raw apngenc (2026-12-27)
+- [DONE] libavformat/bink.c -> bink.rs (BinkDemuxer, Bink1/Bink2/SMUS). oracle_raw_bink 5 tests + 6 unit tests + 15 fixtures; crate exit 0.
+- [DONE] libavcodec/ac3dec_data.c -> ac3dec_data.rs (8 compile-time + 4 runtime tables, symmetric_dequant, ff_ac3_init_static). oracle_video_ac3dec_data 7 tests + 3 unit tests + gcc KAT; crate exit 0.
+- [DONE] libavformat/bintext.c -> bintext.rs (bin/xbin/adf/idf demuxers). oracle_raw_bintext 3 tests + 12 unit tests + 7 fixtures; crate exit 0.
+- [DONE] libavformat/apngenc.c -> apngenc.rs (ApngMuxer, acTL patch). oracle_raw_apngenc 4 tests + 12 unit tests + 12 fixtures; crate exit 0.
+- Traps: bink index low bit=keyframe; Bink2 forces AV_CODEC_ID_NONE; SMUS adds smush_size to seek. ac3dec_data ff_eac3_hebap_tab is 64 entries; KAT %08x big-endian digit order. bintext avio_r8 returns 0 at EOF (not AVERROR_EOF). apngenc encoder writes fcTL delay 0/0 + NEW_EXTRADATA side data; acTL chunk is 20 bytes.
+
+## wave-338 - Util hwcontext_mediacodec + Raw chromaprint (2026-12-27)
+- [DONE] libavutil/hwcontext_mediacodec.c -> hwcontext_mediacodec.rs (mc_device_create/init/uninit, safe-Rust dlopen hooks). oracle_util_hwcontext_mediacodec 13 tests + 12 unit tests + gcc C differential; crate exit 0.
+- [DONE] libavformat/chromaprint.c -> chromaprint.rs (ChromaprintMuxer + full libchromaprint 1.6.2 engine: AudioProcessor, internal avresample, kissfft, Chroma, FingerprintCalculator/Compressor, SimHash). oracle_raw_chromaprint 3 tests + 14 unit tests + 7 fixtures; crate exit 0.
+- Traps: mediacodec *mut c_void is !Send/!Sync -> embedded hwctx; C atoi overflow platform-dependent -> c_strtol. chromaprint Chroma interpolation is DEAD CODE in 1.6.2 (commented out); TEST3 needs 8s; internal avresample not swresample; sample_rate==1000 passes FFmpeg check but fails AudioProcessor::Reset.
+
+## wave-338 - Util hwcontext_vdpau + Video mpeg4video_parser (2026-12-27)
+- [DONE] libavutil/hwcontext_vdpau.c -> hwcontext_vdpau.rs (VDPAU API, 12 functions, mock backend). oracle_util_hwcontext_vdpau 55 tests + 3 unit tests; crate exit 0.
+- [DONE] libavcodec/mpeg4video_parser.c -> mpeg4video_parser.rs (full VOL/VOP header state machine). oracle_video_mpeg4video_parser 14 tests + 10 unit tests + 8 fixtures; crate exit 0.
+- Traps: vdpau GET_CALLBACK void*->fn cast impossible (E0605) -> typed VdpFuncPtr enum; VdpVideoSurface carried as 4-byte LE buffer data. mpeg4video_parser zero-init parser context (divx_version=0 not -1) -> 1-byte frame-skip bug always fires; ff_h263_pixel_aspect only 6 entries; pp_time/pb_time are uint16_t.
+
+## wave-338 - Video avs3_parser + Raw av1dec + Video mpegvideo_unquantize + Video dca_xll (2026-12-27)
+- [DONE] libavcodec/avs3_parser.c -> avs3_parser.rs (avs3_find_frame_end/parse_avs3_nal_units/avs3_parse). oracle_video_avs3_parser 7 tests + 12 unit tests + 13 fixtures; crate exit 0.
+- [DONE] libavformat/av1dec.c -> av1dec.rs (Av1Demuxer/ObuDemuxer + inlined av1_frame_merge BSF + CbsAv1 read path). oracle_raw_av1dec 8 tests + 18 unit tests + 4 fixtures; crate exit 0.
+- [DONE] libavcodec/mpegvideo_unquantize.c -> mpegvideo_unquantize.rs (ff_init_scantable, 6 dequantizers, ff_mpv_unquantize_init). oracle_video_mpegvideo_unquantize 10 tests + 420 C-oracle cases + 3 real bitstreams; crate exit 0.
+- [DONE] libavcodec/dca_xll.c -> dca_xll.rs (DTS-HD MA XLL decoder, 2693 lines, self-contained DCA tables/DSP). oracle_video_dca_xll 7 tests + 11 unit tests + FATE xll_51_24_48_768 sample-exact; crate exit 0.
+- Traps: avs3 MAIN10 seq header read off-by-3 (re-reads 3 bits as sample_precision); width/height not parsed from bitstream. av1dec rustmpeg-bsf not a dependency -> inlined BSF+CBS; sticky eof_reached/error. mpegvideo_unquantize ff_zigzag_direct in mathtables.c; all dequantizers except h263_inter index through intra_scantable.permutated. dca_xll 2-band MSB offset (msb_sample_buffer[j] past 8-sample decimator history); get_rice unsigned shift.
+
+## wave-338 - Video mpeg_er + vp9prob + Util hwcontext_drm (2026-12-27)
+- [DONE] libavcodec/mpeg_er.c -> mpeg_er.rs (set_erpic, ff_mpeg_er_frame_start, mpeg_er_decode_mb, ff_mpeg_er_init + dependency ports). oracle_video_mpeg_er 15 tests + 20 unit tests; crate exit 0.
+- [DONE] libavcodec/vp9prob.c -> vp9prob.rs (adapt_prob, ff_vp9_adapt_probs, FF_INVERSE/fastdiv). oracle_video_vp9prob 5 tests + 3 unit tests + gcc C oracle 1163 vectors/56 scenarios; crate exit 0.
+- [DONE] libavutil/hwcontext_drm.c -> hwcontext_drm.rs (drm_device_free/create, drm_get_buffer, drm_map/unmap_frame, transfer). oracle_util_hwcontext_drm 24 tests + 23 unit tests + gcc C oracle; crate exit 0.
+- Traps: mpeg_er MV_TYPE_16X16==0; MV units half-pels; MV_TYPE_16X8 advances dest_y by 16*linesize. vp9prob FASTDIV != a/b (ff_inverse table); p2 truncation + av_clip signedness. hwcontext_drm C struct padding (AVDRMFrameDescriptor 0x210 bytes); av_frame_copy_props copies opaque (clobbers HWMapDescriptor).
+
+## wave-338 - Video mpeg4videoenc + mpegvideo_motion + vp9block + proresenc_kostya + Raw crypto (2026-12-27)
+- [DONE] libavcodec/mpeg4videoenc.c -> mpeg4videoenc.rs (full MPEG-4 encoder layer). oracle_video_mpeg4videoenc 5 tests + 21 unit tests + gcc C table oracle; crate exit 0.
+- [DONE] libavcodec/mpegvideo_motion.c -> mpegvideo_motion.rs (all 13 functions). oracle_video_mpegvideo_motion 4 tests + 2 unit tests + 6504-case gcc C transcript; crate exit 0.
+- [DONE] libavcodec/vp9block.c -> vp9block.rs (all 12 functions + VPX range coder). oracle_video_vp9block 5 tests + 6 unit tests + gcc C differential; crate exit 0.
+- [DONE] libavcodec/proresenc_kostya.c -> proresenc_kostya.rs (ProresKostyaEncoder, all 22 functions). oracle_video_proresenc_kostya 16 tests + 7 unit tests, byte-identical to ffmpeg 9.1; crate exit 0.
+- [DONE] libavformat/crypto.c -> crypto.rs (crypto/crypto+ URL protocol: AES-128-CBC + PKCS#7). oracle_raw_crypto 16 tests + 17 unit tests + live ffmpeg differential; crate exit 0.
+- Traps: mpeg4videoenc release/9.1 reorganized (h263enc.c->ituh263enc.c, mpegvideoenc.c->mpegvideo_enc.c); init_uni_mpeg4_rl_tab advances by 64. mpegvideo_motion field-picture self-reference aliasing. vp9block decode_coeffs_b_generic reads p[band] one past. proresenc_kostya encode_dcs block stride 64; estimate_dcs error-accumulation quirk. crypto SEEK_END inverted; AVSEEK_SIZE returns ciphertext size; PKCS#7 unvalidated.
+
+## wave-338 - Video vp9recon + Util hwcontext_d3d11va (2026-12-27)
+- [DONE] libavcodec/vp9recon.c -> vp9recon.rs (4710 lines: check_intra_mode, intra_recon, mc_luma/chroma unscaled+scaled, inter_pred/recon + scalar DSP). oracle_video_vp9recon 32 tests + 4 unit tests, pixel-exact vs ffmpeg 9.1; crate exit 0.
+- [DONE] libavutil/hwcontext_d3d11va.c -> hwcontext_d3d11va.rs (3644 lines, all 20 functions, COM traits + software reference device). oracle_util_hwcontext_d3d11va 12 tests + 29 unit tests + live ffmpeg WARP differential; crate exit 0.
+- Traps: vp9recon 16bpp DC truncation bug (as u8 -> as u64 + P::from_u64); dctint is int for 8-bit but int64_t for 10/12-bit (DctInt trait); libvpx rounding bugs must be reproduced. hwcontext_d3d11va D3D11_CPU_ACCESS_WRITE=0x10000; pool opaque indirection (av_buffer_pool_buffer_get_opaque); FrameBuffer::from_bytes copies -> AVD3D11FrameState.
+
+## wave-338 - Raw aaxdec + Video avs2_parser + bgmc + cbs_h2645 + Util hwcontext_videotoolbox + flacdsp_template (2026-12-27)
+- [DONE] libavformat/aaxdec.c -> aaxdec.rs (AAX demuxer, 32-byte header, ADX extradata). oracle_raw_aaxdec 3 tests + 5 unit tests + 21 fixtures; crate exit 0.
+- [DONE] libavcodec/avs2_parser.c -> avs2_parser.rs (Avs2Parser, 94-bit seq header layout). oracle_video_avs2_parser 21 tests + 23 unit tests + 17 fixtures; crate exit 0.
+- [DONE] libavcodec/bgmc.c -> bgmc.rs (ff_bgmc_decode_init/end/decode, CF_TABLES). oracle_video_bgmc 7 tests + 8 unit tests + gcc C oracle 68 cases; crate exit 0.
+- [DONE] libavcodec/cbs_h2645.c -> cbs_h2645.rs (all 9 functions). oracle_video_cbs_h2645 21 tests + 18 unit tests; crate exit 0.
+- [DONE] libavutil/hwcontext_videotoolbox.c -> hwcontext_videotoolbox.rs (3964 lines, all mapping functions + 24 backend callbacks + pure-Rust CoreVideo model). oracle_util_hwcontext_videotoolbox 15 tests + 34 unit tests; crate exit 0.
+- [DONE] libavcodec/flacdsp_template.c -> flacdsp_template.rs (16 decorrelate kernels). oracle_video_flacdsp_template 6 tests + 5 unit tests + gcc C transcript 640 cases; crate exit 0.
+- Traps: aaxdec version checked only by probe; get_pts counts ADX header. avs2_parser negative next=-3 overread; framecrc uses Adler-32 init 0. bgmc as u32 << delta parses as turbofish; 32-bit wrapping multiply essential. cbs_h2645 se(v) positive-first; read_more_rbsp_data mask excludes MSB. videotoolbox AVBuffer copy-on-write; CV*GetStringForIntegerCodePoint not fully public. flacdsp_template shift-count UB not oracleable; SIMD packssdw saturates vs C truncates.
+
+## wave-338 - HEAD build fixes + CRC muxer (2026-12-27)
+- [FIX] libavcodec vorbis.rs: split_xiph_headers was private at HEAD but vorbis_parser.rs imports it -> made pub(crate) (ca711bed).
+- [FIX] format-core lib.rs: declared dv/h2645_parse/mpegps/rtpdec/rtpenc modules (sapdec.rs imports rtpdec) (8e9c4e65).
+- [FIX] avisynth.rs: `let samples = samples as i32` shadowed mutable -> `let mut samples` (8e9c4e65).
+- [FIX] oracle_crc_mux.rs: reference .crc.txt files have CRLF on checkout (core.autocrlf=true) but muxer writes LF (C `\n`) -> normalize CRLF->LF when reading reference (97586f54).
+- Traps: git blob is LF but checkout smudges to CRLF; `git hash-object <path>` applies filters oddly; use --stdin with -c core.autocrlf=false.
+
+## wave-338 - Scaffold batches (2026-12-27)
+- [SCAFFOLD] 32 video modules declared + empty stubs: error_resilience, motion_est, h264_parse/parser/ps/refs/sei/direct/picture, h2645_parse/sei/vui, wrapped_avframe, tak, takdsp, vc1_loopfilter, h264data/dsp/pred/qpel, rv34/40/30, rv34dsp/40dsp/34_parser, snow_dwt/dec/enc, vorbisdsp, wmv2data/dsp.
+- Registry reconciliation: marked 33 wave-338 modules DONE (1746/4008 = 43.6%).
