@@ -1770,3 +1770,649 @@ pub fn estimate_motion_b(
 
     dmin
 }
+
+// ---------------------------------------------------------------------------
+// motion_est.c — check_bidir_mv / bidir_refine
+// ---------------------------------------------------------------------------
+
+/// `check_bidir_mv` (motion_est.c).
+#[allow(clippy::too_many_arguments)]
+pub fn check_bidir_mv(
+    s: &mut MPVEncContext,
+    motion_fx: i32,
+    motion_fy: i32,
+    motion_bx: i32,
+    motion_by: i32,
+    pred_fx: i32,
+    pred_fy: i32,
+    pred_bx: i32,
+    pred_by: i32,
+    size: i32,
+    h: i32,
+) -> i32 {
+    let stride = s.me.stride;
+    let mv_penalty_f = s.me.mv_penalty[s.f_code as usize].clone();
+    let mv_penalty_b = s.me.mv_penalty[s.b_code as usize].clone();
+    let mut scratchpad = std::mem::take(&mut s.me.scratchpad);
+    let mut dxy;
+    let mut src_x;
+    let mut src_y;
+    let fbmin;
+
+    if s.c.quarter_sample != 0 {
+        dxy = ((motion_fy & 3) << 2) | (motion_fx & 3);
+        src_x = motion_fx >> 2;
+        src_y = motion_fy >> 2;
+        let put = s.c.qdsp.put_qpel_pixels_tab[0][dxy as usize];
+        let refp = s.me.refp[0][0];
+        let src = &s.me.ref_buf[0][(refp + (src_y * stride + src_x) as usize)..];
+        (put)(&mut scratchpad[..], src, stride as isize);
+        dxy = ((motion_by & 3) << 2) | (motion_bx & 3);
+        src_x = motion_bx >> 2;
+        src_y = motion_by >> 2;
+        let avg = s.c.qdsp.avg_qpel_pixels_tab[size as usize][dxy as usize];
+        let ref2p = s.me.refp[2][0];
+        let src = &s.me.ref2_buf[0][(ref2p + (src_y * stride + src_x) as usize)..];
+        avg(&mut scratchpad[..], src, stride as isize);
+    } else {
+        dxy = ((motion_fy & 1) << 1) | (motion_fx & 1);
+        src_x = motion_fx >> 1;
+        src_y = motion_fy >> 1;
+        let put = s.c.hdsp.put_pixels_tab[size as usize][dxy as usize];
+        let refp = s.me.refp[0][0];
+        let src = &s.me.ref_buf[0][(refp + (src_y * stride + src_x) as usize)..];
+        (put)(&mut scratchpad[..], src, stride as isize, h);
+        dxy = ((motion_by & 1) << 1) | (motion_bx & 1);
+        src_x = motion_bx >> 1;
+        src_y = motion_by >> 1;
+        let avg = s.c.hdsp.avg_pixels_tab[size as usize][dxy as usize];
+        let ref2p = s.me.refp[2][0];
+        let src = &s.me.ref2_buf[0][(ref2p + (src_y * stride + src_x) as usize)..];
+        avg(&mut scratchpad[..], src, stride as isize, h);
+    }
+
+    let src_data = me_src_vec(s.me, 0, 0);
+    let cmp = s.me.mb_cmp[size as usize].unwrap();
+    let fbmin_v = (mv_penalty_f[(motion_fx - pred_fx + MAX_DMV) as usize] + mv_penalty_f[(motion_fy - pred_fy + MAX_DMV) as usize]) * s.me.mb_penalty_factor
+        + (mv_penalty_b[(motion_bx - pred_bx + MAX_DMV) as usize] + mv_penalty_b[(motion_by - pred_by + MAX_DMV) as usize]) * s.me.mb_penalty_factor
+        + cmp(Some(s), &src_data, &scratchpad, stride as isize, h);
+    s.me.scratchpad = scratchpad;
+    fbmin = fbmin_v;
+    // if(c->avctx->mb_cmp&FF_CMP_CHROMA){ }  // FIXME CHROMA !!!
+    fbmin
+}
+
+/// `HASH(fx,fy,bx,by)` (motion_est.c) — `fx + 17*fy + 63*bx + 117*by`.
+#[inline]
+fn bidir_hash(fx: i32, fy: i32, bx: i32, by: i32) -> i32 {
+    fx + 17 * fy + 63 * bx + 117 * by
+}
+
+/// `bidir_refine` (motion_est.c) — refine the bidir vectors in hq mode and
+/// return the score in both lq & hq mode.
+pub fn bidir_refine(s: &mut MPVEncContext, mb_x: i32, mb_y: i32) -> i32 {
+    const LIMITTAB: [i32; 5] = [0, 8, 32, 64, 80];
+    const VECT: [[i32; 4]; 80] = [
+        [0, 0, 0, 1], [0, 0, 0, -1], [0, 0, 1, 0], [0, 0, -1, 0], [0, 1, 0, 0], [0, -1, 0, 0], [1, 0, 0, 0], [-1, 0, 0, 0],
+        [0, 0, 1, 1], [0, 0, -1, -1], [0, 1, 1, 0], [0, -1, -1, 0], [1, 1, 0, 0], [-1, -1, 0, 0], [1, 0, 0, 1], [-1, 0, 0, -1],
+        [0, 1, 0, 1], [0, -1, 0, -1], [1, 0, 1, 0], [-1, 0, -1, 0],
+        [0, 0, -1, 1], [0, 0, 1, -1], [0, -1, 1, 0], [0, 1, -1, 0], [-1, 1, 0, 0], [1, -1, 0, 0], [1, 0, 0, -1], [-1, 0, 0, 1],
+        [0, -1, 0, 1], [0, 1, 0, -1], [-1, 0, 1, 0], [1, 0, -1, 0],
+        [0, 1, 1, 1], [0, -1, -1, -1], [1, 1, 1, 0], [-1, -1, -1, 0], [1, 1, 0, 1], [-1, -1, 0, -1], [1, 0, 1, 1], [-1, 0, -1, -1],
+        [0, -1, 1, 1], [0, 1, -1, -1], [-1, 1, 1, 0], [1, -1, -1, 0], [1, 1, 0, -1], [-1, -1, 0, 1], [1, 0, -1, 1], [-1, 0, 1, -1],
+        [0, 1, -1, 1], [0, -1, 1, -1], [1, -1, 1, 0], [-1, 1, -1, 0], [-1, 1, 0, 1], [1, -1, 0, -1], [1, 0, 1, -1], [-1, 0, -1, 1],
+        [0, 1, 1, -1], [0, -1, -1, 1], [1, 1, -1, 0], [-1, -1, 1, 0], [1, -1, 0, 1], [-1, 1, 0, -1], [-1, 0, 1, 1], [1, 0, -1, -1],
+        [1, 1, 1, 1], [-1, -1, -1, -1],
+        [1, 1, 1, -1], [-1, -1, -1, 1], [1, 1, -1, 1], [-1, -1, 1, -1], [1, -1, 1, 1], [-1, 1, -1, -1], [-1, 1, 1, 1], [1, -1, -1, -1],
+        [1, 1, -1, -1], [-1, -1, 1, 1], [1, -1, -1, 1], [-1, 1, 1, -1], [1, -1, 1, -1], [-1, 1, -1, 1],
+    ];
+
+    let mot_stride = s.c.mb_stride;
+    let xy = mb_y * mot_stride + mb_x;
+    let pred_fx = s.b_bidir_forw_mv_table[(xy - 1) as usize][0] as i32;
+    let pred_fy = s.b_bidir_forw_mv_table[(xy - 1) as usize][1] as i32;
+    let pred_bx = s.b_bidir_back_mv_table[(xy - 1) as usize][0] as i32;
+    let pred_by = s.b_bidir_back_mv_table[(xy - 1) as usize][1] as i32;
+    let mut motion_fx = s.b_forw_mv_table[xy as usize][0] as i32;
+    let mut motion_fy = s.b_forw_mv_table[xy as usize][1] as i32;
+    let mut motion_bx = s.b_back_mv_table[xy as usize][0] as i32;
+    let mut motion_by = s.b_back_mv_table[xy as usize][1] as i32;
+    s.b_bidir_forw_mv_table[xy as usize][0] = motion_fx as i16;
+    s.b_bidir_forw_mv_table[xy as usize][1] = motion_fy as i16;
+    s.b_bidir_back_mv_table[xy as usize][0] = motion_bx as i16;
+    s.b_bidir_back_mv_table[xy as usize][1] = motion_by as i16;
+    let flags = s.me.sub_flags;
+    let qpel = flags & FLAG_QPEL;
+    let shift = 1 + qpel;
+    let xmin = s.me.xmin * (1 << shift);
+    let ymin = s.me.ymin * (1 << shift);
+    let xmax = s.me.xmax << shift;
+    let ymax = s.me.ymax << shift;
+    let mut hashidx = bidir_hash(motion_fx, motion_fy, motion_bx, motion_by);
+    let mut map = [0u8; 256];
+
+    map[(hashidx & 255) as usize] = 1;
+
+    let mut fbmin = check_bidir_mv(s, motion_fx, motion_fy, motion_bx, motion_by, pred_fx, pred_fy, pred_bx, pred_by, 0, 16);
+
+    if s.me.avctx_bidir_refine != 0 {
+        let limit = LIMITTAB[s.me.avctx_bidir_refine as usize];
+        let hashv: [u8; 80] = std::array::from_fn(|i| {
+            let v = VECT[i];
+            bidir_hash(v[0], v[1], v[2], v[3]) as u8
+        });
+
+        // CHECK_BIDIR(fx,fy,bx,by)
+        macro_rules! check_bidir {
+            ($fx:expr, $fy:expr, $bx:expr, $by:expr) => {{
+                let fx: i32 = $fx;
+                let fy: i32 = $fy;
+                let bx: i32 = $bx;
+                let by: i32 = $by;
+                let hi = (hashidx + bidir_hash(fx, fy, bx, by)) & 255;
+                if map[hi as usize] == 0
+                    && (fx <= 0 || motion_fx + fx <= xmax) && (fy <= 0 || motion_fy + fy <= ymax)
+                    && (bx <= 0 || motion_bx + bx <= xmax) && (by <= 0 || motion_by + by <= ymax)
+                    && (fx >= 0 || motion_fx + fx >= xmin) && (fy >= 0 || motion_fy + fy >= ymin)
+                    && (bx >= 0 || motion_bx + bx >= xmin) && (by >= 0 || motion_by + by >= ymin)
+                {
+                    map[hi as usize] = 1;
+                    let score = check_bidir_mv(s, motion_fx + fx, motion_fy + fy, motion_bx + bx, motion_by + by, pred_fx, pred_fy, pred_bx, pred_by, 0, 16);
+                    if score < fbmin {
+                        hashidx += bidir_hash(fx, fy, bx, by);
+                        fbmin = score;
+                        motion_fx += fx;
+                        motion_fy += fy;
+                        motion_bx += bx;
+                        motion_by += by;
+                        end = false;
+                    }
+                }
+            }};
+        }
+        // CHECK_BIDIR2(a,b,c,d)
+        macro_rules! check_bidir2 {
+            ($a:expr, $b:expr, $c:expr, $d:expr) => {{
+                let a: i32 = $a;
+                let b: i32 = $b;
+                let c: i32 = $c;
+                let d: i32 = $d;
+                check_bidir!(a, b, c, d);
+                check_bidir!(-a, -b, -c, -d);
+            }};
+        }
+
+        let mut end;
+        loop {
+            let mut i;
+            let mut borderdist = 0i32;
+            end = true;
+
+            check_bidir2!(0, 0, 0, 1);
+            check_bidir2!(0, 0, 1, 0);
+            check_bidir2!(0, 1, 0, 0);
+            check_bidir2!(1, 0, 0, 0);
+
+            i = 8;
+            while i < limit {
+                let fx = motion_fx + VECT[i as usize][0];
+                let fy = motion_fy + VECT[i as usize][1];
+                let bx = motion_bx + VECT[i as usize][2];
+                let by = motion_by + VECT[i as usize][3];
+                if borderdist <= 0 {
+                    let a = (xmax - ffmax(fx, bx)) | (ffmin(fx, bx) - xmin);
+                    let b = (ymax - ffmax(fy, by)) | (ffmin(fy, by) - ymin);
+                    if (a | b) < 0 {
+                        map[((hashidx + hashv[i as usize] as i32) & 255) as usize] = 1;
+                    }
+                }
+                if map[((hashidx + hashv[i as usize] as i32) & 255) as usize] == 0 {
+                    map[((hashidx + hashv[i as usize] as i32) & 255) as usize] = 1;
+                    let score = check_bidir_mv(s, fx, fy, bx, by, pred_fx, pred_fy, pred_bx, pred_by, 0, 16);
+                    if score < fbmin {
+                        hashidx += hashv[i as usize] as i32;
+                        fbmin = score;
+                        motion_fx = fx;
+                        motion_fy = fy;
+                        motion_bx = bx;
+                        motion_by = by;
+                        end = false;
+                        borderdist -= 1;
+                        if borderdist <= 0 {
+                            let a = ffmin(xmax - ffmax(fx, bx), ffmin(fx, bx) - xmin);
+                            let b = ffmin(ymax - ffmax(fy, by), ffmin(fy, by) - ymin);
+                            borderdist = ffmin(a, b);
+                        }
+                    }
+                }
+                i += 1;
+            }
+            if end {
+                break;
+            }
+        }
+    }
+
+    s.b_bidir_forw_mv_table[xy as usize][0] = motion_fx as i16;
+    s.b_bidir_forw_mv_table[xy as usize][1] = motion_fy as i16;
+    s.b_bidir_back_mv_table[xy as usize][0] = motion_bx as i16;
+    s.b_bidir_back_mv_table[xy as usize][1] = motion_by as i16;
+
+    fbmin
+}
+
+// ---------------------------------------------------------------------------
+// motion_est.c — direct_search
+// ---------------------------------------------------------------------------
+
+/// `direct_search` (motion_est.c).
+pub fn direct_search(s: &mut MPVEncContext, mb_x: i32, mb_y: i32) -> i32 {
+    let mut p = [[0i32; 2]; 10];
+    let mot_stride = s.c.mb_stride;
+    let mot_xy = mb_y * mot_stride + mb_x;
+    let shift = 1 + s.c.quarter_sample;
+    let time_pp = s.c.pp_time;
+    let time_pb = s.c.pb_time;
+    let mut mx = 0i32;
+    let mut my = 0i32;
+    let mut xmin;
+    let mut xmax;
+    let mut ymin;
+    let mut ymax;
+    let mv_table = &mut s.b_direct_mv_table;
+
+    s.me.current_mv_penalty = s.me.mv_penalty[1].to_vec();
+    ymin = (-32) >> shift;
+    xmin = ymin;
+    ymax = 31 >> shift;
+    xmax = ymax;
+
+    if next_mb_type(s, mot_xy as isize) & 0x40 != 0 {
+        s.c.mv_type = MV_TYPE_8X8;
+    } else {
+        s.c.mv_type = MV_TYPE_16X16;
+    }
+
+    for i in 0..4 {
+        let index = s.c.block_index[i as usize];
+        let co = next_mv(s, index as isize);
+        let mut min;
+        let mut max;
+
+        s.me.co_located_mv[i as usize] = co;
+        s.me.direct_basis_mv[i as usize] = [
+            co[0] as i32 * time_pb / time_pp + ((i as i32 & 1) << (shift + 3)),
+            co[1] as i32 * time_pb / time_pp + ((i as i32 >> 1) << (shift + 3)),
+        ];
+
+        let direct = s.me.direct_basis_mv[i as usize];
+        max = ffmax(direct[0], direct[0] - co[0] as i32) >> shift;
+        min = ffmin(direct[0], direct[0] - co[0] as i32) >> shift;
+        max += 16 * mb_x + 1; // +-1 is for the simpler rounding
+        min += 16 * mb_x - 1;
+        xmax = ffmin(xmax, s.c.width - max);
+        xmin = ffmax(xmin, -16 - min);
+
+        max = ffmax(direct[1], direct[1] - co[1] as i32) >> shift;
+        min = ffmin(direct[1], direct[1] - co[1] as i32) >> shift;
+        max += 16 * mb_y + 1;
+        min += 16 * mb_y - 1;
+        ymax = ffmin(ymax, s.c.height - max);
+        ymin = ffmax(ymin, -16 - min);
+
+        if s.c.mv_type == MV_TYPE_16X16 {
+            break;
+        }
+    }
+
+    if xmax < 0 || xmin > 0 || ymax < 0 || ymin > 0 {
+        mv_table[mot_xy as usize][0] = 0;
+        mv_table[mot_xy as usize][1] = 0;
+        return 256 * 256 * 256 * 64 - 1;
+    }
+
+    s.me.xmin = xmin;
+    s.me.ymin = ymin;
+    s.me.xmax = xmax;
+    s.me.ymax = ymax;
+    s.me.flags |= FLAG_DIRECT;
+    s.me.sub_flags |= FLAG_DIRECT;
+    s.me.pred_x = 0;
+    s.me.pred_y = 0;
+
+    p[P_LEFT] = [
+        av_clip(mv_table[(mot_xy - 1) as usize][0] as i32, xmin * (1 << shift), xmax << shift),
+        av_clip(mv_table[(mot_xy - 1) as usize][1] as i32, ymin * (1 << shift), ymax << shift),
+    ];
+
+    /* special case for first line */
+    if s.c.first_slice_line == 0 {
+        p[P_TOP] = [
+            av_clip(mv_table[(mot_xy - mot_stride) as usize][0] as i32, xmin * (1 << shift), xmax << shift),
+            av_clip(mv_table[(mot_xy - mot_stride) as usize][1] as i32, ymin * (1 << shift), ymax << shift),
+        ];
+        p[P_TOPRIGHT] = [
+            av_clip(mv_table[(mot_xy - mot_stride + 1) as usize][0] as i32, xmin * (1 << shift), xmax << shift),
+            av_clip(mv_table[(mot_xy - mot_stride + 1) as usize][1] as i32, ymin * (1 << shift), ymax << shift),
+        ];
+        p[P_MEDIAN] = [
+            mid_pred(p[P_LEFT][0], p[P_TOP][0], p[P_TOPRIGHT][0]),
+            mid_pred(p[P_LEFT][1], p[P_TOP][1], p[P_TOPRIGHT][1]),
+        ];
+    }
+
+    let mut dmin = ff_epzs_motion_search(s, &mut mx, &mut my, &mut p, 0, 0, mv_table, 1 << (16 - shift), 0, 16);
+    if s.me.sub_flags & FLAG_QPEL != 0 {
+        dmin = qpel_motion_search(s, &mut mx, &mut my, dmin, 0, 0, 0, 16);
+    } else {
+        dmin = hpel_motion_search(s, &mut mx, &mut my, dmin, 0, 0, 0, 16);
+    }
+
+    if s.me.avctx_me_sub_cmp != s.me.avctx_mb_cmp && s.me.skip == 0 {
+        dmin = ff_get_mb_score(s, mx, my, 0, 0, 0, 16, 1);
+    }
+
+    get_limits(s, 16 * mb_x, 16 * mb_y, true); // restore c->?min/max, maybe not needed
+
+    mv_table[mot_xy as usize][0] = mx as i16;
+    mv_table[mot_xy as usize][1] = my as i16;
+    s.me.flags &= !FLAG_DIRECT;
+    s.me.sub_flags &= !FLAG_DIRECT;
+
+    dmin
+}
+
+// ---------------------------------------------------------------------------
+// motion_est.c — ff_estimate_b_frame_motion
+// ---------------------------------------------------------------------------
+
+/// `ff_estimate_b_frame_motion` (motion_est.c).
+pub fn ff_estimate_b_frame_motion(s: &mut MPVEncContext, mb_x: i32, mb_y: i32) {
+    let mut fmin;
+    let mut bmin;
+    let mut dmin;
+    let mut fbmin;
+    let mut bimin;
+    let mut fimin;
+    let mut typ = 0u32;
+    let xy = mb_y * s.c.mb_stride + mb_x;
+
+    init_ref(&mut s.me, [0; 3], [0; 3], [0; 3], 16 * mb_x, 16 * mb_y, 2);
+
+    get_limits(s, 16 * mb_x, 16 * mb_y, true);
+
+    s.me.skip = 0;
+
+    if s.c.codec_id == AV_CODEC_ID_MPEG4 && next_mbskip(s, xy as isize) != 0 {
+        let mut score = direct_search(s, mb_x, mb_y); // FIXME just check 0,0
+        score = ((score as u32).wrapping_mul(score as u32).wrapping_add(128 * 256)) >> 16;
+        s.me.mc_mb_var_sum_temp += score as i64;
+        s.mc_mb_var[xy as usize] = score as u16;
+        s.mb_type[xy as usize] = CANDIDATE_MB_TYPE_DIRECT0 as u16;
+        return;
+    }
+
+    s.me.penalty_factor = get_penalty_factor(s.lambda as i32, s.lambda2 as i32, s.me.avctx_me_cmp);
+    s.me.sub_penalty_factor = get_penalty_factor(s.lambda as i32, s.lambda2 as i32, s.me.avctx_me_sub_cmp);
+    s.me.mb_penalty_factor = get_penalty_factor(s.lambda as i32, s.lambda2 as i32, s.me.avctx_mb_cmp);
+
+    if s.c.codec_id == AV_CODEC_ID_MPEG4 {
+        dmin = direct_search(s, mb_x, mb_y);
+    } else {
+        dmin = i32::MAX;
+    }
+
+    // FIXME penalty stuff for non-MPEG-4
+    s.me.skip = 0;
+    fmin = estimate_motion_b(s, mb_x, mb_y, &mut s.b_forw_mv_table, 0, s.f_code) + 3 * s.me.mb_penalty_factor;
+
+    s.me.skip = 0;
+    bmin = estimate_motion_b(s, mb_x, mb_y, &mut s.b_back_mv_table, 2, s.b_code) + 2 * s.me.mb_penalty_factor;
+
+    s.me.skip = 0;
+    fbmin = bidir_refine(s, mb_x, mb_y) + s.me.mb_penalty_factor;
+
+    if s.c.avctx.flags & AV_CODEC_FLAG_INTERLACED_ME != 0 {
+        // FIXME mb type penalty
+        s.me.skip = 0;
+        s.me.current_mv_penalty = s.me.mv_penalty[s.f_code as usize].to_vec();
+        let mut fst = s.b_field_select_table[0].clone();
+        fimin = interlaced_search(s, 0, &mut s.b_field_mv_table[0], &mut fst, s.b_forw_mv_table[xy as usize][0] as i32, s.b_forw_mv_table[xy as usize][1] as i32, false);
+        s.me.current_mv_penalty = s.me.mv_penalty[s.b_code as usize].to_vec();
+        let mut bst = s.b_field_select_table[1].clone();
+        bimin = interlaced_search(s, 2, &mut s.b_field_mv_table[1], &mut bst, s.b_back_mv_table[xy as usize][0] as i32, s.b_back_mv_table[xy as usize][1] as i32, false);
+    } else {
+        fimin = i32::MAX;
+        bimin = i32::MAX;
+    }
+
+    {
+        let mut score = fmin;
+        typ = CANDIDATE_MB_TYPE_FORWARD;
+
+        if dmin <= score {
+            score = dmin;
+            typ = CANDIDATE_MB_TYPE_DIRECT;
+        }
+        if bmin < score {
+            score = bmin;
+            typ = CANDIDATE_MB_TYPE_BACKWARD;
+        }
+        if fbmin < score {
+            score = fbmin;
+            typ = CANDIDATE_MB_TYPE_BIDIR;
+        }
+        if fimin < score {
+            score = fimin;
+            typ = CANDIDATE_MB_TYPE_FORWARD_I;
+        }
+        if bimin < score {
+            score = bimin;
+            typ = CANDIDATE_MB_TYPE_BACKWARD_I;
+        }
+
+        score = ((score as u32).wrapping_mul(score as u32).wrapping_add(128 * 256)) >> 16;
+        s.me.mc_mb_var_sum_temp += score as i64;
+        s.mc_mb_var[xy as usize] = score as u16;
+    }
+
+    if s.c.avctx.mb_decision > FF_MB_DECISION_SIMPLE {
+        typ = CANDIDATE_MB_TYPE_FORWARD | CANDIDATE_MB_TYPE_BACKWARD | CANDIDATE_MB_TYPE_BIDIR | CANDIDATE_MB_TYPE_DIRECT;
+        if fimin < i32::MAX {
+            typ |= CANDIDATE_MB_TYPE_FORWARD_I;
+        }
+        if bimin < i32::MAX {
+            typ |= CANDIDATE_MB_TYPE_BACKWARD_I;
+        }
+        if fimin < i32::MAX && bimin < i32::MAX {
+            typ |= CANDIDATE_MB_TYPE_BIDIR_I;
+        }
+        // FIXME something smarter
+        if dmin > 256 * 256 * 16 {
+            typ &= !CANDIDATE_MB_TYPE_DIRECT; // do not try direct mode if it is invalid for this MB
+        }
+        if s.c.codec_id == AV_CODEC_ID_MPEG4
+            && typ & CANDIDATE_MB_TYPE_DIRECT != 0
+            && s.mpv_flags & FF_MPV_FLAG_MV0 != 0
+            && (s.b_direct_mv_table[xy as usize][0] != 0 || s.b_direct_mv_table[xy as usize][1] != 0)
+        {
+            typ |= CANDIDATE_MB_TYPE_DIRECT0;
+        }
+    }
+
+    s.mb_type[xy as usize] = typ as u16;
+}
+
+// ---------------------------------------------------------------------------
+// motion_est.c — ff_get_best_fcode / ff_fix_long_p_mvs / ff_fix_long_mvs
+// ---------------------------------------------------------------------------
+
+/// `ff_get_best_fcode` (motion_est.c) — find best f_code for ME which do
+/// unlimited searches.
+///
+/// # `fcode_tab` convention
+///
+/// C `m->fcode_tab` is a pointer into the *middle* of the
+/// `default_fcode_tab[MAX_MV*2+1]` table (`default_fcode_tab + MAX_MV`), so
+/// `fcode_tab[mx]` is valid for negative `mx`.  The crate model stores the
+/// **full** `[2*MAX_MV+1]` table in `m.fcode_tab` and indexes it with
+/// `mv + MAX_MV`.  (The sibling `mpegvideo_enc.rs` port stores only the
+/// upper half and indexes it raw — that is a latent bug there, masked when
+/// the table is all zero.)
+pub fn ff_get_best_fcode(m: &mut MPVMainEncContext, mv_table: &[[i16; 2]], typ: u32) -> i32 {
+    let s = &mut m.s;
+    if s.me.motion_est != FF_ME_ZERO {
+        let mut score = [0i32; 8];
+        let mut range = if s.me.avctx_me_range != 0 { s.me.avctx_me_range } else { i32::MAX / 2 };
+        let fcode_tab = &m.fcode_tab;
+        let mut best_fcode = -1;
+        let mut best_score = -10_000_000;
+
+        if s.c.msmpeg4_version != MSMP4_UNUSED {
+            range = ffmin(range, 16);
+        } else if s.c.codec_id == AV_CODEC_ID_MPEG2VIDEO && s.me.avctx_strict_std_compliance >= FF_COMPLIANCE_NORMAL {
+            range = ffmin(range, 256);
+        }
+
+        for i in 0..8 {
+            score[i] = s.c.mb_num * (8 - i as i32);
+        }
+
+        for y in 0..s.c.mb_height {
+            let mut xy = y * s.c.mb_stride;
+            for _x in 0..s.c.mb_width {
+                if s.mb_type[xy as usize] as u32 & typ != 0 {
+                    let mx = mv_table[xy as usize][0] as i32;
+                    let my = mv_table[xy as usize][1] as i32;
+                    let fcode = ffmax(
+                        fcode_tab[(mx + MAX_MV) as usize] as i32,
+                        fcode_tab[(my + MAX_MV) as usize] as i32,
+                    );
+
+                    if mx >= range || mx < -range || my >= range || my < -range {
+                        xy += 1;
+                        continue;
+                    }
+
+                    for j in 0..ffmin(fcode, 8) {
+                        if s.c.pict_type == 3 /* AV_PICTURE_TYPE_B */ || s.mc_mb_var[xy as usize] < s.mb_var[xy as usize] {
+                            score[j as usize] -= 170;
+                        }
+                    }
+                }
+                xy += 1;
+            }
+        }
+
+        for i in 1..8 {
+            if score[i] > best_score {
+                best_score = score[i];
+                best_fcode = i as i32;
+            }
+        }
+
+        best_fcode
+    } else {
+        1
+    }
+}
+
+/// `ff_fix_long_p_mvs` (motion_est.c).
+pub fn ff_fix_long_p_mvs(s: &mut MPVEncContext, typ: u32) {
+    let f_code = s.f_code;
+    // av_assert0(s->c.pict_type == AV_PICTURE_TYPE_P);
+    let mut range = ((if s.c.out_format == FMT_MPEG1 || s.c.msmpeg4_version != MSMP4_UNUSED { 8 } else { 16 }) << f_code);
+
+    // av_assert0(range <= 16 || s->c.msmpeg4_version == MSMP4_UNUSED);
+    // av_assert0(range <= 256 || !(s->c.codec_id == AV_CODEC_ID_MPEG2VIDEO && ...));
+
+    if s.me.avctx_me_range != 0 && range > s.me.avctx_me_range {
+        range = s.me.avctx_me_range;
+    }
+
+    if s.c.avctx.flags & AV_CODEC_FLAG_4MV != 0 {
+        let wrap = s.c.b8_stride;
+
+        /* clip / convert to intra 8x8 type MVs */
+        for y in 0..s.c.mb_height {
+            let mut xy = y * 2 * wrap;
+            let mut i = y * s.c.mb_stride;
+            for _x in 0..s.c.mb_width {
+                if s.mb_type[i as usize] & CANDIDATE_MB_TYPE_INTER4V as u16 != 0 {
+                    for block in 0..4 {
+                        let off = (block & 1) + (block >> 1) * wrap;
+                        let mx = cur_mv(s, (xy + off) as isize)[0] as i32;
+                        let my = cur_mv(s, (xy + off) as isize)[1] as i32;
+
+                        if mx >= range || mx < -range || my >= range || my < -range {
+                            s.mb_type[i as usize] &= !CANDIDATE_MB_TYPE_INTER4V as u16;
+                            s.mb_type[i as usize] |= typ as u16;
+                            cur_mb_type_set(s, i as isize, typ);
+                        }
+                    }
+                }
+                xy += 2;
+                i += 1;
+            }
+        }
+    }
+}
+
+/// `ff_fix_long_mvs` (motion_est.c).
+///
+/// @param truncate 1 for truncation, 0 for using intra
+pub fn ff_fix_long_mvs(
+    s: &mut MPVEncContext,
+    field_select_table: &[u8],
+    field_select: i32,
+    mv_table: &mut [[i16; 2]],
+    f_code: i32,
+    typ: u32,
+    truncate: i32,
+) {
+    // RAL: 8 in MPEG-1, 16 in MPEG-4
+    let mut range = ((if s.c.out_format == FMT_MPEG1 || s.c.msmpeg4_version != MSMP4_UNUSED { 8 } else { 16 }) << f_code);
+
+    if s.me.avctx_me_range != 0 && range > s.me.avctx_me_range {
+        range = s.me.avctx_me_range;
+    }
+
+    let h_range = range;
+    let v_range = if !field_select_table.is_empty() { range >> 1 } else { range };
+
+    /* clip / convert to intra 16x16 type MVs */
+    for y in 0..s.c.mb_height {
+        let mut xy = y * s.c.mb_stride;
+        for _x in 0..s.c.mb_width {
+            if s.mb_type[xy as usize] as u32 & typ != 0 {
+                // RAL: "type" test added...
+                if field_select_table.is_empty() || field_select_table[xy as usize] == field_select as u8 {
+                    if mv_table[xy as usize][0] >= h_range
+                        || mv_table[xy as usize][0] < -h_range
+                        || mv_table[xy as usize][1] >= v_range
+                        || mv_table[xy as usize][1] < -v_range
+                    {
+                        if truncate != 0 {
+                            if mv_table[xy as usize][0] > h_range - 1 {
+                                mv_table[xy as usize][0] = (h_range - 1) as i16;
+                            } else if mv_table[xy as usize][0] < -h_range {
+                                mv_table[xy as usize][0] = (-h_range) as i16;
+                            }
+                            if mv_table[xy as usize][1] > v_range - 1 {
+                                mv_table[xy as usize][1] = (v_range - 1) as i16;
+                            } else if mv_table[xy as usize][1] < -v_range {
+                                mv_table[xy as usize][1] = (-v_range) as i16;
+                            }
+                        } else {
+                            s.mb_type[xy as usize] &= !(typ as u16);
+                            s.mb_type[xy as usize] |= CANDIDATE_MB_TYPE_INTRA as u16;
+                            mv_table[xy as usize][0] = 0;
+                            mv_table[xy as usize][1] = 0;
+                        }
+                    }
+                }
+            }
+            xy += 1;
+        }
+    }
+}

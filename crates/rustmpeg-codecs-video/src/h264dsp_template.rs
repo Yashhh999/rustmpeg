@@ -152,6 +152,7 @@
 //!   match. Pixel differences never reach `INT_MIN` in practice.
 
 #![allow(
+    clippy::cast_lossless,
     clippy::cast_possible_truncation,
     clippy::cast_possible_wrap,
     clippy::cast_sign_loss,
@@ -159,7 +160,9 @@
     clippy::many_single_char_names,
     clippy::missing_panics_doc,
     clippy::similar_names,
-    clippy::too_many_arguments
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    clippy::unnecessary_cast
 )]
 
 use rustmpeg_util::char::{av_clip, av_clip_uint8};
@@ -940,7 +943,6 @@ mod tests {
                     (15, true) => 104,
                     (16, true) => 106,
                     (17, true) => 107,
-                    (14..=17, false) => if r < 16 { 100 } else { 110 },
                     _ => if r < 16 { 100 } else { 110 },
                 };
                 assert_eq!(p[r * PLANE + c], want, "pixel ({r},{c})");

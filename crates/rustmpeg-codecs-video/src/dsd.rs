@@ -177,10 +177,10 @@ use rustmpeg_util::{
 
 /// `AVERROR(EINVAL)`.
 const EINVAL: i32 = averror(22);
-/// `AVERROR(ENOMEM)`.
-const ENOMEM: i32 = averror(12);
 /// `AVERROR(ERANGE)`.
 const ERANGE: i32 = averror(34);
+// AVERROR(ENOMEM) (-12) is not representable: the C ENOMEM paths are
+// av_malloc failures, and Rust allocation aborts instead (see module docs).
 
 // ---------------------------------------------------------------- constants
 

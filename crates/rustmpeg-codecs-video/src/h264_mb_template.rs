@@ -756,7 +756,7 @@ pub fn get_lowest_part_list_y(
     y_offset: i32,
     list: usize,
 ) -> i32 {
-    let raw_my = sl.mv_cache[list][SCAN8[n] as usize][1];
+    let raw_my = sl.mv_cache[list][SCAN8[n] as usize][1] as i32;
     let filter_height_down = if raw_my & 3 != 0 { 3 } else { 0 };
     let full_my = (raw_my >> 2) + y_offset;
     let bottom = full_my + filter_height_down + height;

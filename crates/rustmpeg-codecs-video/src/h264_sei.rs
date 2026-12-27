@@ -1372,12 +1372,11 @@ mod tests {
 
     #[test]
     fn recovery_point_decode() {
-        // payload: ue(5)=0000110, then 4 bits 0b1010
+        // ue(5) = 00110, exact=1, broken=0, changing=0b10 -> 00110101 0...
         let mut ctx = H264SEIContext::default();
-        let mut ps = H264ParamSets::default();
-        let _ = &mut ps;
-        // SEI NAL RBSP: type 6, size 2, payload 0000110 1010 0000 (pad)
-        let rbsp = [6u8, 2, 0x0D, 0xA0];
+        let ps = H264ParamSets::default();
+        // SEI NAL RBSP: type 6, size 2, payload 0x35 0x00.
+        let rbsp = [6u8, 2, 0x35, 0x00];
         let mut gb = sei_rbsp(&rbsp);
         let ret = ff_h264_sei_decode(&mut ctx, &mut gb, &ps, None);
         assert_eq!(ret, 0);
@@ -1390,18 +1389,18 @@ mod tests {
         let ps = H264ParamSets::default();
         let sps = Sps {
             pic_struct_present_flag: 1,
+            time_offset_length: 0,
             ..Default::default()
         };
         // pic_struct=0 (frame), 1 clock ts: full timestamp 01:02:03
         // bits: pic_struct 0000, clock_flag 1, ct_type 00, nuit 0,
         // counting_type 00000, full_ts 1, discontinuity 0, cnt_dropped 0,
         // n_frames 00000001, seconds 000001, minutes 000010, hours 00011
-        let payload: [u8; 8] = [
-            0b00001000, 0b00000001, 0b00000100, 0b00100001, 0b10000000, 0, 0, 0,
-        ];
+        // -> 00001000 00000100 00000001 00000100 00100001 1 (0x08 04 01 04 21 80)
+        let payload: [u8; 8] = [0x08, 0x04, 0x01, 0x04, 0x21, 0x80, 0, 0];
         let mut pt = H264SEIPictureTiming::default();
         pt.payload[..8].copy_from_slice(&payload);
-        pt.payload_size_bytes = 8;
+        pt.payload_size_bytes = 6;
         let ret = ff_h264_sei_process_picture_timing(&mut pt, &sps, None);
         assert_eq!(ret, 0);
         assert_eq!(pt.pic_struct, 0);

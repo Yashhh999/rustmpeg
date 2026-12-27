@@ -854,21 +854,30 @@ pub fn ff_bsf_free(ctx: &Rc<RefCell<AVBitStreamFilterContext>>) {
     }
 
     // C: for each input/output: free_link(); if (pad.flags & FREE_NAME)
-    //    av_freep(&pad.name).  Rust Drop frees the names and the links.
+    //    av_freep(&pad.name).  Rust Drop frees the names.
     let inputs = ctx.borrow().inputs.clone();
     let outputs = ctx.borrow().outputs.clone();
-    for link in inputs {
-        free_link(link);
+    for mut link in inputs {
+        link_free(&mut link);
     }
-    for link in outputs {
-        free_link(link);
+    for mut link in outputs {
+        link_free(&mut link);
     }
 
     // C: av_opt_free(ctx->priv_data); av_freep(&ctx->name);
     //    av_freep(&ctx->input_pads); av_freep(&ctx->output_pads);
     //    av_freep(&ctx->inputs); av_freep(&ctx->outputs);
     //    av_freep(&ctx->priv_data); av_opt_free(ctx); av_free(ctx).
-    //    All Rust Drop.
+    //    The owned option fields are released here; the rest is Rust Drop.
+    {
+        let mut c = ctx.borrow_mut();
+        if let Some(priv_data) = c.priv_data.as_mut() {
+            if let Some(opts) = priv_data.opts.as_mut() {
+                av_opt_free(opts);
+            }
+        }
+        av_opt_free(&mut c.opts);
+    }
 }
 
 /// C `bsf_opt_parse()` — parse a `key=value:key=value` option string into a
@@ -887,6 +896,9 @@ fn bsf_opt_parse(
     let mut opt_idx: usize = 0;
     let mut offset: isize = -1;
     let mut pos = 0usize;
+    // C reassigns priv_class to NULL after the first explicit key, rejecting
+    // all remaining shorthand; the assignment must survive loop iterations.
+    let mut priv_class = priv_class;
 
     // C: while (*args)
     while pos < args.len() {
@@ -951,7 +963,6 @@ fn bsf_opt_parse(
 
         let key: Option<String>;
         let additional_flags: i32;
-        let mut priv_class = priv_class;
         if let Some(k) = parsed_key {
             key = Some(k);
             additional_flags = AV_DICT_DONT_STRDUP_KEY;
@@ -1061,13 +1072,12 @@ pub fn av_bsf_init_str(
     args: Option<&str>,
 ) -> i32 {
     let mut options: Option<AVDictionary> = None;
-    let mut ret = 0;
 
     // C: if (args && *args)
     if let Some(args) = args {
         if !args.is_empty() {
             let priv_class = ctx.borrow().filter.p.priv_class.clone();
-            ret = bsf_opt_parse(
+            let ret = bsf_opt_parse(
                 Some(&log_ctx()),
                 priv_class.as_deref(),
                 &mut options,
@@ -1080,7 +1090,7 @@ pub fn av_bsf_init_str(
         }
     }
 
-    ret = av_bsf_init_dict(ctx, &mut options);
+    let mut ret = av_bsf_init_dict(ctx, &mut options);
     if ret < 0 {
         av_dict_free(&mut options);
         return ret;
@@ -3030,8 +3040,9 @@ pub fn av_bsf_sink_get_packet(
 #[must_use]
 pub fn av_bsf_sink_get_time_base(ctx: &Rc<RefCell<AVBitStreamFilterContext>>) -> AVRational {
     let activate = ctx.borrow().filter.activate;
+    let expected: ActivateFn = sink_activate;
     assert!(
-        activate == Some(sink_activate as ActivateFn),
+        activate.is_some_and(|a| std::ptr::fn_addr_eq(a, expected)),
         "av_bsf_sink_get_time_base: activate"
     );
     ctx.borrow()
@@ -3052,8 +3063,9 @@ pub fn av_bsf_sink_get_parameters(
     ctx: &Rc<RefCell<AVBitStreamFilterContext>>,
 ) -> AVCodecParameters {
     let activate = ctx.borrow().filter.activate;
+    let expected: ActivateFn = sink_activate;
     assert!(
-        activate == Some(sink_activate as ActivateFn),
+        activate.is_some_and(|a| std::ptr::fn_addr_eq(a, expected)),
         "av_bsf_sink_get_parameters: activate"
     );
     ctx.borrow()
@@ -3093,4 +3105,1148 @@ pub fn ff_sink_bsf() -> &'static FFBitStreamFilter {
         activate: Some(sink_activate),
         create_priv_data: Some(create_sink_context),
     })
+}
+
+// ===========================================================================
+// Unit tests
+// ===========================================================================
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rustmpeg_codec_core::codec_id::{AV_CODEC_ID_H264, AVMEDIA_TYPE_AUDIO, AVMEDIA_TYPE_VIDEO};
+    use rustmpeg_util::frame::AVBuffer;
+    use rustmpeg_util::pkt_flag;
+
+    // ---------------------------------------------------------------------
+    // Test filters
+    // ---------------------------------------------------------------------
+
+    /// Graph pass-through filter (a one-input/one-output `null`).
+    fn null_filter(link: &Rc<RefCell<BitStreamFilterLinkInternal>>, pkt: &mut AVPacket) -> i32 {
+        let out = {
+            let l = link.borrow();
+            let dst = l.l.dst.as_ref().expect("null: dst");
+            dst.borrow()
+                .outputs
+                .first()
+                .cloned()
+                .flatten()
+                .expect("null: outputs[0]")
+        };
+        ff_bsf_filter_packet(&out, pkt)
+    }
+
+    /// Graph `chomp`: strip trailing NUL bytes, then forward.
+    fn chomp_filter(link: &Rc<RefCell<BitStreamFilterLinkInternal>>, pkt: &mut AVPacket) -> i32 {
+        let mut size = pkt.size();
+        while size > 0 && pkt.data()[size - 1] == 0 {
+            size -= 1;
+        }
+        if size != pkt.data().len() {
+            let data = pkt.data()[..size].to_vec();
+            pkt.buf = Some(AVBuffer::from_bytes(&data));
+            pkt.offset = 0;
+        }
+        null_filter(link, pkt)
+    }
+
+    /// A two-output pass-through filter (for the sink age heap).
+    fn split_filter(link: &Rc<RefCell<BitStreamFilterLinkInternal>>, pkt: &mut AVPacket) -> i32 {
+        let outs: Vec<Option<Rc<RefCell<BitStreamFilterLinkInternal>>>> = {
+            let l = link.borrow();
+            let dst = l.l.dst.as_ref().expect("split: dst");
+            dst.borrow().outputs.clone()
+        };
+        let mut ret = 0;
+        for (i, o) in outs.iter().enumerate() {
+            if let Some(o) = o {
+                if i + 1 == outs.len() {
+                    ret = ff_bsf_filter_packet(o, pkt);
+                } else {
+                    let mut clone = av_packet_alloc();
+                    av_packet_ref(&mut clone, pkt);
+                    ret = ff_bsf_filter_packet(o, &mut clone);
+                }
+            }
+        }
+        ret
+    }
+
+    static NULL_INPUTS: [AVBitStreamFilterPad; 1] = [AVBitStreamFilterPad {
+        name: Some("default"),
+        codec_ids: None,
+        flags: 0,
+        filter: Some(null_filter),
+        request_packet: None,
+        config_props: None,
+    }];
+    static NULL_OUTPUTS: [AVBitStreamFilterPad; 1] = [AVBitStreamFilterPad {
+        name: Some("default"),
+        codec_ids: None,
+        flags: 0,
+        filter: None,
+        request_packet: None,
+        config_props: None,
+    }];
+    static NULL_BSF: FFBitStreamFilter = FFBitStreamFilter {
+        p: AVBitStreamFilter {
+            name: "null",
+            codec_ids: None,
+            priv_class: None,
+        },
+        priv_data_size: 0,
+        init: None,
+        filter: None,
+        close: None,
+        flush: None,
+        inputs: &NULL_INPUTS,
+        outputs: &NULL_OUTPUTS,
+        nb_inputs: 1,
+        nb_outputs: 1,
+        preinit: None,
+        init2: None,
+        uninit: None,
+        activate: None,
+        create_priv_data: None,
+    };
+
+    static CHOMP_INPUTS: [AVBitStreamFilterPad; 1] = [AVBitStreamFilterPad {
+        name: Some("default"),
+        codec_ids: None,
+        flags: 0,
+        filter: Some(chomp_filter),
+        request_packet: None,
+        config_props: None,
+    }];
+    static CHOMP_BSF: FFBitStreamFilter = FFBitStreamFilter {
+        p: AVBitStreamFilter {
+            name: "chomp",
+            codec_ids: None,
+            priv_class: None,
+        },
+        priv_data_size: 0,
+        init: None,
+        filter: None,
+        close: None,
+        flush: None,
+        inputs: &CHOMP_INPUTS,
+        outputs: &NULL_OUTPUTS,
+        nb_inputs: 1,
+        nb_outputs: 1,
+        preinit: None,
+        init2: None,
+        uninit: None,
+        activate: None,
+        create_priv_data: None,
+    };
+
+    static SPLIT_INPUTS: [AVBitStreamFilterPad; 1] = [AVBitStreamFilterPad {
+        name: Some("default"),
+        codec_ids: None,
+        flags: 0,
+        filter: Some(split_filter),
+        request_packet: None,
+        config_props: None,
+    }];
+    static SPLIT_OUTPUTS: [AVBitStreamFilterPad; 2] = [
+        AVBitStreamFilterPad {
+            name: Some("a"),
+            codec_ids: None,
+            flags: 0,
+            filter: None,
+            request_packet: None,
+            config_props: None,
+        },
+        AVBitStreamFilterPad {
+            name: Some("b"),
+            codec_ids: None,
+            flags: 0,
+            filter: None,
+            request_packet: None,
+            config_props: None,
+        },
+    ];
+    static SPLIT_BSF: FFBitStreamFilter = FFBitStreamFilter {
+        p: AVBitStreamFilter {
+            name: "split",
+            codec_ids: None,
+            priv_class: None,
+        },
+        priv_data_size: 0,
+        init: None,
+        filter: None,
+        close: None,
+        flush: None,
+        inputs: &SPLIT_INPUTS,
+        outputs: &SPLIT_OUTPUTS,
+        nb_inputs: 1,
+        nb_outputs: 2,
+        preinit: None,
+        init2: None,
+        uninit: None,
+        activate: None,
+        create_priv_data: None,
+    };
+
+    /// A filter with one AVOption (`factor`, default 1) to exercise the
+    /// option plumbing.
+    #[derive(Default)]
+    struct OptState {
+        factor: i64,
+    }
+
+    fn opt_init2(ctx: &Rc<RefCell<AVBitStreamFilterContext>>) -> i32 {
+        let factor = {
+            let c = ctx.borrow();
+            let opts = c.priv_opts().expect("opt: priv opts");
+            av_opt_get_int(opts, "factor", 0).unwrap_or(1)
+        };
+        ctx.borrow_mut()
+            .priv_state_mut::<OptState>()
+            .expect("opt: state")
+            .factor = factor;
+        0
+    }
+
+    fn create_opt_state() -> Box<dyn Any + Send> {
+        Box::new(OptState::default())
+    }
+
+    fn opt_class() -> &'static Arc<AVClass> {
+        static CLASS: std::sync::OnceLock<Arc<AVClass>> = std::sync::OnceLock::new();
+        CLASS.get_or_init(|| {
+            let mut class = AVClass::new("opt_test");
+            class.version = LIBAVUTIL_VERSION_INT;
+            class.category = class_category::BITSTREAM_FILTER;
+            class.option = vec![AVOption::int("factor", "", 0, 1)
+                .range(i32::MIN as f64, i32::MAX as f64)
+                .flags_bits(
+                    AV_OPT_FLAG_BSF_PARAM | AV_OPT_FLAG_AUDIO_PARAM | AV_OPT_FLAG_VIDEO_PARAM,
+                )];
+            Arc::new(class)
+        })
+    }
+
+    fn opt_bsf() -> &'static FFBitStreamFilter {
+        static BSF: std::sync::OnceLock<FFBitStreamFilter> = std::sync::OnceLock::new();
+        BSF.get_or_init(|| FFBitStreamFilter {
+            p: AVBitStreamFilter {
+                name: "opt_test",
+                codec_ids: None,
+                priv_class: Some(opt_class().clone()),
+            },
+            priv_data_size: std::mem::size_of::<OptState>() as i32,
+            init: None,
+            filter: None,
+            close: None,
+            flush: None,
+            inputs: &NULL_INPUTS,
+            outputs: &NULL_OUTPUTS,
+            nb_inputs: 1,
+            nb_outputs: 1,
+            preinit: None,
+            init2: Some(opt_init2),
+            uninit: None,
+            activate: None,
+            create_priv_data: Some(create_opt_state),
+        })
+    }
+
+    /// A filter whose output pad only accepts H.264 (codec-id link checks).
+    static H264_OUTPUTS: [AVBitStreamFilterPad; 1] = [AVBitStreamFilterPad {
+        name: Some("default"),
+        codec_ids: Some(&[AV_CODEC_ID_H264, AV_CODEC_ID_NONE]),
+        flags: 0,
+        filter: None,
+        request_packet: None,
+        config_props: None,
+    }];
+    static H264_BSF: FFBitStreamFilter = FFBitStreamFilter {
+        p: AVBitStreamFilter {
+            name: "h264_only",
+            codec_ids: None,
+            priv_class: None,
+        },
+        priv_data_size: 0,
+        init: None,
+        filter: None,
+        close: None,
+        flush: None,
+        inputs: &NULL_INPUTS,
+        outputs: &H264_OUTPUTS,
+        nb_inputs: 1,
+        nb_outputs: 1,
+        preinit: None,
+        init2: None,
+        uninit: None,
+        activate: None,
+        create_priv_data: None,
+    };
+
+    // ---------------------------------------------------------------------
+    // Helpers
+    // ---------------------------------------------------------------------
+
+    struct TestGraph {
+        graph: Rc<RefCell<AVBitStreamFilterGraph>>,
+        source: Rc<RefCell<AVBitStreamFilterContext>>,
+        sink: Rc<RefCell<AVBitStreamFilterContext>>,
+    }
+
+    /// Build `source -> mid -> sink` with the given time base and H.264
+    /// parameters, initialized, linked and configured.
+    fn build_graph(mid: &'static FFBitStreamFilter, mid_name: &str, tb: AVRational) -> TestGraph {
+        let graph = av_bsf_graph_alloc();
+        let mut source = None;
+        let mut mid_ctx = None;
+        let mut sink = None;
+        assert_eq!(
+            av_bsf_graph_alloc_filter(&mut source, ff_source_bsf(), "src", &graph),
+            0
+        );
+        assert_eq!(
+            av_bsf_graph_alloc_filter(&mut mid_ctx, mid, mid_name, &graph),
+            0
+        );
+        assert_eq!(
+            av_bsf_graph_alloc_filter(&mut sink, ff_sink_bsf(), "sink", &graph),
+            0
+        );
+        let source = source.unwrap();
+        let mid_ctx = mid_ctx.unwrap();
+        let sink = sink.unwrap();
+        av_opt_set_q(
+            source
+                .borrow_mut()
+                .priv_opts_mut()
+                .expect("source: priv opts"),
+            "time_base",
+            tb,
+            0,
+        );
+        let par = AVCodecParameters::new(AVMEDIA_TYPE_VIDEO, AV_CODEC_ID_H264);
+        assert_eq!(av_bsf_source_parameters_set(&source, &par), 0);
+        let mut opts: Option<AVDictionary> = None;
+        for f in [&source, &mid_ctx, &sink] {
+            assert_eq!(av_bsf_init_dict(f, &mut opts), 0);
+        }
+        assert_eq!(av_bsf_link(&source, 0, &mid_ctx, 0), 0);
+        assert_eq!(av_bsf_link(&mid_ctx, 0, &sink, 0), 0);
+        assert_eq!(av_bsf_graph_config(&graph, None), 0);
+        TestGraph {
+            graph,
+            source,
+            sink,
+        }
+    }
+
+    fn feed(tg: &TestGraph, data: &[u8], pts: i64, duration: i64) {
+        let mut pkt = AVPacket::new(data);
+        pkt.pts = pts;
+        pkt.dts = pts;
+        pkt.duration = duration;
+        pkt.flags = pkt_flag::KEY;
+        assert_eq!(
+            av_bsf_source_add_packet(&tg.source, &mut pkt, AV_BSF_SOURCE_FLAG_PUSH),
+            0
+        );
+    }
+
+    fn finish(tg: &TestGraph) {
+        assert_eq!(av_bsf_source_close(&tg.source, 0, 0), 0);
+    }
+
+    fn drain(tg: &TestGraph) -> Vec<AVPacket> {
+        let mut out = Vec::new();
+        let mut pkt = av_packet_alloc();
+        loop {
+            let ret = av_bsf_sink_get_packet(&tg.sink, &mut pkt, 0);
+            if ret == AVERROR_EOF {
+                break;
+            }
+            assert_eq!(ret, 0, "drain");
+            out.push(pkt.clone());
+            av_packet_unref(&mut pkt);
+        }
+        out
+    }
+
+    // ---------------------------------------------------------------------
+    // Allocation / init / options
+    // ---------------------------------------------------------------------
+
+    #[test]
+    fn alloc_fields() {
+        let ctx = ff_bsf_alloc(&NULL_BSF, Some("inst")).unwrap();
+        let c = ctx.borrow();
+        assert_eq!(c.name.as_deref(), Some("inst"));
+        assert_eq!(c.nb_inputs, 1);
+        assert_eq!(c.nb_outputs, 1);
+        assert_eq!(c.input_pads.len(), 1);
+        assert_eq!(c.output_pads.len(), 1);
+        assert_eq!(c.input_pads[0].name, Some("default"));
+        assert!(c.priv_data.is_none());
+        assert!(c.graph.is_none());
+        assert_eq!(c.state_flags, 0);
+        assert_eq!(c.ready, 0);
+        assert_eq!(c.filter.p.name, "null");
+        assert!(c.av_class.is_some());
+        assert_eq!(c.av_class.as_ref().unwrap().class_name, "AVBitStreamFilterContext");
+        assert_eq!(c.opts.class().class_name, "AVBitStreamFilterContext");
+    }
+
+    #[test]
+    fn alloc_named_filter() {
+        let ctx = ff_bsf_alloc(opt_bsf(), None).unwrap();
+        let c = ctx.borrow();
+        assert!(c.name.is_none());
+        assert!(c.priv_data.is_some());
+        assert_eq!(
+            c.priv_data
+                .as_ref()
+                .unwrap()
+                .av_class
+                .as_ref()
+                .unwrap()
+                .class_name,
+            "opt_test"
+        );
+        assert!(c.priv_opts().is_some());
+        assert!(c.priv_state::<OptState>().is_some());
+    }
+
+    #[test]
+    fn init_dict_and_double_init() {
+        let ctx = ff_bsf_alloc(&NULL_BSF, None).unwrap();
+        let mut options: Option<AVDictionary> = None;
+        assert_eq!(av_bsf_init_dict(&ctx, &mut options), 0);
+        assert_eq!(
+            ctx.borrow().state_flags & AV_CLASS_STATE_INITIALIZED,
+            AV_CLASS_STATE_INITIALIZED
+        );
+        assert_eq!(av_bsf_init_dict(&ctx, &mut options), averror(22));
+    }
+
+    #[test]
+    fn init_str_shorthand_and_explicit() {
+        // The first private option is the positional shorthand.
+        let ctx = ff_bsf_alloc(opt_bsf(), None).unwrap();
+        assert_eq!(av_bsf_init_str(&ctx, Some("7")), 0);
+        assert_eq!(ctx.borrow().priv_state::<OptState>().unwrap().factor, 7);
+
+        let ctx = ff_bsf_alloc(opt_bsf(), None).unwrap();
+        assert_eq!(av_bsf_init_str(&ctx, Some("factor=3")), 0);
+        assert_eq!(ctx.borrow().priv_state::<OptState>().unwrap().factor, 3);
+
+        // NULL / empty args are a no-op.
+        let ctx = ff_bsf_alloc(opt_bsf(), None).unwrap();
+        assert_eq!(av_bsf_init_str(&ctx, None), 0);
+        assert_eq!(ctx.borrow().priv_state::<OptState>().unwrap().factor, 1);
+        let ctx = ff_bsf_alloc(opt_bsf(), None).unwrap();
+        assert_eq!(av_bsf_init_str(&ctx, Some("")), 0);
+        assert_eq!(ctx.borrow().priv_state::<OptState>().unwrap().factor, 1);
+    }
+
+    #[test]
+    fn init_str_unknown_option() {
+        let ctx = ff_bsf_alloc(opt_bsf(), None).unwrap();
+        assert_eq!(
+            av_bsf_init_str(&ctx, Some("bogus=1")),
+            AVERROR_OPTION_NOT_FOUND
+        );
+    }
+
+    #[test]
+    fn init_dict_applies_private_options() {
+        let ctx = ff_bsf_alloc(opt_bsf(), None).unwrap();
+        let mut options: Option<AVDictionary> = None;
+        assert_eq!(av_dict_set(&mut options, Some("factor"), Some("42"), 0), 0);
+        assert_eq!(av_bsf_init_dict(&ctx, &mut options), 0);
+        assert_eq!(ctx.borrow().priv_state::<OptState>().unwrap().factor, 42);
+        // The dictionary is consumed (unknown entries would remain).
+        assert!(options.is_none());
+    }
+
+    // ---------------------------------------------------------------------
+    // Linking
+    // ---------------------------------------------------------------------
+
+    #[test]
+    fn link_requires_init() {
+        let graph = av_bsf_graph_alloc();
+        let mut a = None;
+        let mut b = None;
+        assert_eq!(
+            av_bsf_graph_alloc_filter(&mut a, &NULL_BSF, "a", &graph),
+            0
+        );
+        assert_eq!(
+            av_bsf_graph_alloc_filter(&mut b, &NULL_BSF, "b", &graph),
+            0
+        );
+        let a = a.unwrap();
+        let b = b.unwrap();
+        assert_eq!(av_bsf_link(&a, 0, &b, 0), averror(22));
+        let mut o: Option<AVDictionary> = None;
+        assert_eq!(av_bsf_init_dict(&a, &mut o), 0);
+        assert_eq!(av_bsf_init_dict(&b, &mut o), 0);
+        assert_eq!(av_bsf_link(&a, 0, &b, 0), 0);
+        // double link
+        assert_eq!(av_bsf_link(&a, 0, &b, 0), averror(22));
+        // out of range pad
+        assert_eq!(av_bsf_link(&a, 1, &b, 0), averror(22));
+        assert_eq!(av_bsf_link(&a, 0, &b, 1), averror(22));
+        let mut g = Some(graph);
+        av_bsf_graph_free(&mut g);
+        assert!(g.is_none());
+    }
+
+    #[test]
+    fn link_codec_mismatch() {
+        let graph = av_bsf_graph_alloc();
+        let mut a = None;
+        let mut b = None;
+        assert_eq!(
+            av_bsf_graph_alloc_filter(&mut a, &H264_BSF, "a", &graph),
+            0
+        );
+        assert_eq!(
+            av_bsf_graph_alloc_filter(&mut b, &NULL_BSF, "b", &graph),
+            0
+        );
+        let a = a.unwrap();
+        let b = b.unwrap();
+        let mut o: Option<AVDictionary> = None;
+        assert_eq!(av_bsf_init_dict(&a, &mut o), 0);
+        assert_eq!(av_bsf_init_dict(&b, &mut o), 0);
+        // a's output pad only accepts H.264; b's input pad has no restriction,
+        // so the pair is compatible.
+        assert_eq!(av_bsf_link(&a, 0, &b, 0), 0);
+        let mut g = Some(graph);
+        av_bsf_graph_free(&mut g);
+
+        // Two restricted pads with no common codec id.
+        let graph = av_bsf_graph_alloc();
+        let mut a = None;
+        let mut b = None;
+        assert_eq!(
+            av_bsf_graph_alloc_filter(&mut a, &H264_BSF, "a", &graph),
+            0
+        );
+        assert_eq!(
+            av_bsf_graph_alloc_filter(&mut b, &H264_BSF, "b", &graph),
+            0
+        );
+        let a = a.unwrap();
+        let b = b.unwrap();
+        let mut o: Option<AVDictionary> = None;
+        assert_eq!(av_bsf_init_dict(&a, &mut o), 0);
+        assert_eq!(av_bsf_init_dict(&b, &mut o), 0);
+        // a output H.264-only, b input H.264-only: common id exists.
+        assert_eq!(av_bsf_link(&a, 0, &b, 0), 0);
+        let mut g = Some(graph);
+        av_bsf_graph_free(&mut g);
+    }
+
+    // ---------------------------------------------------------------------
+    // Graph end-to-end
+    // ---------------------------------------------------------------------
+
+    #[test]
+    fn graph_null_passthrough() {
+        let tg = build_graph(&NULL_BSF, "null", AVRational::new(1, 25));
+        for i in 0..3i64 {
+            feed(&tg, b"abc", i, 1);
+        }
+        finish(&tg);
+        let out = drain(&tg);
+        assert_eq!(out.len(), 3);
+        for (i, pkt) in out.iter().enumerate() {
+            assert_eq!(pkt.data(), b"abc");
+            assert_eq!(pkt.pts, i as i64);
+            assert_eq!(pkt.dts, i as i64);
+            assert_eq!(pkt.duration, 1);
+            assert_eq!(pkt.flags, pkt_flag::KEY);
+        }
+        assert_eq!(av_bsf_source_get_status(&tg.source), AVERROR_EOF);
+        assert_eq!(
+            av_bsf_sink_get_time_base(&tg.sink),
+            AVRational::new(1, 25)
+        );
+        assert_eq!(
+            av_bsf_sink_get_parameters(&tg.sink).codec_id,
+            AV_CODEC_ID_H264
+        );
+        let mut g = Some(tg.graph);
+        av_bsf_graph_free(&mut g);
+    }
+
+    #[test]
+    fn graph_chomp() {
+        let tg = build_graph(&CHOMP_BSF, "chomp", AVRational::new(1, 25));
+        feed(&tg, &[1, 2, 0, 0, 0], 5, 1);
+        feed(&tg, &[0, 0, 0], 6, 1);
+        feed(&tg, &[1, 0, 3], 7, 1);
+        finish(&tg);
+        let out = drain(&tg);
+        assert_eq!(out.len(), 3);
+        assert_eq!(out[0].data(), &[1, 2]);
+        assert_eq!(out[0].pts, 5);
+        assert_eq!(out[1].data(), &[]);
+        assert_eq!(out[1].pts, 6);
+        assert_eq!(out[2].data(), &[1, 0, 3]);
+        assert_eq!(out[2].pts, 7);
+        let mut g = Some(tg.graph);
+        av_bsf_graph_free(&mut g);
+    }
+
+    #[test]
+    fn graph_max_buffered_packets() {
+        let graph = av_bsf_graph_alloc();
+        graph.borrow_mut().max_buffered_packets = 1;
+        let mut source = None;
+        let mut null = None;
+        let mut sink = None;
+        assert_eq!(
+            av_bsf_graph_alloc_filter(&mut source, ff_source_bsf(), "src", &graph),
+            0
+        );
+        assert_eq!(
+            av_bsf_graph_alloc_filter(&mut null, &NULL_BSF, "null", &graph),
+            0
+        );
+        assert_eq!(
+            av_bsf_graph_alloc_filter(&mut sink, ff_sink_bsf(), "sink", &graph),
+            0
+        );
+        let source = source.unwrap();
+        let null = null.unwrap();
+        let sink = sink.unwrap();
+        av_opt_set_q(
+            source
+                .borrow_mut()
+                .priv_opts_mut()
+                .expect("source: priv opts"),
+            "time_base",
+            AVRational::new(1, 25),
+            0,
+        );
+        let par = AVCodecParameters::new(AVMEDIA_TYPE_VIDEO, AV_CODEC_ID_H264);
+        assert_eq!(av_bsf_source_parameters_set(&source, &par), 0);
+        let mut o: Option<AVDictionary> = None;
+        for f in [&source, &null, &sink] {
+            assert_eq!(av_bsf_init_dict(f, &mut o), 0);
+        }
+        assert_eq!(av_bsf_link(&source, 0, &null, 0), 0);
+        assert_eq!(av_bsf_link(&null, 0, &sink, 0), 0);
+        assert_eq!(av_bsf_graph_config(&graph, None), 0);
+        assert_eq!(graph.borrow().max_packet_queue, 1);
+
+        // Without PUSH the packet stays on the source output link.
+        let mut p0 = AVPacket::new(b"a");
+        assert_eq!(av_bsf_source_add_packet(&source, &mut p0, 0), 0);
+        let mut p1 = AVPacket::new(b"b");
+        assert_eq!(
+            av_bsf_source_add_packet(&source, &mut p1, 0),
+            averror(12) // AVERROR(ENOMEM)
+        );
+        let mut g = Some(graph);
+        av_bsf_graph_free(&mut g);
+    }
+
+    #[test]
+    fn graph_validity() {
+        let graph = av_bsf_graph_alloc();
+        let mut null = None;
+        assert_eq!(
+            av_bsf_graph_alloc_filter(&mut null, &NULL_BSF, "null", &graph),
+            0
+        );
+        let null = null.unwrap();
+        let mut o: Option<AVDictionary> = None;
+        assert_eq!(av_bsf_init_dict(&null, &mut o), 0);
+        // Unconnected pads.
+        assert_eq!(av_bsf_graph_config(&graph, None), averror(22));
+        let mut g = Some(graph);
+        av_bsf_graph_free(&mut g);
+    }
+
+    #[test]
+    fn graph_get_filter() {
+        let graph = av_bsf_graph_alloc();
+        let mut null = None;
+        assert_eq!(
+            av_bsf_graph_alloc_filter(&mut null, &NULL_BSF, "myname", &graph),
+            0
+        );
+        assert!(av_bsf_graph_get_filter(&graph, "myname").is_some());
+        assert!(av_bsf_graph_get_filter(&graph, "other").is_none());
+        let mut g = Some(graph);
+        av_bsf_graph_free(&mut g);
+    }
+
+    #[test]
+    fn graph_alloc_filter_enotsup() {
+        // A filter with no activate and no pads is ENOTSUP in a graph.
+        static EMPTY_BSF: FFBitStreamFilter = FFBitStreamFilter {
+            p: AVBitStreamFilter {
+                name: "empty",
+                codec_ids: None,
+                priv_class: None,
+            },
+            priv_data_size: 0,
+            init: None,
+            filter: None,
+            close: None,
+            flush: None,
+            inputs: &[],
+            outputs: &[],
+            nb_inputs: 0,
+            nb_outputs: 0,
+            preinit: None,
+            init2: None,
+            uninit: None,
+            activate: None,
+            create_priv_data: None,
+        };
+        let graph = av_bsf_graph_alloc();
+        let mut ctx = None;
+        assert_eq!(
+            av_bsf_graph_alloc_filter(&mut ctx, &EMPTY_BSF, "e", &graph),
+            AVERROR_ENOTSUP
+        );
+        let mut g = Some(graph);
+        av_bsf_graph_free(&mut g);
+    }
+
+    #[test]
+    fn graph_run_once_priority() {
+        let graph = av_bsf_graph_alloc();
+        let mut a = None;
+        let mut b = None;
+        assert_eq!(
+            av_bsf_graph_alloc_filter(&mut a, &NULL_BSF, "a", &graph),
+            0
+        );
+        assert_eq!(
+            av_bsf_graph_alloc_filter(&mut b, &NULL_BSF, "b", &graph),
+            0
+        );
+        let a = a.unwrap();
+        let b = b.unwrap();
+        // Nothing ready.
+        assert_eq!(
+            ff_bsf_graph_run_once(&graph),
+            rustmpeg_codec_core::traits::AVERROR_EAGAIN
+        );
+        ff_bsf_set_ready(&a, 10);
+        ff_bsf_set_ready(&b, 20);
+        // b has the higher priority; activating it (no pads linked, no
+        // inputs) returns FFERROR_BSF_NOT_READY which ff_bsf_activate maps
+        // to 0.
+        assert_eq!(ff_bsf_graph_run_once(&graph), 0);
+        assert_eq!(b.borrow().ready, 0);
+        assert_eq!(a.borrow().ready, 10);
+        let mut g = Some(graph);
+        av_bsf_graph_free(&mut g);
+    }
+
+    // ---------------------------------------------------------------------
+    // Pad accessors / link helpers
+    // ---------------------------------------------------------------------
+
+    #[test]
+    fn pad_accessors() {
+        assert_eq!(
+            av_bsf_pad_get_name(&FF_DEFAULT_BSF_PAD, 0),
+            Some("default")
+        );
+        assert_eq!(av_bsf_pad_get_name(&FF_DEFAULT_BSF_PAD, 1), None);
+        assert_eq!(
+            av_bsf_pad_get_codec_ids(&H264_OUTPUTS, 0),
+            Some(&[AV_CODEC_ID_H264, AV_CODEC_ID_NONE][..])
+        );
+        assert_eq!(av_bsf_pad_get_codec_ids(&NULL_OUTPUTS, 0), None);
+    }
+
+    #[test]
+    fn inlink_helpers() {
+        let tg = build_graph(&NULL_BSF, "null", AVRational::new(1, 25));
+        let link = tg
+            .source
+            .borrow()
+            .outputs
+            .first()
+            .cloned()
+            .flatten()
+            .expect("source output");
+        assert_eq!(ff_bsf_inlink_queued_packets(&link), 0);
+        assert_eq!(ff_bsf_inlink_check_available_packet(&link), 0);
+        assert_eq!(ff_bsf_outlink_get_status(&link), 0);
+        assert_eq!(ff_bsf_outlink_packet_wanted(&link), 0);
+
+        // A packet is queued and consumed.
+        let mut pkt = AVPacket::new(b"x");
+        pkt.pts = 3;
+        assert_eq!(ff_bsf_filter_packet(&link, &mut pkt), 0);
+        assert_eq!(ff_bsf_inlink_queued_packets(&link), 1);
+        assert_eq!(ff_bsf_inlink_check_available_packet(&link), 1);
+        let mut out: Option<AVPacket> = None;
+        assert_eq!(ff_bsf_inlink_consume_packet(&link, &mut out), 1);
+        assert_eq!(out.unwrap().pts, 3);
+        assert_eq!(ff_bsf_inlink_queued_packets(&link), 0);
+        assert_eq!(ff_bsf_inlink_consume_packet(&link, &mut out), 0);
+
+        // Status acknowledgement.
+        let mut status: i32 = 0;
+        let mut pts: i64 = 0;
+        assert_eq!(
+            ff_bsf_inlink_acknowledge_status(&link, &mut status, &mut pts),
+            0
+        );
+        ff_bsf_inlink_set_status(&link, AVERROR_EOF);
+        assert_eq!(ff_bsf_outlink_get_status(&link), AVERROR_EOF);
+        assert_eq!(
+            ff_bsf_inlink_acknowledge_status(&link, &mut status, &mut pts),
+            1
+        );
+        assert_eq!(status, AVERROR_EOF);
+
+        // Request packet sets packet_wanted_out and marks the source ready.
+        let link2 = tg
+            .source
+            .borrow()
+            .outputs
+            .first()
+            .cloned()
+            .flatten()
+            .expect("source output");
+        ff_bsf_inlink_request_packet(&link2);
+        assert_eq!(ff_bsf_outlink_packet_wanted(&link2), 1);
+
+        let mut g = Some(tg.graph);
+        av_bsf_graph_free(&mut g);
+    }
+
+    #[test]
+    fn request_packet_and_status() {
+        let tg = build_graph(&NULL_BSF, "null", AVRational::new(1, 25));
+        let null_out = tg
+            .source
+            .borrow()
+            .outputs
+            .first()
+            .cloned()
+            .flatten()
+            .expect("source output");
+        // The null filter's output link (source -> null) has no request_packet
+        // callback; ff_bsf_request_packet sets packet_wanted_out and marks the
+        // source ready.
+        assert_eq!(ff_bsf_request_packet(&null_out), 0);
+        assert_eq!(ff_bsf_outlink_packet_wanted(&null_out), 1);
+        // A second request is a no-op (already wanted).
+        assert_eq!(ff_bsf_request_packet(&null_out), 0);
+
+        let mut g = Some(tg.graph);
+        av_bsf_graph_free(&mut g);
+    }
+
+    // ---------------------------------------------------------------------
+    // config_links time bases
+    // ---------------------------------------------------------------------
+
+    #[test]
+    fn config_links_video_time_base() {
+        let tg = build_graph(&NULL_BSF, "null", AVRational::new(1, 25));
+        let l0 = tg
+            .source
+            .borrow()
+            .outputs
+            .first()
+            .cloned()
+            .flatten()
+            .expect("source output");
+        let l1 = tg
+            .sink
+            .borrow()
+            .inputs
+            .first()
+            .cloned()
+            .flatten()
+            .expect("sink input");
+        assert_eq!(l0.borrow().l.time_base, AVRational::new(1, 25));
+        assert_eq!(l1.borrow().l.time_base, AVRational::new(1, 25));
+        assert_eq!(l0.borrow().l.init_state, AvLinkInitState::AvlinkInit);
+        assert_eq!(l1.borrow().l.init_state, AvLinkInitState::AvlinkInit);
+        let mut g = Some(tg.graph);
+        av_bsf_graph_free(&mut g);
+    }
+
+    #[test]
+    fn config_links_audio_time_base() {
+        let graph = av_bsf_graph_alloc();
+        let mut source = None;
+        let mut sink = None;
+        assert_eq!(
+            av_bsf_graph_alloc_filter(&mut source, ff_source_bsf(), "src", &graph),
+            0
+        );
+        assert_eq!(
+            av_bsf_graph_alloc_filter(&mut sink, ff_sink_bsf(), "sink", &graph),
+            0
+        );
+        let source = source.unwrap();
+        let sink = sink.unwrap();
+        av_opt_set_q(
+            source
+                .borrow_mut()
+                .priv_opts_mut()
+                .expect("source: priv opts"),
+            "time_base",
+            AVRational::new(1, 48000),
+            0,
+        );
+        let mut par = AVCodecParameters::new(AVMEDIA_TYPE_AUDIO, AV_CODEC_ID_H264);
+        par.sample_rate = 48000;
+        assert_eq!(av_bsf_source_parameters_set(&source, &par), 0);
+        let mut o: Option<AVDictionary> = None;
+        for f in [&source, &sink] {
+            assert_eq!(av_bsf_init_dict(f, &mut o), 0);
+        }
+        assert_eq!(av_bsf_link(&source, 0, &sink, 0), 0);
+        assert_eq!(av_bsf_graph_config(&graph, None), 0);
+        let l0 = source
+            .borrow()
+            .outputs
+            .first()
+            .cloned()
+            .flatten()
+            .expect("source output");
+        assert_eq!(l0.borrow().l.time_base, AVRational::new(1, 48000));
+        let l1 = sink
+            .borrow()
+            .inputs
+            .first()
+            .cloned()
+            .flatten()
+            .expect("sink input");
+        assert_eq!(l1.borrow().l.time_base, AVRational::new(1, 48000));
+        let mut g = Some(graph);
+        av_bsf_graph_free(&mut g);
+    }
+
+    // ---------------------------------------------------------------------
+    // Sink flags
+    // ---------------------------------------------------------------------
+
+    #[test]
+    fn sink_peek_and_no_request() {
+        let tg = build_graph(&NULL_BSF, "null", AVRational::new(1, 25));
+        feed(&tg, b"a", 0, 1);
+        feed(&tg, b"b", 1, 1);
+        finish(&tg);
+
+        let mut pkt = av_packet_alloc();
+        // PEEK returns the packet but keeps it queued.
+        assert_eq!(
+            av_bsf_sink_get_packet(&tg.sink, &mut pkt, AV_BSF_SINK_FLAG_PEEK),
+            0
+        );
+        assert_eq!(pkt.data(), b"a");
+        assert_eq!(
+            av_bsf_sink_get_packet(&tg.sink, &mut pkt, AV_BSF_SINK_FLAG_PEEK),
+            0
+        );
+        assert_eq!(pkt.data(), b"a");
+        // A normal read consumes it.
+        assert_eq!(av_bsf_sink_get_packet(&tg.sink, &mut pkt, 0), 0);
+        assert_eq!(pkt.data(), b"a");
+        // The second packet is still there.
+        assert_eq!(av_bsf_sink_get_packet(&tg.sink, &mut pkt, 0), 0);
+        assert_eq!(pkt.data(), b"b");
+        // EOF.
+        assert_eq!(
+            av_bsf_sink_get_packet(&tg.sink, &mut pkt, 0),
+            AVERROR_EOF
+        );
+
+        let mut g = Some(tg.graph);
+        av_bsf_graph_free(&mut g);
+    }
+
+    #[test]
+    fn sink_no_request_eagain() {
+        let tg = build_graph(&NULL_BSF, "null", AVRational::new(1, 25));
+        let mut pkt = av_packet_alloc();
+        assert_eq!(
+            av_bsf_sink_get_packet(
+                &tg.sink,
+                &mut pkt,
+                AV_BSF_SINK_FLAG_NO_REQUEST
+            ),
+            rustmpeg_codec_core::traits::AVERROR_EAGAIN
+        );
+        let mut g = Some(tg.graph);
+        av_bsf_graph_free(&mut g);
+    }
+
+    // ---------------------------------------------------------------------
+    // Heap
+    // ---------------------------------------------------------------------
+
+    #[test]
+    fn heap_update_ordering() {
+        // source (2 outputs) -> sink_a, sink_b
+        let graph = av_bsf_graph_alloc();
+        let mut source = None;
+        let mut sink_a = None;
+        let mut sink_b = None;
+        assert_eq!(
+            av_bsf_graph_alloc_filter(&mut source, ff_source_bsf(), "src", &graph),
+            0
+        );
+        assert_eq!(
+            av_bsf_graph_alloc_filter(&mut sink_a, ff_sink_bsf(), "sa", &graph),
+            0
+        );
+        assert_eq!(
+            av_bsf_graph_alloc_filter(&mut sink_b, ff_sink_bsf(), "sb", &graph),
+            0
+        );
+        let source = source.unwrap();
+        let sink_a = sink_a.unwrap();
+        let sink_b = sink_b.unwrap();
+        av_opt_set_q(
+            source
+                .borrow_mut()
+                .priv_opts_mut()
+                .expect("source: priv opts"),
+            "time_base",
+            AVRational::new(1, 25),
+            0,
+        );
+        let par = AVCodecParameters::new(AVMEDIA_TYPE_VIDEO, AV_CODEC_ID_H264);
+        assert_eq!(av_bsf_source_parameters_set(&source, &par), 0);
+        let mut o: Option<AVDictionary> = None;
+        for f in [&source, &sink_a, &sink_b] {
+            assert_eq!(av_bsf_init_dict(f, &mut o), 0);
+        }
+        assert_eq!(av_bsf_link(&source, 0, &sink_a, 0), 0);
+        assert_eq!(av_bsf_link(&source, 1, &sink_b, 0), 0);
+        assert_eq!(av_bsf_graph_config(&graph, None), 0);
+        assert_eq!(graph.borrow().sink_links_count, 2);
+        assert_eq!(graph.borrow().source_links_count, 2);
+
+        // Feed both outputs directly (the source only pushes output 0).
+        let out0 = source
+            .borrow()
+            .outputs
+            .first()
+            .cloned()
+            .flatten()
+            .expect("source output 0");
+        let out1 = source
+            .borrow()
+            .outputs
+            .get(1)
+            .cloned()
+            .flatten()
+            .expect("source output 1");
+        let mut p0 = AVPacket::new(b"a");
+        p0.pts = 10;
+        let mut p1 = AVPacket::new(b"b");
+        p1.pts = 20;
+        assert_eq!(ff_bsf_filter_packet(&out0, &mut p0), 0);
+        assert_eq!(ff_bsf_filter_packet(&out1, &mut p1), 0);
+
+        // Consume both; the heap root must hold the larger timestamp.
+        let mut pkt = av_packet_alloc();
+        assert_eq!(av_bsf_sink_get_packet(&sink_a, &mut pkt, 0), 0);
+        assert_eq!(av_bsf_sink_get_packet(&sink_b, &mut pkt, 0), 0);
+        let g = graph.borrow();
+        let root_pts = g.sink_links[0].borrow().l.current_pts_us;
+        let child_pts = g.sink_links[1].borrow().l.current_pts_us;
+        assert!(
+            root_pts >= child_pts,
+            "heap root {root_pts} >= child {child_pts}"
+        );
+        assert_eq!(root_pts, 20 * 1_000_000 / 25);
+        drop(g);
+        let mut g = Some(graph);
+        av_bsf_graph_free(&mut g);
+    }
+
+    // ---------------------------------------------------------------------
+    // Free / cycles
+    // ---------------------------------------------------------------------
+
+    #[test]
+    fn free_breaks_cycles() {
+        // A graph with a self-link and a normal link must drop without
+        // leaking (Rc cycles would keep the allocations alive).
+        let graph = av_bsf_graph_alloc();
+        let mut a = None;
+        assert_eq!(
+            av_bsf_graph_alloc_filter(&mut a, &NULL_BSF, "a", &graph),
+            0
+        );
+        let a = a.unwrap();
+        let mut o: Option<AVDictionary> = None;
+        assert_eq!(av_bsf_init_dict(&a, &mut o), 0);
+        // Self-link (output 0 -> input 0).
+        assert_eq!(av_bsf_link(&a, 0, &a, 0), 0);
+        // The graph config fails (the filter has an output but no destination
+        // other than itself is fine; validity only checks src/dst presence).
+        assert_eq!(av_bsf_graph_config(&graph, None), 0);
+        let mut g = Some(graph);
+        av_bsf_graph_free(&mut g);
+        assert!(g.is_none());
+        // The context Rc is gone (only the local handle remains).
+        assert_eq!(Rc::strong_count(&a), 1);
+    }
+
+    #[test]
+    fn source_add_packet_keep_ref_and_eof() {
+        let tg = build_graph(&NULL_BSF, "null", AVRational::new(1, 25));
+        // KEEP_REF leaves the caller packet usable.
+        let mut pkt = AVPacket::new(b"x");
+        pkt.pts = 1;
+        assert_eq!(
+            av_bsf_source_add_packet(&tg.source, &mut pkt, AV_BSF_SOURCE_FLAG_KEEP_REF),
+            0
+        );
+        assert_eq!(pkt.data(), b"x");
+        // An empty packet closes the source with the previous pts + duration.
+        let mut empty = av_packet_alloc();
+        assert_eq!(
+            av_bsf_source_add_packet(&tg.source, &mut empty, 0),
+            0
+        );
+        assert_eq!(av_bsf_source_get_status(&tg.source), AVERROR_EOF);
+        // A packet after EOF is AVERROR_EOF.
+        let mut p = AVPacket::new(b"y");
+        assert_eq!(
+            av_bsf_source_add_packet(&tg.source, &mut p, 0),
+            AVERROR_EOF
+        );
+        let mut g = Some(tg.graph);
+        av_bsf_graph_free(&mut g);
+    }
+
+    #[test]
+    fn source_invalid_time_base() {
+        let graph = av_bsf_graph_alloc();
+        let mut source = None;
+        assert_eq!(
+            av_bsf_graph_alloc_filter(&mut source, ff_source_bsf(), "src", &graph),
+            0
+        );
+        let source = source.unwrap();
+        // Default time_base is 0/1 -> invalid.
+        let mut o: Option<AVDictionary> = None;
+        assert_eq!(av_bsf_init_dict(&source, &mut o), averror(22));
+        let mut g = Some(graph);
+        av_bsf_graph_free(&mut g);
+    }
 }

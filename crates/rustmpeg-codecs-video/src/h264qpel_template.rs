@@ -2189,7 +2189,7 @@ mod tests {
         };
         ff_h264qpel_init(&mut c, 8);
         // spot-check: [0][1] is mc10 16x16 8-bit, [2][15] is mc33 4x4 8-bit.
-        let mut src = src_buf(0x5151);
+        let src = src_buf(0x5151);
         let mut d1 = dst_buf();
         let mut d2 = dst_buf();
         (c.put_h264_qpel_pixels_tab[0][1])(&mut d1, ORIGIN, &src, ORIGIN, 64);

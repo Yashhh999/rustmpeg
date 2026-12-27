@@ -96,7 +96,7 @@
 //!   calls `ff_bsf_set_ready` re-arms it.
 //! * `graph_config_pointers` sets `age_index = -1` on **every** input and
 //!   output link first, then re-numbers only the sink links.  Source links
-//! * keep `age_index = -1`.  `ff_bsf_graph_update_heap` asserts
+//!   keep `age_index = -1`.  `ff_bsf_graph_update_heap` asserts
 //!   `age_index >= 0` (it is only called on sink links).
 //! * `graph_config_pointers` overflow checks
 //!   `f->nb_inputs > INT_MAX - sink_links_count` (and the source
@@ -2416,11 +2416,29 @@ mod tests {
 
     #[test]
     fn config_links_circular_aborts() {
-        // A <-> B circular chain: C aborts at
-        // av_assert0(!link->par && inlink->par) (the in-link is still
-        // AVLINK_STARTINIT with par == NULL).  The Rust port panics.
+        // Circular chain reachable from a sink:
+        //   A(1 in, 2 out).out0 -> B(1 in, 1 out).in0
+        //   B.out0 -> A.in0   (cycle)
+        //   A.out1 -> T(sink).in0
+        // graph_config_links configures T, recurses into A.in0 (STARTINIT),
+        // then B.in0, then back into A.in0 -> "circular filter chain
+        // detected".  Continuing B's configuration hits
+        // av_assert0(!link->par && inlink->par): inlink is A.in0, still
+        // STARTINIT with par == NULL.  C aborts; the Rust port panics.
         static A: FFBitStreamFilter = FFBitStreamFilter {
             name: "a",
+            codec_ids: None,
+            priv_class: None,
+            create: || Box::new(()),
+            preinit: None,
+            init2: None,
+            uninit: None,
+            activate: Some(|_| 0),
+            inputs: &[FF_DEFAULT_BSF_PAD],
+            outputs: &[FF_DEFAULT_BSF_PAD, FF_DEFAULT_BSF_PAD],
+        };
+        static B: FFBitStreamFilter = FFBitStreamFilter {
+            name: "b",
             codec_ids: None,
             priv_class: None,
             create: || Box::new(()),
@@ -2433,15 +2451,22 @@ mod tests {
         };
         let g = graph();
         let a = add(&g, &A, Some("a"));
-        let b = add(&g, &A, Some("b"));
+        let b = add(&g, &B, Some("b"));
+        let t = add(&g, &FF_SINK_BSF, Some("t"));
         init(&a);
         init(&b);
-        link(&a, &b);
-        link(&b, &a);
+        init(&t);
+        // A.out0 -> B.in0, B.out0 -> A.in0, A.out1 -> T.in0.
+        assert_eq!(av_bsf_link(&a, 0, &b, 0), 0);
+        assert_eq!(av_bsf_link(&b, 0, &a, 0), 0);
+        assert_eq!(av_bsf_link(&a, 1, &t, 0), 0);
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             av_bsf_graph_config(&g, None)
         }));
-        assert!(result.is_err(), "circular chain must panic like C av_assert0");
+        assert!(
+            result.is_err(),
+            "circular chain must panic like C av_assert0"
+        );
     }
 
     #[test]

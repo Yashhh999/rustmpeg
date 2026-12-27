@@ -116,7 +116,26 @@
     clippy::module_name_repetitions,
     clippy::doc_markdown,
     clippy::missing_panics_doc,
-    clippy::must_use_candidate
+    clippy::must_use_candidate,
+    // The syntax readers mirror the C `for (i = 0; i < n; i++)` loops
+    // index-by-index; the range form is the literal port.
+    clippy::needless_range_loop,
+    // `let mut sps = EvcParserSps::default(); sps.field = ...` is the C
+    // `sps = av_mallocz(...); sps->field = ...` structure.
+    clippy::field_reassign_with_default,
+    // The C `if (x < A || x > B)` range checks are kept verbatim.
+    clippy::manual_range_contains,
+    // The C `ret = f(...); if (ret < 0) { av_log(...); return ret; }`
+    // error paths are kept verbatim (the av_log comment sits in the block).
+    clippy::question_mark,
+    // The C `int ExpectedTemporalId;` / `int PocOffset;` late initializations
+    // are kept verbatim.
+    clippy::late_init,
+    // The C nested `if (type is PS) { if (parse fails) ... }` is kept verbatim.
+    clippy::collapsible_if,
+    // Dead `= 0` initializers in the C `int flag = 0; if/else if/else`
+    // chains (the else covers the remaining case).
+    unused_assignments
 )]
 
 use rustmpeg_bitstream::bytestream::GetByteContext;
@@ -580,12 +599,8 @@ impl Default for EvcParamSets {
 impl EvcParamSets {
     /// `ff_evc_ps_free`.
     pub fn free(&mut self) {
-        for s in &mut self.sps {
-            *s = None;
-        }
-        for p in &mut self.pps {
-            *p = None;
-        }
+        self.sps.fill(None);
+        self.pps.fill(None);
     }
 
     /// `ps->sps[id]` (NULL-safe).
@@ -1530,7 +1545,8 @@ impl EvcParser {
         // inconsistent size).
         let size = avctx.extradata_size;
         let data = avctx.extradata().to_vec();
-        let mut ret: i32 = 0;
+        // C: `int ret = 0;` ... `return ret;` (never modified).
+        let ret: i32 = 0;
         let mut gb = GetByteContext::init(&data);
 
         if data.is_empty() || size <= 0 {
@@ -1716,19 +1732,8 @@ mod tests {
             self.put(code_num, log2 + 1);
         }
 
-        fn put_se(&mut self, v: i32) {
-            let ue = if v == 0 {
-                0
-            } else if v > 0 {
-                (v as u32) * 2 - 1
-            } else {
-                ((-v) as u32) * 2
-            };
-            self.put_ue(ue);
-        }
-
         fn bytes(&mut self) -> Vec<u8> {
-            while self.bits.len() % 8 != 0 {
+            while !self.bits.len().is_multiple_of(8) {
                 self.bits.push(0);
             }
             let mut out = Vec::new();
@@ -1840,7 +1845,7 @@ mod tests {
     }
 
     fn ctx() -> (AVCodecParserContext, AVCodecContext) {
-        let mut s = evc_parser_init().expect("evc parser");
+        let s = evc_parser_init().expect("evc parser");
         let mut avctx = avcodec_alloc_context3(None);
         avctx.codec_id = AV_CODEC_ID_EVC;
         avctx.codec_type = AVMEDIA_TYPE_VIDEO;

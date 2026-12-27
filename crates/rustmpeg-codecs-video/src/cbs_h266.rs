@@ -2031,44 +2031,52 @@ pub fn ff_cbs_h2645_payload_extension_present(
 // ---------------------------------------------------------------------------
 
 macro_rules! xu {
-    (read, $ctx:expr, $rw:expr, $width:expr, $name:expr, $var:expr, $rmin:expr, $rmax:expr) => {{
+    (read, $ctx:expr, $rw:expr, $width:expr, $name:expr, $var:expr, $rmin:expr, $rmax:expr $(, $sub:expr)*) => {{
+        let _ = ($($sub),*);
         let value: u32 = cbs_read_unsigned($ctx, $rw, $width, $name, ($rmin) as i64, ($rmax) as i64)?;
         $var = value as _;
     }};
-    (write, $ctx:expr, $rw:expr, $width:expr, $name:expr, $var:expr, $rmin:expr, $rmax:expr) => {{
+    (write, $ctx:expr, $rw:expr, $width:expr, $name:expr, $var:expr, $rmin:expr, $rmax:expr $(, $sub:expr)*) => {{
+        let _ = ($($sub),*);
         let value: u32 = $var as u32;
         cbs_write_unsigned($ctx, $rw, $width, $name, value, ($rmin) as i64, ($rmax) as i64)?;
     }};
 }
 
 macro_rules! xue {
-    (read, $ctx:expr, $rw:expr, $name:expr, $var:expr, $rmin:expr, $rmax:expr) => {{
+    (read, $ctx:expr, $rw:expr, $name:expr, $var:expr, $rmin:expr, $rmax:expr $(, $sub:expr)*) => {{
+        let _ = ($($sub),*);
         let value: u32 = ff_cbs_read_ue_golomb($ctx, $rw, $name, ($rmin) as i64, ($rmax) as i64)?;
         $var = value as _;
     }};
-    (write, $ctx:expr, $rw:expr, $name:expr, $var:expr, $rmin:expr, $rmax:expr) => {{
+    (write, $ctx:expr, $rw:expr, $name:expr, $var:expr, $rmin:expr, $rmax:expr $(, $sub:expr)*) => {{
+        let _ = ($($sub),*);
         let value: u32 = $var as u32;
         ff_cbs_write_ue_golomb($ctx, $rw, $name, value, ($rmin) as i64, ($rmax) as i64)?;
     }};
 }
 
 macro_rules! xi {
-    (read, $ctx:expr, $rw:expr, $width:expr, $name:expr, $var:expr, $rmin:expr, $rmax:expr) => {{
+    (read, $ctx:expr, $rw:expr, $width:expr, $name:expr, $var:expr, $rmin:expr, $rmax:expr $(, $sub:expr)*) => {{
+        let _ = ($($sub),*);
         let value: i32 = cbs_read_signed($ctx, $rw, $width, $name, ($rmin) as i32, ($rmax) as i32)?;
         $var = value as _;
     }};
-    (write, $ctx:expr, $rw:expr, $width:expr, $name:expr, $var:expr, $rmin:expr, $rmax:expr) => {{
+    (write, $ctx:expr, $rw:expr, $width:expr, $name:expr, $var:expr, $rmin:expr, $rmax:expr $(, $sub:expr)*) => {{
+        let _ = ($($sub),*);
         let value: i32 = $var as i32;
         cbs_write_signed($ctx, $rw, $width, $name, value, ($rmin) as i32, ($rmax) as i32)?;
     }};
 }
 
 macro_rules! xse {
-    (read, $ctx:expr, $rw:expr, $name:expr, $var:expr, $rmin:expr, $rmax:expr) => {{
+    (read, $ctx:expr, $rw:expr, $name:expr, $var:expr, $rmin:expr, $rmax:expr $(, $sub:expr)*) => {{
+        let _ = ($($sub),*);
         let value: i32 = ff_cbs_read_se_golomb($ctx, $rw, $name, ($rmin) as i32, ($rmax) as i32)?;
         $var = value as _;
     }};
-    (write, $ctx:expr, $rw:expr, $name:expr, $var:expr, $rmin:expr, $rmax:expr) => {{
+    (write, $ctx:expr, $rw:expr, $name:expr, $var:expr, $rmin:expr, $rmax:expr $(, $sub:expr)*) => {{
+        let _ = ($($sub),*);
         let value: i32 = $var as i32;
         ff_cbs_write_se_golomb($ctx, $rw, $name, value, ($rmin) as i32, ($rmax) as i32)?;
     }};
@@ -3482,12 +3490,14 @@ macro_rules! cbs_sei_frame_field_information_body {
         if $current.ffi_field_pic_flag != 0 {
             flag!($dir, $ctx, $rw, "ffi_bottom_field_flag", $current.ffi_bottom_field_flag);
             flag!($dir, $ctx, $rw, "ffi_pairing_indicated_flag", $current.ffi_pairing_indicated_flag);
-            if $current.ffi_pairing_indicated_flag != 0
+            if $current.ffi_pairing_indicated_flag != 0 {
                 flag!($dir, $ctx, $rw, "ffi_paired_with_next_field_flag", $current.ffi_paired_with_next_field_flag);
+            }
         } else {
             flag!($dir, $ctx, $rw, "ffi_display_fields_from_frame_flag", $current.ffi_display_fields_from_frame_flag);
-            if $current.ffi_display_fields_from_frame_flag != 0
+            if $current.ffi_display_fields_from_frame_flag != 0 {
                 flag!($dir, $ctx, $rw, "ffi_top_field_first_flag", $current.ffi_top_field_first_flag);
+            }
             u!($dir, $ctx, $rw, 8, "ffi_display_elemental_periods_minus1", $current.ffi_display_elemental_periods_minus1, 0, 0xff);
         }
         u!($dir, $ctx, $rw, 2, "ffi_source_scan_type", $current.ffi_source_scan_type, 0, 3);
@@ -4590,8 +4600,9 @@ macro_rules! cbs_h266_vui_parameters_body {
             infer!($dir, $current.vui_aspect_ratio_idc, 0);
         }
         flag!($dir, $ctx, $rw, "vui_overscan_info_present_flag", $current.vui_overscan_info_present_flag);
-        if $current.vui_overscan_info_present_flag != 0
+        if $current.vui_overscan_info_present_flag != 0 {
             flag!($dir, $ctx, $rw, "vui_overscan_appropriate_flag", $current.vui_overscan_appropriate_flag);
+        }
         flag!($dir, $ctx, $rw, "vui_colour_description_present_flag", $current.vui_colour_description_present_flag);
         if $current.vui_colour_description_present_flag != 0 {
             ub!($dir, $ctx, $rw, 8, "vui_colour_primaries", $current.vui_colour_primaries);
@@ -5049,12 +5060,14 @@ macro_rules! cbs_h266_general_timing_hrd_parameters_body {
         if $current.general_nal_hrd_params_present_flag != 0 || $current.general_vcl_hrd_params_present_flag != 0 {
             flag!($dir, $ctx, $rw, "general_same_pic_timing_in_all_ols_flag", $current.general_same_pic_timing_in_all_ols_flag);
             flag!($dir, $ctx, $rw, "general_du_hrd_params_present_flag", $current.general_du_hrd_params_present_flag);
-            if $current.general_du_hrd_params_present_flag != 0
+            if $current.general_du_hrd_params_present_flag != 0 {
                 ub!($dir, $ctx, $rw, 8, "tick_divisor_minus2", $current.tick_divisor_minus2);
+            }
             ub!($dir, $ctx, $rw, 4, "bit_rate_scale", $current.bit_rate_scale);
             ub!($dir, $ctx, $rw, 4, "cpb_size_scale", $current.cpb_size_scale);
-            if $current.general_du_hrd_params_present_flag != 0
+            if $current.general_du_hrd_params_present_flag != 0 {
                 ub!($dir, $ctx, $rw, 4, "cpb_size_du_scale", $current.cpb_size_du_scale);
+            }
             ue!($dir, $ctx, $rw, "hrd_cpb_cnt_minus1", $current.hrd_cpb_cnt_minus1, 0, 31);
         } else {
             // infer general_same_pic_timing_in_all_ols_flag?
@@ -5125,10 +5138,12 @@ macro_rules! cbs_h266_ols_timing_hrd_parameters_body {
         let mut i: i32;
         for i in $first_sublayer as i32..=$max_sublayers_minus1 as i32 {
             flags!($dir, $ctx, $rw, "fixed_pic_rate_general_flag[i]", $current.fixed_pic_rate_general_flag[i as usize], 1, i);
-            if $current.fixed_pic_rate_general_flag[i as usize] == 0
+            if $current.fixed_pic_rate_general_flag[i as usize] == 0 {
                 flags!($dir, $ctx, $rw, "fixed_pic_rate_within_cvs_flag[i]", $current.fixed_pic_rate_within_cvs_flag[i as usize], 1, i);
-            else
+            }
+            else {
                 infer!($dir, $current.fixed_pic_rate_within_cvs_flag[i as usize], 1);
+            }
             if $current.fixed_pic_rate_within_cvs_flag[i as usize] != 0 {
                 ues!($dir, $ctx, $rw, "elemental_duration_in_tc_minus1[i]", $current.elemental_duration_in_tc_minus1[i as usize], 0, 2047, 1, i);
                 infer!($dir, $current.low_delay_hrd_flag[i as usize], 0);
@@ -5139,10 +5154,12 @@ macro_rules! cbs_h266_ols_timing_hrd_parameters_body {
             } else {
                 infer!($dir, $current.low_delay_hrd_flag[i as usize], 0);
             }
-            if $general.general_nal_hrd_params_present_flag != 0
+            if $general.general_nal_hrd_params_present_flag != 0 {
                 cbs_h266_sublayer_hrd_parameters!($dir, $ctx, $rw, mref!($dir, $current.nal_sub_layer_hrd_parameters), i, $general)?;
-            if $general.general_vcl_hrd_params_present_flag != 0
+            }
+            if $general.general_vcl_hrd_params_present_flag != 0 {
                 cbs_h266_sublayer_hrd_parameters!($dir, $ctx, $rw, mref!($dir, $current.vcl_sub_layer_hrd_parameters), i, $general)?;
+            }
         }
         Ok(())
     }};
@@ -5178,13 +5195,16 @@ macro_rules! cbs_h266_opi_body {
         cbs_h266_nal_unit_header!($dir, $ctx, $rw, mref!($dir, $current.nal_unit_header), VVC_OPI_NUT as i32)?;
         flag!($dir, $ctx, $rw, "opi_ols_info_present_flag", $current.opi_ols_info_present_flag);
         flag!($dir, $ctx, $rw, "opi_htid_info_present_flag", $current.opi_htid_info_present_flag);
-        if $current.opi_ols_info_present_flag != 0
+        if $current.opi_ols_info_present_flag != 0 {
             ue!($dir, $ctx, $rw, "opi_ols_idx", $current.opi_ols_idx, 0, VVC_MAX_TOTAL_NUM_OLSS as i64 - 1);
-        if $current.opi_htid_info_present_flag != 0
+        }
+        if $current.opi_htid_info_present_flag != 0 {
             ub!($dir, $ctx, $rw, 3, "opi_htid_plus1", $current.opi_htid_plus1);
+        }
         flag!($dir, $ctx, $rw, "opi_extension_flag", $current.opi_extension_flag);
-        if $current.opi_extension_flag != 0
+        if $current.opi_extension_flag != 0 {
             cbs_h266_extension_data!($dir, $ctx, $rw, mref!($dir, $current.extension_data))?;
+        }
         cbs_h266_rbsp_trailing_bits!($dir, $ctx, $rw)?;
         Ok(())
     }};
@@ -5219,8 +5239,9 @@ macro_rules! cbs_h266_dci_body {
             cbs_h266_profile_tier_level!($dir, $ctx, $rw, mref!($dir, $current.dci_profile_tier_level[i as usize]), 1, 0)?;
         }
         flag!($dir, $ctx, $rw, "dci_extension_flag", $current.dci_extension_flag);
-        if $current.dci_extension_flag != 0
+        if $current.dci_extension_flag != 0 {
             cbs_h266_extension_data!($dir, $ctx, $rw, mref!($dir, $current.extension_data))?;
+        }
         cbs_h266_rbsp_trailing_bits!($dir, $ctx, $rw)?;
         Ok(())
     }};
@@ -5324,15 +5345,19 @@ macro_rules! cbs_h266_vps_body {
         }
 
         if $current.vps_max_layers_minus1 > 0 {
-            if $current.vps_all_independent_layers_flag != 0
+            if $current.vps_all_independent_layers_flag != 0 {
                 flag!($dir, $ctx, $rw, "vps_each_layer_is_an_ols_flag", $current.vps_each_layer_is_an_ols_flag);
-            else
+            }
+            else {
                 infer!($dir, $current.vps_each_layer_is_an_ols_flag, 0);
+            }
             if $current.vps_each_layer_is_an_ols_flag == 0 {
-                if $current.vps_all_independent_layers_flag == 0
+                if $current.vps_all_independent_layers_flag == 0 {
                     ub!($dir, $ctx, $rw, 2, "vps_ols_mode_idc", $current.vps_ols_mode_idc);
-                else
+                }
+                else {
                     infer!($dir, $current.vps_ols_mode_idc, 2);
+                }
                 if $current.vps_ols_mode_idc == 2 {
                     ub!($dir, $ctx, $rw, 8, "vps_num_output_layer_sets_minus2", $current.vps_num_output_layer_sets_minus2);
                     for i in 1..=$current.vps_num_output_layer_sets_minus2 as i32 + 1 {
@@ -7944,12 +7969,12 @@ macro_rules! cbs_h266_slice_header_body {
 
         num_slices_in_subpic = pps.num_slices_in_subpic[$current.curr_subpic_idx as usize];
 
-        if ($pps.pps_rect_slice_flag != 0 && num_slices_in_subpic > 1)
-            || ($pps.pps_rect_slice_flag == 0 && pps.num_tiles_in_pic > 1)
+        if (pps.pps_rect_slice_flag != 0 && num_slices_in_subpic > 1)
+            || (pps.pps_rect_slice_flag == 0 && pps.num_tiles_in_pic > 1)
         {
             let bits: u32;
             let max: u32;
-            if $pps.pps_rect_slice_flag == 0 {
+            if pps.pps_rect_slice_flag == 0 {
                 bits = ceil_log2(pps.num_tiles_in_pic as u32) as u32;
                 max = pps.num_tiles_in_pic as u32 - 1;
             } else {
@@ -7967,7 +7992,7 @@ macro_rules! cbs_h266_slice_header_body {
             }
         }
 
-        if $pps.pps_rect_slice_flag == 0
+        if pps.pps_rect_slice_flag == 0
             && pps.num_tiles_in_pic as i32 - $current.sh_slice_address as i32 > 1
         {
             ue!($dir, $ctx, $rw, "sh_num_tiles_in_slice_minus1", $current.sh_num_tiles_in_slice_minus1, 0, pps.num_tiles_in_pic as i64 - 1 - $current.sh_slice_address as i64);
@@ -7989,7 +8014,7 @@ macro_rules! cbs_h266_slice_header_body {
         }
 
         if sps.sps_alf_enabled_flag != 0 {
-            if $pps.pps_alf_info_in_ph_flag == 0 {
+            if pps.pps_alf_info_in_ph_flag == 0 {
                 flag!($dir, $ctx, $rw, "sh_alf_enabled_flag", $current.sh_alf_enabled_flag);
                 if $current.sh_alf_enabled_flag != 0 {
                     ub!($dir, $ctx, $rw, 3, "sh_num_alf_aps_ids_luma", $current.sh_num_alf_aps_ids_luma);
@@ -8063,7 +8088,7 @@ macro_rules! cbs_h266_slice_header_body {
             }
         }
 
-        let ref_pic_lists: &H266RefPicLists = if $pps.pps_rpl_info_in_ph_flag == 0
+        let ref_pic_lists: &H266RefPicLists = if pps.pps_rpl_info_in_ph_flag == 0
             && ((nal_unit_type != VVC_IDR_W_RADL as u8 && nal_unit_type != VVC_IDR_N_LP as u8)
                 || sps.sps_idr_rpl_present_flag != 0)
         {
@@ -8100,7 +8125,7 @@ macro_rules! cbs_h266_slice_header_body {
                 } else {
                     $current.num_ref_idx_active[i] = ff_min_u32(
                         ref_pic_lists.rpl_ref_list[i].num_ref_entries as u32,
-                        $pps.pps_num_ref_idx_default_active_minus1[i] as u32 + 1,
+                        pps.pps_num_ref_idx_default_active_minus1[i] as u32 + 1,
                     ) as u8;
                 }
 
@@ -8114,13 +8139,13 @@ macro_rules! cbs_h266_slice_header_body {
         }
 
         if $current.sh_slice_type != VVC_SLICE_TYPE_I as u8 {
-            if $pps.pps_cabac_init_present_flag != 0 {
+            if pps.pps_cabac_init_present_flag != 0 {
                 flag!($dir, $ctx, $rw, "sh_cabac_init_flag", $current.sh_cabac_init_flag);
             } else {
                 infer!($dir, $current.sh_cabac_init_flag, 0);
             }
             if ph.ph_temporal_mvp_enabled_flag != 0 {
-                if $pps.pps_rpl_info_in_ph_flag == 0 {
+                if pps.pps_rpl_info_in_ph_flag == 0 {
                     if $current.sh_slice_type == VVC_SLICE_TYPE_B as u8 {
                         flag!($dir, $ctx, $rw, "sh_collocated_from_l0_flag", $current.sh_collocated_from_l0_flag);
                     } else {
@@ -8145,29 +8170,29 @@ macro_rules! cbs_h266_slice_header_body {
                     infer!($dir, $current.sh_collocated_ref_idx, ph.ph_collocated_ref_idx);
                 }
             }
-            if $pps.pps_wp_info_in_ph_flag == 0
-                && (($pps.pps_weighted_pred_flag != 0 && $current.sh_slice_type == VVC_SLICE_TYPE_P as u8)
-                    || ($pps.pps_weighted_bipred_flag != 0 && $current.sh_slice_type == VVC_SLICE_TYPE_B as u8))
+            if pps.pps_wp_info_in_ph_flag == 0
+                && ((pps.pps_weighted_pred_flag != 0 && $current.sh_slice_type == VVC_SLICE_TYPE_P as u8)
+                    || (pps.pps_weighted_bipred_flag != 0 && $current.sh_slice_type == VVC_SLICE_TYPE_B as u8))
             {
                 cbs_h266_pred_weight_table!($dir, $ctx, $rw, &sps, &pps, ref_pic_lists, &$current.num_ref_idx_active, mref!($dir, $current.sh_pred_weight_table))?;
             }
         }
         qp_bd_offset = 6 * sps.sps_bitdepth_minus8;
-        if $pps.pps_qp_delta_info_in_ph_flag == 0 {
-            se!($dir, $ctx, $rw, "sh_qp_delta", $current.sh_qp_delta, -qp_bd_offset as i32 - (26 + $pps.pps_init_qp_minus26 as i32), 63 - (26 + $pps.pps_init_qp_minus26 as i32));
+        if pps.pps_qp_delta_info_in_ph_flag == 0 {
+            se!($dir, $ctx, $rw, "sh_qp_delta", $current.sh_qp_delta, -qp_bd_offset as i32 - (26 + pps.pps_init_qp_minus26 as i32), 63 - (26 + pps.pps_init_qp_minus26 as i32));
         }
-        if $pps.pps_slice_chroma_qp_offsets_present_flag != 0 {
+        if pps.pps_slice_chroma_qp_offsets_present_flag != 0 {
             let mut off: i8;
 
             se!($dir, $ctx, $rw, "sh_cb_qp_offset", $current.sh_cb_qp_offset, -12, 12);
-            off = ($pps.pps_cb_qp_offset as i32 + $current.sh_cb_qp_offset as i32) as i8;
+            off = (pps.pps_cb_qp_offset as i32 + $current.sh_cb_qp_offset as i32) as i8;
             if off < -12 || off > 12 {
                 av_log_error!("pps_cb_qp_offset + sh_cb_qp_offset ({}) not in range [-12, 12].\n", off);
                 return Err(AVERROR_INVALIDDATA);
             }
 
             se!($dir, $ctx, $rw, "sh_cr_qp_offset", $current.sh_cr_qp_offset, -12, 12);
-            off = ($pps.pps_cr_qp_offset as i32 + $current.sh_cr_qp_offset as i32) as i8;
+            off = (pps.pps_cr_qp_offset as i32 + $current.sh_cr_qp_offset as i32) as i8;
             if off < -12 || off > 12 {
                 av_log_error!("pps_cr_qp_offset + sh_cr_qp_offset ({}) not in range [-12, 12].\n", off);
                 return Err(AVERROR_INVALIDDATA);
@@ -8175,7 +8200,7 @@ macro_rules! cbs_h266_slice_header_body {
 
             if sps.sps_joint_cbcr_enabled_flag != 0 {
                 se!($dir, $ctx, $rw, "sh_joint_cbcr_qp_offset", $current.sh_joint_cbcr_qp_offset, -12, 12);
-                off = ($pps.pps_joint_cbcr_qp_offset_value as i32 + $current.sh_joint_cbcr_qp_offset as i32) as i8;
+                off = (pps.pps_joint_cbcr_qp_offset_value as i32 + $current.sh_joint_cbcr_qp_offset as i32) as i8;
                 if off < -12 || off > 12 {
                     av_log_error!("pps_joint_cbcr_qp_offset_value + sh_joint_cbcr_qp_offset ({}) not in range [-12, 12]. \n", off);
                     return Err(AVERROR_INVALIDDATA);
@@ -8188,12 +8213,12 @@ macro_rules! cbs_h266_slice_header_body {
             infer!($dir, $current.sh_cr_qp_offset, 0);
             infer!($dir, $current.sh_joint_cbcr_qp_offset, 0);
         }
-        if $pps.pps_cu_chroma_qp_offset_list_enabled_flag != 0 {
+        if pps.pps_cu_chroma_qp_offset_list_enabled_flag != 0 {
             flag!($dir, $ctx, $rw, "sh_cu_chroma_qp_offset_enabled_flag", $current.sh_cu_chroma_qp_offset_enabled_flag);
         } else {
             infer!($dir, $current.sh_cu_chroma_qp_offset_enabled_flag, 0);
         }
-        if sps.sps_sao_enabled_flag != 0 && $pps.pps_sao_info_in_ph_flag == 0 {
+        if sps.sps_sao_enabled_flag != 0 && pps.pps_sao_info_in_ph_flag == 0 {
             flag!($dir, $ctx, $rw, "sh_sao_luma_used_flag", $current.sh_sao_luma_used_flag);
             if sps.sps_chroma_format_idc != 0 {
                 flag!($dir, $ctx, $rw, "sh_sao_chroma_used_flag", $current.sh_sao_chroma_used_flag);
@@ -8205,13 +8230,13 @@ macro_rules! cbs_h266_slice_header_body {
             infer!($dir, $current.sh_sao_chroma_used_flag, ph.ph_sao_chroma_enabled_flag);
         }
 
-        if $pps.pps_deblocking_filter_override_enabled_flag != 0 && $pps.pps_dbf_info_in_ph_flag == 0 {
+        if pps.pps_deblocking_filter_override_enabled_flag != 0 && pps.pps_dbf_info_in_ph_flag == 0 {
             flag!($dir, $ctx, $rw, "sh_deblocking_params_present_flag", $current.sh_deblocking_params_present_flag);
         } else {
             infer!($dir, $current.sh_deblocking_params_present_flag, 0);
         }
         if $current.sh_deblocking_params_present_flag != 0 {
-            if $pps.pps_deblocking_filter_disabled_flag == 0 {
+            if pps.pps_deblocking_filter_disabled_flag == 0 {
                 flag!($dir, $ctx, $rw, "sh_deblocking_filter_disabled_flag", $current.sh_deblocking_filter_disabled_flag);
             } else {
                 infer!($dir, $current.sh_deblocking_filter_disabled_flag, 0);
@@ -8219,7 +8244,7 @@ macro_rules! cbs_h266_slice_header_body {
             if $current.sh_deblocking_filter_disabled_flag == 0 {
                 se!($dir, $ctx, $rw, "sh_luma_beta_offset_div2", $current.sh_luma_beta_offset_div2, -12, 12);
                 se!($dir, $ctx, $rw, "sh_luma_tc_offset_div2", $current.sh_luma_tc_offset_div2, -12, 12);
-                if $pps.pps_chroma_tool_offsets_present_flag != 0 {
+                if pps.pps_chroma_tool_offsets_present_flag != 0 {
                     se!($dir, $ctx, $rw, "sh_cb_beta_offset_div2", $current.sh_cb_beta_offset_div2, -12, 12);
                     se!($dir, $ctx, $rw, "sh_cb_tc_offset_div2", $current.sh_cb_tc_offset_div2, -12, 12);
                     se!($dir, $ctx, $rw, "sh_cr_beta_offset_div2", $current.sh_cr_beta_offset_div2, -12, 12);
@@ -8276,7 +8301,7 @@ macro_rules! cbs_h266_slice_header_body {
             infer!($dir, $current.sh_reverse_last_sig_coeff_flag, 0);
         }
 
-        if $pps.pps_slice_header_extension_present_flag != 0 {
+        if pps.pps_slice_header_extension_present_flag != 0 {
             ue!($dir, $ctx, $rw, "sh_slice_header_extension_length", $current.sh_slice_header_extension_length, 0, 256);
             for i in 0..$current.sh_slice_header_extension_length as i32 {
                 us!($dir, $ctx, $rw, 8, "sh_slice_header_extension_data_byte[i]", $current.sh_slice_header_extension_data_byte[i as usize], 0x00, 0xff, 1, i);
@@ -8287,18 +8312,18 @@ macro_rules! cbs_h266_slice_header_body {
         if sps.sps_entry_point_offsets_present_flag != 0 {
             let entropy_sync: u8 = sps.sps_entropy_coding_sync_enabled_flag;
             let mut height: i32;
-            if $pps.pps_rect_slice_flag != 0 {
+            if pps.pps_rect_slice_flag != 0 {
                 let mut width_in_tiles: i32;
                 let mut slice_idx: i32 = $current.sh_slice_address as i32;
                 for i in 0..$current.curr_subpic_idx as i32 {
-                    slice_idx += $pps.num_slices_in_subpic[i as usize] as i32;
+                    slice_idx += pps.num_slices_in_subpic[i as usize] as i32;
                 }
-                if slice_idx > $pps.pps_num_slices_in_pic_minus1 as i32 {
+                if slice_idx > pps.pps_num_slices_in_pic_minus1 as i32 {
                     av_log_error!("Invalid slice address {}\n", slice_idx);
                     return Err(AVERROR_INVALIDDATA);
                 }
 
-                if $pps.pps_single_slice_per_subpic_flag != 0 {
+                if pps.pps_single_slice_per_subpic_flag != 0 {
                     let mut width_in_ctus: i32;
                     let mut height_in_ctus: i32;
                     if sps.sps_subpic_info_present_flag != 0 {
@@ -8307,8 +8332,8 @@ macro_rules! cbs_h266_slice_header_body {
                     } else {
                         let log2_ctb_size: i32 = sps.sps_log2_ctu_size_minus5 as i32 + 5;
                         let ctb_size: i32 = 1 << log2_ctb_size;
-                        width_in_ctus = ($pps.pps_pic_width_in_luma_samples as i32 + ctb_size - 1) >> log2_ctb_size;
-                        height_in_ctus = ($pps.pps_pic_height_in_luma_samples as i32 + ctb_size - 1) >> log2_ctb_size;
+                        width_in_ctus = (pps.pps_pic_width_in_luma_samples as i32 + ctb_size - 1) >> log2_ctb_size;
+                        height_in_ctus = (pps.pps_pic_height_in_luma_samples as i32 + ctb_size - 1) >> log2_ctb_size;
                     }
 
                     let subpic_l: i32 = sps.sps_subpic_ctu_top_left_x[slice_idx as usize] as i32;
@@ -8316,14 +8341,14 @@ macro_rules! cbs_h266_slice_header_body {
 
                     let mut ctb_x: i32 = 0;
                     let mut tile_x: i32 = 0;
-                    while ctb_x < subpic_l && tile_x < $pps.num_tile_columns as i32 {
-                        ctb_x += $pps.col_width_val[tile_x as usize] as i32;
+                    while ctb_x < subpic_l && tile_x < pps.num_tile_columns as i32 {
+                        ctb_x += pps.col_width_val[tile_x as usize] as i32;
                         tile_x += 1;
                     }
 
                     width_in_tiles = 0;
-                    while ctb_x < subpic_r && tile_x < $pps.num_tile_columns as i32 {
-                        ctb_x += $pps.col_width_val[tile_x as usize] as i32;
+                    while ctb_x < subpic_r && tile_x < pps.num_tile_columns as i32 {
+                        ctb_x += pps.col_width_val[tile_x as usize] as i32;
                         width_in_tiles += 1;
                         tile_x += 1;
                     }
@@ -8337,14 +8362,14 @@ macro_rules! cbs_h266_slice_header_body {
                         let mut ctb_y: i32 = 0;
                         let mut tile_y: i32 = 0;
                         let mut height_in_tiles: i32;
-                        while ctb_y < subpic_t && tile_y < $pps.num_tile_rows as i32 {
-                            ctb_y += $pps.row_height_val[tile_y as usize] as i32;
+                        while ctb_y < subpic_t && tile_y < pps.num_tile_rows as i32 {
+                            ctb_y += pps.row_height_val[tile_y as usize] as i32;
                             tile_y += 1;
                         }
 
                         height_in_tiles = 0;
-                        while ctb_y < subpic_b && tile_y < $pps.num_tile_rows as i32 {
-                            ctb_y += $pps.row_height_val[tile_y as usize] as i32;
+                        while ctb_y < subpic_b && tile_y < pps.num_tile_rows as i32 {
+                            ctb_y += pps.row_height_val[tile_y as usize] as i32;
                             height_in_tiles += 1;
                             tile_y += 1;
                         }
@@ -8352,12 +8377,12 @@ macro_rules! cbs_h266_slice_header_body {
                         height = height_in_tiles;
                     }
                 } else {
-                    width_in_tiles = $pps.pps_slice_width_in_tiles_minus1[slice_idx as usize] as i32 + 1;
+                    width_in_tiles = pps.pps_slice_width_in_tiles_minus1[slice_idx as usize] as i32 + 1;
 
                     if entropy_sync != 0 {
-                        height = $pps.slice_height_in_ctus[slice_idx as usize] as i32;
+                        height = pps.slice_height_in_ctus[slice_idx as usize] as i32;
                     } else {
-                        height = $pps.pps_slice_height_in_tiles_minus1[slice_idx as usize] as i32 + 1;
+                        height = pps.pps_slice_height_in_tiles_minus1[slice_idx as usize] as i32 + 1;
                     }
                 }
 
@@ -8367,8 +8392,8 @@ macro_rules! cbs_h266_slice_header_body {
                 let mut tile_y: i32;
                 tile_idx = $current.sh_slice_address as i32;
                 while tile_idx <= $current.sh_slice_address as i32 + $current.sh_num_tiles_in_slice_minus1 as i32 {
-                    tile_y = tile_idx / $pps.num_tile_columns as i32;
-                    height = $pps.row_height_val[tile_y as usize] as i32;
+                    tile_y = tile_idx / pps.num_tile_columns as i32;
+                    height = pps.row_height_val[tile_y as usize] as i32;
                     $current.num_entry_points += if entropy_sync != 0 { height as u32 } else { 1 };
                     tile_idx += 1;
                 }

@@ -72260,23 +72260,23 @@ fn rv40_chroma_mc(dst: &mut [u8], dst_off: usize, stride: isize, src: &[u8], src
         let s = src_off as isize + i as isize * stride;
         let dd = dst_off as isize + i as isize * stride;
         if d != 0 {
-            for j in 0..w {
-                let val = (a * px(src, s + j) + b * px(src, s + j + 1) + c * px(src, s + stride + j) + d * px(src, s + stride + j + 1) + bias) >> 6;
+            for j in 0..(w as usize) {
+                let val = (a * px(src, s + j as isize) + b * px(src, s + j as isize + 1) + c * px(src, s + stride + j as isize) + d * px(src, s + stride + j as isize + 1) + bias) >> 6;
                 if avg {
-                    dst[dd as usize + j as usize] = (((dst[dd as usize + j as usize] as i32) + val + 1) >> 1) as u8;
+                    dst[dd as usize + j] = (((dst[dd as usize + j] as i32) + val + 1) >> 1) as u8;
                 } else {
-                    dst[dd as usize + j as usize] = cm(val);
+                    dst[dd as usize + j] = cm(val);
                 }
             }
         } else {
             let e = b + c;
             let step = if c != 0 { stride } else { 1 };
-            for j in 0..w {
-                let val = (a * px(src, s + j) + e * px(src, s + step + j) + bias) >> 6;
+            for j in 0..(w as usize) {
+                let val = (a * px(src, s + j as isize) + e * px(src, s + step + j as isize) + bias) >> 6;
                 if avg {
-                    dst[dd as usize + j as usize] = (((dst[dd as usize + j as usize] as i32) + val + 1) >> 1) as u8;
+                    dst[dd as usize + j] = (((dst[dd as usize + j] as i32) + val + 1) >> 1) as u8;
                 } else {
-                    dst[dd as usize + j as usize] = cm(val);
+                    dst[dd as usize + j] = cm(val);
                 }
             }
         }
@@ -73642,7 +73642,7 @@ pub struct SliceInfo {
 /// Codec-specific callback signatures (rv34.h function pointers).
 /// `decode_intra_types` receives the element offset into `intra_types_hist`
 /// (the C `int8_t *intra_types` pointer).
-pub type ParseSliceHeaderFn = fn(&mut RV34DecContext, &mut SliceInfo) -> i32;
+pub type ParseSliceHeaderFn = fn(&mut RV34DecContext) -> i32;
 pub type DecodeMbInfoFn = fn(&mut RV34DecContext) -> i32;
 pub type DecodeIntraTypesFn = fn(&mut RV34DecContext, usize) -> i32;
 pub type LoopFilterFn = fn(&mut RV34DecContext, i32);
@@ -75105,7 +75105,7 @@ fn check_slice_end(r: &mut RV34DecContext) -> bool {
 fn rv34_decode_slice(r: &mut RV34DecContext, end: i32, buf: &[u8]) -> i32 {
     r.gb = Gd::new(buf);
     let res = if let Some(f) = r.parse_slice_header {
-        f(r, &mut r.gb, &mut r.si)
+        f(r)
     } else {
         -1
     };
@@ -75184,10 +75184,11 @@ fn rv34_decode_slice(r: &mut RV34DecContext, end: i32, buf: &[u8]) -> i32 {
 // ===========================================================================
 
 /// `rv30_parse_slice_header` (rv30.c).
-fn rv30_parse_slice_header(r: &mut RV34DecContext, si: &mut SliceInfo) -> i32 {
+fn rv30_parse_slice_header(r: &mut RV34DecContext) -> i32 {
     let gb = &mut r.gb;
     let mut w = r.width;
     let mut h = r.height;
+    let si = &mut r.si;
     *si = SliceInfo::default();
     if gb.get_bits(3) != 0 {
         return -1;
@@ -75610,10 +75611,11 @@ fn rv40_parse_picture_size(gb: &mut Gd, w: &mut i32, h: &mut i32) {
 }
 
 /// `rv40_parse_slice_header` (rv40.c).
-fn rv40_parse_slice_header(r: &mut RV34DecContext, si: &mut SliceInfo) -> i32 {
+fn rv40_parse_slice_header(r: &mut RV34DecContext) -> i32 {
     let gb = &mut r.gb;
     let mut w = r.width;
     let mut h = r.height;
+    let si = &mut r.si;
     *si = SliceInfo::default();
     if gb.get_bits1() != 0 {
         return AVERROR_INVALIDDATA;
@@ -76114,7 +76116,6 @@ pub fn ff_rv34_decode_frame(r: &mut RV34DecContext, avpkt: &[u8]) -> Result<Opti
     if offset < 0 || offset > buf_size {
         return Err(AVERROR_INVALIDDATA);
     }
-    let mut si = SliceInfo::default();
     {
         let gb = &mut r.gb;
         gb.buf = buf[offset as usize..].to_vec();
@@ -76124,9 +76125,10 @@ pub fn ff_rv34_decode_frame(r: &mut RV34DecContext, avpkt: &[u8]) -> Result<Opti
     }
     let parse = r.parse_slice_header;
     let pres = match parse {
-        Some(f) => f(r, &mut si),
+        Some(f) => f(r),
         None => -1,
     };
+    let si = r.si;
     if pres < 0 || si.start != 0 {
         return Err(AVERROR_INVALIDDATA);
     }
@@ -76215,7 +76217,6 @@ pub fn ff_rv34_decode_frame(r: &mut RV34DecContext, avpkt: &[u8]) -> Result<Opti
             if offset2 < offset1 || offset2 > buf_size {
                 break;
             }
-            let mut si2 = SliceInfo::default();
             {
                 let gb = &mut r.gb;
                 gb.buf = buf[offset1 as usize..].to_vec();
@@ -76225,13 +76226,14 @@ pub fn ff_rv34_decode_frame(r: &mut RV34DecContext, avpkt: &[u8]) -> Result<Opti
             }
             let parse = r.parse_slice_header;
             let pres = match parse {
-                Some(f) => f(r, &mut si2),
+                Some(f) => f(r),
                 None => -1,
             };
             if pres < 0 {
                 size = offset2 - offset;
             } else {
-                r.si.end = si2.start;
+                let start = r.si.start;
+                r.si.end = start;
             }
         }
         let slice_data = &buf[offset as usize..(offset + size) as usize];

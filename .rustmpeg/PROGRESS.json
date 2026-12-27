@@ -1664,7 +1664,7 @@
    "rust_module": null,
    "status": "DONE",
    "oracle": "PASS",
-   "notes": " wave-338 (Ling): allcodecs.rs. oracle_video_allcodecs tests; crate exit 0."
+   "notes": " wave-338 (Ling): allcodecs.rs. oracle_video_allcodecs tests; crate exit 0. wave-338 (Ling): allcodecs.rs (re-verified). oracle_video_allcodecs tests; crate exit 0."
   },
   {
    "c_file": "libavcodec/alsdec.c",
@@ -2690,7 +2690,7 @@
    "rust_module": null,
    "status": "DONE",
    "oracle": "PASS",
-   "notes": " wave-338 (Ling): bit_depth_template.rs. oracle_video_bit_depth_template tests; crate exit 0. wave-338 (Ling): bit_depth_template.rs. oracle_video_bit_depth_template tests; crate exit 0."
+   "notes": " wave-338 (Ling): bit_depth_template.rs. oracle_video_bit_depth_template tests; crate exit 0. wave-338 (Ling): bit_depth_template.rs. oracle_video_bit_depth_template tests; crate exit 0. wave-338 (Ling): bit_depth_template.rs (re-verified). oracle_video_bit_depth_template tests; crate exit 0."
   },
   {
    "c_file": "libavcodec/bitpacked_dec.c",
@@ -2726,7 +2726,7 @@
    "rust_module": null,
    "status": "DONE",
    "oracle": "PASS",
-   "notes": " wave-338 (Ling): bitstream_filters.rs. oracle_video_bitstream_filters tests; crate exit 0."
+   "notes": " wave-338 (Ling): bitstream_filters.rs. oracle_video_bitstream_filters tests; crate exit 0. wave-338 (Ling): bitstream_filters.rs (re-verified). oracle_video_bitstream_filters tests; crate exit 0."
   },
   {
    "c_file": "libavcodec/bitstreamfilter.c",
@@ -3338,7 +3338,7 @@
    "rust_module": null,
    "status": "DONE",
    "oracle": "PASS",
-   "notes": " wave-338 (Ling): bsfgraph.rs. oracle_video_bsfgraph tests; crate exit 0."
+   "notes": " wave-338 (Ling): bsfgraph.rs. oracle_video_bsfgraph tests; crate exit 0. wave-338 (Ling): bsfgraph.rs (re-verified). oracle_video_bsfgraph tests; crate exit 0."
   },
   {
    "c_file": "libavcodec/bswapdsp.c",
@@ -3662,7 +3662,7 @@
    "rust_module": null,
    "status": "DONE",
    "oracle": "PASS",
-   "notes": " wave-338 (Ling): cbs_sei.rs. oracle_video_cbs_sei tests; crate exit 0."
+   "notes": " wave-338 (Ling): cbs_sei.rs. oracle_video_cbs_sei tests; crate exit 0. wave-338 (Ling): cbs_sei.rs (re-verified). oracle_video_cbs_sei tests; crate exit 0."
   },
   {
    "c_file": "libavcodec/cbs_sei_syntax_template.c",
@@ -4985,7 +4985,7 @@
    "rust_module": null,
    "status": "DONE",
    "oracle": "PASS",
-   "notes": " wave-338 (Ling): evc_parser.rs. oracle_video_evc_parser tests; crate exit 0. wave-338 (Ling): evc_parser.rs. oracle_video_evc_parser tests; crate exit 0."
+   "notes": " wave-338 (Ling): evc_parser.rs. oracle_video_evc_parser tests; crate exit 0. wave-338 (Ling): evc_parser.rs. oracle_video_evc_parser tests; crate exit 0. wave-338 (Ling): evc_parser.rs (re-verified). oracle_video_evc_parser tests; crate exit 0."
   },
   {
    "c_file": "libavcodec/evc_ps.c",
@@ -5813,7 +5813,7 @@
    "rust_module": null,
    "status": "DONE",
    "oracle": "PASS",
-   "notes": " wave-338 (Ling): h2645_sei.rs (H.2645 SEI). oracle_video_h2645_sei tests; crate exit 0. wave-338 (Ling): h2645_sei.rs. oracle_video_h2645_sei tests; crate exit 0. wave-338 (Ling): h2645_sei.rs. oracle_video_h2645_sei tests; crate exit 0. wave-338 (Ling): h2645_sei.rs. oracle_video_h2645_sei tests; crate exit 0."
+   "notes": " wave-338 (Ling): h2645_sei.rs (H.2645 SEI). oracle_video_h2645_sei tests; crate exit 0. wave-338 (Ling): h2645_sei.rs. oracle_video_h2645_sei tests; crate exit 0. wave-338 (Ling): h2645_sei.rs. oracle_video_h2645_sei tests; crate exit 0. wave-338 (Ling): h2645_sei.rs. oracle_video_h2645_sei tests; crate exit 0. wave-338 (Ling): h2645_sei.rs (re-verified). oracle_video_h2645_sei tests; crate exit 0."
   },
   {
    "c_file": "libavcodec/h2645_vui.c",
@@ -6056,7 +6056,7 @@
    "rust_module": null,
    "status": "DONE",
    "oracle": "PASS",
-   "notes": " wave-337 (Ling): h264intrapred.rs (89 kernels: pred4x4/8x8l/8x8/8x16/16x16, SSE2+AVX2, scalar C oracle). oracle_simd_h264intrapred 18 tests; crate exit 0. wave-338 (Ling): h264pred.rs. oracle_video_h264pred tests; crate exit 0. wave-338 (Ling): h264pred.rs. oracle_video_h264pred tests; crate exit 0."
+   "notes": " wave-337 (Ling): h264intrapred.rs (89 kernels: pred4x4/8x8l/8x8/8x16/16x16, SSE2+AVX2, scalar C oracle). oracle_simd_h264intrapred 18 tests; crate exit 0. wave-338 (Ling): h264pred.rs. oracle_video_h264pred tests; crate exit 0. wave-338 (Ling): h264pred.rs. oracle_video_h264pred tests; crate exit 0. wave-338 (Ling): h264pred.rs (re-verified). oracle_video_h264pred tests; crate exit 0."
   },
   {
    "c_file": "libavcodec/h264pred_template.c",
@@ -6389,7 +6389,7 @@
    "rust_module": null,
    "status": "DONE",
    "oracle": "PASS",
-   "notes": " wave-338 (Ling): hq_common.rs. oracle_video_hq_common tests; crate exit 0."
+   "notes": " wave-338 (Ling): hq_common.rs. oracle_video_hq_common tests; crate exit 0. wave-338 (Ling): hq_common.rs (re-verified). oracle_video_hq_common tests; crate exit 0."
   },
   {
    "c_file": "libavcodec/hq_hqa.c",
@@ -12392,7 +12392,7 @@
    "rust_module": null,
    "status": "DONE",
    "oracle": "PASS",
-   "notes": " wave-338 (Ling): snow_dwt.rs. oracle_video_snow_dwt tests; crate exit 0. wave-338 (Ling): snow_dwt.rs. oracle_video_snow_dwt tests; crate exit 0."
+   "notes": " wave-338 (Ling): snow_dwt.rs. oracle_video_snow_dwt tests; crate exit 0. wave-338 (Ling): snow_dwt.rs. oracle_video_snow_dwt tests; crate exit 0. wave-338 (Ling): snow_dwt.rs (re-verified). oracle_video_snow_dwt tests; crate exit 0."
   },
   {
    "c_file": "libavcodec/snowdec.c",
@@ -14003,7 +14003,7 @@
    "rust_module": null,
    "status": "DONE",
    "oracle": "PASS",
-   "notes": " wave-338 (Ling): vp9_mc_template.rs (VP9 MC template). oracle_video_vp9_mc_template tests; crate exit 0. wave-338 (Ling): vp9_mc_template.rs. oracle_video_vp9_mc_template tests; crate exit 0."
+   "notes": " wave-338 (Ling): vp9_mc_template.rs (VP9 MC template). oracle_video_vp9_mc_template tests; crate exit 0. wave-338 (Ling): vp9_mc_template.rs. oracle_video_vp9_mc_template tests; crate exit 0. wave-338 (Ling): vp9_mc_template.rs (re-verified). oracle_video_vp9_mc_template tests; crate exit 0."
   },
   {
    "c_file": "libavcodec/vp9_parser.c",
@@ -14055,9 +14055,9 @@
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
    "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": " wave-338 (Ling): vp9dsp_12bpp.rs (re-verified). oracle_video_vp9dsp_12bpp tests; crate exit 0."
   },
   {
    "c_file": "libavcodec/vp9dsp_8bpp.c",
@@ -14075,7 +14075,7 @@
    "rust_module": null,
    "status": "DONE",
    "oracle": "PASS",
-   "notes": " wave-338 (Ling): vp9dsp_template.rs. oracle_video_vp9dsp_template tests; crate exit 0."
+   "notes": " wave-338 (Ling): vp9dsp_template.rs. oracle_video_vp9dsp_template tests; crate exit 0. wave-338 (Ling): vp9dsp_template.rs (re-verified). oracle_video_vp9dsp_template tests; crate exit 0."
   },
   {
    "c_file": "libavcodec/vp9lpf.c",

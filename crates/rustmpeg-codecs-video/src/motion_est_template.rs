@@ -779,6 +779,8 @@ fn cmp_qpel(
 
 /// `LOAD_COMMON` + `LOAD_COMMON2` snapshot.  The C macros bind pointers into
 /// `c->map` / `c->score_map`; the port owns clones and stores them back.
+/// (`LOAD_COMMON2`'s `qpel` local is unused by the template - only `shift`
+/// is read - so it is not modelled.)
 struct DiaState {
     score_map: Vec<i32>,
     map: Vec<u32>,
@@ -790,7 +792,6 @@ struct DiaState {
     pred_x: i32,
     pred_y: i32,
     map_generation: u32,
-    qpel: i32,
     shift: i32,
 }
 
@@ -807,7 +808,6 @@ impl DiaState {
             pred_x: c.pred_x,
             pred_y: c.pred_y,
             map_generation: c.map_generation,
-            qpel: c.flags & FLAG_QPEL,
             shift: 1 + (c.flags & FLAG_QPEL),
         }
     }

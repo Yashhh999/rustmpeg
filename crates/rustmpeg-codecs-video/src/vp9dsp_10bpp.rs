@@ -297,9 +297,9 @@ fn left_at(left: &[u8], i: usize) -> u16 {
     rd_u16(left, 2 * i as isize)
 }
 
-/// `DST(x, y)` for a `u16` plane with byte `stride`.
+/// `DST(x, y)` byte offset for a `u16` plane with byte `stride`.
 #[inline]
-fn dst_at(dst: &mut [u8], stride: usize, x: usize, y: usize) -> isize {
+fn dst_at(stride: usize, x: usize, y: usize) -> isize {
     y as isize * stride as isize + x as isize * 2
 }
 
@@ -320,7 +320,7 @@ pub fn vert_4x4(dst: &mut [u8], stride: usize, _left: &[u8], top: &[u8]) {
     ];
     for y in 0..4 {
         for x in 0..4 {
-            wr_u16(dst, dst_at(dst, stride, x, y), p[x]);
+            wr_u16(dst, dst_at(stride, x, y), p[x]);
         }
     }
 }
@@ -329,7 +329,7 @@ pub fn vert_8x8(dst: &mut [u8], stride: usize, _left: &[u8], top: &[u8]) {
     let p: [u16; 8] = std::array::from_fn(|x| top_at(top, x as isize));
     for y in 0..8 {
         for x in 0..8 {
-            wr_u16(dst, dst_at(dst, stride, x, y), p[x]);
+            wr_u16(dst, dst_at(stride, x, y), p[x]);
         }
     }
 }
@@ -338,7 +338,7 @@ pub fn vert_16x16(dst: &mut [u8], stride: usize, _left: &[u8], top: &[u8]) {
     let p: [u16; 16] = std::array::from_fn(|x| top_at(top, x as isize));
     for y in 0..16 {
         for x in 0..16 {
-            wr_u16(dst, dst_at(dst, stride, x, y), p[x]);
+            wr_u16(dst, dst_at(stride, x, y), p[x]);
         }
     }
 }
@@ -347,7 +347,7 @@ pub fn vert_32x32(dst: &mut [u8], stride: usize, _left: &[u8], top: &[u8]) {
     let p: [u16; 32] = std::array::from_fn(|x| top_at(top, x as isize));
     for y in 0..32 {
         for x in 0..32 {
-            wr_u16(dst, dst_at(dst, stride, x, y), p[x]);
+            wr_u16(dst, dst_at(stride, x, y), p[x]);
         }
     }
 }
@@ -356,7 +356,7 @@ pub fn hor_4x4(dst: &mut [u8], stride: usize, left: &[u8], _top: &[u8]) {
     for y in 0..4 {
         let v = left_at(left, 3 - y);
         for x in 0..4 {
-            wr_u16(dst, dst_at(dst, stride, x, y), v);
+            wr_u16(dst, dst_at(stride, x, y), v);
         }
     }
 }
@@ -365,7 +365,7 @@ pub fn hor_8x8(dst: &mut [u8], stride: usize, left: &[u8], _top: &[u8]) {
     for y in 0..8 {
         let v = left_at(left, 7 - y);
         for x in 0..8 {
-            wr_u16(dst, dst_at(dst, stride, x, y), v);
+            wr_u16(dst, dst_at(stride, x, y), v);
         }
     }
 }
@@ -374,7 +374,7 @@ pub fn hor_16x16(dst: &mut [u8], stride: usize, left: &[u8], _top: &[u8]) {
     for y in 0..16 {
         let v = left_at(left, 15 - y);
         for x in 0..16 {
-            wr_u16(dst, dst_at(dst, stride, x, y), v);
+            wr_u16(dst, dst_at(stride, x, y), v);
         }
     }
 }
@@ -383,7 +383,7 @@ pub fn hor_32x32(dst: &mut [u8], stride: usize, left: &[u8], _top: &[u8]) {
     for y in 0..32 {
         let v = left_at(left, 31 - y);
         for x in 0..32 {
-            wr_u16(dst, dst_at(dst, stride, x, y), v);
+            wr_u16(dst, dst_at(stride, x, y), v);
         }
     }
 }
@@ -394,7 +394,7 @@ pub fn tm_4x4(dst: &mut [u8], stride: usize, left: &[u8], top: &[u8]) {
         let l_m_tl = i32::from(left_at(left, 3 - y)) - tl;
         for x in 0..4 {
             let v = i32::from(top_at(top, x as isize)) + l_m_tl;
-            wr_u16(dst, dst_at(dst, stride, x, y), clip_pixel(i64::from(v)));
+            wr_u16(dst, dst_at(stride, x, y), clip_pixel(i64::from(v)));
         }
     }
 }
@@ -405,7 +405,7 @@ pub fn tm_8x8(dst: &mut [u8], stride: usize, left: &[u8], top: &[u8]) {
         let l_m_tl = i32::from(left_at(left, 7 - y)) - tl;
         for x in 0..8 {
             let v = i32::from(top_at(top, x as isize)) + l_m_tl;
-            wr_u16(dst, dst_at(dst, stride, x, y), clip_pixel(i64::from(v)));
+            wr_u16(dst, dst_at(stride, x, y), clip_pixel(i64::from(v)));
         }
     }
 }
@@ -416,7 +416,7 @@ pub fn tm_16x16(dst: &mut [u8], stride: usize, left: &[u8], top: &[u8]) {
         let l_m_tl = i32::from(left_at(left, 15 - y)) - tl;
         for x in 0..16 {
             let v = i32::from(top_at(top, x as isize)) + l_m_tl;
-            wr_u16(dst, dst_at(dst, stride, x, y), clip_pixel(i64::from(v)));
+            wr_u16(dst, dst_at(stride, x, y), clip_pixel(i64::from(v)));
         }
     }
 }
@@ -427,7 +427,7 @@ pub fn tm_32x32(dst: &mut [u8], stride: usize, left: &[u8], top: &[u8]) {
         let l_m_tl = i32::from(left_at(left, 31 - y)) - tl;
         for x in 0..32 {
             let v = i32::from(top_at(top, x as isize)) + l_m_tl;
-            wr_u16(dst, dst_at(dst, stride, x, y), clip_pixel(i64::from(v)));
+            wr_u16(dst, dst_at(stride, x, y), clip_pixel(i64::from(v)));
         }
     }
 }
@@ -445,7 +445,7 @@ pub fn dc_4x4(dst: &mut [u8], stride: usize, left: &[u8], top: &[u8]) {
         >> 3) as u16;
     for y in 0..4 {
         for x in 0..4 {
-            wr_u16(dst, dst_at(dst, stride, x, y), dc);
+            wr_u16(dst, dst_at(stride, x, y), dc);
         }
     }
 }
@@ -458,7 +458,7 @@ pub fn dc_8x8(dst: &mut [u8], stride: usize, left: &[u8], top: &[u8]) {
     let dc = (s >> 4) as u16;
     for y in 0..8 {
         for x in 0..8 {
-            wr_u16(dst, dst_at(dst, stride, x, y), dc);
+            wr_u16(dst, dst_at(stride, x, y), dc);
         }
     }
 }
@@ -471,7 +471,7 @@ pub fn dc_16x16(dst: &mut [u8], stride: usize, left: &[u8], top: &[u8]) {
     let dc = (s >> 5) as u16;
     for y in 0..16 {
         for x in 0..16 {
-            wr_u16(dst, dst_at(dst, stride, x, y), dc);
+            wr_u16(dst, dst_at(stride, x, y), dc);
         }
     }
 }
@@ -484,7 +484,7 @@ pub fn dc_32x32(dst: &mut [u8], stride: usize, left: &[u8], top: &[u8]) {
     let dc = (s >> 6) as u16;
     for y in 0..32 {
         for x in 0..32 {
-            wr_u16(dst, dst_at(dst, stride, x, y), dc);
+            wr_u16(dst, dst_at(stride, x, y), dc);
         }
     }
 }
@@ -498,7 +498,7 @@ pub fn dc_left_4x4(dst: &mut [u8], stride: usize, left: &[u8], _top: &[u8]) {
         >> 2) as u16;
     for y in 0..4 {
         for x in 0..4 {
-            wr_u16(dst, dst_at(dst, stride, x, y), dc);
+            wr_u16(dst, dst_at(stride, x, y), dc);
         }
     }
 }
@@ -511,7 +511,7 @@ pub fn dc_left_8x8(dst: &mut [u8], stride: usize, left: &[u8], _top: &[u8]) {
     let dc = (s >> 3) as u16;
     for y in 0..8 {
         for x in 0..8 {
-            wr_u16(dst, dst_at(dst, stride, x, y), dc);
+            wr_u16(dst, dst_at(stride, x, y), dc);
         }
     }
 }
@@ -524,7 +524,7 @@ pub fn dc_left_16x16(dst: &mut [u8], stride: usize, left: &[u8], _top: &[u8]) {
     let dc = (s >> 4) as u16;
     for y in 0..16 {
         for x in 0..16 {
-            wr_u16(dst, dst_at(dst, stride, x, y), dc);
+            wr_u16(dst, dst_at(stride, x, y), dc);
         }
     }
 }
@@ -537,7 +537,7 @@ pub fn dc_left_32x32(dst: &mut [u8], stride: usize, left: &[u8], _top: &[u8]) {
     let dc = (s >> 5) as u16;
     for y in 0..32 {
         for x in 0..32 {
-            wr_u16(dst, dst_at(dst, stride, x, y), dc);
+            wr_u16(dst, dst_at(stride, x, y), dc);
         }
     }
 }
@@ -551,7 +551,7 @@ pub fn dc_top_4x4(dst: &mut [u8], stride: usize, _left: &[u8], top: &[u8]) {
         >> 2) as u16;
     for y in 0..4 {
         for x in 0..4 {
-            wr_u16(dst, dst_at(dst, stride, x, y), dc);
+            wr_u16(dst, dst_at(stride, x, y), dc);
         }
     }
 }
@@ -564,7 +564,7 @@ pub fn dc_top_8x8(dst: &mut [u8], stride: usize, _left: &[u8], top: &[u8]) {
     let dc = (s >> 3) as u16;
     for y in 0..8 {
         for x in 0..8 {
-            wr_u16(dst, dst_at(dst, stride, x, y), dc);
+            wr_u16(dst, dst_at(stride, x, y), dc);
         }
     }
 }
@@ -577,7 +577,7 @@ pub fn dc_top_16x16(dst: &mut [u8], stride: usize, _left: &[u8], top: &[u8]) {
     let dc = (s >> 4) as u16;
     for y in 0..16 {
         for x in 0..16 {
-            wr_u16(dst, dst_at(dst, stride, x, y), dc);
+            wr_u16(dst, dst_at(stride, x, y), dc);
         }
     }
 }
@@ -590,7 +590,7 @@ pub fn dc_top_32x32(dst: &mut [u8], stride: usize, _left: &[u8], top: &[u8]) {
     let dc = (s >> 5) as u16;
     for y in 0..32 {
         for x in 0..32 {
-            wr_u16(dst, dst_at(dst, stride, x, y), dc);
+            wr_u16(dst, dst_at(stride, x, y), dc);
         }
     }
 }
@@ -641,7 +641,7 @@ pub fn dc_129_32x32(dst: &mut [u8], stride: usize, _left: &[u8], _top: &[u8]) {
 fn dc_fill(dst: &mut [u8], stride: usize, size: usize, v: u16) {
     for y in 0..size {
         for x in 0..size {
-            wr_u16(dst, dst_at(dst, stride, x, y), v);
+            wr_u16(dst, dst_at(stride, x, y), v);
         }
     }
 }
@@ -651,8 +651,8 @@ fn dc_fill(dst: &mut [u8], stride: usize, size: usize, v: u16) {
 pub fn diag_downleft_4x4(dst: &mut [u8], stride: usize, _left: &[u8], top: &[u8]) {
     let a: [i32; 8] = std::array::from_fn(|i| i32::from(top_at(top, i as isize)));
     let (a0, a1, a2, a3, a4, a5, a6, a7) = (a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7]);
-    let d = |x: usize, y: usize, v: i32| {
-        wr_u16(dst, dst_at(dst, stride, x, y), v as u16);
+    let mut d = |x: usize, y: usize, v: i32| {
+        wr_u16(dst, dst_at(stride, x, y), v as u16);
     };
     d(0, 0, (a0 + a1 * 2 + a2 + 2) >> 2);
     d(1, 0, (a1 + a2 * 2 + a3 + 2) >> 2);
@@ -692,10 +692,10 @@ macro_rules! def_diag_downleft {
             let last = top_at(top, size as isize - 1);
             for j in 0..size {
                 for x in 0..size - 1 - j {
-                    wr_u16(dst, dst_at(dst, stride, x, j), v[j + x]);
+                    wr_u16(dst, dst_at(stride, x, j), v[j + x]);
                 }
                 for x in size - 1 - j..size {
-                    wr_u16(dst, dst_at(dst, stride, x, j), last);
+                    wr_u16(dst, dst_at(stride, x, j), last);
                 }
             }
         }
@@ -718,8 +718,8 @@ pub fn diag_downright_4x4(dst: &mut [u8], stride: usize, left: &[u8], top: &[u8]
     let l1 = i32::from(left_at(left, 2));
     let l2 = i32::from(left_at(left, 1));
     let l3 = i32::from(left_at(left, 0));
-    let d = |x: usize, y: usize, v: i32| {
-        wr_u16(dst, dst_at(dst, stride, x, y), v as u16);
+    let mut d = |x: usize, y: usize, v: i32| {
+        wr_u16(dst, dst_at(stride, x, y), v as u16);
     };
     d(0, 3, (l1 + l2 * 2 + l3 + 2) >> 2);
     d(0, 2, (l0 + l1 * 2 + l2 + 2) >> 2);
@@ -774,7 +774,7 @@ macro_rules! def_diag_downright {
                 >> 2) as u16;
             for j in 0..size {
                 for x in 0..size {
-                    wr_u16(dst, dst_at(dst, stride, x, j), v[size - 1 - j + x]);
+                    wr_u16(dst, dst_at(stride, x, j), v[size - 1 - j + x]);
                 }
             }
         }
@@ -796,8 +796,8 @@ pub fn vert_right_4x4(dst: &mut [u8], stride: usize, left: &[u8], top: &[u8]) {
     let l0 = i32::from(left_at(left, 3));
     let l1 = i32::from(left_at(left, 2));
     let l2 = i32::from(left_at(left, 1));
-    let d = |x: usize, y: usize, v: i32| {
-        wr_u16(dst, dst_at(dst, stride, x, y), v as u16);
+    let mut d = |x: usize, y: usize, v: i32| {
+        wr_u16(dst, dst_at(stride, x, y), v as u16);
     };
     d(0, 3, (l0 + l1 * 2 + l2 + 2) >> 2);
     d(0, 2, (tl + l0 * 2 + l1 + 2) >> 2);
@@ -866,8 +866,8 @@ macro_rules! def_vert_right {
             }
             for j in 0..half {
                 for x in 0..size {
-                    wr_u16(dst, dst_at(dst, stride, x, j * 2), ve[half - 1 - j + x]);
-                    wr_u16(dst, dst_at(dst, stride, x, j * 2 + 1), vo[half - 1 - j + x]);
+                    wr_u16(dst, dst_at(stride, x, j * 2), ve[half - 1 - j + x]);
+                    wr_u16(dst, dst_at(stride, x, j * 2 + 1), vo[half - 1 - j + x]);
                 }
             }
         }
@@ -889,8 +889,8 @@ pub fn hor_down_4x4(dst: &mut [u8], stride: usize, left: &[u8], top: &[u8]) {
     let a0 = i32::from(top_at(top, 0));
     let a1 = i32::from(top_at(top, 1));
     let a2 = i32::from(top_at(top, 2));
-    let d = |x: usize, y: usize, v: i32| {
-        wr_u16(dst, dst_at(dst, stride, x, y), v as u16);
+    let mut d = |x: usize, y: usize, v: i32| {
+        wr_u16(dst, dst_at(stride, x, y), v as u16);
     };
     d(2, 0, (tl + a0 * 2 + a1 + 2) >> 2);
     d(3, 0, (a0 + a1 * 2 + a2 + 2) >> 2);
@@ -948,7 +948,7 @@ macro_rules! def_hor_down {
                 >> 2) as u16;
             for j in 0..size {
                 for x in 0..size {
-                    wr_u16(dst, dst_at(dst, stride, x, j), v[size * 2 - 2 - j * 2 + x]);
+                    wr_u16(dst, dst_at(stride, x, j), v[size * 2 - 2 - j * 2 + x]);
                 }
             }
         }
@@ -964,8 +964,8 @@ def_hor_down!(hor_down_32x32, 32);
 pub fn vert_left_4x4(dst: &mut [u8], stride: usize, _left: &[u8], top: &[u8]) {
     let a: [i32; 7] = std::array::from_fn(|i| i32::from(top_at(top, i as isize)));
     let (a0, a1, a2, a3, a4, a5, a6) = (a[0], a[1], a[2], a[3], a[4], a[5], a[6]);
-    let d = |x: usize, y: usize, v: i32| {
-        wr_u16(dst, dst_at(dst, stride, x, y), v as u16);
+    let mut d = |x: usize, y: usize, v: i32| {
+        wr_u16(dst, dst_at(stride, x, y), v as u16);
     };
     d(0, 0, (a0 + a1 + 1) >> 1);
     d(0, 1, (a0 + a1 * 2 + a2 + 2) >> 2);
@@ -1014,12 +1014,12 @@ macro_rules! def_vert_left {
             let last = top_at(top, size as isize - 1);
             for j in 0..size / 2 {
                 for x in 0..size - j - 1 {
-                    wr_u16(dst, dst_at(dst, stride, x, j * 2), ve[j + x]);
-                    wr_u16(dst, dst_at(dst, stride, x, j * 2 + 1), vo[j + x]);
+                    wr_u16(dst, dst_at(stride, x, j * 2), ve[j + x]);
+                    wr_u16(dst, dst_at(stride, x, j * 2 + 1), vo[j + x]);
                 }
                 for x in size - j - 1..size {
-                    wr_u16(dst, dst_at(dst, stride, x, j * 2), last);
-                    wr_u16(dst, dst_at(dst, stride, x, j * 2 + 1), last);
+                    wr_u16(dst, dst_at(stride, x, j * 2), last);
+                    wr_u16(dst, dst_at(stride, x, j * 2 + 1), last);
                 }
             }
         }
@@ -1037,8 +1037,8 @@ pub fn hor_up_4x4(dst: &mut [u8], stride: usize, left: &[u8], _top: &[u8]) {
     let l1 = i32::from(left_at(left, 1));
     let l2 = i32::from(left_at(left, 2));
     let l3 = i32::from(left_at(left, 3));
-    let d = |x: usize, y: usize, v: i32| {
-        wr_u16(dst, dst_at(dst, stride, x, y), v as u16);
+    let mut d = |x: usize, y: usize, v: i32| {
+        wr_u16(dst, dst_at(stride, x, y), v as u16);
     };
     d(0, 0, (l0 + l1 + 1) >> 1);
     d(1, 0, (l0 + l1 * 2 + l2 + 2) >> 2);
@@ -1083,17 +1083,17 @@ macro_rules! def_hor_up {
                 >> 2) as u16;
             for j in 0..size / 2 {
                 for x in 0..size {
-                    wr_u16(dst, dst_at(dst, stride, x, j), v[j * 2 + x]);
+                    wr_u16(dst, dst_at(stride, x, j), v[j * 2 + x]);
                 }
             }
             let last = left_at(left, size - 1);
             for j in size / 2..size {
                 let n = size * 2 - 2 - j * 2;
                 for x in 0..n {
-                    wr_u16(dst, dst_at(dst, stride, x, j), v[j * 2 + x]);
+                    wr_u16(dst, dst_at(stride, x, j), v[j * 2 + x]);
                 }
                 for x in n..size {
-                    wr_u16(dst, dst_at(dst, stride, x, j), last);
+                    wr_u16(dst, dst_at(stride, x, j), last);
                 }
             }
         }
@@ -1497,262 +1497,240 @@ fn iadst16_1d(inp: &[i32], out: &mut [i32], _pass: usize) {
 
 fn idct32_1d(inp: &[i32], out: &mut [i32], _pass: usize) {
     let i = |x: usize| -> i64 { i64::from(inp[x]) };
-    let mut t0a = ((i(0) + i(16)) as u64).wrapping_mul(11585).wrapping_add(1 << 13) as i64 >> 14;
-    let mut t1a = ((i(0) - i(16)) as u64).wrapping_mul(11585).wrapping_add(1 << 13) as i64 >> 14;
-    let mut t2a = ((i(8) as u64).wrapping_mul(6270).wrapping_sub((i(24) as u64).wrapping_mul(15137)))
-        .wrapping_add(1 << 13) as i64 >> 14;
-    let mut t3a = ((i(8) as u64).wrapping_mul(15137).wrapping_add((i(24) as u64).wrapping_mul(6270)))
-        .wrapping_add(1 << 13) as i64 >> 14;
-    let mut t4a = ((i(4) as u64).wrapping_mul(3196).wrapping_sub((i(28) as u64).wrapping_mul(16069)))
-        .wrapping_add(1 << 13) as i64 >> 14;
-    let mut t7a = ((i(4) as u64).wrapping_mul(16069).wrapping_add((i(28) as u64).wrapping_mul(3196)))
-        .wrapping_add(1 << 13) as i64 >> 14;
-    let mut t5a = ((i(20) as u64).wrapping_mul(13623).wrapping_sub((i(12) as u64).wrapping_mul(9102)))
-        .wrapping_add(1 << 13) as i64 >> 14;
-    let mut t6a = ((i(20) as u64).wrapping_mul(9102).wrapping_add((i(12) as u64).wrapping_mul(13623)))
-        .wrapping_add(1 << 13) as i64 >> 14;
-    let mut t8a = ((i(2) as u64).wrapping_mul(1606).wrapping_sub((i(30) as u64).wrapping_mul(16305)))
-        .wrapping_add(1 << 13) as i64 >> 14;
-    let mut t15a = ((i(2) as u64).wrapping_mul(16305).wrapping_add((i(30) as u64).wrapping_mul(1606)))
-        .wrapping_add(1 << 13) as i64 >> 14;
-    let mut t9a = ((i(18) as u64).wrapping_mul(12665).wrapping_sub((i(14) as u64).wrapping_mul(10394)))
-        .wrapping_add(1 << 13) as i64 >> 14;
-    let mut t14a = ((i(18) as u64).wrapping_mul(10394).wrapping_add((i(14) as u64).wrapping_mul(12665)))
-        .wrapping_add(1 << 13) as i64 >> 14;
-    let mut t10a = ((i(10) as u64).wrapping_mul(7723).wrapping_sub((i(22) as u64).wrapping_mul(14449)))
-        .wrapping_add(1 << 13) as i64 >> 14;
-    let mut t13a = ((i(10) as u64).wrapping_mul(14449).wrapping_add((i(22) as u64).wrapping_mul(7723)))
-        .wrapping_add(1 << 13) as i64 >> 14;
-    let mut t11a = ((i(26) as u64).wrapping_mul(15679).wrapping_sub((i(6) as u64).wrapping_mul(4756)))
-        .wrapping_add(1 << 13) as i64 >> 14;
-    let mut t12a = ((i(26) as u64).wrapping_mul(4756).wrapping_add((i(6) as u64).wrapping_mul(15679)))
-        .wrapping_add(1 << 13) as i64 >> 14;
-    let mut t16a = ((i(1) as u64).wrapping_mul(804).wrapping_sub((i(31) as u64).wrapping_mul(16364)))
-        .wrapping_add(1 << 13) as i64 >> 14;
-    let mut t31a = ((i(1) as u64).wrapping_mul(16364).wrapping_add((i(31) as u64).wrapping_mul(804)))
-        .wrapping_add(1 << 13) as i64 >> 14;
-    let mut t17a = ((i(17) as u64).wrapping_mul(12140).wrapping_sub((i(15) as u64).wrapping_mul(11003)))
-        .wrapping_add(1 << 13) as i64 >> 14;
-    let mut t30a = ((i(17) as u64).wrapping_mul(11003).wrapping_add((i(15) as u64).wrapping_mul(12140)))
-        .wrapping_add(1 << 13) as i64 >> 14;
-    let mut t18a = ((i(9) as u64).wrapping_mul(7005).wrapping_sub((i(23) as u64).wrapping_mul(14811)))
-        .wrapping_add(1 << 13) as i64 >> 14;
-    let mut t29a = ((i(9) as u64).wrapping_mul(14811).wrapping_add((i(23) as u64).wrapping_mul(7005)))
-        .wrapping_add(1 << 13) as i64 >> 14;
-    let mut t19a = ((i(25) as u64).wrapping_mul(15426).wrapping_sub((i(7) as u64).wrapping_mul(5520)))
-        .wrapping_add(1 << 13) as i64 >> 14;
-    let mut t28a = ((i(25) as u64).wrapping_mul(5520).wrapping_add((i(7) as u64).wrapping_mul(15426)))
-        .wrapping_add(1 << 13) as i64 >> 14;
-    let mut t20a = ((i(5) as u64).wrapping_mul(3981).wrapping_sub((i(27) as u64).wrapping_mul(15893)))
-        .wrapping_add(1 << 13) as i64 >> 14;
-    let mut t27a = ((i(5) as u64).wrapping_mul(15893).wrapping_add((i(27) as u64).wrapping_mul(3981)))
-        .wrapping_add(1 << 13) as i64 >> 14;
-    let mut t21a = ((i(21) as u64).wrapping_mul(14053).wrapping_sub((i(11) as u64).wrapping_mul(8423)))
-        .wrapping_add(1 << 13) as i64 >> 14;
-    let mut t26a = ((i(21) as u64).wrapping_mul(8423).wrapping_add((i(11) as u64).wrapping_mul(14053)))
-        .wrapping_add(1 << 13) as i64 >> 14;
-    let mut t22a = ((i(13) as u64).wrapping_mul(9760).wrapping_sub((i(19) as u64).wrapping_mul(13160)))
-        .wrapping_add(1 << 13) as i64 >> 14;
-    let mut t25a = ((i(13) as u64).wrapping_mul(13160).wrapping_add((i(19) as u64).wrapping_mul(9760)))
-        .wrapping_add(1 << 13) as i64 >> 14;
-    let mut t23a = ((i(29) as u64).wrapping_mul(16207).wrapping_sub((i(3) as u64).wrapping_mul(2404)))
-        .wrapping_add(1 << 13) as i64 >> 14;
-    let mut t24a = ((i(29) as u64).wrapping_mul(2404).wrapping_add((i(3) as u64).wrapping_mul(16207)))
-        .wrapping_add(1 << 13) as i64 >> 14;
+    let mut t0a: i64;
+    let mut t1a: i64;
+    let mut t2a: i64;
+    let mut t3a: i64;
+    let mut t4a: i64;
+    let mut t5a: i64;
+    let mut t6a: i64;
+    let mut t7a: i64;
+    let mut t8a: i64;
+    let mut t9a: i64;
+    let mut t10a: i64;
+    let mut t11a: i64;
+    let mut t12a: i64;
+    let mut t13a: i64;
+    let mut t14a: i64;
+    let mut t15a: i64;
+    let mut t16a: i64;
+    let mut t17a: i64;
+    let mut t18a: i64;
+    let mut t19a: i64;
+    let mut t20a: i64;
+    let mut t21a: i64;
+    let mut t22a: i64;
+    let mut t23a: i64;
+    let mut t24a: i64;
+    let mut t25a: i64;
+    let mut t26a: i64;
+    let mut t27a: i64;
+    let mut t28a: i64;
+    let mut t29a: i64;
+    let mut t30a: i64;
+    let mut t31a: i64;
 
-    let mut t0 = t0a + t3a;
-    let mut t1 = t1a + t2a;
-    let mut t2 = t1a - t2a;
-    let mut t3 = t0a - t3a;
-    let mut t4 = t4a + t5a;
-    let mut t5 = t4a - t5a;
-    let mut t6 = t7a - t6a;
-    let mut t7 = t7a + t6a;
-    let mut t8 = t8a + t9a;
-    let mut t9 = t8a - t9a;
-    let mut t10 = t11a - t10a;
-    let mut t11 = t11a + t10a;
-    let mut t12 = t12a + t13a;
-    let mut t13 = t12a - t13a;
-    let mut t14 = t15a - t14a;
-    let mut t15 = t15a + t14a;
-    let mut t16 = t16a + t17a;
-    let mut t17 = t16a - t17a;
-    let mut t18 = t19a - t18a;
-    let mut t19 = t19a + t18a;
-    let mut t20 = t20a + t21a;
-    let mut t21 = t20a - t21a;
-    let mut t22 = t23a - t22a;
-    let mut t23 = t23a + t22a;
-    let mut t24 = t24a + t25a;
-    let mut t25 = t24a - t25a;
-    let mut t26 = t27a - t26a;
-    let mut t27 = t27a + t26a;
-    let mut t28 = t28a + t29a;
-    let mut t29 = t28a - t29a;
-    let mut t30 = t31a - t30a;
-    let mut t31 = t31a + t30a;
+    t0a = r14(dm(da(i(0), i(16)), 11585));
+    t1a = r14(dm(ds(i(0), i(16)), 11585));
+    t2a = r14(ds(dm(i(8), 6270), dm(i(24), 15137)));
+    t3a = r14(da(dm(i(8), 15137), dm(i(24), 6270)));
+    t4a = r14(ds(dm(i(4), 3196), dm(i(28), 16069)));
+    t7a = r14(da(dm(i(4), 16069), dm(i(28), 3196)));
+    t5a = r14(ds(dm(i(20), 13623), dm(i(12), 9102)));
+    t6a = r14(da(dm(i(20), 9102), dm(i(12), 13623)));
+    t8a = r14(ds(dm(i(2), 1606), dm(i(30), 16305)));
+    t15a = r14(da(dm(i(2), 16305), dm(i(30), 1606)));
+    t9a = r14(ds(dm(i(18), 12665), dm(i(14), 10394)));
+    t14a = r14(da(dm(i(18), 10394), dm(i(14), 12665)));
+    t10a = r14(ds(dm(i(10), 7723), dm(i(22), 14449)));
+    t13a = r14(da(dm(i(10), 14449), dm(i(22), 7723)));
+    t11a = r14(ds(dm(i(26), 15679), dm(i(6), 4756)));
+    t12a = r14(da(dm(i(26), 4756), dm(i(6), 15679)));
+    t16a = r14(ds(dm(i(1), 804), dm(i(31), 16364)));
+    t31a = r14(da(dm(i(1), 16364), dm(i(31), 804)));
+    t17a = r14(ds(dm(i(17), 12140), dm(i(15), 11003)));
+    t30a = r14(da(dm(i(17), 11003), dm(i(15), 12140)));
+    t18a = r14(ds(dm(i(9), 7005), dm(i(23), 14811)));
+    t29a = r14(da(dm(i(9), 14811), dm(i(23), 7005)));
+    t19a = r14(ds(dm(i(25), 15426), dm(i(7), 5520)));
+    t28a = r14(da(dm(i(25), 5520), dm(i(7), 15426)));
+    t20a = r14(ds(dm(i(5), 3981), dm(i(27), 15893)));
+    t27a = r14(da(dm(i(5), 15893), dm(i(27), 3981)));
+    t21a = r14(ds(dm(i(21), 14053), dm(i(11), 8423)));
+    t26a = r14(da(dm(i(21), 8423), dm(i(11), 14053)));
+    t22a = r14(ds(dm(i(13), 9760), dm(i(19), 13160)));
+    t25a = r14(da(dm(i(13), 13160), dm(i(19), 9760)));
+    t23a = r14(ds(dm(i(29), 16207), dm(i(3), 2404)));
+    t24a = r14(da(dm(i(29), 2404), dm(i(3), 16207)));
 
-    t5a = ((t6 - t5) as u64).wrapping_mul(11585).wrapping_add(1 << 13) as i64 >> 14;
-    t6a = ((t6 + t5) as u64).wrapping_mul(11585).wrapping_add(1 << 13) as i64 >> 14;
-    t9a = ((t14 as u64).wrapping_mul(6270).wrapping_sub((t9 as u64).wrapping_mul(15137)))
-        .wrapping_add(1 << 13) as i64 >> 14;
-    t14a = ((t14 as u64).wrapping_mul(15137).wrapping_add((t9 as u64).wrapping_mul(6270)))
-        .wrapping_add(1 << 13) as i64 >> 14;
-    t10a = (-((t13 as u64).wrapping_mul(15137).wrapping_add((t10 as u64).wrapping_mul(6270)))
-        as i64)
-        .wrapping_add(1 << 13) >> 14;
-    t13a = ((t13 as u64).wrapping_mul(6270).wrapping_sub((t10 as u64).wrapping_mul(15137)))
-        .wrapping_add(1 << 13) as i64 >> 14;
-    t17a = ((t30 as u64).wrapping_mul(3196).wrapping_sub((t17 as u64).wrapping_mul(16069)))
-        .wrapping_add(1 << 13) as i64 >> 14;
-    t30a = ((t30 as u64).wrapping_mul(16069).wrapping_add((t17 as u64).wrapping_mul(3196)))
-        .wrapping_add(1 << 13) as i64 >> 14;
-    t18a = (-((t29 as u64).wrapping_mul(16069).wrapping_add((t18 as u64).wrapping_mul(3196)))
-        as i64)
-        .wrapping_add(1 << 13) >> 14;
-    t29a = ((t29 as u64).wrapping_mul(3196).wrapping_sub((t18 as u64).wrapping_mul(16069)))
-        .wrapping_add(1 << 13) as i64 >> 14;
-    t21a = ((t26 as u64).wrapping_mul(13623).wrapping_sub((t21 as u64).wrapping_mul(9102)))
-        .wrapping_add(1 << 13) as i64 >> 14;
-    t26a = ((t26 as u64).wrapping_mul(9102).wrapping_add((t21 as u64).wrapping_mul(13623)))
-        .wrapping_add(1 << 13) as i64 >> 14;
-    t22a = (-((t25 as u64).wrapping_mul(9102).wrapping_add((t22 as u64).wrapping_mul(13623)))
-        as i64)
-        .wrapping_add(1 << 13) >> 14;
-    t25a = ((t25 as u64).wrapping_mul(13623).wrapping_sub((t22 as u64).wrapping_mul(9102)))
-        .wrapping_add(1 << 13) as i64 >> 14;
+    let mut t0 = da(t0a, t3a);
+    let mut t1 = da(t1a, t2a);
+    let mut t2 = ds(t1a, t2a);
+    let mut t3 = ds(t0a, t3a);
+    let mut t4 = da(t4a, t5a);
+    let mut t5 = ds(t4a, t5a);
+    let mut t6 = ds(t7a, t6a);
+    let mut t7 = da(t7a, t6a);
+    let mut t8 = da(t8a, t9a);
+    let mut t9 = ds(t8a, t9a);
+    let mut t10 = ds(t11a, t10a);
+    let mut t11 = da(t11a, t10a);
+    let mut t12 = da(t12a, t13a);
+    let mut t13 = ds(t12a, t13a);
+    let mut t14 = ds(t15a, t14a);
+    let mut t15 = da(t15a, t14a);
+    let mut t16 = da(t16a, t17a);
+    let mut t17 = ds(t16a, t17a);
+    let mut t18 = ds(t19a, t18a);
+    let mut t19 = da(t19a, t18a);
+    let mut t20 = da(t20a, t21a);
+    let mut t21 = ds(t20a, t21a);
+    let mut t22 = ds(t23a, t22a);
+    let mut t23 = da(t23a, t22a);
+    let mut t24 = da(t24a, t25a);
+    let mut t25 = ds(t24a, t25a);
+    let mut t26 = ds(t27a, t26a);
+    let mut t27 = da(t27a, t26a);
+    let mut t28 = da(t28a, t29a);
+    let mut t29 = ds(t28a, t29a);
+    let mut t30 = ds(t31a, t30a);
+    let mut t31 = da(t31a, t30a);
 
-    t0a = t0 + t7;
-    t1a = t1 + t6a;
-    t2a = t2 + t5a;
-    t3a = t3 + t4;
-    t4a = t3 - t4;
-    t5 = t2 - t5a;
-    t6 = t1 - t6a;
-    t7a = t0 - t7;
-    t8a = t8 + t11;
-    t9 = t9a + t10a;
-    t10 = t9a - t10a;
-    t11a = t8 - t11;
-    t12a = t15 - t12;
-    t13 = t14a - t13a;
-    t14 = t14a + t13a;
-    t15a = t15 + t12;
-    t16a = t16 + t19;
-    t17 = t17a + t18a;
-    t18 = t17a - t18a;
-    t19a = t16 - t19;
-    t20a = t23 - t20;
-    t21 = t22a - t21a;
-    t22 = t22a + t21a;
-    t23a = t23 + t20;
-    t24a = t24 + t27;
-    t25 = t25a + t26a;
-    t26 = t25a - t26a;
-    t27a = t24 - t27;
-    t28a = t31 - t28;
-    t29 = t30a - t29a;
-    t30 = t30a + t29a;
-    t31a = t31 + t28;
+    t5a = r14(dm(ds(t6, t5), 11585));
+    t6a = r14(dm(da(t6, t5), 11585));
+    t9a = r14(ds(dm(t14, 6270), dm(t9, 15137)));
+    t14a = r14(da(dm(t14, 15137), dm(t9, 6270)));
+    t10a = r14(dn(da(dm(t13, 15137), dm(t10, 6270))));
+    t13a = r14(ds(dm(t13, 6270), dm(t10, 15137)));
+    t17a = r14(ds(dm(t30, 3196), dm(t17, 16069)));
+    t30a = r14(da(dm(t30, 16069), dm(t17, 3196)));
+    t18a = r14(dn(da(dm(t29, 16069), dm(t18, 3196))));
+    t29a = r14(ds(dm(t29, 3196), dm(t18, 16069)));
+    t21a = r14(ds(dm(t26, 13623), dm(t21, 9102)));
+    t26a = r14(da(dm(t26, 9102), dm(t21, 13623)));
+    t22a = r14(dn(da(dm(t25, 9102), dm(t22, 13623))));
+    t25a = r14(ds(dm(t25, 13623), dm(t22, 9102)));
 
-    t10a = ((t13 - t10) as u64).wrapping_mul(11585).wrapping_add(1 << 13) as i64 >> 14;
-    t13a = ((t13 + t10) as u64).wrapping_mul(11585).wrapping_add(1 << 13) as i64 >> 14;
-    t11 = ((t12a - t11a) as u64).wrapping_mul(11585).wrapping_add(1 << 13) as i64 >> 14;
-    t12 = ((t12a + t11a) as u64).wrapping_mul(11585).wrapping_add(1 << 13) as i64 >> 14;
-    t18a = ((t29 as u64).wrapping_mul(6270).wrapping_sub((t18 as u64).wrapping_mul(15137)))
-        .wrapping_add(1 << 13) as i64 >> 14;
-    t29a = ((t29 as u64).wrapping_mul(15137).wrapping_add((t18 as u64).wrapping_mul(6270)))
-        .wrapping_add(1 << 13) as i64 >> 14;
-    t19 = ((t28a as u64).wrapping_mul(6270).wrapping_sub((t19a as u64).wrapping_mul(15137)))
-        .wrapping_add(1 << 13) as i64 >> 14;
-    t28 = ((t28a as u64).wrapping_mul(15137).wrapping_add((t19a as u64).wrapping_mul(6270)))
-        .wrapping_add(1 << 13) as i64 >> 14;
-    t20 = (-((t27a as u64).wrapping_mul(15137).wrapping_add((t20a as u64).wrapping_mul(6270)))
-        as i64)
-        .wrapping_add(1 << 13) >> 14;
-    t27 = ((t27a as u64).wrapping_mul(6270).wrapping_sub((t20a as u64).wrapping_mul(15137)))
-        .wrapping_add(1 << 13) as i64 >> 14;
-    t21a = (-((t26 as u64).wrapping_mul(15137).wrapping_add((t21 as u64).wrapping_mul(6270)))
-        as i64)
-        .wrapping_add(1 << 13) >> 14;
-    t26a = ((t26 as u64).wrapping_mul(6270).wrapping_sub((t21 as u64).wrapping_mul(15137)))
-        .wrapping_add(1 << 13) as i64 >> 14;
+    t0a = da(t0, t7);
+    t1a = da(t1, t6a);
+    t2a = da(t2, t5a);
+    t3a = da(t3, t4);
+    t4a = ds(t3, t4);
+    t5 = ds(t2, t5a);
+    t6 = ds(t1, t6a);
+    t7a = ds(t0, t7);
+    t8a = da(t8, t11);
+    t9 = da(t9a, t10a);
+    t10 = ds(t9a, t10a);
+    t11a = ds(t8, t11);
+    t12a = ds(t15, t12);
+    t13 = ds(t14a, t13a);
+    t14 = da(t14a, t13a);
+    t15a = da(t15, t12);
+    t16a = da(t16, t19);
+    t17 = da(t17a, t18a);
+    t18 = ds(t17a, t18a);
+    t19a = ds(t16, t19);
+    t20a = ds(t23, t20);
+    t21 = ds(t22a, t21a);
+    t22 = da(t22a, t21a);
+    t23a = da(t23, t20);
+    t24a = da(t24, t27);
+    t25 = da(t25a, t26a);
+    t26 = ds(t25a, t26a);
+    t27a = ds(t24, t27);
+    t28a = ds(t31, t28);
+    t29 = ds(t30a, t29a);
+    t30 = da(t30a, t29a);
+    t31a = da(t31, t28);
 
-    t0 = t0a + t15a;
-    t1 = t1a + t14;
-    t2 = t2a + t13a;
-    t3 = t3a + t12;
-    t4 = t4a + t11;
-    t5a = t5 + t10a;
-    t6a = t6 + t9;
-    t7 = t7a + t8a;
-    t8 = t7a - t8a;
-    t9a = t6 - t9;
-    t10 = t5 - t10a;
-    t11a = t4a - t11;
-    t12a = t3a - t12;
-    t13 = t2a - t13a;
-    t14a = t1a - t14;
-    t15 = t0a - t15a;
-    t16 = t16a + t23a;
-    t17a = t17 + t22;
-    t18 = t18a + t21a;
-    t19a = t19 + t20;
-    t20a = t19 - t20;
-    t21 = t18a - t21a;
-    t22a = t17 - t22;
-    t23 = t16a - t23a;
-    t24 = t31a - t24a;
-    t25a = t30 - t25;
-    t26 = t29a - t26a;
-    t27a = t28 - t27;
-    t28a = t28 + t27;
-    t29 = t29a + t26a;
-    t30a = t30 + t25;
-    t31 = t31a + t24a;
+    t10a = r14(dm(ds(t13, t10), 11585));
+    t13a = r14(dm(da(t13, t10), 11585));
+    t11 = r14(dm(ds(t12a, t11a), 11585));
+    t12 = r14(dm(da(t12a, t11a), 11585));
+    t18a = r14(ds(dm(t29, 6270), dm(t18, 15137)));
+    t29a = r14(da(dm(t29, 15137), dm(t18, 6270)));
+    t19 = r14(ds(dm(t28a, 6270), dm(t19a, 15137)));
+    t28 = r14(da(dm(t28a, 15137), dm(t19a, 6270)));
+    t20 = r14(dn(da(dm(t27a, 15137), dm(t20a, 6270))));
+    t27 = r14(ds(dm(t27a, 6270), dm(t20a, 15137)));
+    t21a = r14(dn(da(dm(t26, 15137), dm(t21, 6270))));
+    t26a = r14(ds(dm(t26, 6270), dm(t21, 15137)));
 
-    t20 = ((t27a - t20a) as u64).wrapping_mul(11585).wrapping_add(1 << 13) as i64 >> 14;
-    t27 = ((t27a + t20a) as u64).wrapping_mul(11585).wrapping_add(1 << 13) as i64 >> 14;
-    t21a = ((t26 - t21) as u64).wrapping_mul(11585).wrapping_add(1 << 13) as i64 >> 14;
-    t26a = ((t26 + t21) as u64).wrapping_mul(11585).wrapping_add(1 << 13) as i64 >> 14;
-    t22 = ((t25a - t22a) as u64).wrapping_mul(11585).wrapping_add(1 << 13) as i64 >> 14;
-    t25 = ((t25a + t22a) as u64).wrapping_mul(11585).wrapping_add(1 << 13) as i64 >> 14;
-    t23a = ((t24 - t23) as u64).wrapping_mul(11585).wrapping_add(1 << 13) as i64 >> 14;
-    t24a = ((t24 + t23) as u64).wrapping_mul(11585).wrapping_add(1 << 13) as i64 >> 14;
+    t0 = da(t0a, t15a);
+    t1 = da(t1a, t14);
+    t2 = da(t2a, t13a);
+    t3 = da(t3a, t12);
+    t4 = da(t4a, t11);
+    t5a = da(t5, t10a);
+    t6a = da(t6, t9);
+    t7 = da(t7a, t8a);
+    t8 = ds(t7a, t8a);
+    t9a = ds(t6, t9);
+    t10 = ds(t5, t10a);
+    t11a = ds(t4a, t11);
+    t12a = ds(t3a, t12);
+    t13 = ds(t2a, t13a);
+    t14a = ds(t1a, t14);
+    t15 = ds(t0a, t15a);
+    t16 = da(t16a, t23a);
+    t17a = da(t17, t22);
+    t18 = da(t18a, t21a);
+    t19a = da(t19, t20);
+    t20a = ds(t19, t20);
+    t21 = ds(t18a, t21a);
+    t22a = ds(t17, t22);
+    t23 = ds(t16a, t23a);
+    t24 = ds(t31a, t24a);
+    t25a = ds(t30, t25);
+    t26 = ds(t29a, t26a);
+    t27a = ds(t28, t27);
+    t28a = da(t28, t27);
+    t29 = da(t29a, t26a);
+    t30a = da(t30, t25);
+    t31 = da(t31a, t24a);
 
-    out[0] = (t0 + t31) as i32;
-    out[1] = (t1 + t30a) as i32;
-    out[2] = (t2 + t29) as i32;
-    out[3] = (t3 + t28a) as i32;
-    out[4] = (t4 + t27) as i32;
-    out[5] = (t5a + t26a) as i32;
-    out[6] = (t6a + t25) as i32;
-    out[7] = (t7 + t24a) as i32;
-    out[8] = (t8 + t23a) as i32;
-    out[9] = (t9a + t22) as i32;
-    out[10] = (t10 + t21a) as i32;
-    out[11] = (t11a + t20) as i32;
-    out[12] = (t12a + t19a) as i32;
-    out[13] = (t13 + t18) as i32;
-    out[14] = (t14a + t17a) as i32;
-    out[15] = (t15 + t16) as i32;
-    out[16] = (t15 - t16) as i32;
-    out[17] = (t14a - t17a) as i32;
-    out[18] = (t13 - t18) as i32;
-    out[19] = (t12a - t19a) as i32;
-    out[20] = (t11a - t20) as i32;
-    out[21] = (t10 - t21a) as i32;
-    out[22] = (t9a - t22) as i32;
-    out[23] = (t8 - t23a) as i32;
-    out[24] = (t7 - t24a) as i32;
-    out[25] = (t6a - t25) as i32;
-    out[26] = (t5a - t26a) as i32;
-    out[27] = (t4 - t27) as i32;
-    out[28] = (t3 - t28a) as i32;
-    out[29] = (t2 - t29) as i32;
-    out[30] = (t1 - t30a) as i32;
-    out[31] = (t0 - t31) as i32;
+    t20 = r14(dm(ds(t27a, t20a), 11585));
+    t27 = r14(dm(da(t27a, t20a), 11585));
+    t21a = r14(dm(ds(t26, t21), 11585));
+    t26a = r14(dm(da(t26, t21), 11585));
+    t22 = r14(dm(ds(t25a, t22a), 11585));
+    t25 = r14(dm(da(t25a, t22a), 11585));
+    t23a = r14(dm(ds(t24, t23), 11585));
+    t24a = r14(dm(da(t24, t23), 11585));
+
+    out[0] = da(t0, t31) as i32;
+    out[1] = da(t1, t30a) as i32;
+    out[2] = da(t2, t29) as i32;
+    out[3] = da(t3, t28a) as i32;
+    out[4] = da(t4, t27) as i32;
+    out[5] = da(t5a, t26a) as i32;
+    out[6] = da(t6a, t25) as i32;
+    out[7] = da(t7, t24a) as i32;
+    out[8] = da(t8, t23a) as i32;
+    out[9] = da(t9a, t22) as i32;
+    out[10] = da(t10, t21a) as i32;
+    out[11] = da(t11a, t20) as i32;
+    out[12] = da(t12a, t19a) as i32;
+    out[13] = da(t13, t18) as i32;
+    out[14] = da(t14a, t17a) as i32;
+    out[15] = da(t15, t16) as i32;
+    out[16] = ds(t15, t16) as i32;
+    out[17] = ds(t14a, t17a) as i32;
+    out[18] = ds(t13, t18) as i32;
+    out[19] = ds(t12a, t19a) as i32;
+    out[20] = ds(t11a, t20) as i32;
+    out[21] = ds(t10, t21a) as i32;
+    out[22] = ds(t9a, t22) as i32;
+    out[23] = ds(t8, t23a) as i32;
+    out[24] = ds(t7, t24a) as i32;
+    out[25] = ds(t6a, t25) as i32;
+    out[26] = ds(t5a, t26a) as i32;
+    out[27] = ds(t4, t27) as i32;
+    out[28] = ds(t3, t28a) as i32;
+    out[29] = ds(t2, t29) as i32;
+    out[30] = ds(t1, t30a) as i32;
+    out[31] = ds(t0, t31) as i32;
 }
 
 fn iwht4_1d(inp: &[i32], out: &mut [i32], pass: usize) {

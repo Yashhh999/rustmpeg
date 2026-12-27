@@ -1871,3 +1871,181 @@ pub fn ff_h264dsp_init(c: &mut H264DSPContext, bit_depth: i32, chroma_format_idc
     c.loop_filter_strength = None;
     c.startcode_find_candidate = ff_startcode_find_candidate_c;
 }
+
+// ============================================================================
+// unit tests
+// ============================================================================
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clip_helpers() {
+        // av_clip_uint8
+        assert_eq!(av_clip_uint8(-1000), 0);
+        assert_eq!(av_clip_uint8(-1), 0);
+        assert_eq!(av_clip_uint8(0), 0);
+        assert_eq!(av_clip_uint8(127), 127);
+        assert_eq!(av_clip_uint8(255), 255);
+        assert_eq!(av_clip_uint8(256), 255);
+        assert_eq!(av_clip_uint8(1000), 255);
+        // av_clip_uintp2(a, 10)
+        assert_eq!(av_clip_uintp2(-1, 10), 0);
+        assert_eq!(av_clip_uintp2(0, 10), 0);
+        assert_eq!(av_clip_uintp2(1023, 10), 1023);
+        assert_eq!(av_clip_uintp2(1024, 10), 0);
+        assert_eq!(av_clip_uintp2(-1000, 10), 0);
+        // clip_pixel per depth
+        assert_eq!(clip_pixel::<8>(300), 255);
+        assert_eq!(clip_pixel::<10>(1024), 0);
+        assert_eq!(clip_pixel::<14>(16384), 0);
+        assert_eq!(clip_pixel::<14>(16383), 16383);
+    }
+
+    #[test]
+    fn context_wiring() {
+        // 8-bit / 420
+        let mut c = H264DSPContext::default();
+        ff_h264dsp_init(&mut c, 8, 1);
+        assert!(c.idct_add == ff_h264_idct_add_8_c as H264IdctFunc);
+        assert!(c.idct8_add == ff_h264_idct8_add_8_c as H264IdctFunc);
+        assert!(c.idct_add16 == ff_h264_idct_add16_8_c as H264IdctCompFunc);
+        assert!(c.idct_add8 == ff_h264_idct_add8_8_c as H264IdctComp2Func);
+        assert!(c.luma_dc_dequant_idct == ff_h264_luma_dc_dequant_idct_8_c as H264LumaDcDequantFunc);
+        assert!(c.chroma_dc_dequant_idct == ff_h264_chroma_dc_dequant_idct_8_c as H264ChromaDcDequantFunc);
+        assert!(c.add_pixels4_clear == ff_h264_add_pixels4_8_c as H264AddPixelsFunc);
+        assert!(c.startcode_find_candidate == ff_startcode_find_candidate_c);
+        assert!(c.loop_filter_strength.is_none());
+        // 10-bit / 422
+        let mut c = H264DSPContext::default();
+        ff_h264dsp_init(&mut c, 10, 2);
+        assert!(c.idct_add == ff_h264_idct_add_10_c as H264IdctFunc);
+        assert!(c.idct_add8 == ff_h264_idct_add8_422_10_c as H264IdctComp2Func);
+        assert!(c.chroma_dc_dequant_idct == ff_h264_chroma422_dc_dequant_idct_16_c as H264ChromaDcDequantFunc);
+        assert!(c.add_pixels4_clear == ff_h264_add_pixels4_16_c as H264AddPixelsFunc);
+        // 14-bit / 420
+        let mut c = H264DSPContext::default();
+        ff_h264dsp_init(&mut c, 14, 0);
+        assert!(c.idct_add == ff_h264_idct_add_14_c as H264IdctFunc);
+        assert!(c.idct_add8 == ff_h264_idct_add8_14_c as H264IdctComp2Func);
+        // invalid depth panics (av_assert0(bit_depth <= 8) in the default arm)
+        let mut c = H264DSPContext::default();
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            ff_h264dsp_init(&mut c, 15, 1);
+        }));
+        assert!(r.is_err(), "bit_depth 15 must panic");
+    }
+
+    /// `ff_h264_idct_add` on a DC-only block: every pixel += (D+32)>>6 and the
+    /// block is zeroed.
+    #[test]
+    fn idct_add_dc_only() {
+        for bd in [8u32, 10] {
+            let mut block = vec![0u8; 16 * cs(bd)];
+            // block[0] = 64
+            if bd == 8 {
+                block[..2].copy_from_slice(&64i16.to_ne_bytes());
+            } else {
+                block[..4].copy_from_slice(&64i32.to_ne_bytes());
+            }
+            let mut dst = vec![100u8; 3 * 16 + 4];
+            match bd {
+                8 => ff_h264_idct_add_8_c(&mut dst, &mut block, 16),
+                _ => ff_h264_idct_add_10_c(&mut dst, &mut block, 16),
+            }
+            assert!(dst.iter().all(|&v| v == 101), "bd={bd} dst not +1: {dst:?}");
+            assert!(block.iter().all(|&v| v == 0), "bd={bd} block not zeroed");
+        }
+    }
+
+    /// `ff_h264_idct8_add` on a DC-only block: every pixel += (D+32)>>6.
+    #[test]
+    fn idct8_add_dc_only() {
+        let mut block = vec![0u8; 64 * 2];
+        block[..2].copy_from_slice(&64i16.to_ne_bytes());
+        let mut dst = vec![100u8; 7 * 16 + 8];
+        ff_h264_idct8_add_8_c(&mut dst, &mut block, 16);
+        assert!(dst.iter().all(|&v| v == 101), "dst not +1: {dst:?}");
+        assert!(block.iter().all(|&v| v == 0));
+    }
+
+    /// `weight_h264_pixels16_8_c` with weight = 1<<log2_denom, offset = 0 is
+    /// the identity.
+    #[test]
+    fn weight_identity() {
+        let mut block = vec![0u8; 4 * 16 + 16];
+        for (i, v) in block.iter_mut().enumerate() {
+            *v = (i * 7) as u8;
+        }
+        let want = block.clone();
+        weight_h264_pixels16_8_c(&mut block, 16, 4, 4, 16, 0);
+        assert_eq!(block, want);
+    }
+
+    /// `ff_h264_add_pixels4_8_c` wraps (no clipping) and zeroes the source.
+    #[test]
+    fn add_pixels4_wrapping() {
+        let mut dst = vec![250u8; 3 * 8 + 4];
+        let mut src = vec![0u8; 16 * 2];
+        // src[0] = 10 -> dst[0] = 250 + 10 = 260 -> 4 (wrap)
+        src[..2].copy_from_slice(&10i16.to_ne_bytes());
+        ff_h264_add_pixels4_8_c(&mut dst, &mut src, 8);
+        assert_eq!(dst[0], 4);
+        assert!(src.iter().all(|&v| v == 0));
+    }
+
+    /// `ff_startcode_find_candidate_c` basic cases.
+    #[test]
+    fn startcode_cases() {
+        assert_eq!(ff_startcode_find_candidate_c(&[]), 0);
+        assert_eq!(ff_startcode_find_candidate_c(&[0]), 0);
+        assert_eq!(ff_startcode_find_candidate_c(&[1, 2, 0, 3]), 2);
+        assert_eq!(ff_startcode_find_candidate_c(&[0xff; 8]), 8);
+        assert_eq!(ff_startcode_find_candidate_c(&[0xff; 9]), 9);
+        assert_eq!(ff_startcode_find_candidate_c(&[0; 16]), 0);
+        let mut v = vec![0xff; 17];
+        v[16] = 0;
+        assert_eq!(ff_startcode_find_candidate_c(&v), 16);
+    }
+
+    /// `ff_h264_idct_add8_422` second-pass trap: it must process blocks
+    /// 20..23 / 36..39 (coefficients up to 639), not 16..19 / 32..35.
+    /// Set nnzc so only the second-pass block 36 is active and verify the
+    /// destination at `block_offset[40]` is written while `block_offset[36]`
+    /// (first-pass-only index) is not.
+    #[test]
+    fn idct_add8_422_second_pass_indices() {
+        let stride = 64usize;
+        let mut d0 = vec![0u8; 16 * stride + 64];
+        let mut d1 = vec![0u8; 16 * stride + 64];
+        // 640 coefficients, all zero except block 36 DC = 64.
+        let mut block = vec![0u8; 640 * 2];
+        block[36 * 16 * 2..36 * 16 * 2 + 2].copy_from_slice(&64i16.to_ne_bytes());
+        // block_offset[i] = i * 16 (byte offsets, distinct per block).
+        let block_offset: Vec<i32> = (0..48).map(|i| (i * 16) as i32).collect();
+        let mut nnzc = vec![0u8; 120];
+        // Only nnzc[scan8[40]] (= scan8[8] = 28) is set -> second pass, i=36,
+        // nnzc[scan8[i+4]] = nnzc[scan8[40]].
+        nnzc[SCAN8[40] as usize] = 1;
+        let mut dest: [&mut [u8]; 2] = [&mut d0, &mut d1];
+        ff_h264_idct_add8_422_8_c(&mut dest, &block_offset, &mut block, stride as isize, &nnzc);
+        // The write goes to dest[j-1] + block_offset[40] = block_offset[40] = 640.
+        // block 36 DC = 64 -> (64+32)>>6 = 1 added to the 4x4 block at 640.
+        let off = 40 * 16;
+        for y in 0..4 {
+            for x in 0..4 {
+                assert_eq!(d0[off + y * stride + x], 1, "second-pass block 36 not written");
+            }
+        }
+        // block_offset[36] = 576 must NOT have been written (first pass only
+        // covers 16..19 / 32..35, and nnzc there is 0).
+        for y in 0..4 {
+            for x in 0..4 {
+                assert_eq!(d0[36 * 16 + y * stride + x], 0, "first-pass index written");
+            }
+        }
+        // The transformed coefficients are zeroed.
+        assert!(block.iter().all(|&v| v == 0));
+    }
+}

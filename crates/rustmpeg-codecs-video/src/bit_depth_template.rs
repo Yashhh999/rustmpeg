@@ -100,8 +100,9 @@
 //!   `&[u8]` / `&mut [u8]` slices and **panic** on short buffers (C would
 //!   read/write out of bounds).
 //! * [`av_clip_uintp2`]'s `p` must be `0..=31` (C: `1U << p` is undefined
-//!   for `p >= 32`; Rust panics on shift overflow).  Upstream only ever
-//!   instantiates `p = BIT_DEPTH ∈ {9, 10, 12, 14, 16}`.
+//!   for `p >= 32`; Rust debug builds panic on the shift overflow, release
+//!   builds mask the shift count).  Upstream only ever instantiates
+//!   `p = BIT_DEPTH ∈ {9, 10, 12, 14, 16}`.
 //! * The `A`-variant alignment precondition is not enforced: Rust slices
 //!   carry no per-access alignment contract, and unaligned access is safe
 //!   and produces identical values on every Rust-supported platform.
@@ -255,12 +256,13 @@ pub const fn no_rnd_avg64(a: u64, b: u64) -> u64 {
 /// (`libavutil/common.h`): clip `a` to `[0, 2^p - 1]`.
 ///
 /// The C parameter is `int p`; Rust takes `u32` (bit depths are unsigned).
-/// `p` must be `0..=31` — C's `1U << p` is undefined for `p >= 32` and Rust
-/// panics on the shift overflow.
+/// `p` must be `0..=31` — C's `1U << p` is undefined for `p >= 32`.
 ///
 /// # Panics
 ///
-/// Panics if `p >= 32` (debug and release: `1u32 << p` is a shift overflow).
+/// Panics if `p >= 32` in debug builds (`1u32 << p` is a shift overflow).
+/// Release builds mask the shift count (`1u32 << (p & 31)`, x86 `shl`
+/// semantics), matching the C UB-to-defined fallback convention.
 #[must_use]
 #[inline]
 pub const fn av_clip_uintp2(a: i32, p: u32) -> u32 {

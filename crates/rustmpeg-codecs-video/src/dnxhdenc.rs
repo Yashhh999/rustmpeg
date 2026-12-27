@@ -1509,6 +1509,9 @@ fn dnxhd_get_blocks(
     let y_off = (((mb_y << 4) as isize) * ctx.m.linesize + (mb_x << (bs + 1)) as isize) as usize;
     let u_off =
         (((mb_y << 4) as isize) * ctx.m.uvlinesize + (mb_x << (bs + is_444)) as isize) as usize;
+    // Chroma block origin in *pixels* (the C pointer offset is in bytes and
+    // is `mb_x << (bs + is_444)`; divide by the 1- or 2-byte sample).
+    let uv_x = mb_x << (3 + is_444);
 
     let mut edge = false;
     let y_slice: &[u8];
@@ -1545,7 +1548,7 @@ fn dnxhd_get_blocks(
                 ctx.m.uvlinesize,
                 uvlinesize as i32,
                 16,
-                mb_x << 4,
+                uv_x,
                 mb_y << 4,
                 uv_w,
                 uv_h,
@@ -1557,7 +1560,7 @@ fn dnxhd_get_blocks(
                 ctx.m.uvlinesize,
                 uvlinesize as i32,
                 16,
-                mb_x << 4,
+                uv_x,
                 mb_y << 4,
                 uv_w,
                 uv_h,
@@ -1596,7 +1599,7 @@ fn dnxhd_get_blocks(
                 ctx.m.uvlinesize,
                 (uvlinesize / 2) as i32,
                 16,
-                mb_x << 4,
+                uv_x,
                 mb_y << 4,
                 uv_w,
                 uv_h,
@@ -1608,7 +1611,7 @@ fn dnxhd_get_blocks(
                 ctx.m.uvlinesize,
                 (uvlinesize / 2) as i32,
                 16,
-                mb_x << 4,
+                uv_x,
                 mb_y << 4,
                 uv_w,
                 uv_h,

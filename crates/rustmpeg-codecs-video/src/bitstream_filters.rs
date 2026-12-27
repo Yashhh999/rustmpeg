@@ -1606,75 +1606,87 @@ mod tests {
             ids("dts2pts"),
             Some(&[AV_CODEC_ID_H264, AV_CODEC_ID_HEVC, AV_CODEC_ID_NONE][..])
         );
-        assert_eq!(
-            ids("extract_extradata"),
-            Some(
-                &[
-                    AV_CODEC_ID_AV1,
-                    AV_CODEC_ID_AVS2,
-                    AV_CODEC_ID_AVS3,
-                    AV_CODEC_ID_CAVS,
-                    AV_CODEC_ID_H264,
-                    AV_CODEC_ID_HEVC,
-                    AV_CODEC_ID_LCEVC,
-                    AV_CODEC_ID_MPEG1VIDEO,
-                    AV_CODEC_ID_MPEG2VIDEO,
-                    AV_CODEC_ID_MPEG4,
-                    AV_CODEC_ID_VC1,
-                    AV_CODEC_ID_VVC,
-                    AV_CODEC_ID_NONE,
-                ][..]
-            )
-        );
+    }
+
+    /// (filter name, expected `codec_ids`) for the three filters whose C
+    /// tables are long enough to deserve a table-driven check.
+    const LARGE_CODEC_IDS: &[(&str, &[i32])] = &[
+        (
+            "extract_extradata",
+            &[
+                AV_CODEC_ID_AV1,
+                AV_CODEC_ID_AVS2,
+                AV_CODEC_ID_AVS3,
+                AV_CODEC_ID_CAVS,
+                AV_CODEC_ID_H264,
+                AV_CODEC_ID_HEVC,
+                AV_CODEC_ID_LCEVC,
+                AV_CODEC_ID_MPEG1VIDEO,
+                AV_CODEC_ID_MPEG2VIDEO,
+                AV_CODEC_ID_MPEG4,
+                AV_CODEC_ID_VC1,
+                AV_CODEC_ID_VVC,
+                AV_CODEC_ID_NONE,
+            ],
+        ),
         // ff_cbs_all_codec_ids (cbs_bsf.c, all CONFIG_CBS_* enabled): H266 is
         // the C token used there (alias of VVC).
-        assert_eq!(
-            ids("filter_units"),
-            Some(
-                &[
-                    AV_CODEC_ID_APV,
-                    AV_CODEC_ID_AV1,
-                    AV_CODEC_ID_H264,
-                    AV_CODEC_ID_HEVC,
-                    AV_CODEC_ID_H266,
-                    AV_CODEC_ID_LCEVC,
-                    AV_CODEC_ID_MJPEG,
-                    AV_CODEC_ID_MPEG2VIDEO,
-                    AV_CODEC_ID_VP8,
-                    AV_CODEC_ID_VP9,
-                    AV_CODEC_ID_NONE,
-                ][..]
-            )
-        );
-        assert_eq!(
-            ids("pcm_rechunk"),
-            Some(
-                &[
-                    AV_CODEC_ID_PCM_ALAW,
-                    AV_CODEC_ID_PCM_F16LE,
-                    AV_CODEC_ID_PCM_F24LE,
-                    AV_CODEC_ID_PCM_F32BE,
-                    AV_CODEC_ID_PCM_F32LE,
-                    AV_CODEC_ID_PCM_F64BE,
-                    AV_CODEC_ID_PCM_F64LE,
-                    AV_CODEC_ID_PCM_MULAW,
-                    AV_CODEC_ID_PCM_S16BE,
-                    AV_CODEC_ID_PCM_S16LE,
-                    AV_CODEC_ID_PCM_S24BE,
-                    AV_CODEC_ID_PCM_S24DAUD,
-                    AV_CODEC_ID_PCM_S24LE,
-                    AV_CODEC_ID_PCM_S32BE,
-                    AV_CODEC_ID_PCM_S32LE,
-                    AV_CODEC_ID_PCM_S64BE,
-                    AV_CODEC_ID_PCM_S64LE,
-                    AV_CODEC_ID_PCM_S8,
-                    AV_CODEC_ID_PCM_SGA,
-                    AV_CODEC_ID_PCM_U8,
-                    AV_CODEC_ID_PCM_VIDC,
-                    AV_CODEC_ID_NONE,
-                ][..]
-            )
-        );
+        (
+            "filter_units",
+            &[
+                AV_CODEC_ID_APV,
+                AV_CODEC_ID_AV1,
+                AV_CODEC_ID_H264,
+                AV_CODEC_ID_HEVC,
+                AV_CODEC_ID_H266,
+                AV_CODEC_ID_LCEVC,
+                AV_CODEC_ID_MJPEG,
+                AV_CODEC_ID_MPEG2VIDEO,
+                AV_CODEC_ID_VP8,
+                AV_CODEC_ID_VP9,
+                AV_CODEC_ID_NONE,
+            ],
+        ),
+        (
+            "pcm_rechunk",
+            &[
+                AV_CODEC_ID_PCM_ALAW,
+                AV_CODEC_ID_PCM_F16LE,
+                AV_CODEC_ID_PCM_F24LE,
+                AV_CODEC_ID_PCM_F32BE,
+                AV_CODEC_ID_PCM_F32LE,
+                AV_CODEC_ID_PCM_F64BE,
+                AV_CODEC_ID_PCM_F64LE,
+                AV_CODEC_ID_PCM_MULAW,
+                AV_CODEC_ID_PCM_S16BE,
+                AV_CODEC_ID_PCM_S16LE,
+                AV_CODEC_ID_PCM_S24BE,
+                AV_CODEC_ID_PCM_S24DAUD,
+                AV_CODEC_ID_PCM_S24LE,
+                AV_CODEC_ID_PCM_S32BE,
+                AV_CODEC_ID_PCM_S32LE,
+                AV_CODEC_ID_PCM_S64BE,
+                AV_CODEC_ID_PCM_S64LE,
+                AV_CODEC_ID_PCM_S8,
+                AV_CODEC_ID_PCM_SGA,
+                AV_CODEC_ID_PCM_U8,
+                AV_CODEC_ID_PCM_VIDC,
+                AV_CODEC_ID_NONE,
+            ],
+        ),
+    ];
+
+    #[test]
+    fn codec_ids_match_c_sources_large_tables() {
+        for (name, expected) in LARGE_CODEC_IDS {
+            let ids = av_bsf_get_by_name(Some(*name)).unwrap().p.codec_ids;
+            assert_eq!(ids, Some(*expected), "{name}");
+        }
+    }
+
+    #[test]
+    fn codec_ids_match_c_sources_rest() {
+        let ids = |name: &str| av_bsf_get_by_name(Some(name)).unwrap().p.codec_ids;
         assert_eq!(
             ids("pgs_frame_merge"),
             Some(&[AV_CODEC_ID_HDMV_PGS_SUBTITLE, AV_CODEC_ID_NONE][..])
@@ -1739,6 +1751,11 @@ mod tests {
             ids("eac3_core"),
             Some(&[AV_CODEC_ID_EAC3, AV_CODEC_ID_NONE][..])
         );
+    }
+
+    #[test]
+    fn codec_ids_absent_for_unrestricted_filters() {
+        let ids = |name: &str| av_bsf_get_by_name(Some(name)).unwrap().p.codec_ids;
         // No codec restriction (C NULL): graph filters, metadata-only filters,
         // subtitle converters, pass-throughs.
         for name in [

@@ -3067,7 +3067,7 @@ fn cbs_h266_split_fragment(
 
     if header && frag.data[0] != 0 {
         // VVCC header.
-        let mut ptl_present_flag: i32;
+        let ptl_present_flag: i32;
         let num_arrays: i32;
         let mut b: i32;
         let mut i: i32;
@@ -3690,7 +3690,7 @@ fn cbs_h266_payload_extension(
         return Err(AVERROR_INVALIDDATA);
     }
     payload_zero_bits = ff_ctz(payload_zero_bits) as u32;
-    current.bit_length = (bits_left - payload_zero_bits - 1) as usize;
+    current.bit_length = (bits_left - payload_zero_bits as i32 - 1) as usize;
     current.data = vec![0u8; (current.bit_length + 7) / 8];
 
     let byte_length = (current.bit_length + 7) / 8;
@@ -3953,7 +3953,7 @@ fn cbs_h266_ref_pic_lists(
             flags!(ctx, rw, "delta_poc_msb_cycle_present_flag", current.delta_poc_msb_cycle_present_flag[i][j as usize]);
             if current.delta_poc_msb_cycle_present_flag[i][j as usize] != 0 {
                 let max = 1u32 << (32 - i32::from(sps.sps_log2_max_pic_order_cnt_lsb_minus4) - 4);
-                ues!(ctx, rw, "delta_poc_msb_cycle_lt", current.delta_poc_msb_cycle_lt[i][j as usize], 0, i64::from(max));
+                ues!(ctx, rw, "delta_poc_msb_cycle_lt", current.delta_poc_msb_cycle_lt[i][j as usize], 0, max as i64);
             }
         }
     }
@@ -4857,15 +4857,15 @@ fn cbs_h266_read_sps(
 
     flag!(ctx, rw, "sps_partition_constraints_override_enabled_flag", current.sps_partition_constraints_override_enabled_flag);
 
-    ue!(ctx, rw, "sps_log2_diff_min_qt_min_cb_intra_slice_luma", current.sps_log2_diff_min_qt_min_cb_intra_slice_luma, 0, (std::cmp::min(6, i32::from(ctb_log2_size_y)) - i32::from(min_cb_log2_size_y)) as i64);
+    ue!(ctx, rw, "sps_log2_diff_min_qt_min_cb_intra_slice_luma", current.sps_log2_diff_min_qt_min_cb_intra_slice_luma, 0, (std::cmp::min(6, ctb_log2_size_y as i32) - min_cb_log2_size_y as i32) as i64);
     min_qt_log2_size_intra_y =
         u32::from(current.sps_log2_diff_min_qt_min_cb_intra_slice_luma) + min_cb_log2_size_y;
 
-    ue!(ctx, rw, "sps_max_mtt_hierarchy_depth_intra_slice_luma", current.sps_max_mtt_hierarchy_depth_intra_slice_luma, 0, (2 * (i32::from(ctb_log2_size_y) - i32::from(min_cb_log2_size_y))) as i64);
+    ue!(ctx, rw, "sps_max_mtt_hierarchy_depth_intra_slice_luma", current.sps_max_mtt_hierarchy_depth_intra_slice_luma, 0, (2 * (ctb_log2_size_y as i32 - min_cb_log2_size_y as i32)) as i64);
 
     if current.sps_max_mtt_hierarchy_depth_intra_slice_luma != 0 {
-        ue!(ctx, rw, "sps_log2_diff_max_bt_min_qt_intra_slice_luma", current.sps_log2_diff_max_bt_min_qt_intra_slice_luma, 0, (i32::from(ctb_log2_size_y) - i32::from(min_qt_log2_size_intra_y)) as i64);
-        ue!(ctx, rw, "sps_log2_diff_max_tt_min_qt_intra_slice_luma", current.sps_log2_diff_max_tt_min_qt_intra_slice_luma, 0, (std::cmp::min(6, i32::from(ctb_log2_size_y)) - i32::from(min_qt_log2_size_intra_y)) as i64);
+        ue!(ctx, rw, "sps_log2_diff_max_bt_min_qt_intra_slice_luma", current.sps_log2_diff_max_bt_min_qt_intra_slice_luma, 0, (ctb_log2_size_y as i32 - min_qt_log2_size_intra_y as i32) as i64);
+        ue!(ctx, rw, "sps_log2_diff_max_tt_min_qt_intra_slice_luma", current.sps_log2_diff_max_tt_min_qt_intra_slice_luma, 0, (std::cmp::min(6, ctb_log2_size_y as i32) - min_qt_log2_size_intra_y as i32) as i64);
     } else {
         infer!(current.sps_log2_diff_max_bt_min_qt_intra_slice_luma, 0);
         infer!(current.sps_log2_diff_max_tt_min_qt_intra_slice_luma, 0);
@@ -4878,14 +4878,14 @@ fn cbs_h266_read_sps(
     }
 
     if current.sps_qtbtt_dual_tree_intra_flag != 0 {
-        ue!(ctx, rw, "sps_log2_diff_min_qt_min_cb_intra_slice_chroma", current.sps_log2_diff_min_qt_min_cb_intra_slice_chroma, 0, (std::cmp::min(6, i32::from(ctb_log2_size_y)) - i32::from(min_cb_log2_size_y)) as i64);
-        ue!(ctx, rw, "sps_max_mtt_hierarchy_depth_intra_slice_chroma", current.sps_max_mtt_hierarchy_depth_intra_slice_chroma, 0, (2 * (i32::from(ctb_log2_size_y) - i32::from(min_cb_log2_size_y))) as i64);
+        ue!(ctx, rw, "sps_log2_diff_min_qt_min_cb_intra_slice_chroma", current.sps_log2_diff_min_qt_min_cb_intra_slice_chroma, 0, (std::cmp::min(6, ctb_log2_size_y as i32) - min_cb_log2_size_y as i32) as i64);
+        ue!(ctx, rw, "sps_max_mtt_hierarchy_depth_intra_slice_chroma", current.sps_max_mtt_hierarchy_depth_intra_slice_chroma, 0, (2 * (ctb_log2_size_y as i32 - min_cb_log2_size_y as i32)) as i64);
         if current.sps_max_mtt_hierarchy_depth_intra_slice_chroma != 0 {
             let min_qt_log2_size_intra_c = u32::from(
                 current.sps_log2_diff_min_qt_min_cb_intra_slice_chroma,
             ) + min_cb_log2_size_y;
-            ue!(ctx, rw, "sps_log2_diff_max_bt_min_qt_intra_slice_chroma", current.sps_log2_diff_max_bt_min_qt_intra_slice_chroma, 0, (std::cmp::min(6, i32::from(ctb_log2_size_y)) - i32::from(min_qt_log2_size_intra_c)) as i64);
-            ue!(ctx, rw, "sps_log2_diff_max_tt_min_qt_intra_slice_chroma", current.sps_log2_diff_max_tt_min_qt_intra_slice_chroma, 0, (std::cmp::min(6, i32::from(ctb_log2_size_y)) - i32::from(min_qt_log2_size_intra_c)) as i64);
+            ue!(ctx, rw, "sps_log2_diff_max_bt_min_qt_intra_slice_chroma", current.sps_log2_diff_max_bt_min_qt_intra_slice_chroma, 0, (std::cmp::min(6, ctb_log2_size_y as i32) - min_qt_log2_size_intra_c as i32) as i64);
+            ue!(ctx, rw, "sps_log2_diff_max_tt_min_qt_intra_slice_chroma", current.sps_log2_diff_max_tt_min_qt_intra_slice_chroma, 0, (std::cmp::min(6, ctb_log2_size_y as i32) - min_qt_log2_size_intra_c as i32) as i64);
         }
     } else {
         infer!(current.sps_log2_diff_min_qt_min_cb_intra_slice_chroma, 0);
@@ -4896,14 +4896,14 @@ fn cbs_h266_read_sps(
         infer!(current.sps_log2_diff_max_tt_min_qt_intra_slice_chroma, 0);
     }
 
-    ue!(ctx, rw, "sps_log2_diff_min_qt_min_cb_inter_slice", current.sps_log2_diff_min_qt_min_cb_inter_slice, 0, (std::cmp::min(6, i32::from(ctb_log2_size_y)) - i32::from(min_cb_log2_size_y)) as i64);
+    ue!(ctx, rw, "sps_log2_diff_min_qt_min_cb_inter_slice", current.sps_log2_diff_min_qt_min_cb_inter_slice, 0, (std::cmp::min(6, ctb_log2_size_y as i32) - min_cb_log2_size_y as i32) as i64);
     min_qt_log2_size_inter_y =
         u32::from(current.sps_log2_diff_min_qt_min_cb_inter_slice) + min_cb_log2_size_y;
 
-    ue!(ctx, rw, "sps_max_mtt_hierarchy_depth_inter_slice", current.sps_max_mtt_hierarchy_depth_inter_slice, 0, (2 * (i32::from(ctb_log2_size_y) - i32::from(min_cb_log2_size_y))) as i64);
+    ue!(ctx, rw, "sps_max_mtt_hierarchy_depth_inter_slice", current.sps_max_mtt_hierarchy_depth_inter_slice, 0, (2 * (ctb_log2_size_y as i32 - min_cb_log2_size_y as i32)) as i64);
     if current.sps_max_mtt_hierarchy_depth_inter_slice != 0 {
-        ue!(ctx, rw, "sps_log2_diff_max_bt_min_qt_inter_slice", current.sps_log2_diff_max_bt_min_qt_inter_slice, 0, (i32::from(ctb_log2_size_y) - i32::from(min_qt_log2_size_inter_y)) as i64);
-        ue!(ctx, rw, "sps_log2_diff_max_tt_min_qt_inter_slice", current.sps_log2_diff_max_tt_min_qt_inter_slice, 0, (std::cmp::min(6, i32::from(ctb_log2_size_y)) - i32::from(min_qt_log2_size_inter_y)) as i64);
+        ue!(ctx, rw, "sps_log2_diff_max_bt_min_qt_inter_slice", current.sps_log2_diff_max_bt_min_qt_inter_slice, 0, (ctb_log2_size_y as i32 - min_qt_log2_size_inter_y as i32) as i64);
+        ue!(ctx, rw, "sps_log2_diff_max_tt_min_qt_inter_slice", current.sps_log2_diff_max_tt_min_qt_inter_slice, 0, (std::cmp::min(6, ctb_log2_size_y as i32) - min_qt_log2_size_inter_y as i32) as i64);
     } else {
         infer!(current.sps_log2_diff_max_bt_min_qt_inter_slice, 0);
         infer!(current.sps_log2_diff_max_tt_min_qt_inter_slice, 0);
@@ -4950,8 +4950,8 @@ fn cbs_h266_read_sps(
             let mut j: i32 = 0;
             while j <= i32::from(current.sps_num_points_in_qp_table_minus1[i as usize]) {
                 let max = max_uint_bits(8);
-                ues!(ctx, rw, "sps_delta_qp_in_val_minus1", current.sps_delta_qp_in_val_minus1[i as usize][j as usize], 0, i64::from(max));
-                ues!(ctx, rw, "sps_delta_qp_diff_val", current.sps_delta_qp_diff_val[i as usize][j as usize], 0, i64::from(max));
+                ues!(ctx, rw, "sps_delta_qp_in_val_minus1", current.sps_delta_qp_in_val_minus1[i as usize][j as usize], 0, max as i64);
+                ues!(ctx, rw, "sps_delta_qp_diff_val", current.sps_delta_qp_diff_val[i as usize][j as usize], 0, max as i64);
                 j += 1;
             }
             i += 1;
@@ -4980,6 +4980,10 @@ fn cbs_h266_read_sps(
     flag!(ctx, rw, "sps_idr_rpl_present_flag", current.sps_idr_rpl_present_flag);
     flag!(ctx, rw, "sps_rpl1_same_as_rpl0_flag", current.sps_rpl1_same_as_rpl0_flag);
 
+    // The RPL reader borrows the SPS immutably while the loop mutates
+    // current.sps_ref_pic_list_struct; snapshot the (already fully parsed)
+    // SPS fields it reads (C passes the same `current` pointer).
+    let sps_snapshot = current.clone();
     let mut i: i32 = 0;
     while i < if current.sps_rpl1_same_as_rpl0_flag != 0 { 1 } else { 2 } {
         ues!(ctx, rw, "sps_num_ref_pic_lists", current.sps_num_ref_pic_lists[i as usize], 0, VVC_MAX_REF_PIC_LISTS as i64);
@@ -4991,7 +4995,7 @@ fn cbs_h266_read_sps(
                 &mut current.sps_ref_pic_list_struct[i as usize][j as usize],
                 i as u8,
                 j as u8,
-                current,
+                &sps_snapshot,
             )?;
             j += 1;
         }
@@ -6262,26 +6266,26 @@ fn cbs_h266_picture_header(
     min_cb_log2_size_y = u32::from(sps.sps_log2_min_luma_coding_block_size_minus2) + 2;
     if current.ph_intra_slice_allowed_flag != 0 {
         if current.ph_partition_constraints_override_flag != 0 {
-            ue!(ctx, rw, "ph_log2_diff_min_qt_min_cb_intra_slice_luma", current.ph_log2_diff_min_qt_min_cb_intra_slice_luma, 0, (std::cmp::min(6, i32::from(ctb_log2_size_y)) - i32::from(min_cb_log2_size_y)) as i64);
-            ue!(ctx, rw, "ph_max_mtt_hierarchy_depth_intra_slice_luma", current.ph_max_mtt_hierarchy_depth_intra_slice_luma, 0, (2 * (i32::from(ctb_log2_size_y) - i32::from(min_cb_log2_size_y))) as i64);
+            ue!(ctx, rw, "ph_log2_diff_min_qt_min_cb_intra_slice_luma", current.ph_log2_diff_min_qt_min_cb_intra_slice_luma, 0, (std::cmp::min(6, ctb_log2_size_y as i32) - min_cb_log2_size_y as i32) as i64);
+            ue!(ctx, rw, "ph_max_mtt_hierarchy_depth_intra_slice_luma", current.ph_max_mtt_hierarchy_depth_intra_slice_luma, 0, (2 * (ctb_log2_size_y as i32 - min_cb_log2_size_y as i32)) as i64);
             if current.ph_max_mtt_hierarchy_depth_intra_slice_luma != 0 {
                 min_qt_log2_size_intra_y =
                     u32::from(current.ph_log2_diff_min_qt_min_cb_intra_slice_luma) + min_cb_log2_size_y;
-                ue!(ctx, rw, "ph_log2_diff_max_bt_min_qt_intra_slice_luma", current.ph_log2_diff_max_bt_min_qt_intra_slice_luma, 0, (if sps.sps_qtbtt_dual_tree_intra_flag != 0 { std::cmp::min(6, i32::from(ctb_log2_size_y)) } else { i32::from(ctb_log2_size_y) } - i32::from(min_qt_log2_size_intra_y)) as i64);
-                ue!(ctx, rw, "ph_log2_diff_max_tt_min_qt_intra_slice_luma", current.ph_log2_diff_max_tt_min_qt_intra_slice_luma, 0, (std::cmp::min(6, i32::from(ctb_log2_size_y)) - i32::from(min_qt_log2_size_intra_y)) as i64);
+                ue!(ctx, rw, "ph_log2_diff_max_bt_min_qt_intra_slice_luma", current.ph_log2_diff_max_bt_min_qt_intra_slice_luma, 0, (if sps.sps_qtbtt_dual_tree_intra_flag != 0 { std::cmp::min(6, ctb_log2_size_y as i32) } else { ctb_log2_size_y as i32 } - min_qt_log2_size_intra_y as i32) as i64);
+                ue!(ctx, rw, "ph_log2_diff_max_tt_min_qt_intra_slice_luma", current.ph_log2_diff_max_tt_min_qt_intra_slice_luma, 0, (std::cmp::min(6, ctb_log2_size_y as i32) - min_qt_log2_size_intra_y as i32) as i64);
             } else {
                 infer!(current.ph_log2_diff_max_bt_min_qt_intra_slice_luma, sps.sps_log2_diff_max_bt_min_qt_intra_slice_luma);
                 infer!(current.ph_log2_diff_max_tt_min_qt_intra_slice_luma, sps.sps_log2_diff_max_tt_min_qt_intra_slice_luma);
             }
             if sps.sps_qtbtt_dual_tree_intra_flag != 0 {
-                ue!(ctx, rw, "ph_log2_diff_min_qt_min_cb_intra_slice_chroma", current.ph_log2_diff_min_qt_min_cb_intra_slice_chroma, 0, (std::cmp::min(6, i32::from(ctb_log2_size_y)) - i32::from(min_cb_log2_size_y)) as i64);
-                ue!(ctx, rw, "ph_max_mtt_hierarchy_depth_intra_slice_chroma", current.ph_max_mtt_hierarchy_depth_intra_slice_chroma, 0, (2 * (i32::from(ctb_log2_size_y) - i32::from(min_cb_log2_size_y))) as i64);
+                ue!(ctx, rw, "ph_log2_diff_min_qt_min_cb_intra_slice_chroma", current.ph_log2_diff_min_qt_min_cb_intra_slice_chroma, 0, (std::cmp::min(6, ctb_log2_size_y as i32) - min_cb_log2_size_y as i32) as i64);
+                ue!(ctx, rw, "ph_max_mtt_hierarchy_depth_intra_slice_chroma", current.ph_max_mtt_hierarchy_depth_intra_slice_chroma, 0, (2 * (ctb_log2_size_y as i32 - min_cb_log2_size_y as i32)) as i64);
                 if current.ph_max_mtt_hierarchy_depth_intra_slice_chroma != 0 {
                     let min_qt_log2_size_intra_c = u32::from(
                         current.ph_log2_diff_min_qt_min_cb_intra_slice_chroma,
                     ) + min_cb_log2_size_y;
-                    ue!(ctx, rw, "ph_log2_diff_max_bt_min_qt_intra_slice_chroma", current.ph_log2_diff_max_bt_min_qt_intra_slice_chroma, 0, (std::cmp::min(6, i32::from(ctb_log2_size_y)) - i32::from(min_qt_log2_size_intra_c)) as i64);
-                    ue!(ctx, rw, "ph_log2_diff_max_tt_min_qt_intra_slice_chroma", current.ph_log2_diff_max_tt_min_qt_intra_slice_chroma, 0, (std::cmp::min(6, i32::from(ctb_log2_size_y)) - i32::from(min_qt_log2_size_intra_c)) as i64);
+                    ue!(ctx, rw, "ph_log2_diff_max_bt_min_qt_intra_slice_chroma", current.ph_log2_diff_max_bt_min_qt_intra_slice_chroma, 0, (std::cmp::min(6, ctb_log2_size_y as i32) - min_qt_log2_size_intra_c as i32) as i64);
+                    ue!(ctx, rw, "ph_log2_diff_max_tt_min_qt_intra_slice_chroma", current.ph_log2_diff_max_tt_min_qt_intra_slice_chroma, 0, (std::cmp::min(6, ctb_log2_size_y as i32) - min_qt_log2_size_intra_c as i32) as i64);
                 } else {
                     infer!(current.ph_log2_diff_max_bt_min_qt_intra_slice_chroma, sps.sps_log2_diff_max_bt_min_qt_intra_slice_chroma);
                     infer!(current.ph_log2_diff_max_tt_min_qt_intra_slice_chroma, sps.sps_log2_diff_max_tt_min_qt_intra_slice_chroma);
@@ -6301,26 +6305,26 @@ fn cbs_h266_picture_header(
         min_qt_log2_size_intra_y =
             u32::from(current.ph_log2_diff_min_qt_min_cb_intra_slice_luma) + min_cb_log2_size_y;
         if pps.pps_cu_qp_delta_enabled_flag != 0 {
-            ue!(ctx, rw, "ph_cu_qp_delta_subdiv_intra_slice", current.ph_cu_qp_delta_subdiv_intra_slice, 0, (2 * (i32::from(ctb_log2_size_y) - i32::from(min_qt_log2_size_intra_y) + i32::from(current.ph_max_mtt_hierarchy_depth_intra_slice_luma))) as i64);
+            ue!(ctx, rw, "ph_cu_qp_delta_subdiv_intra_slice", current.ph_cu_qp_delta_subdiv_intra_slice, 0, (2 * (ctb_log2_size_y as i32 - min_qt_log2_size_intra_y as i32 + i32::from(current.ph_max_mtt_hierarchy_depth_intra_slice_luma))) as i64);
         } else {
             infer!(current.ph_cu_qp_delta_subdiv_intra_slice, 0);
         }
 
         if pps.pps_cu_chroma_qp_offset_list_enabled_flag != 0 {
-            ue!(ctx, rw, "ph_cu_chroma_qp_offset_subdiv_intra_slice", current.ph_cu_chroma_qp_offset_subdiv_intra_slice, 0, (2 * (i32::from(ctb_log2_size_y) - i32::from(min_qt_log2_size_intra_y) + i32::from(current.ph_max_mtt_hierarchy_depth_intra_slice_luma))) as i64);
+            ue!(ctx, rw, "ph_cu_chroma_qp_offset_subdiv_intra_slice", current.ph_cu_chroma_qp_offset_subdiv_intra_slice, 0, (2 * (ctb_log2_size_y as i32 - min_qt_log2_size_intra_y as i32 + i32::from(current.ph_max_mtt_hierarchy_depth_intra_slice_luma))) as i64);
         } else {
             infer!(current.ph_cu_chroma_qp_offset_subdiv_intra_slice, 0);
         }
     }
     if current.ph_inter_slice_allowed_flag != 0 {
         if current.ph_partition_constraints_override_flag != 0 {
-            ue!(ctx, rw, "ph_log2_diff_min_qt_min_cb_inter_slice", current.ph_log2_diff_min_qt_min_cb_inter_slice, 0, (std::cmp::min(6, i32::from(ctb_log2_size_y)) - i32::from(min_cb_log2_size_y)) as i64);
+            ue!(ctx, rw, "ph_log2_diff_min_qt_min_cb_inter_slice", current.ph_log2_diff_min_qt_min_cb_inter_slice, 0, (std::cmp::min(6, ctb_log2_size_y as i32) - min_cb_log2_size_y as i32) as i64);
             min_qt_log2_size_inter_y =
                 u32::from(current.ph_log2_diff_min_qt_min_cb_inter_slice) + min_cb_log2_size_y;
-            ue!(ctx, rw, "ph_max_mtt_hierarchy_depth_inter_slice", current.ph_max_mtt_hierarchy_depth_inter_slice, 0, (2 * (i32::from(ctb_log2_size_y) - i32::from(min_cb_log2_size_y))) as i64);
+            ue!(ctx, rw, "ph_max_mtt_hierarchy_depth_inter_slice", current.ph_max_mtt_hierarchy_depth_inter_slice, 0, (2 * (ctb_log2_size_y as i32 - min_cb_log2_size_y as i32)) as i64);
             if current.ph_max_mtt_hierarchy_depth_inter_slice != 0 {
-                ue!(ctx, rw, "ph_log2_diff_max_bt_min_qt_inter_slice", current.ph_log2_diff_max_bt_min_qt_inter_slice, 0, (i32::from(ctb_log2_size_y) - i32::from(min_qt_log2_size_inter_y)) as i64);
-                ue!(ctx, rw, "ph_log2_diff_max_tt_min_qt_inter_slice", current.ph_log2_diff_max_tt_min_qt_inter_slice, 0, (std::cmp::min(6, i32::from(ctb_log2_size_y)) - i32::from(min_qt_log2_size_inter_y)) as i64);
+                ue!(ctx, rw, "ph_log2_diff_max_bt_min_qt_inter_slice", current.ph_log2_diff_max_bt_min_qt_inter_slice, 0, (ctb_log2_size_y as i32 - min_qt_log2_size_inter_y as i32) as i64);
+                ue!(ctx, rw, "ph_log2_diff_max_tt_min_qt_inter_slice", current.ph_log2_diff_max_tt_min_qt_inter_slice, 0, (std::cmp::min(6, ctb_log2_size_y as i32) - min_qt_log2_size_inter_y as i32) as i64);
             }
         } else {
             infer!(current.ph_log2_diff_min_qt_min_cb_inter_slice, sps.sps_log2_diff_min_qt_min_cb_inter_slice);
@@ -6332,13 +6336,13 @@ fn cbs_h266_picture_header(
         }
 
         if pps.pps_cu_qp_delta_enabled_flag != 0 {
-            ue!(ctx, rw, "ph_cu_qp_delta_subdiv_inter_slice", current.ph_cu_qp_delta_subdiv_inter_slice, 0, (2 * (i32::from(ctb_log2_size_y) - i32::from(min_qt_log2_size_inter_y) + i32::from(current.ph_max_mtt_hierarchy_depth_inter_slice))) as i64);
+            ue!(ctx, rw, "ph_cu_qp_delta_subdiv_inter_slice", current.ph_cu_qp_delta_subdiv_inter_slice, 0, (2 * (ctb_log2_size_y as i32 - min_qt_log2_size_inter_y as i32 + i32::from(current.ph_max_mtt_hierarchy_depth_inter_slice))) as i64);
         } else {
             infer!(current.ph_cu_qp_delta_subdiv_inter_slice, 0);
         }
 
         if pps.pps_cu_chroma_qp_offset_list_enabled_flag != 0 {
-            ue!(ctx, rw, "ph_cu_chroma_qp_offset_subdiv_inter_slice", current.ph_cu_chroma_qp_offset_subdiv_inter_slice, 0, (2 * (i32::from(ctb_log2_size_y) - i32::from(min_qt_log2_size_inter_y) + i32::from(current.ph_max_mtt_hierarchy_depth_inter_slice))) as i64);
+            ue!(ctx, rw, "ph_cu_chroma_qp_offset_subdiv_inter_slice", current.ph_cu_chroma_qp_offset_subdiv_inter_slice, 0, (2 * (ctb_log2_size_y as i32 - min_qt_log2_size_inter_y as i32 + i32::from(current.ph_max_mtt_hierarchy_depth_inter_slice))) as i64);
         } else {
             infer!(current.ph_cu_chroma_qp_offset_subdiv_inter_slice, 0);
         }
@@ -6516,7 +6520,7 @@ fn cbs_h266_read_slice_header(
     let pps: Arc<H266RawPPS>;
     let ph: Arc<H266RawPictureHeader>;
     let ref_pic_lists: H266RefPicLists;
-    let mut nal_unit_type: u32;
+    let nal_unit_type: u32;
     let qp_bd_offset: u8;
     let num_slices_in_subpic: u16;
 
@@ -6961,7 +6965,7 @@ fn cbs_h266_read_slice_header(
     current.num_entry_points = 0;
     if sps.sps_entry_point_offsets_present_flag != 0 {
         let entropy_sync = sps.sps_entropy_coding_sync_enabled_flag;
-        let height: i32;
+        let mut height: i32;
         if pps.pps_rect_slice_flag != 0 {
             let mut slice_idx: i32 = i32::from(current.sh_slice_address);
             let mut i: i32 = 0;
@@ -7579,15 +7583,17 @@ impl VVCParserContext {
         avctx: &mut AVCodecContext,
         buf: &[u8],
     ) -> (i32, Option<AVPacket>) {
-        let mut next: i32;
+        let next: i32;
         let is_dummy_buf = buf.is_empty();
         let flush = buf.is_empty();
-        let mut buf: &[u8] = buf;
-        let mut buf_size: i32 = buf.len() as i32;
+        let buf_size: i32 = buf.len() as i32;
         // C tracks `dummy_buf == buf` pointer identity across
         // ff_combine_frame; the Rust port tracks whether the combine
         // replaced the buffer with the ParseContext buffer.
         let mut buf_replaced = false;
+        // The combined frame (C *buf/*buf_size after ff_combine_frame point
+        // into pc->buffer); owned here so it outlives the combine_au call.
+        let mut combined: Option<Vec<u8>> = None;
 
         // *poutbuf = NULL; *poutbuf_size = 0;
 
@@ -7615,13 +7621,9 @@ impl VVCParserContext {
                         // C: *buf = pc->buffer (different pointer)
                         buf_replaced = true;
                     }
-                    buf = &frame;
-                    buf_size = frame.len() as i32;
+                    combined = Some(frame);
                 }
-                Ok((0, None)) => {
-                    buf = &[];
-                    buf_size = 0;
-                }
+                Ok((0, None)) => {}
                 Err(_) => return (buf_size, None),
                 // C only produces -1 (buffered) or 0 (frame ready).
                 Ok((_, _)) => return (buf_size, None),
@@ -7630,11 +7632,15 @@ impl VVCParserContext {
 
         let is_dummy_buf = is_dummy_buf && !buf_replaced;
 
-        let mut out_buf: &[u8] = buf;
+        // The combine_au input: the combined frame or the original buffer.
+        let (in_buf, in_size): (&[u8], i32) = match &combined {
+            Some(f) => (f.as_slice(), f.len() as i32),
+            None => (buf, buf_size),
+        };
+
         if !is_dummy_buf {
-            let (mut ret, mut out) = self.combine_au(s, avctx, buf, buf_size);
+            let (mut ret, mut out) = self.combine_au(s, avctx, in_buf, in_size);
             if ret > 0 && flush {
-                buf_size = 0;
                 let (ret2, out2) = self.combine_au(s, avctx, &[], 0);
                 ret = ret2;
                 out = out2;
@@ -7642,12 +7648,14 @@ impl VVCParserContext {
             if ret != 0 {
                 return (next, None);
             }
-            // *poutbuf = buf; *poutbuf_size = buf_size;  (buf is last_au)
-            out_buf = out.as_deref().unwrap_or(&[]);
+            // *poutbuf = buf; *poutbuf_size = buf_size;  (buf is last_au).
+            // AVPacket::new copies, so the packet owns the bytes.
+            let out = out.unwrap_or_default();
+            return (next, Some(AVPacket::new(&out)));
         }
 
         // *poutbuf = buf; *poutbuf_size = buf_size;
-        (next, Some(AVPacket::new(out_buf)))
+        (next, Some(AVPacket::new(buf)))
     }
 }
 

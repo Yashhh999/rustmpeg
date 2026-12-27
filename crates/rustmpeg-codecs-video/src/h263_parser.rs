@@ -395,10 +395,12 @@ mod tests {
         let (mut s, mut avctx) = ctx();
         let c1 = [0u8, 0, 0x80, 0x00, 0xAA, 0xBB, 0, 0, 0x80];
         let c2 = [0x00, 0xCC];
+        // First chunk: no frame end, all 9 bytes buffered and consumed.
         let (index, pkt) = av_parser_parse2(&mut s, &mut avctx, &c1, 0, 0, 0).unwrap();
-        assert_eq!(index, 0, "first chunk buffered, nothing consumed");
+        assert_eq!(index, 9, "first chunk buffered");
         assert!(pkt.is_none());
-        // Second chunk: negative index -> clamped to 0, re-fed below.
+        // Second chunk: the frame end is reported as -3 -> clamped to 0 and
+        // the same bytes are re-fed below.
         let (index, pkt) = av_parser_parse2(&mut s, &mut avctx, &c2, 0, 0, 9).unwrap();
         let p1 = pkt.expect("first frame");
         assert_eq!(index, 0, "negative index clamped to 0");

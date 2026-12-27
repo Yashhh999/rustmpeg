@@ -1105,19 +1105,29 @@ mod tests {
     #[test]
     fn get_start_offset_bit_widths() {
         // rv34_mb_max_sizes = {0x2F,0x62,0x18B,0x62F,0x18BF,0x23FF},
-        // rv34_mb_bits_sizes = {6,7,9,11,13,14}.
+        // rv34_mb_bits_sizes = {6,7,9,11,13,14}.  The C loop breaks at the
+        // first i with max_sizes[i] >= mb_size-1, so the boundaries are
+        // mb_size <= 48 / 99 / 396 / 1584 / 6400 (verified against the
+        // compiled-C oracle transcript).
         let cases: &[(i32, i32, i32)] = &[
             (1, 6, 63),
+            (2, 6, 63),
             (47, 6, 63),
-            (48, 7, 127),
+            (48, 6, 63),
+            (49, 7, 127),
             (98, 7, 127),
-            (99, 9, 511),
+            (99, 7, 127),
+            (100, 9, 511),
             (395, 9, 511),
-            (396, 11, 2047),
+            (396, 9, 511),
+            (397, 11, 2047),
             (1583, 11, 2047),
-            (1584, 13, 8191),
+            (1584, 11, 2047),
+            (1585, 13, 8191),
             (6399, 13, 8191),
-            (6400, 14, 16383),
+            (6400, 13, 8191),
+            (6401, 14, 16383),
+            (9215, 14, 16383),
             (9216, 14, 16383),
             (100000, 14, 16383),
         ];
@@ -1137,19 +1147,17 @@ mod tests {
 
     #[test]
     fn weak_loop_filter_hand_computed() {
-        // step=1, stride=1, lim=1: a single row of 8 samples.
+        // step=1, stride=1, lim=1: one call filters 4 consecutive samples
+        // (the C loop runs 4 iterations, advancing src by stride each).
+        // buf[4..12] = [10,20,30,40,50,60,70,80], pos=6.
+        // iter0 p=6: diff=((10-40)-(20-30)*4)>>3=1 -> buf[5]=21 buf[6]=29
+        // iter1 p=7: diff=((21-50)-(29-40)*4)>>3=1 -> buf[6]=30 buf[7]=39
+        // iter2 p=8: diff=((30-60)-(39-50)*4)>>3=1 -> buf[7]=40 buf[8]=49
+        // iter3 p=9: diff=((40-70)-(49-60)*4)>>3=1 -> buf[8]=50 buf[9]=59
         let mut buf = [0u8; 16];
         buf[4..12].copy_from_slice(&[10, 20, 30, 40, 50, 60, 70, 80]);
-        // pos=6: src[-2]=10 src[-1]=20 src[0]=30 src[1]=40
-        // diff = ((10-40) - (20-30)*4)>>3 = (-30 + 40)>>3 = 10>>3 = 1
-        // src[-1] = clip(20+1)=21 ; src[0] = clip(30-1)=29
         rv30_weak_loop_filter(&mut buf, 6, 1, 1, 1);
-        assert_eq!(&buf[4..12], &[10, 21, 29, 40, 50, 60, 70, 80]);
-        // second iteration advances by stride=1: pos=7
-        // src[-2]=21 src[-1]=29 src[0]=40 src[1]=50
-        // diff = ((21-50) - (29-40)*4)>>3 = (-29 + 44)>>3 = 15>>3 = 1
-        // src[-1]=clip(29+1)=30 ; src[0]=clip(40-1)=39
-        assert_eq!(&buf[4..12], &[10, 21, 30, 39, 50, 60, 70, 80]);
+        assert_eq!(&buf[4..12], &[10, 21, 30, 40, 50, 59, 70, 80]);
     }
 
     #[test]
@@ -1160,39 +1168,42 @@ mod tests {
         let orig = buf;
         rv30_weak_loop_filter(&mut buf, 6, 1, 1, 0);
         assert_eq!(buf, orig);
-        // huge diff clips to lim=5.
+        // huge diffs clip to lim=5; all 4 iterations run.
         let mut buf = [0u8; 16];
         buf[4..12].copy_from_slice(&[0, 0, 255, 255, 0, 0, 0, 0]);
         rv30_weak_loop_filter(&mut buf, 6, 1, 1, 5);
-        // diff = ((0-255) - (0-255)*4)>>3 = (-255 + 1020)>>3 = 765>>3 = 95 -> clip 5
-        // src[-1] = clip(0+5)=5 ; src[0] = clip(255-5)=250
-        assert_eq!(&buf[4..12], &[0, 0, 5, 250, 0, 0, 0, 0]);
+        // iter0 p=6: diff=95->5 -> buf[5]=5 buf[6]=250
+        // iter1 p=7: diff=((5-0)-(250-255)*4)>>3=3 -> buf[6]=253 buf[7]=252
+        // iter2 p=8: diff=((253-0)-(252-0)*4)>>3=-95->-5 -> buf[7]=247 buf[8]=5
+        // iter3 p=9: diff=((247-0)-(5-0)*4)>>3=28->5 -> buf[8]=10 buf[9]=0
+        assert_eq!(&buf[4..12], &[0, 5, 253, 247, 10, 0, 0, 0]);
     }
 
     #[test]
     fn weak_loop_filter_vertical_stride() {
-        // step=stride=4 (horizontal edge): 4 rows x 4 cols block.
+        // step=stride=4: the 4 iterations touch indices
+        // {p-8,p-4,p,p+4} for p in {20,24,28,32} = {12,16,20,24,28,32,36}.
         let mut buf = [0u8; 64];
         for (i, v) in buf.iter_mut().enumerate() {
             *v = (i * 3) as u8;
         }
         let orig = buf;
         rv30_weak_loop_filter(&mut buf, 20, 4, 4, 2);
-        // Only columns 20-2*4=12,16,20,24 and rows 20,24,28,32 (via stride) change.
+        let touched = [12usize, 16, 20, 24, 28, 32, 36];
         for i in 0..64 {
-            let r = i / 4;
-            let c = i % 4;
-            let touched = (c == 0 || c == 3) && (r == 5 || r == 6 || r == 7 || r == 8);
-            if !touched {
+            if !touched.contains(&i) {
                 assert_eq!(buf[i], orig[i], "i={i}");
             }
         }
+        // and the touched ones did change (diff != 0 for this ramp).
+        assert!(touched.iter().any(|&i| buf[i] != orig[i]));
     }
 
     #[test]
     fn parse_slice_header_basic() {
         // Hand-crafted header: 3 zero bits, type=2, guard 0, quant=10,
         // skip 0, pts=100, rpr=0 (max_rpr=0 -> 1 bit), 6 start bits, guard.
+        // A 16x16 frame has mb_size=1 -> 6-bit start offset.
         let mut bw = BitWriter::new(16);
         bw.w(0, 3);
         bw.w(2, 2);
@@ -1201,21 +1212,21 @@ mod tests {
         bw.w(0, 1);
         bw.w(100, 13);
         bw.w(0, 1); // rpr = 0 (max_rpr = 0)
-        bw.w(7, 6); // start offset bits (6 for small frames)
+        bw.w(7, 6); // start offset (6 bits for mb_size <= 48)
         bw.w(0, 1);
         let mut gb = bits(&bw.bytes);
-        let (mut r, _a) = ctx_with(&[], 320, 240);
+        let (mut r, _a) = ctx_with(&[], 16, 16);
         r.max_rpr = 0;
-        r.orig_width = 320;
-        r.orig_height = 240;
+        r.orig_width = 16;
+        r.orig_height = 16;
         let mut si = SliceInfo::default();
         let ret = rv30_parse_slice_header(&mut r, &mut gb, &mut si);
         assert_eq!(ret, 0);
         assert_eq!(si.type_, 2);
         assert_eq!(si.quant, 10);
         assert_eq!(si.pts, 100);
-        assert_eq!(si.width, 320);
-        assert_eq!(si.height, 240);
+        assert_eq!(si.width, 16);
+        assert_eq!(si.height, 16);
         assert_eq!(si.start, 7);
         assert_eq!(gb.get_bits_count(), 3 + 2 + 1 + 5 + 1 + 13 + 1 + 6 + 1);
     }
@@ -1231,35 +1242,52 @@ mod tests {
         let mut si = SliceInfo::default();
         assert_eq!(rv30_parse_slice_header(&mut r, &mut gb, &mut si), -1);
         // type=1 maps to 0; guard bit set -> -1
-        let bytes = [0x20u8, 0x00, 0x00, 0x00]; // 001 00 ...
-        let mut gb = bits(&bytes);
+        let mut bw = BitWriter::new(8);
+        bw.w(0, 3);
+        bw.w(1, 2); // type = 1 -> maps to 0
+        bw.w(1, 1); // guard bit set -> -1
+        let mut gb = bits(&bw.bytes);
         assert_eq!(rv30_parse_slice_header(&mut r, &mut gb, &mut si), -1);
     }
 
     #[test]
     fn parse_slice_header_rpr_errors() {
-        // rpr > max_rpr -> AVERROR_INVALIDDATA
+        // rpr > max_rpr -> AVERROR_INVALIDDATA.  max_rpr=2 -> 2-bit rpr
+        // field; rpr=3 (binary 11) exceeds it.
         let extra = [0u8; 64];
         let (mut r, _a) = ctx_with(&extra, 320, 240);
         r.max_rpr = 2;
         r.orig_width = 320;
         r.orig_height = 240;
-        // 000 00 0 00000 0 0000000000000 11 (rpr=3, 2 bits) ...
-        let bytes = [0x00u8, 0x00, 0x00, 0xC0];
-        let mut gb = bits(&bytes);
+        let mut bw = BitWriter::new(16);
+        bw.w(0, 3);
+        bw.w(0, 2);
+        bw.w(0, 1);
+        bw.w(0, 5);
+        bw.w(0, 1);
+        bw.w(0, 13);
+        bw.w(3, 2); // rpr = 3 > max_rpr = 2
+        let mut gb = bits(&bw.bytes);
         let mut si = SliceInfo::default();
         assert_eq!(
             rv30_parse_slice_header(&mut r, &mut gb, &mut si),
             AVERROR_INVALIDDATA
         );
-        // rpr <= max_rpr but extradata short -> AVERROR(EINVAL) = -22
+        // rpr <= max_rpr but extradata short -> AVERROR(EINVAL) = -22.
+        // max_rpr=7 -> 3-bit rpr field; rpr=7 needs 2*7+8 = 22 bytes.
         let (mut r2, _a2) = ctx_with(&extra[..8], 320, 240);
         r2.max_rpr = 7;
         r2.orig_width = 320;
         r2.orig_height = 240;
-        // rpr=7 (3 bits): 000 00 0 00000 0 0000000000000 111 ...
-        let bytes = [0x00u8, 0x00, 0x00, 0xE0];
-        let mut gb = bits(&bytes);
+        let mut bw = BitWriter::new(16);
+        bw.w(0, 3);
+        bw.w(0, 2);
+        bw.w(0, 1);
+        bw.w(0, 5);
+        bw.w(0, 1);
+        bw.w(0, 13);
+        bw.w(7, 3); // rpr = 7, extradata_size = 8 < 22
+        let mut gb = bits(&bw.bytes);
         assert_eq!(rv30_parse_slice_header(&mut r2, &mut gb, &mut si), -22);
     }
 
@@ -1273,9 +1301,15 @@ mod tests {
         r.max_rpr = 7;
         r.orig_width = 320;
         r.orig_height = 240;
-        // rpr=1 (3 bits): 000 00 0 00000 0 0000000000000 001 ...
-        let bytes = [0x00u8, 0x00, 0x00, 0x20];
-        let mut gb = bits(&bytes);
+        let mut bw = BitWriter::new(16);
+        bw.w(0, 3);
+        bw.w(0, 2);
+        bw.w(0, 1);
+        bw.w(0, 5);
+        bw.w(0, 1);
+        bw.w(0, 13);
+        bw.w(1, 3); // rpr = 1 (3-bit field, max_rpr=7)
+        let mut gb = bits(&bw.bytes);
         let mut si = SliceInfo::default();
         assert_eq!(rv30_parse_slice_header(&mut r, &mut gb, &mut si), 0);
         assert_eq!(si.width, 20 << 2);

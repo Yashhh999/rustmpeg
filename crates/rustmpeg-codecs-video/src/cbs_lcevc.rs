@@ -3906,8 +3906,14 @@ mod tests {
                 cbs_lcevc_write_nal_unit_header(pb, &mut hdr, valid_mask).unwrap();
             });
             assert_eq!(bytes.len(), 2);
-            // forbidden_zero_bit=0, forbidden_one_bit=1, type, 9 reserved.
-            assert_eq!(bytes[0] >> 1, 0b0111_1010 >> 1 | (nut as u8 >> 4));
+            // forbidden_zero_bit=0, forbidden_one_bit=1, 5-bit type, 9 reserved.
+            let want0 = match nut {
+                LCEVC_NON_IDR_NUT => 0x78,
+                LCEVC_IDR_NUT => 0x7a,
+                _ => unreachable!(),
+            };
+            assert_eq!(bytes[0], want0);
+            assert_eq!(bytes[1], 0);
             let mut gb = GetBitContext::init_get_bits(&bytes);
             let mut out = LCEVCRawNALUnitHeader::default();
             cbs_lcevc_read_nal_unit_header(&mut gb, &mut out, valid_mask).unwrap();
@@ -3952,7 +3958,7 @@ mod tests {
             cbs_lcevc_write_sequence_config(&mut lcevc, pb, &mut sc, &mut st, LCEVC_IDR_NUT)
                 .unwrap();
         });
-        assert_eq!(hex_str(&bytes), "1140c000");
+        assert_eq!(hex_str(&bytes), "12c0");
         let mut gb = GetBitContext::init_get_bits(&bytes);
         let mut out = LCEVCRawSequenceConfig::default();
         let mut st = LCEVCProcessBlockState::default();
@@ -3965,11 +3971,32 @@ mod tests {
 
     #[test]
     fn sequence_config_extended_profile() {
-        // profile_idc == 15 triggers the extended escape; the C reads the
-        // 3/4-bit values into profile_idc/level_idc (overwriting).
+        // The extended profile/level escape (profile_idc == 15 || level_idc
+        // == 15) reads the 3/4-bit values into profile_idc/level_idc again,
+        // overwriting the 4-bit fields.  The write side cannot produce the
+        // trap (a 4-bit profile_idc of 15 fails the 3-bit range check), so
+        // hand-craft the bitstream:
+        //   1111 1111 00 0 00000 | 111 1111 0 | pad
+        //   profile=15 level=15 sub=0 conf=0 rsv=0 | prof=7 lev=15 rsv1=0
+        let bytes = hex_bytes("ffc078");
+        let mut gb = GetBitContext::init_get_bits(&bytes);
+        let mut out = LCEVCRawSequenceConfig::default();
+        let mut st = LCEVCProcessBlockState::default();
+        let mut priv2 = CodedBitstreamLCEVCContext::new();
+        cbs_lcevc_read_sequence_config(&mut priv2, &mut gb, &mut out, &mut st, LCEVC_IDR_NUT)
+            .unwrap();
+        // The extended escape overwrote profile_idc (3 bits) and level_idc
+        // (4 bits); extended_profile_idc/extended_level_idc are dead.
+        assert_eq!(out.profile_idc, 7);
+        assert_eq!(out.level_idc, 15);
+        assert_eq!(out.extended_profile_idc, 0);
+        assert_eq!(out.extended_level_idc, 0);
+
+        // A valid escape round-trip: level_idc == 15 triggers the escape,
+        // profile_idc (3 bits) must be <= 7.
         let mut lcevc = CodedBitstreamLCEVCContext::new();
         let mut sc = LCEVCRawSequenceConfig {
-            profile_idc: 15,
+            profile_idc: 5,
             level_idc: 15,
             sublevel_idc: 0,
             conformance_window_flag: 0,
@@ -3981,20 +4008,13 @@ mod tests {
             cbs_lcevc_write_sequence_config(&mut lcevc, pb, &mut sc, &mut st, LCEVC_IDR_NUT)
                 .unwrap();
         });
-        // 1111 1111 00 0 00000 | 111 1111 0 | pad
         let mut gb = GetBitContext::init_get_bits(&bytes);
         let mut out = LCEVCRawSequenceConfig::default();
         let mut st = LCEVCProcessBlockState::default();
         let mut priv2 = CodedBitstreamLCEVCContext::new();
         cbs_lcevc_read_sequence_config(&mut priv2, &mut gb, &mut out, &mut st, LCEVC_IDR_NUT)
             .unwrap();
-        // The extended escape overwrote profile_idc (3 bits) and level_idc
-        // (4 bits) with the values written by the write side (15 -> 0b1111
-        // truncated to 3 bits = 7, 15 -> 0b1111 = 15).
-        assert_eq!(out.profile_idc, 7);
-        assert_eq!(out.level_idc, 15);
-        assert_eq!(out.extended_profile_idc, 0);
-        assert_eq!(out.extended_level_idc, 0);
+        assert_eq!(out, sc);
     }
 
     #[test]
@@ -4718,7 +4738,7 @@ mod tests {
     #[test]
     fn split_annex_b_roundtrip() {
         // 00 00 00 01 7A 00 20 11 00 80 (IDR + sequence_config).
-        let data = hex_bytes("000000017a0020110080");
+        let data = hex_bytes("000000017a0040110080");
         let mut lcevc = CodedBitstreamLCEVCContext::new();
         let mut frag = CodedBitstreamFragment::default();
         lcevc.read(&mut frag, &data, false).unwrap();
@@ -4733,7 +4753,7 @@ mod tests {
     fn split_lvcc_header() {
         // LVCC header: version=1, profile=1, level=1, chroma=0, nal_size=0xff,
         // width=16, height=16, 0xff, 1 array (IDR, 1 NAL of 6 bytes).
-        let nal = hex_bytes("7a0020110080");
+        let nal = hex_bytes("7a0040110080");
         let mut lvcc = vec![
             1, 1, 1, 0, 0xff, 0, 0, 0, 16, 0, 0, 0, 16, 0xff, 1,
         ];
@@ -4753,7 +4773,7 @@ mod tests {
         // Write back: the context is now in MP4 mode, so the fragment is
         // assembled as Annex B (assemble_fragment always writes start codes).
         lcevc.write_fragment_data(&mut frag).unwrap();
-        assert_eq!(frag.data, hex_bytes("000000017a0020110080"));
+        assert_eq!(frag.data, hex_bytes("000000017a0040110080"));
     }
 
     #[test]
@@ -4824,7 +4844,7 @@ mod tests {
     fn find_and_delete_process_block() {
         let mut lcevc = CodedBitstreamLCEVCContext::new();
         let mut frag = CodedBitstreamFragment::default();
-        let data = hex_bytes("000000017a0020110080");
+        let data = hex_bytes("000000017a0040110080");
         lcevc.read(&mut frag, &data, false).unwrap();
 
         let mut iter = None;
@@ -4858,11 +4878,11 @@ mod tests {
     #[test]
     fn h2645_packet_split_golden() {
         // Two NALs, 4-byte start codes.
-        let data = hex_bytes("000000017a002011008000000001780020110080");
+        let data = hex_bytes("000000017a004011008000000001780040110080");
         let nals = h2645_packet_split(&data, 0, false, true).unwrap();
         assert_eq!(nals.len(), 2);
         assert_eq!(nals[0].type_, LCEVC_IDR_NUT as u8);
-        assert_eq!(nals[0].data, hex_bytes("7a0020110080"));
+        assert_eq!(nals[0].data, hex_bytes("7a0040110080"));
         assert_eq!(nals[1].type_, LCEVC_NON_IDR_NUT as u8);
         // Length-prefixed (NALFF), 2-byte sizes.
         let mut lp = Vec::new();

@@ -1250,6 +1250,7 @@ fn decode_extradata_ps(
             H264_NAL_PPS => {
                 let mut gb = nal_br(nal);
                 ret = decode_picture_parameter_set(&mut gb, &avctx, ps, nal.size_bits, logctx);
+                eprintln!("DBG pps decode ret={ret}");
                 if ret < 0 {
                     return ret;
                 }
@@ -1964,6 +1965,7 @@ fn h2645_packet_split(
         }
 
         let raw_data = buf[start..(start + raw_size as usize).min(buf.len())].to_vec();
+        eprintln!("DBG nal type={type_} size={rbsp_size} raw={raw_size} bits={size_bits} data={:?}", &data[..data.len().min(8)]);
         pkt.nals.push(H2645Nal {
             data,
             raw_data,

@@ -1088,7 +1088,6 @@ pub fn vp9dsp_itxfm_init(dsp: &mut Vp9DspContext) {
 fn loop_filter_core(
     dst: &mut [u16],
     q0: isize,
-    stride: isize,
     e: i32,
     i: i32,
     h: i32,
@@ -1218,12 +1217,12 @@ fn loop_filter_core(
 macro_rules! lf_8_fn {
     ($name:ident, $wd:expr, h) => {
         pub fn $name(dst: &mut [u16], q0: isize, stride: isize, e: i32, i: i32, h: i32) {
-            loop_filter_core(dst, q0, stride, e, i, h, stride, 1, $wd);
+            loop_filter_core(dst, q0, e, i, h, stride, 1, $wd);
         }
     };
     ($name:ident, $wd:expr, v) => {
         pub fn $name(dst: &mut [u16], q0: isize, stride: isize, e: i32, i: i32, h: i32) {
-            loop_filter_core(dst, q0, stride, e, i, h, 1, stride, $wd);
+            loop_filter_core(dst, q0, e, i, h, 1, stride, $wd);
         }
     };
 }
@@ -1846,21 +1845,6 @@ pub fn ff_vp9dsp_init_12(dsp: &mut Vp9DspContext) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn hex_u16(s: &str) -> Vec<u16> {
-        let b = s.as_bytes();
-        let mut out = Vec::new();
-        let mut i = 0;
-        while i + 3 < b.len() {
-            let hi = (b[i] as char).to_digit(16).unwrap() as u16;
-            let lo = (b[i + 1] as char).to_digit(16).unwrap() as u16;
-            let hi2 = (b[i + 2] as char).to_digit(16).unwrap() as u16;
-            let lo2 = (b[i + 3] as char).to_digit(16).unwrap() as u16;
-            out.push((hi << 12) | (lo << 8) | (hi2 << 4) | lo2);
-            i += 4;
-        }
-        out
-    }
 
     #[test]
     fn clip_pixel_bounds() {

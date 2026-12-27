@@ -646,27 +646,76 @@ impl Default for H264McSlice<'_> {
     }
 }
 
-/// The three destination planes of `mc_part` / `mc_dir_part`.
+/// The destination of `mc_part` / `mc_dir_part`: either the three real frame
+/// planes, or the bi-prediction scratchpad.
 ///
-/// `y` / `cb` / `cr` are the whole plane buffers and `y_off` / `cb_off` /
-/// `cr_off` are the C pointer values (byte offsets from the plane base).
-/// All C `dest += ...` pointer arithmetic mutates the offsets.
-pub struct DstPlanes<'a> {
-    /// `dest_y` plane.
-    pub y: &'a mut [u8],
-    /// `dest_cb` plane.
-    pub cb: &'a mut [u8],
-    /// `dest_cr` plane.
-    pub cr: &'a mut [u8],
-    /// Byte offset of `dest_y`.
-    pub y_off: usize,
-    /// Byte offset of `dest_cb`.
-    pub cb_off: usize,
-    /// Byte offset of `dest_cr`.
-    pub cr_off: usize,
+/// # Why an enum
+///
+/// The C bi-pred scratchpad is **not** three disjoint planes.  It is one
+/// flat buffer with
+///
+/// ```text
+/// tmp_cb = scratch
+/// tmp_cr = scratch + (8 << pixel_shift + (chroma_idc == 3))
+/// tmp_y  = scratch + 16 * mb_uvlinesize
+/// ```
+///
+/// and the chroma kernels write only 8 bytes per row (stride
+/// `mb_uvlinesize`), so `tmp_cb` row `r` lives at `[r*mb_uvlinesize,
+/// r*mb_uvlinesize+8)` and `tmp_cr` row `r` at `[r*mb_uvlinesize+8,
+/// r*mb_uvlinesize+16)`: the two chroma blocks are **interleaved by row**,
+/// adjacent within each row, not overlapping.  Safe Rust cannot hand out two
+/// `&mut [u8]` views of the same buffer, so the scratch variant keeps the
+/// whole buffer plus three byte offsets and the kernels index into it.
+///
+/// `y_off` / `cb_off` / `cr_off` are the C pointer values (byte offsets from
+/// the buffer base); all C `dest += ...` pointer arithmetic mutates them.
+pub enum DstPlanes<'a> {
+    /// Three disjoint destination planes (the real frame).
+    Planes {
+        /// `dest_y` plane.
+        y: &'a mut [u8],
+        /// `dest_cb` plane.
+        cb: &'a mut [u8],
+        /// `dest_cr` plane.
+        cr: &'a mut [u8],
+        /// Byte offset of `dest_y`.
+        y_off: usize,
+        /// Byte offset of `dest_cb`.
+        cb_off: usize,
+        /// Byte offset of `dest_cr`.
+        cr_off: usize,
+    },
+    /// One bi-prediction scratchpad buffer; `cb`/`cr` are interleaved by row.
+    Scratch {
+        /// The whole scratchpad.
+        buf: &'a mut [u8],
+        /// Byte offset of `tmp_y`.
+        y_off: usize,
+        /// Byte offset of `tmp_cb` (always 0).
+        cb_off: usize,
+        /// Byte offset of `tmp_cr`.
+        cr_off: usize,
+    },
 }
 
 impl<'a> DstPlanes<'a> {
+    /// Three disjoint destination planes (the real frame).
+    pub fn new_planes(
+        y: &'a mut [u8],
+        cb: &'a mut [u8],
+        cr: &'a mut [u8],
+    ) -> Self {
+        Self::Planes {
+            y,
+            cb,
+            cr,
+            y_off: 0,
+            cb_off: 0,
+            cr_off: 0,
+        }
+    }
+
     /// Build the bi-prediction scratchpad view used by `mc_part_weighted`:
     /// `tmp_cb = scratch`, `tmp_cr = scratch + (8 << pixel_shift + (chroma_idc == 3))`,
     /// `tmp_y = scratch + 16 * mb_uvlinesize`.
@@ -680,18 +729,173 @@ impl<'a> DstPlanes<'a> {
         pixel_shift: u32,
         chroma_idc: u32,
     ) -> Self {
-        let luma_off = 16usize.wrapping_mul(mb_uvlinesize as usize);
-        let chroma_off = 8usize << (pixel_shift + u32::from(chroma_idc == 3));
-        let (chroma, luma) = scratch.split_at_mut(luma_off);
-        let (cb, cr) = chroma.split_at_mut(chroma_off);
-        Self {
-            y: luma,
-            cb,
-            cr,
-            y_off: 0,
+        let y_off = 16usize.wrapping_mul(mb_uvlinesize as usize);
+        let cr_off = 8usize << (pixel_shift + u32::from(chroma_idc == 3));
+        Self::Scratch {
+            buf: scratch,
+            y_off,
             cb_off: 0,
-            cr_off: 0,
+            cr_off,
         }
+    }
+
+    /// Byte offset of plane `p` (0 = y, 1 = cb, 2 = cr).
+    fn off(&self, p: usize) -> usize {
+        match self {
+            Self::Planes {
+                y_off, cb_off, cr_off, ..
+            }
+            | Self::Scratch {
+                y_off, cb_off, cr_off, ..
+            } => match p {
+                0 => *y_off,
+                1 => *cb_off,
+                _ => *cr_off,
+            },
+        }
+    }
+
+    /// Set the byte offset of plane `p`.
+    fn set_off(&mut self, p: usize, v: usize) {
+        let off = match self {
+            Self::Planes {
+                y_off, cb_off, cr_off, ..
+            }
+            | Self::Scratch {
+                y_off, cb_off, cr_off, ..
+            } => match p {
+                0 => y_off,
+                1 => cb_off,
+                _ => cr_off,
+            },
+        };
+        *off = v;
+    }
+
+    /// Add `delta` to the byte offset of plane `p`.
+    fn add_off(&mut self, p: usize, delta: isize) {
+        let off = match self {
+            Self::Planes {
+                y_off, cb_off, cr_off, ..
+            }
+            | Self::Scratch {
+                y_off, cb_off, cr_off, ..
+            } => match p {
+                0 => y_off,
+                1 => cb_off,
+                _ => cr_off,
+            },
+        };
+        *off = (*off as isize + delta) as usize;
+    }
+
+    /// `(buffer, byte offset)` of plane `p`.
+    fn plane(&mut self, p: usize) -> (&mut [u8], usize) {
+        match self {
+            Self::Planes {
+                y, cb, cr,
+                y_off, cb_off, cr_off,
+            } => {
+                let off = match p {
+                    0 => *y_off,
+                    1 => *cb_off,
+                    _ => *cr_off,
+                };
+                let buf = match p {
+                    0 => &mut **y,
+                    1 => &mut **cb,
+                    _ => &mut **cr,
+                };
+                (buf, off)
+            }
+            Self::Scratch {
+                buf,
+                y_off, cb_off, cr_off,
+            } => {
+                let off = match p {
+                    0 => *y_off,
+                    1 => *cb_off,
+                    _ => *cr_off,
+                };
+                (&mut **buf, off)
+            }
+        }
+    }
+
+    /// `qpix_op[luma_xy](plane, off, src, src_off, stride)`.
+    fn put_qpel(
+        &mut self,
+        f: QpelMcFunc,
+        p: usize,
+        src: &[u8],
+        src_off: usize,
+        stride: isize,
+    ) {
+        let (buf, off) = self.plane(p);
+        f(buf, off, src, src_off, stride);
+    }
+
+    /// `qpix_op[luma_xy](plane, off + dst_delta, src, src_off, stride)`.
+    fn put_qpel_at(
+        &mut self,
+        f: QpelMcFunc,
+        p: usize,
+        dst_delta: isize,
+        src: &[u8],
+        src_off: usize,
+        stride: isize,
+    ) {
+        let (buf, off) = self.plane(p);
+        f(buf, (off as isize + dst_delta) as usize, src, src_off, stride);
+    }
+
+    /// `chroma_op(plane, off, src, src_off, stride, h, x, y)`.
+    fn put_chroma(
+        &mut self,
+        f: H264ChromaMcFunc,
+        p: usize,
+        src: &[u8],
+        src_off: usize,
+        stride: isize,
+        h: i32,
+        x: i32,
+        y: i32,
+    ) {
+        let (buf, off) = self.plane(p);
+        f(buf, off, src, src_off, stride, h, x, y);
+    }
+
+    /// `weight_op(plane, off, stride, height, log2_denom, weight, offset)`.
+    fn weight(
+        &mut self,
+        f: H264WeightFunc,
+        p: usize,
+        stride: isize,
+        height: i32,
+        log2_denom: i32,
+        weight: i32,
+        offset: i32,
+    ) {
+        let (buf, off) = self.plane(p);
+        f(buf, off, stride, height, log2_denom, weight, offset);
+    }
+
+    /// `biweight_op(plane, off, src.plane, src_off, stride, ...)`.
+    fn biweight(
+        &mut self,
+        f: H264BiweightFunc,
+        src: &mut DstPlanes<'_>,
+        p: usize,
+        stride: isize,
+        height: i32,
+        log2_denom: i32,
+        weightd: i32,
+        weights: i32,
+        offset: i32,
+    ) {
+        let (sb, so) = src.plane(p);
+        let (db, doff) = self.plane(p);
+        f(db, doff, &*sb, so, stride, height, log2_denom, weightd, weights, offset);
     }
 }
 

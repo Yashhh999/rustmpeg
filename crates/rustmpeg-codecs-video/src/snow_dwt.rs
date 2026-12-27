@@ -75,6 +75,14 @@
 //!   real usage is `w == h`, cf. `av_assert1(w == h)`).  The port
 //!   zero-initialises `tmp`/`tmp2`, matching the gcc oracle built with
 //!   `-ftrivial-auto-var-init=zero`.
+//! * The C oracle is compiled with `-fwrapv`: upstream `snow_dwt.c` uses
+//!   plain signed `int` arithmetic, so overflowing intermediates are
+//!   undefined behaviour that gcc exploits (the whole-expression result
+//!   can differ from the step-by-step wrapped result).  Real Snow usage
+//!   never overflows (8-bit pixels scaled by `1 << FRAC_BITS`, bounded
+//!   coefficients), so `-fwrapv` is faithful to the real codec and makes
+//!   the edge-value fixtures well-defined wrapping, matching the Rust
+//!   `wrapping_*` operations bit-for-bit.
 //! * Invalid `type` values other than `DWT_97`/`DWT_53`/`2` would hang
 //!   the C `while` loops (no switch case advances the state); the port
 //!   breaks out instead.  Snow only ever uses 0/1.
@@ -604,7 +612,7 @@ fn spatial_decompose53i(buffer: &mut [i32], temp: &mut [i32], width: i32, height
 // ============================================================================
 
 /// `horizontal_decompose97i`.
-pub fn horizontal_decompose97i(b: &mut [i32], temp: &mut [i32], width: i32) {
+fn horizontal_decompose97i(b: &mut [i32], temp: &mut [i32], width: i32) {
     let w2 = (width + 1) >> 1;
     // lift(temp + w2, b + 1, b,         1, 2, 2, width, W_AM, W_AO, W_AS, 1, 1);
     {
@@ -631,7 +639,7 @@ pub fn horizontal_decompose97i(b: &mut [i32], temp: &mut [i32], width: i32) {
 }
 
 /// `vertical_decompose97iH0`.
-pub fn vertical_decompose97i_h0(buf: &mut [i32], b0: i32, b1: i32, b2: i32, width: i32) {
+fn vertical_decompose97i_h0(buf: &mut [i32], b0: i32, b1: i32, b2: i32, width: i32) {
     let (b0, b1, b2) = (b0 as usize, b1 as usize, b2 as usize);
     for i in 0..width as usize {
         let v = buf[b1 + i]
@@ -641,7 +649,7 @@ pub fn vertical_decompose97i_h0(buf: &mut [i32], b0: i32, b1: i32, b2: i32, widt
 }
 
 /// `vertical_decompose97iH1`.
-pub fn vertical_decompose97i_h1(buf: &mut [i32], b0: i32, b1: i32, b2: i32, width: i32) {
+fn vertical_decompose97i_h1(buf: &mut [i32], b0: i32, b1: i32, b2: i32, width: i32) {
     let (b0, b1, b2) = (b0 as usize, b1 as usize, b2 as usize);
     for i in 0..width as usize {
         let v = buf[b1 + i]
@@ -651,7 +659,7 @@ pub fn vertical_decompose97i_h1(buf: &mut [i32], b0: i32, b1: i32, b2: i32, widt
 }
 
 /// `vertical_decompose97iL0`.
-pub fn vertical_decompose97i_l0(buf: &mut [i32], b0: i32, b1: i32, b2: i32, width: i32) {
+fn vertical_decompose97i_l0(buf: &mut [i32], b0: i32, b1: i32, b2: i32, width: i32) {
     let (b0, b1, b2) = (b0 as usize, b1 as usize, b2 as usize);
     for i in 0..width as usize {
         let num = (16i32 * 4)
@@ -665,7 +673,7 @@ pub fn vertical_decompose97i_l0(buf: &mut [i32], b0: i32, b1: i32, b2: i32, widt
 }
 
 /// `vertical_decompose97iL1`.
-pub fn vertical_decompose97i_l1(buf: &mut [i32], b0: i32, b1: i32, b2: i32, width: i32) {
+fn vertical_decompose97i_l1(buf: &mut [i32], b0: i32, b1: i32, b2: i32, width: i32) {
     let (b0, b1, b2) = (b0 as usize, b1 as usize, b2 as usize);
     for i in 0..width as usize {
         let v = buf[b1 + i]

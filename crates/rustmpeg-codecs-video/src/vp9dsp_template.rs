@@ -966,6 +966,7 @@ macro_rules! intra_dc_top {
     };
 }
 // dc_128 / dc_127 / dc_129  (128 << (BIT_DEPTH - 8) [+- 1])
+macro_rules! intra_diag_downleft {
     ($name:ident, $sz:expr) => {
         pub fn $name<P: Pixel>(dst: &mut [P], stride: isize, _left: &[P], top: &[P]) {
             diag_downleft_impl::<P>($sz, dst, stride, top);
@@ -1910,50 +1911,53 @@ fn loop_filter<P: Pixel>(
 }
 
 macro_rules! lf_8 {
-    ($name:ident, $wd:expr, $stridea:expr, $strideb:expr) => {
+    ($name:ident, $wd:expr, $vert:expr) => {
         pub fn $name<P: Pixel>(dst: &mut [P], stride: isize, base: isize, e: i32, i: i32, h: i32) {
             let sp = stride / P::BYTES as isize;
-            loop_filter::<P>(dst, base, e, i, h, $stridea, $strideb, $wd);
+            let (stridea, strideb) = if $vert { (1, sp) } else { (sp, 1) };
+            loop_filter::<P>(dst, base, e, i, h, stridea, strideb, $wd);
         }
     };
 }
 
-lf_8!(loop_filter_h_4_8_c, 4, sp, 1);
-lf_8!(loop_filter_v_4_8_c, 4, 1, sp);
-lf_8!(loop_filter_h_8_8_c, 8, sp, 1);
-lf_8!(loop_filter_v_8_8_c, 8, 1, sp);
-lf_8!(loop_filter_h_16_8_c, 16, sp, 1);
-lf_8!(loop_filter_v_16_8_c, 16, 1, sp);
+lf_8!(loop_filter_h_4_8_c, 4, false);
+lf_8!(loop_filter_v_4_8_c, 4, true);
+lf_8!(loop_filter_h_8_8_c, 8, false);
+lf_8!(loop_filter_v_8_8_c, 8, true);
+lf_8!(loop_filter_h_16_8_c, 16, false);
+lf_8!(loop_filter_v_16_8_c, 16, true);
 
 macro_rules! lf_16 {
-    ($name:ident, $inner:ident, $off:expr) => {
+    ($name:ident, $inner:ident, $vert:expr) => {
         pub fn $name<P: Pixel>(dst: &mut [P], stride: isize, base: isize, e: i32, i: i32, h: i32) {
             let sp = stride / P::BYTES as isize;
+            let off = if $vert { 8 } else { 8 * sp };
             $inner::<P>(dst, stride, base, e, i, h);
-            $inner::<P>(dst, stride, base + $off, e, i, h);
+            $inner::<P>(dst, stride, base + off, e, i, h);
         }
     };
 }
-lf_16!(loop_filter_h_16_16_c, loop_filter_h_16_8_c, 8 * sp);
-lf_16!(loop_filter_v_16_16_c, loop_filter_v_16_8_c, 8);
+lf_16!(loop_filter_h_16_16_c, loop_filter_h_16_8_c, false);
+lf_16!(loop_filter_v_16_16_c, loop_filter_v_16_8_c, true);
 
 macro_rules! lf_mix {
-    ($name:ident, $f1:ident, $f2:ident, $off:expr) => {
+    ($name:ident, $f1:ident, $f2:ident, $vert:expr) => {
         pub fn $name<P: Pixel>(dst: &mut [P], stride: isize, base: isize, e: i32, i: i32, h: i32) {
             let sp = stride / P::BYTES as isize;
+            let off = if $vert { 8 } else { 8 * sp };
             $f1::<P>(dst, stride, base, e & 0xff, i & 0xff, h & 0xff);
-            $f2::<P>(dst, stride, base + $off, e >> 8, i >> 8, h >> 8);
+            $f2::<P>(dst, stride, base + off, e >> 8, i >> 8, h >> 8);
         }
     };
 }
-lf_mix!(loop_filter_h_44_16_c, loop_filter_h_4_8_c, loop_filter_h_4_8_c, 8 * sp);
-lf_mix!(loop_filter_v_44_16_c, loop_filter_v_4_8_c, loop_filter_v_4_8_c, 8);
-lf_mix!(loop_filter_h_48_16_c, loop_filter_h_4_8_c, loop_filter_h_8_8_c, 8 * sp);
-lf_mix!(loop_filter_v_48_16_c, loop_filter_v_4_8_c, loop_filter_v_8_8_c, 8);
-lf_mix!(loop_filter_h_84_16_c, loop_filter_h_8_8_c, loop_filter_h_4_8_c, 8 * sp);
-lf_mix!(loop_filter_v_84_16_c, loop_filter_v_8_8_c, loop_filter_v_4_8_c, 8);
-lf_mix!(loop_filter_h_88_16_c, loop_filter_h_8_8_c, loop_filter_h_8_8_c, 8 * sp);
-lf_mix!(loop_filter_v_88_16_c, loop_filter_v_8_8_c, loop_filter_v_8_8_c, 8);
+lf_mix!(loop_filter_h_44_16_c, loop_filter_h_4_8_c, loop_filter_h_4_8_c, false);
+lf_mix!(loop_filter_v_44_16_c, loop_filter_v_4_8_c, loop_filter_v_4_8_c, true);
+lf_mix!(loop_filter_h_48_16_c, loop_filter_h_4_8_c, loop_filter_h_8_8_c, false);
+lf_mix!(loop_filter_v_48_16_c, loop_filter_v_4_8_c, loop_filter_v_8_8_c, true);
+lf_mix!(loop_filter_h_84_16_c, loop_filter_h_8_8_c, loop_filter_h_4_8_c, false);
+lf_mix!(loop_filter_v_84_16_c, loop_filter_v_8_8_c, loop_filter_v_4_8_c, true);
+lf_mix!(loop_filter_h_88_16_c, loop_filter_h_8_8_c, loop_filter_h_8_8_c, false);
+lf_mix!(loop_filter_v_88_16_c, loop_filter_v_8_8_c, loop_filter_v_8_8_c, true);
 
 // ============================================================================
 // Full-pel copy / average (vp9dsp_template.c)
@@ -2107,7 +2111,7 @@ pub fn do_8tap_2d_c<P: Pixel>(
 ) {
     let dsp = dst_stride / P::BYTES as isize;
     let ssp = src_stride / P::BYTES as isize;
-    let tmp_h = h + 7;
+    let tmp_h = (h + 7) as usize;
     let mut tmp = vec![P::default(); 64 * 71];
     let w = w as usize;
     let mut srow = src_off - 3 * ssp;
@@ -2177,7 +2181,7 @@ pub fn do_bilin_2d_c<P: Pixel>(
     let dsp = dst_stride / P::BYTES as isize;
     let ssp = src_stride / P::BYTES as isize;
     let mut tmp = vec![P::default(); 64 * 65];
-    let tmp_h = h + 1;
+    let tmp_h = (h + 1) as usize;
     let w = w as usize;
     let mut srow = src_off;
     for n in 0..tmp_h {
@@ -2216,7 +2220,7 @@ pub fn do_scaled_8tap_c<P: Pixel>(
 ) {
     let dsp = dst_stride / P::BYTES as isize;
     let ssp = src_stride / P::BYTES as isize;
-    let tmp_h = (((h - 1) * dy + my) >> 4) + 8;
+    let tmp_h = ((((h - 1) * dy + my) >> 4) + 8) as usize;
     let mut tmp = vec![P::default(); 64 * 135];
     let w = w as usize;
     let mut srow = src_off - 3 * ssp;

@@ -1698,3 +1698,92 @@ pub fn ff_h2645_sei_reset(s: &mut H2645SEI) {
 
     av_refstruct_unref(&mut s.film_grain_characteristics);
 }
+
+// ---------------------------------------------------------------------------
+// Unit tests (run with `cargo test -p rustmpeg-codecs-video --lib h2645_sei`)
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rustmpeg_bitstream::bytestream::GetByteContext;
+    use rustmpeg_bitstream::reader::GetBitContext;
+
+    /// Mastering display colour volume payload (24 bytes): r=(13250,34500),
+    /// g=(7500,3000), b=(3400,1600), wp=(15635,16450), max=10000000, min=50.
+    const MASTERING: [u8; 24] = [
+        0x33, 0xC2, 0x86, 0xC4, 0x1D, 0x4C, 0x0B, 0xB8, 0x0D, 0x48, 0x06, 0x40, 0x3D, 0x13, 0x40,
+        0x42, 0x00, 0x98, 0x96, 0x80, 0x00, 0x00, 0x00, 0x32,
+    ];
+
+    fn decode(type_: i32, payload: &[u8]) -> (i32, H2645SEI) {
+        let mut sei = H2645SEI::default();
+        let mut gb = GetBitContext::init_get_bits(payload);
+        let mut gbyte = GetByteContext::init(payload);
+        let ret = ff_h2645_sei_message_decode(
+            &mut sei,
+            type_,
+            AV_CODEC_ID_H264,
+            &mut gb,
+            &mut gbyte,
+            None,
+        );
+        (ret, sei)
+    }
+
+    #[test]
+    fn h2645_sei_message_decode_mastering_display() {
+        let (ret, sei) = decode(SEI_TYPE_MASTERING_DISPLAY_COLOUR_VOLUME, &MASTERING);
+        assert_eq!(ret, FF_H2645_SEI_MESSAGE_HANDLED);
+        let md = &sei.mastering_display;
+        assert_eq!(md.present, 2);
+        assert_eq!(md.display_primaries, [[13250, 34500], [7500, 3000], [3400, 1600]]);
+        assert_eq!(md.white_point, [15635, 16450]);
+        assert_eq!(md.max_luminance, 10000000);
+        assert_eq!(md.min_luminance, 50);
+    }
+
+    #[test]
+    fn h2645_sei_message_decode_ambient_errors() {
+        // illuminance == 0 -> AVERROR_INVALIDDATA.
+        let (ret, sei) = decode(
+            SEI_TYPE_AMBIENT_VIEWING_ENVIRONMENT,
+            &[0x00, 0x00, 0x00, 0x00, 0x3D, 0x13, 0x40, 0x42],
+        );
+        assert_eq!(ret, AVERROR_INVALIDDATA);
+        assert_eq!(sei.ambient_viewing_environment.present, 0);
+    }
+
+    #[test]
+    fn h2645_sei_message_decode_unhandled() {
+        let (ret, _) = decode(0, &[0x80]);
+        assert_eq!(ret, FF_H2645_SEI_MESSAGE_UNHANDLED);
+    }
+
+    #[test]
+    fn h2645_sei_reset_clears_state() {
+        let mut sei = H2645SEI::default();
+        sei.mastering_display.present = 2;
+        sei.content_light.present = 2;
+        sei.ambient_viewing_environment.present = 1;
+        // A 16-byte unregistered payload (the minimum accepted size).
+        let payload = [0u8; 16];
+        let mut gb = GetBitContext::init_get_bits(&payload);
+        let mut gbyte = GetByteContext::init(&payload);
+        let ret = ff_h2645_sei_message_decode(
+            &mut sei,
+            SEI_TYPE_USER_DATA_UNREGISTERED,
+            AV_CODEC_ID_H264,
+            &mut gb,
+            &mut gbyte,
+            None,
+        );
+        assert_eq!(ret, FF_H2645_SEI_MESSAGE_HANDLED);
+        assert_eq!(sei.unregistered.nb_buf_ref, 1);
+        ff_h2645_sei_reset(&mut sei);
+        assert_eq!(sei.unregistered.nb_buf_ref, 0);
+        assert_eq!(sei.mastering_display.present, 0);
+        assert_eq!(sei.content_light.present, 0);
+        assert_eq!(sei.ambient_viewing_environment.present, 0);
+    }
+}

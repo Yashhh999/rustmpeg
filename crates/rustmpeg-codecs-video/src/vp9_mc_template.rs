@@ -1321,3 +1321,93 @@ pub fn inter_pred_scaled_8bpp(td: &mut Vp9TileData<u8>) {
 pub fn inter_pred_scaled_16bpp(td: &mut Vp9TileData<u16>) {
     inter_pred::<u16, true>(td);
 }
+
+// ============================================================================
+// Unit tests (self-contained KATs; the full oracle suite lives in
+// tests/oracle_video_vp9_mc_template.rs)
+// ============================================================================
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn m(x: i16, y: i16) -> Vp9Mv {
+        Vp9Mv { x, y }
+    }
+
+    /// `ROUNDED_DIV(a, 2)` round-half-away-from-zero, including negatives.
+    #[test]
+    fn rounded_div_mv2_kat() {
+        assert_eq!(rounded_div_mv2(&m(4, 6), &m(2, 0)), m(3, 3));
+        assert_eq!(rounded_div_mv2(&m(3, 5), &m(2, 2)), m(3, 4));
+        assert_eq!(rounded_div_mv2(&m(-4, -6), &m(-2, 0)), m(-3, -3));
+        // odd negatives: (-1-1)/2 = -1, (-3-1)/2 = -2
+        assert_eq!(rounded_div_mv2(&m(-1, -3), &m(0, 0)), m(-1, -2));
+        assert_eq!(rounded_div_mv2(&m(1, 3), &m(0, 0)), m(1, 2));
+        // extremes stay exact in i16 (65534/2 = 32767, -65536/2 = -32768)
+        assert_eq!(
+            rounded_div_mv2(&m(32767, -32768), &m(32767, -32768)),
+            m(32767, -32768)
+        );
+    }
+
+    /// `ROUNDED_DIV(a, 4)` round-half-away-from-zero.
+    #[test]
+    fn rounded_div_mv4_kat() {
+        assert_eq!(
+            rounded_div_mv4(&m(4, 8), &m(4, 8), &m(4, 8), &m(4, 8)),
+            m(4, 8)
+        );
+        assert_eq!(
+            rounded_div_mv4(&m(1, 2), &m(1, 2), &m(1, 2), &m(1, 2)),
+            m(1, 2)
+        ); // (4+2)/4 = 1
+        assert_eq!(
+            rounded_div_mv4(&m(3, 3), &m(3, 3), &m(3, 3), &m(3, 3)),
+            m(3, 3)
+        ); // (12+2)/4 = 3
+        assert_eq!(
+            rounded_div_mv4(&m(-1, -1), &m(-1, -1), &m(-1, -1), &m(-1, -1)),
+            m(-1, -1)
+        ); // (-4-2)/4 = -1
+        assert_eq!(
+            rounded_div_mv4(&m(10, -10), &m(-6, 6), &m(2, -2), &m(-2, 2)),
+            m(1, -1)
+        );
+    }
+
+    /// `mc_width(bwl) = 64 >> bwl` (the C hsize index -> pixel width).
+    #[test]
+    fn mc_width_kat() {
+        assert_eq!(mc_width(0), 64);
+        assert_eq!(mc_width(1), 32);
+        assert_eq!(mc_width(2), 16);
+        assert_eq!(mc_width(3), 8);
+        assert_eq!(mc_width(4), 4);
+    }
+
+    /// `bwlog_tab` (the function-local static in the C file).
+    #[test]
+    fn bwlog_tab_kat() {
+        assert_eq!(BWLOG_TAB[0], [0, 0, 1, 1, 1, 2, 2, 2, 3, 3, 3, 4, 4]);
+        assert_eq!(BWLOG_TAB[1], [1, 1, 2, 2, 2, 3, 3, 3, 4, 4, 4, 4, 4]);
+        // BS_8x4 (10) -> bwl 3 (8-wide), BS_4x4 (12) -> bwl 4 (4-wide).
+        assert_eq!(BWLOG_TAB[0][BS_8x4], 3);
+        assert_eq!(BWLOG_TAB[0][BS_4x4], 4);
+    }
+
+    /// `plane_origin` is u8/u16 correct (the `AvFrame::off()` u8-only trap).
+    #[test]
+    fn plane_origin_kat() {
+        let f = AvFrame {
+            width: 16,
+            height: 16,
+            data: [vec![0u8; 16 * 16], vec![0u8; 16 * 16], vec![0u8; 16 * 16]],
+            linesize: [16, 16, 16],
+        };
+        // u8: M*linesize + M*1 = 64*16 + 64 = 1088.
+        assert_eq!(plane_origin::<u8>(&f, 0), 64 * 16 + 64);
+        // u16: M*linesize + M*2 = 64*16 + 128 = 1152 (AvFrame::off would give 1088).
+        assert_eq!(plane_origin::<u16>(&f, 0), 64 * 16 + 128);
+    }
+}

@@ -9216,7 +9216,12 @@ fn init_buffers(m: &mut MPVMainEncContext) -> i32 {
         s.p_field_select_table[1] = v[mv_table_size * 2..mv_table_size * 4].to_vec();
     }
     let nb = nb_mv_tables as usize;
-    let mv = vec![[0i16; 2]; mv_table_size * nb];
+    // The C code allocates `mv_table_size * nb_mv_tables` elements and then
+    // advances the pointer by `mb_stride + 1` (edge padding for the MV
+    // predictor).  Safe Rust needs the backing store to actually cover the
+    // offset, so over-allocate by `mb_stride + 1` zeroed elements; the table
+    // contents are identical.
+    let mv = vec![[0i16; 2]; mv_table_size * nb + s.c.mb_stride as usize + 1];
     m.mv_table_base = mv;
     let base = m.mv_table_base.clone();
     let mut off = s.c.mb_stride as usize + 1;

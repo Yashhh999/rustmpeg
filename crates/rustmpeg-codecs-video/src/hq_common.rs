@@ -117,3 +117,58 @@ pub static FF_HQ_CBP_VLC: [VLCElem; 1 << HQ_CBP_VLC_BITS] = [
     // LEN5(0x8)
     VLCElem { sym: 0x88, len: 5 },
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn table_layout_and_len() {
+        assert_eq!(HQ_CBP_VLC_BITS, 5);
+        assert_eq!(FF_HQ_CBP_VLC.len(), 1 << HQ_CBP_VLC_BITS);
+        assert_eq!(FF_HQ_CBP_VLC.len(), 32);
+        // C VLCElem union member: int16 sym; int16 len (4 bytes, align 2).
+        assert_eq!(core::mem::size_of::<VLCElem>(), 4);
+        assert_eq!(core::mem::align_of::<VLCElem>(), 2);
+        assert_eq!(core::mem::offset_of!(VLCElem, sym), 0);
+        assert_eq!(core::mem::offset_of!(VLCElem, len), 2);
+    }
+
+    #[test]
+    fn table_is_complete_prefix_code() {
+        // 16 distinct codewords, Kraft sum 1, symbols a permutation of 0..=15.
+        let mut distinct: Vec<(i16, i16)> = Vec::new();
+        for e in &FF_HQ_CBP_VLC {
+            if !distinct.contains(&(e.sym, e.len)) {
+                distinct.push((e.sym, e.len));
+            }
+        }
+        assert_eq!(distinct.len(), 16);
+        let mut kraft = 0u32;
+        for &(sym, len) in &distinct {
+            let slots = 1u32 << (5 - i32::from(len));
+            kraft += slots;
+            let count = FF_HQ_CBP_VLC
+                .iter()
+                .filter(|e| e.sym == sym && e.len == len)
+                .count();
+            assert_eq!(count, slots as usize);
+        }
+        assert_eq!(kraft, 32);
+        let mut syms: Vec<i16> = distinct.iter().map(|&(s, _)| s).collect();
+        syms.sort_unstable();
+        let expected: Vec<i16> = (0i16..16).map(|s| (s << 4) | s).collect();
+        assert_eq!(syms, expected);
+    }
+
+    #[test]
+    fn spot_check_entries() {
+        // LEN2(0xF) -> 8 x (0xFF, 2); LEN4(0x0) -> (0x00, 4); LEN5(0x8) -> (0x88, 5).
+        assert_eq!(FF_HQ_CBP_VLC[0], VLCElem { sym: 0xFF, len: 2 });
+        assert_eq!(FF_HQ_CBP_VLC[7], VLCElem { sym: 0xFF, len: 2 });
+        assert_eq!(FF_HQ_CBP_VLC[8], VLCElem { sym: 0x00, len: 4 });
+        assert_eq!(FF_HQ_CBP_VLC[25], VLCElem { sym: 0xAA, len: 4 });
+        assert_eq!(FF_HQ_CBP_VLC[26], VLCElem { sym: 0x99, len: 5 });
+        assert_eq!(FF_HQ_CBP_VLC[31], VLCElem { sym: 0x88, len: 5 });
+    }
+}

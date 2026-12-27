@@ -43,7 +43,7 @@
 //! * The generic CBS types are the crate's canonical [`cbs`] ones:
 //!   [`CodedBitstreamContext`], [`CodedBitstreamFragment`],
 //!   [`CodedBitstreamUnit`].  `ctx->codec->codec_id` is read through the
-//!   [`CodedBitstreamType`] vtable; `ctx->priv_data` is downcast to the
+//!   `CodedBitstreamType` vtable; `ctx->priv_data` is downcast to the
 //!   local [`CodedBitstreamH2645Context`] (the `nb_sei_messages` counter,
 //!   exactly as C casts `ctx->priv_data` to `CodedBitstreamH2645Context *`).
 //! * `void *payload` / `void *payload_ref` become the owned
@@ -133,8 +133,6 @@
     clippy::doc_markdown,
     clippy::module_name_repetitions
 )]
-
-use std::any::Any;
 
 use rustmpeg_bitstream::{GetBitContext, PutBitContext};
 use rustmpeg_codec_core::codec_id::{AV_CODEC_ID_H264, AV_CODEC_ID_HEVC, AV_CODEC_ID_H266};
@@ -2441,5 +2439,142 @@ pub fn ff_cbs_sei_delete_message_type(
             }
             j -= 1;
         }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Unit tests
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cbs::CodedBitstreamType;
+
+    /// `MAX_UINT_BITS` / `MAX_INT_BITS` / `MIN_INT_BITS` edge cases.
+    #[test]
+    fn bits_helpers() {
+        assert_eq!(max_uint_bits(0), 0);
+        assert_eq!(max_uint_bits(1), 1);
+        assert_eq!(max_uint_bits(8), 0xff);
+        assert_eq!(max_uint_bits(31), 0x7fff_ffff);
+        assert_eq!(max_uint_bits(32), 0xffff_ffff);
+        assert_eq!(max_uint_bits(63), 0x7fff_ffff_ffff_ffff);
+        assert_eq!(max_uint_bits(64), u64::MAX);
+        assert_eq!(max_uint_bits(-1), 0);
+
+        assert_eq!(max_int_bits(1), 0);
+        assert_eq!(max_int_bits(8), 0x7f);
+        assert_eq!(max_int_bits(32), 0x7fff_ffff);
+        // (1 << 62) - 1, not i64::MAX (the >= 64 branch returns i64::MAX).
+        assert_eq!(max_int_bits(63), 0x3fff_ffff_ffff_ffff);
+        assert_eq!(max_int_bits(64), i64::MAX);
+        assert_eq!(max_int_bits(0), 0);
+
+        assert_eq!(min_int_bits(1), -1);
+        assert_eq!(min_int_bits(8), -128);
+        assert_eq!(min_int_bits(32), -0x8000_0000);
+        // -(1 << 62), not i64::MIN (the >= 64 branch returns i64::MIN).
+        assert_eq!(min_int_bits(63), -0x4000_0000_0000_0000);
+        assert_eq!(min_int_bits(64), i64::MIN);
+        assert_eq!(min_int_bits(0), 0);
+    }
+
+    #[test]
+    fn ctz32_helper() {
+        assert_eq!(ctz32(0), 32);
+        assert_eq!(ctz32(1), 0);
+        assert_eq!(ctz32(0x80), 7);
+        assert_eq!(ctz32(0x100), 8);
+    }
+
+    /// The type tables carry the upstream type numbers.
+    #[test]
+    fn type_tables() {
+        let common: Vec<i32> = CBS_SEI_COMMON_TYPES.iter().map(|d| d.type_).collect();
+        assert_eq!(common, vec![3, 4, 5, 45, 132, 137, 144, 147, 148]);
+        let h274: Vec<i32> = CBS_SEI_H274_TYPES.iter().map(|d| d.type_).collect();
+        assert_eq!(h274, vec![19, 47, 168]);
+        let h264: Vec<i32> = FF_CBS_SEI_H264_TYPES.iter().map(|d| d.type_).collect();
+        assert_eq!(h264, vec![0, 1, 2, 6, 19, 45, 47]);
+        let h265: Vec<i32> = FF_CBS_SEI_H265_TYPES.iter().map(|d| d.type_).collect();
+        assert_eq!(h265, vec![0, 1, 2, 6, 19, 47, 129, 132, 136, 165, 176]);
+    }
+
+    struct MockType {
+        codec_id: i32,
+    }
+    impl CodedBitstreamType for MockType {
+        fn codec_id(&self) -> i32 {
+            self.codec_id
+        }
+        fn split_fragment(
+            &self,
+            _ctx: &mut CodedBitstreamContext,
+            _frag: &mut CodedBitstreamFragment,
+            _header: bool,
+        ) -> i32 {
+            0
+        }
+        fn read_unit(
+            &self,
+            _ctx: &mut CodedBitstreamContext,
+            _unit: &mut CodedBitstreamUnit,
+        ) -> i32 {
+            0
+        }
+        fn write_unit(
+            &self,
+            _ctx: &mut CodedBitstreamContext,
+            _unit: &mut CodedBitstreamUnit,
+            _pbc: &mut PutBitContext,
+        ) -> i32 {
+            0
+        }
+        fn assemble_fragment(
+            &self,
+            _ctx: &mut CodedBitstreamContext,
+            _frag: &mut CodedBitstreamFragment,
+        ) -> i32 {
+            0
+        }
+    }
+
+    fn ctx_for(codec_id: i32) -> CodedBitstreamContext {
+        // Leak a mock type so it can live in a &'static dyn CodedBitstreamType.
+        let codec: &'static dyn CodedBitstreamType =
+            Box::leak(Box::new(MockType { codec_id }));
+        CodedBitstreamContext {
+            log_ctx: None,
+            codec: Some(codec),
+            priv_data: Some(Box::new(CodedBitstreamH2645Context::default())),
+            decompose_unit_types: None,
+            trace_enable: false,
+            trace_level: 0,
+            trace_read_callback: None,
+            trace_write_callback: None,
+            write_buffer: Vec::new(),
+            write_buffer_size: 0,
+        }
+    }
+
+    /// `ff_cbs_sei_find_type` codec-specific shadowing.
+    #[test]
+    fn find_type_shadowing() {
+        let h264 = ctx_for(AV_CODEC_ID_H264);
+        // H.264 table shadows film-grain / frame-packing / display-orientation.
+        assert!(ff_cbs_sei_find_type(&h264, SEI_TYPE_FRAME_PACKING_ARRANGEMENT).is_some());
+        assert!(ff_cbs_sei_find_type(&h264, SEI_TYPE_DISPLAY_ORIENTATION).is_some());
+        assert!(ff_cbs_sei_find_type(&h264, SEI_TYPE_FILM_GRAIN_CHARACTERISTICS).is_some());
+        // decoded-picture-hash is not in the H.264 table -> common.
+        assert!(ff_cbs_sei_find_type(&h264, SEI_TYPE_DECODED_PICTURE_HASH).is_some());
+        // frame-field-info is H.274-only -> unknown for H.264.
+        assert!(ff_cbs_sei_find_type(&h264, SEI_TYPE_FRAME_FIELD_INFO).is_none());
+        assert!(ff_cbs_sei_find_type(&h264, 0x7fff).is_none());
+
+        let h266 = ctx_for(AV_CODEC_ID_H266);
+        assert!(ff_cbs_sei_find_type(&h266, SEI_TYPE_FRAME_FIELD_INFO).is_some());
+        assert!(ff_cbs_sei_find_type(&h266, SEI_TYPE_FILM_GRAIN_CHARACTERISTICS).is_some());
+        assert!(ff_cbs_sei_find_type(&h266, SEI_TYPE_FRAME_PACKING_ARRANGEMENT).is_some());
     }
 }

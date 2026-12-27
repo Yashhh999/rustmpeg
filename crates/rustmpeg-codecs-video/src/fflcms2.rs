@@ -873,3 +873,847 @@ fn build_rgb2xyz_transfer_matrix(
     }
     Some(r)
 }
+
+// ---------------------------------------------------------------------
+// 1.5 ICC signatures, fixed point, profiles, tags (cmsio0.c, cmstypes.c,
+//     cmsvirt.c, cmsplugin.c, cmsnamed.c)
+// ---------------------------------------------------------------------
+
+// ICC signatures (big-endian u32).
+const SIG_ACSP: u32 = 0x6163_7370; // 'acsp'
+const SIG_LCMS: u32 = 0x6c63_6d73; // 'lcms'
+const SIG_MSFT: u32 = 0x4d53_4654; // 'MSFT'
+const SIG_APPL: u32 = 0x4150_504c; // 'APPL'
+const SIG_MNTR: u32 = 0x6d6e_7472; // 'mntr'
+const SIG_ABST: u32 = 0x6162_7374; // 'abst'
+const SIG_RGB: u32 = 0x5247_4220; //  'RGB '
+const SIG_GRAY: u32 = 0x4752_4159; // 'GRAY'
+const SIG_XYZ: u32 = 0x5859_5a20; //  'XYZ '
+const SIG_DESC: u32 = 0x6465_7363; // 'desc'
+const SIG_CPRT: u32 = 0x6370_7274; // 'cprt'
+const SIG_WTPT: u32 = 0x7774_7074; // 'wtpt'
+const SIG_RXYZ: u32 = 0x7258_595a; // 'rXYZ'
+const SIG_GXYZ: u32 = 0x6758_595a; // 'gXYZ'
+const SIG_BXYZ: u32 = 0x6258_595a; // 'bXYZ'
+const SIG_RTRC: u32 = 0x7254_5243; // 'rTRC'
+const SIG_GTRC: u32 = 0x6754_5243; // 'gTRC'
+const SIG_BTRC: u32 = 0x6254_5243; // 'bTRC'
+const SIG_KTRC: u32 = 0x6b54_5243; // 'kTRC'
+const SIG_CHAD: u32 = 0x6368_6164; // 'chad'
+const SIG_CHRM: u32 = 0x6368_726d; // 'chrm'
+const SIG_ATOB0: u32 = 0x4132_4230; // 'A2B0'
+const SIG_MLUC: u32 = 0x6d6c_7563; // 'mluc'
+const SIG_CURV: u32 = 0x6375_7276; // 'curv'
+const SIG_PARA: u32 = 0x7061_7261; // 'para'
+const SIG_SF32: u32 = 0x7366_3332; // 'sf32'
+const SIG_XYZTYPE: u32 = 0x5859_5a20; // 'XYZ '
+
+/// Rendering intents (lcms2.h).
+const INTENT_PERCEPTUAL: u32 = 0;
+const INTENT_RELATIVE_COLORIMETRIC: u32 = 1;
+const INTENT_SATURATION: u32 = 2;
+const INTENT_ABSOLUTE_COLORIMETRIC: u32 = 3;
+
+/// `_cmsDoubleTo15Fixed16`: `floor(v * 65536.0 + 0.5)`.
+#[inline]
+fn double_to_15fixed16(v: f64) -> i32 {
+    (v * 65536.0 + 0.5).floor() as i32
+}
+
+/// `_cms15Fixed16toDouble`: `fix32 / 65536.0`.
+#[inline]
+fn fixed16_to_double(v: i32) -> f64 {
+    v as f64 / 65536.0
+}
+
+/// `_cmsDoubleTo8Fixed8`: `(s15fixed16 >> 8) & 0xFFFF`.
+#[inline]
+fn double_to_8fixed8(v: f64) -> u16 {
+    ((double_to_15fixed16(v) >> 8) & 0xFFFF) as u16
+}
+
+/// `_cms8Fixed8toDouble`: `fixed8 / 256.0`.
+#[inline]
+fn fixed8_to_double(v: u16) -> f64 {
+    v as f64 / 256.0
+}
+
+/// `cmsCIExyY` (double x, y, Y).
+#[derive(Debug, Clone, Copy)]
+struct XyY {
+    x: f64,
+    y: f64,
+    y_lum: f64,
+}
+
+/// `cmsCIExyYTRIPLE`.
+#[derive(Debug, Clone, Copy)]
+struct XyYTriple {
+    red: XyY,
+    green: XyY,
+    blue: XyY,
+}
+
+/// A multi-localized unicode string (`cmsMLU`).  Each entry is
+/// (language, country, UTF-16 code units).
+#[derive(Debug, Clone)]
+struct Mlu {
+    entries: Vec<(u16, u16, Vec<u16>)>,
+}
+
+impl Mlu {
+    /// `cmsMLUalloc` + `cmsMLUsetWide` with "en"/"US".
+    fn from_ascii(s: &str) -> Mlu {
+        let mut units = Vec::with_capacity(s.len());
+        for c in s.encode_utf16() {
+            units.push(c);
+        }
+        Mlu {
+            entries: vec![(0x656e, 0x5553, units)], // "en", "US"
+        }
+    }
+}
+
+/// A parsed ICC tag value.
+#[derive(Debug, Clone)]
+enum TagValue {
+    Mlu(Mlu),
+    Xyz([f64; 3]),
+    Curve(CmsToneCurve),
+    Chad(Mat3),
+    Chromaticity(XyYTriple),
+    Raw(Vec<u8>),
+}
+
+/// `cmsHPROFILE` — an ICC profile.  Tags are stored in insertion order;
+/// linked tags (e.g. gTRC/bTRC → rTRC) are recorded in `links`.
+#[derive(Debug, Clone)]
+pub struct CmsProfile {
+    version: u32,
+    device_class: u32,
+    color_space: u32,
+    pcs: u32,
+    rendering_intent: u32,
+    /// UTC creation date/time (year, month, day, hour, minute, second).
+    created: (i32, i32, i32, i32, i32, i32),
+    tags: Vec<(u32, TagValue)>,
+    /// (tag signature → linked target signature)
+    links: Vec<(u32, u32)>,
+}
+
+/// `cmsGetEncodedICCversion`.
+#[must_use]
+pub fn cms_get_encoded_iccversion(p: &CmsProfile) -> u32 {
+    p.version
+}
+
+/// `cmsGetHeaderRenderingIntent`.
+#[must_use]
+pub fn cms_get_header_rendering_intent(p: &CmsProfile) -> u32 {
+    p.rendering_intent
+}
+
+/// `cmsSetProfileVersion`.
+pub fn cms_set_profile_version(p: &mut CmsProfile, v: f64) {
+    // C: Icc->Version = _cmsDoubleTo15Fixed16(Version) << 8?  Actually
+    // cmsSetProfileVersion stores the version as a double and the encoded
+    // form is (major << 24) | (minor << 20) | ...
+    // lcms2: Icc->Version = (cmsUInt32Number) (Version * 1000000.0)?  No:
+    // see cmsio0.c cmsSetProfileVersion.
+    p.version = version_to_encoded(v);
+}
+
+/// `cmsSetProfileVersion` encoding: `((major << 24) | (minor << 20) |
+/// (bugfix << 16) | 0x00000000)`?  lcms2 stores the version as a double and
+/// `cmsGetEncodedICCversion` returns the raw encoded field.
+fn version_to_encoded(v: f64) -> u32 {
+    // lcms2 cmsSetProfileVersion: Icc->Version = (cmsUInt32Number)
+    // (Version * 1000000.0) is NOT it.  The actual code:
+    //   Icc->Version = (cmsUInt32Number) ((Version) * 0x1000000.0);
+    // No — see below; the callers pass 4.4 / 2.1 and the encoded result is
+    // 0x04400000 / 0x02100000.  That is (major << 24) | (minor << 20) |
+    // (bugfix << 16) with the double's fractional part scaled.
+    let major = v.floor() as u32;
+    let frac = (v - major as f64) * 100.0; // 4.4 -> 40
+    let minor = frac.floor() as u32;
+    (major << 24) | (minor << 20)
+}
+
+/// `cmsSetHeaderRenderingIntent`.
+pub fn cms_set_header_rendering_intent(p: &mut CmsProfile, i: u32) {
+    p.rendering_intent = i;
+}
+
+/// `cmsGetDeviceClass` / `cmsGetColorSpace` / `cmsGetPCS`.
+#[must_use]
+pub fn cms_get_device_class(p: &CmsProfile) -> u32 {
+    p.device_class
+}
+#[must_use]
+pub fn cms_get_color_space(p: &CmsProfile) -> u32 {
+    p.color_space
+}
+#[must_use]
+pub fn cms_get_pcs(p: &CmsProfile) -> u32 {
+    p.pcs
+}
+
+/// `cmsIsTag`.
+#[must_use]
+pub fn cms_is_tag(p: &CmsProfile, sig: u32) -> bool {
+    p.tags.iter().any(|(s, _)| *s == sig)
+}
+
+fn find_tag(p: &CmsProfile, sig: u32) -> Option<usize> {
+    p.tags.iter().position(|(s, _)| *s == sig)
+}
+
+/// `_cmsSearchTag(Icc, sig, TRUE)`: follow links.
+fn search_tag_follow(p: &CmsProfile, sig: u32) -> Option<usize> {
+    let mut cur = sig;
+    for _ in 0..p.tags.len() {
+        let idx = find_tag(p, cur)?;
+        match p.links.iter().find(|(s, _)| *s == cur) {
+            Some((_, target)) => cur = *target,
+            None => return Some(idx),
+        }
+    }
+    None
+}
+
+/// `cmsReadTag`: parse the tag value (following links).
+pub fn cms_read_tag(p: &CmsProfile, sig: u32) -> Option<TagValue> {
+    let idx = search_tag_follow(p, sig)?;
+    Some(p.tags[idx].1.clone())
+}
+
+/// `cmsWriteTag`: insert or replace a tag value.
+pub fn cms_write_tag(p: &mut CmsProfile, sig: u32, value: TagValue) {
+    if let Some(idx) = find_tag(p, sig) {
+        p.tags[idx].1 = value;
+    } else {
+        p.tags.push((sig, value));
+    }
+}
+
+/// `cmsLinkTag`: make `sig` an alias of `dest`.
+pub fn cms_link_tag(p: &mut CmsProfile, sig: u32, dest: u32) {
+    if let Some(idx) = find_tag(p, sig) {
+        p.tags.remove(idx);
+    }
+    p.links.retain(|(s, _)| *s != sig);
+    p.links.push((sig, dest));
+}
+
+/// `cmsCreateProfilePlaceholder` defaults.
+fn profile_placeholder() -> CmsProfile {
+    CmsProfile {
+        version: 0x0210_0000,
+        device_class: SIG_MNTR,
+        color_space: 0,
+        pcs: 0,
+        rendering_intent: 0,
+        created: now_utc(),
+        tags: Vec::new(),
+        links: Vec::new(),
+    }
+}
+
+/// `_cmsGetTime` (gmtime, UTC) via `SystemTime`.
+fn now_utc() -> (i32, i32, i32, i32, i32, i32) {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    let days = secs.div_euclid(86_400);
+    let sod = secs.rem_euclid(86_400);
+    let (y, m, d) = civil_from_days(days);
+    (
+        y,
+        m,
+        d,
+        (sod / 3600) as i32,
+        ((sod % 3600) / 60) as i32,
+        (sod % 60) as i32,
+    )
+}
+
+/// Howard Hinnant's `civil_from_days`.
+fn civil_from_days(z: i64) -> (i32, i32, i32) {
+    let z = z + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = if m <= 2 { y + 1 } else { y };
+    (y as i32, m as i32, d as i32)
+}
+
+/// `SetTextTags`: write desc + cprt.
+fn set_text_tags(p: &mut CmsProfile, description: &str) {
+    cms_write_tag(p, SIG_DESC, TagValue::Mlu(Mlu::from_ascii(description)));
+    cms_write_tag(
+        p,
+        SIG_CPRT,
+        TagValue::Mlu(Mlu::from_ascii("No copyright, use freely")),
+    );
+}
+
+/// `cmsCreateRGBProfileTHR`.
+pub fn cms_create_rgb_profile_thr(
+    white_point: Option<XyY>,
+    primaries: Option<&XyYTriple>,
+    transfer_function: Option<[CmsToneCurve; 3]>,
+) -> Option<CmsProfile> {
+    let mut p = profile_placeholder();
+    cms_set_profile_version(&mut p, 4.4);
+    p.device_class = SIG_MNTR;
+    p.color_space = SIG_RGB;
+    p.pcs = SIG_XYZ;
+    p.rendering_intent = INTENT_PERCEPTUAL;
+
+    set_text_tags(&mut p, "RGB built-in");
+
+    if let Some(wp) = white_point {
+        // wtpt is always D50
+        cms_write_tag(p_tags_xyz(D50_XYZ), SIG_WTPT, TagValue::Xyz(D50_XYZ));
+        let wp_xyz = xyy_to_xyz(wp);
+        let chad = adaptation_matrix(wp_xyz, D50_XYZ)?;
+        cms_write_tag(&mut p, SIG_CHAD, TagValue::Chad(chad));
+    }
+
+    if let (Some(wp), Some(prim)) = (white_point, primaries) {
+        let max_white = XyY {
+            x: wp.x,
+            y: wp.y,
+            y_lum: 1.0,
+        };
+        let m = build_rgb2xyz_transfer_matrix((max_white.x, max_white.y), &prim_to_coeffs(prim))?;
+        // Colorants are COLUMNS of the matrix; write order is Red, Blue, Green.
+        let red = [m.v[0][0], m.v[1][0], m.v[2][0]];
+        let green = [m.v[0][1], m.v[1][1], m.v[2][1]];
+        let blue = [m.v[0][2], m.v[1][2], m.v[2][2]];
+        cms_write_tag(&mut p, SIG_RXYZ, TagValue::Xyz(red));
+        cms_write_tag(&mut p, SIG_BXYZ, TagValue::Xyz(blue));
+        cms_write_tag(&mut p, SIG_GXYZ, TagValue::Xyz(green));
+    }
+
+    if let Some(tf) = transfer_function {
+        cms_write_tag(&mut p, SIG_RTRC, TagValue::Curve(tf[0].clone()));
+        // gTRC / bTRC link to rTRC when the same curve object is used (the
+        // FFmpeg wrapper always passes the same curve three times).
+        cms_link_tag(&mut p, SIG_GTRC, SIG_RTRC);
+        cms_link_tag(&mut p, SIG_BTRC, SIG_RTRC);
+    }
+
+    if let Some(prim) = primaries {
+        cms_write_tag(&mut p, SIG_CHRM, TagValue::Chromaticity(prim.clone()));
+    }
+
+    Some(p)
+}
+
+/// `cmsCreateGrayProfileTHR`.
+pub fn cms_create_gray_profile_thr(
+    white_point: Option<XyY>,
+    transfer_function: Option<CmsToneCurve>,
+) -> Option<CmsProfile> {
+    let mut p = profile_placeholder();
+    cms_set_profile_version(&mut p, 4.4);
+    p.device_class = SIG_MNTR;
+    p.color_space = SIG_GRAY;
+    p.pcs = SIG_XYZ;
+    p.rendering_intent = INTENT_PERCEPTUAL;
+
+    set_text_tags(&mut p, "gray built-in");
+
+    if let Some(wp) = white_point {
+        let xyz = xyy_to_xyz(wp);
+        cms_write_tag(&mut p, SIG_WTPT, TagValue::Xyz(xyz));
+    }
+    if let Some(tf) = transfer_function {
+        cms_write_tag(&mut p, SIG_KTRC, TagValue::Curve(tf));
+    }
+    Some(p)
+}
+
+/// `cmsCreateXYZProfileTHR` (abstract XYZ identity).
+pub fn cms_create_xyz_profile_thr() -> Option<CmsProfile> {
+    // cmsCreateRGBProfileTHR(ContextID, cmsD50_xyY(), NULL, NULL)
+    let mut p = cms_create_rgb_profile_thr(Some(d50_xyy()), None, None)?;
+    cms_set_profile_version(&mut p, 4.4);
+    p.device_class = SIG_ABST;
+    p.color_space = SIG_XYZ;
+    p.pcs = SIG_XYZ;
+    set_text_tags(&mut p, "XYZ identity built-in");
+    // AToB0 = identity curves (3 channels)
+    let ident = cms_build_gamma(1.0)?;
+    cms_write_tag(
+        &mut p,
+        SIG_ATOB0,
+        TagValue::Curve(ident),
+    );
+    Some(p)
+}
+
+fn d50_xyy() -> XyY {
+    let (x, y) = cms_d50_xyy();
+    XyY {
+        x,
+        y,
+        y_lum: 1.0,
+    }
+}
+
+const D50_XYZ: [f64; 3] = [CMS_D50_X, CMS_D50_Y, CMS_D50_Z];
+
+fn p_tags_xyz(_: [f64; 3]) -> CmsProfile {
+    unreachable!()
+}
+
+fn prim_to_coeffs(p: &XyYTriple) -> rustmpeg_util::csp::AVPrimaryCoefficients {
+    use rustmpeg_util::rational::AVRational;
+    let q = |v: f64| AVRational::make_q(double_to_15fixed16(v), 65536);
+    rustmpeg_util::csp::AVPrimaryCoefficients {
+        r: rustmpeg_util::csp::AVCIExy {
+            x: q(p.red.x),
+            y: q(p.red.y),
+        },
+        g: rustmpeg_util::csp::AVCIExy {
+            x: q(p.green.x),
+            y: q(p.green.y),
+        },
+        b: rustmpeg_util::csp::AVCIExy {
+            x: q(p.blue.x),
+            y: q(p.blue.y),
+        },
+    }
+}
+
+/// `cmsxyY2XYZ`.
+fn xyy_to_xyz(x: f64, y: f64, y_lum: f64) -> [f64; 3] {
+    cms_xyy2xyz(x, y, y_lum)
+}
+
+// ---------------------------------------------------------------------
+// Tag serialization (cmstypes.c)
+// ---------------------------------------------------------------------
+
+fn put_u32(out: &mut Vec<u8>, v: u32) {
+    out.extend_from_slice(&v.to_be_bytes());
+}
+fn put_u16(out: &mut Vec<u8>, v: u16) {
+    out.extend_from_slice(&v.to_be_bytes());
+}
+fn put_i32(out: &mut Vec<u8>, v: i32) {
+    out.extend_from_slice(&v.to_be_bytes());
+}
+
+/// `_cmsWriteTypeBase`: type signature + reserved.
+fn write_type_base(out: &mut Vec<u8>, sig: u32) {
+    put_u32(out, sig);
+    put_u32(out, 0);
+}
+
+/// Serialize the MLU (`Type_MLU_Write`, Windows wchar_t == 2).
+fn serialize_mlu(out: &mut Vec<u8>, mlu: &Mlu) {
+    let count = mlu.entries.len() as u32;
+    write_type_base(out, SIG_MLUC);
+    put_u32(out, count);
+    put_u32(out, 12);
+    let header_size = 12 * count + 8; // sizeof(_cmsTagBase) == 8
+    let mut pool: Vec<u16> = Vec::new();
+    let mut records: Vec<(u16, u16, u32, u32)> = Vec::new();
+    for (lang, ctry, units) in &mlu.entries {
+        let strw = (pool.len() * 2) as u32; // byte offset in pool
+        let len = (units.len() * 2) as u32;
+        let offset = strw + header_size + 8;
+        records.push((*lang, *ctry, len, offset));
+        pool.extend_from_slice(units);
+    }
+    for (lang, ctry, len, off) in records {
+        put_u16(out, lang);
+        put_u16(out, ctry);
+        put_u32(out, len);
+        put_u32(out, off);
+    }
+    for u in pool {
+        put_u16(out, u);
+    }
+}
+
+/// Serialize an XYZ (`Type_XYZ_Write`).
+fn serialize_xyz(out: &mut Vec<u8>, xyz: [f64; 3]) {
+    write_type_base(out, SIG_XYZTYPE);
+    put_i32(out, double_to_15fixed16(xyz[0]));
+    put_i32(out, double_to_15fixed16(xyz[1]));
+    put_i32(out, double_to_15fixed16(xyz[2]));
+}
+
+/// `DecideCurveType`: v4 + single segment + 0 < type <= 5 → 'para', else 'curv'.
+fn decide_curve_type(version: u32, curve: &CmsToneCurve) -> u32 {
+    let v = version as f64 / 1_000_000.0; // not used; see below
+    let _ = v;
+    // ICC version comparison: lcms2 uses cmsGetProfileVersion() (double).
+    // version >= 4.0
+    let major = (version >> 24) as u32;
+    if major < 4 {
+        return SIG_CURV;
+    }
+    if curve.n_segments != 1 {
+        return SIG_CURV;
+    }
+    let t = curve.segments[0].type_;
+    if t < 0 || t > 5 {
+        return SIG_CURV;
+    }
+    SIG_PARA
+}
+
+/// Serialize a tone curve (`Type_Curve_Write` / `Type_ParametricCurve_Write`).
+fn serialize_curve(out: &mut Vec<u8>, version: u32, curve: &CmsToneCurve) {
+    if decide_curve_type(version, curve) == SIG_PARA {
+        let t = curve.segments[0].type_;
+        let n_params = match t {
+            1 => 1,
+            2 => 3,
+            3 => 4,
+            4 => 5,
+            5 => 7,
+            _ => 0,
+        };
+        write_type_base(out, SIG_PARA);
+        // ICC parametric type = internal type - 1
+        put_u16(out, (t - 1) as u16);
+        put_u16(out, 0);
+        for i in 0..n_params {
+            put_i32(out, double_to_15fixed16(curve.segments[0].params[i]));
+        }
+    } else if curve.n_segments == 1 && curve.segments[0].type_ == 1 {
+        // Single gamma, preserve number
+        write_type_base(out, SIG_CURV);
+        put_u32(out, 1);
+        put_u16(out, double_to_8fixed8(curve.segments[0].params[0]));
+    } else {
+        write_type_base(out, SIG_CURV);
+        put_u32(out, curve.n_entries);
+        for v in &curve.table16 {
+            put_u16(out, *v);
+        }
+    }
+}
+
+/// Serialize the chromatic adaptation tag (`Type_S15Fixed16_Write`, 9 items).
+fn serialize_chad(out: &mut Vec<u8>, m: &Mat3) {
+    write_type_base(out, SIG_SF32);
+    for i in 0..3 {
+        for j in 0..3 {
+            put_i32(out, double_to_15fixed16(m.v[i][j]));
+        }
+    }
+}
+
+/// Serialize the chromaticity tag (`Type_Chromaticity_Write`).
+fn serialize_chrm(out: &mut Vec<u8>, c: &XyYTriple) {
+    write_type_base(out, SIG_CHRM);
+    put_u16(out, 3); // nChannels
+    put_u16(out, 0); // Table
+    for xy in [c.red, c.green, c.blue] {
+        put_i32(out, double_to_15fixed16(xy.x));
+        put_i32(out, double_to_15fixed16(xy.y));
+    }
+}
+
+/// Serialize one tag value (type base + payload).
+fn serialize_tag(version: u32, value: &TagValue) -> Vec<u8> {
+    let mut out = Vec::new();
+    match value {
+        TagValue::Mlu(m) => serialize_mlu(&mut out, m),
+        TagValue::Xyz(x) => serialize_xyz(&mut out, *x),
+        TagValue::Curve(c) => serialize_curve(&mut out, version, c),
+        TagValue::Chad(m) => serialize_chad(&mut out, m),
+        TagValue::Chromaticity(c) => serialize_chrm(&mut out, c),
+        TagValue::Raw(b) => out.extend_from_slice(b),
+    }
+    out
+}
+
+impl CmsProfile {
+    /// `cmsSaveProfileToMem` (MemPtr != NULL path).  Returns the ICC bytes.
+    #[must_use]
+    pub fn save_to_mem(&self) -> Option<Vec<u8>> {
+        let n = self.tags.len();
+        let mut data_offset = 128u32 + 4 + 12 * n as u32;
+        let mut tag_data: Vec<u8> = Vec::new();
+        let mut directory: Vec<(u32, u32, u32)> = Vec::new();
+
+        for (sig, value) in &self.tags {
+            // Linked tags share the target's offset/size.
+            if let Some((_, target)) = self.links.iter().find(|(s, _)| s == sig) {
+                let (_, off, size) = *directory
+                    .iter()
+                    .find(|(s, _, _)| s == target)
+                    .or_else(|| {
+                        // target may itself be linked; follow
+                        let mut t = *target;
+                        for _ in 0..n {
+                            if let Some((_, o, sz)) = directory.iter().find(|(s, _, _)| s == &t) {
+                                return Some((&t, *o, *sz));
+                            }
+                            t = *self.links.iter().find(|(s, _)| s == &t)?.1;
+                        }
+                        None
+                    })?;
+                directory.push((*sig, off, size));
+                continue;
+            }
+            let bytes = serialize_tag(self.version, value);
+            let off = data_offset + tag_data.len() as u32;
+            let size = bytes.len() as u32;
+            directory.push((*sig, off, size));
+            tag_data.extend_from_slice(&bytes);
+            // Align to 32-bit boundary.
+            while tag_data.len() % 4 != 0 {
+                tag_data.push(0);
+            }
+        }
+
+        let total = data_offset + tag_data.len() as u32;
+        let mut out = Vec::with_capacity(total as usize);
+        out.extend_from_slice(&self.write_header(total)?);
+        put_u32(&mut out, n as u32);
+        for (sig, off, size) in &directory {
+            put_u32(&mut out, *sig);
+            put_u32(&mut out, *off);
+            put_u32(&mut out, *size);
+        }
+        out.extend_from_slice(&tag_data);
+        Some(out)
+    }
+
+    /// `_cmsWriteHeader`.
+    fn write_header(&self, total: u32) -> Option<[u8; 128]> {
+        let mut h = [0u8; 128];
+        h[0..4].copy_from_slice(&total.to_be_bytes());
+        h[4..8].copy_from_slice(&SIG_LCMS.to_be_bytes());
+        h[8..12].copy_from_slice(&self.version.to_be_bytes());
+        h[12..16].copy_from_slice(&self.device_class.to_be_bytes());
+        h[16..20].copy_from_slice(&self.color_space.to_be_bytes());
+        h[20..24].copy_from_slice(&self.pcs.to_be_bytes());
+        h[24..26].copy_from_slice(&(self.created.0 as u16).to_be_bytes());
+        h[26..28].copy_from_slice(&(self.created.1 as u16).to_be_bytes());
+        h[28..30].copy_from_slice(&(self.created.2 as u16).to_be_bytes());
+        h[30..32].copy_from_slice(&(self.created.3 as u16).to_be_bytes());
+        h[32..34].copy_from_slice(&(self.created.4 as u16).to_be_bytes());
+        h[34..36].copy_from_slice(&(self.created.5 as u16).to_be_bytes());
+        h[36..40].copy_from_slice(&SIG_ACSP.to_be_bytes());
+        let platform = if cfg!(windows) { SIG_MSFT } else { SIG_APPL };
+        h[40..44].copy_from_slice(&platform.to_be_bytes());
+        // flags, manufacturer, model, attributes: zero
+        h[64..68].copy_from_slice(&self.rendering_intent.to_be_bytes());
+        h[68..72].copy_from_slice(&(double_to_15fixed16(CMS_D50_X) as u32).to_be_bytes());
+        h[72..76].copy_from_slice(&(double_to_15fixed16(CMS_D50_Y) as u32).to_be_bytes());
+        h[76..80].copy_from_slice(&(double_to_15fixed16(CMS_D50_Z) as u32).to_be_bytes());
+        h[80..84].copy_from_slice(&SIG_LCMS.to_be_bytes());
+        // profile ID (16 bytes) + reserved (28 bytes): zero
+        Some(h)
+    }
+}
+
+/// `cmsOpenProfileFromMemTHR`: parse ICC bytes into a profile.
+pub fn cms_open_profile_from_mem(data: &[u8]) -> Option<CmsProfile> {
+    if data.len() < 128 {
+        return None;
+    }
+    let u32be = |o: usize| u32::from_be_bytes([data[o], data[o + 1], data[o + 2], data[o + 3]]);
+    if u32be(36) != SIG_ACSP {
+        return None;
+    }
+    let version = u32be(8);
+    if version > 0x0500_0000 {
+        return None;
+    }
+    let mut p = CmsProfile {
+        version,
+        device_class: u32be(12),
+        color_space: u32be(16),
+        pcs: u32be(20),
+        rendering_intent: u32be(64),
+        created: (
+            u16::from_be_bytes([data[24], data[25]]) as i32,
+            u16::from_be_bytes([data[26], data[27]]) as i32,
+            u16::from_be_bytes([data[28], data[29]]) as i32,
+            u16::from_be_bytes([data[30], data[31]]) as i32,
+            u16::from_be_bytes([data[32], data[33]]) as i32,
+            u16::from_be_bytes([data[34], data[35]]) as i32,
+        ),
+        tags: Vec::new(),
+        links: Vec::new(),
+    };
+    let header_size = u32be(0).min(data.len() as u32) as usize;
+    let tag_count = u32be(128) as usize;
+    if tag_count > 1000 || 132 + 12 * tag_count > header_size {
+        return None;
+    }
+    // First pass: collect (sig, offset, size).
+    let mut entries: Vec<(u32, u32, u32)> = Vec::new();
+    for i in 0..tag_count {
+        let o = 132 + 12 * i;
+        let sig = u32be(o);
+        let off = u32be(o + 4) as usize;
+        let size = u32be(o + 8) as usize;
+        if size == 0 || off == 0 {
+            continue;
+        }
+        if off + size > header_size || off + size < off {
+            continue;
+        }
+        entries.push((sig, off as u32, size as u32));
+    }
+    // Duplicate check.
+    for i in 0..entries.len() {
+        for j in 0..entries.len() {
+            if i != j && entries[i].0 == entries[j].0 {
+                return None;
+            }
+        }
+    }
+    // Parse tags and detect links (same offset+size + compatible types).
+    for (idx, (sig, off, size)) in entries.iter().enumerate() {
+        let raw = &data[*off as usize..(*off + *size) as usize];
+        let value = parse_tag_value(raw)?;
+        // link detection
+        for (prev_sig, prev_off, prev_size) in entries[..idx].iter() {
+            if prev_off == off && prev_size == size && compatible_types(*prev_sig, *sig) {
+                p.links.push((*sig, *prev_sig));
+                break;
+            }
+        }
+        p.tags.push((*sig, value));
+    }
+    Some(p)
+}
+
+fn compatible_types(a: u32, b: u32) -> bool {
+    // The tag descriptors that matter here all share compatible type sets
+    // when the signatures are equal; lcms2 checks the descriptor type lists.
+    a == b
+}
+
+/// Parse a raw tag (type base + payload) into a `TagValue`.
+fn parse_tag_value(raw: &[u8]) -> Option<TagValue> {
+    if raw.len() < 8 {
+        return None;
+    }
+    let u32be = |o: usize| u32::from_be_bytes([raw[o], raw[o + 1], raw[o + 2], raw[o + 3]]);
+    let u16be = |o: usize| u16::from_be_bytes([raw[o], raw[o + 1]]);
+    let i32be = |o: usize| i32::from_be_bytes([raw[o], raw[o + 1], raw[o + 2], raw[o + 3]]);
+    let ty = u32be(0);
+    match ty {
+        SIG_XYZTYPE => Some(TagValue::Xyz([
+            fixed16_to_double(i32be(8)),
+            fixed16_to_double(i32be(12)),
+            fixed16_to_double(i32be(16)),
+        ])),
+        SIG_MLUC => {
+            let count = u32be(8) as usize;
+            let rsize = u32be(12) as usize;
+            if rsize != 12 || 16 + 12 * count > raw.len() {
+                return None;
+            }
+            let mut entries = Vec::new();
+            for i in 0..count {
+                let o = 16 + 12 * i;
+                let lang = u16be(o);
+                let ctry = u16be(o + 2);
+                let len = u32be(o + 4) as usize;
+                let off = u32be(o + 8) as usize;
+                if off + len > raw.len() || len % 2 != 0 {
+                    return None;
+                }
+                let mut units = Vec::with_capacity(len / 2);
+                for k in 0..len / 2 {
+                    units.push(u16be(off + 2 * k));
+                }
+                entries.push((lang, ctry, units));
+            }
+            Some(TagValue::Mlu(Mlu { entries }))
+        }
+        SIG_CURV => {
+            let count = u32be(8);
+            match count {
+                0 => Some(TagValue::Curve(cms_build_parametric_tone_curve(1, &[1.0])?)),
+                1 => {
+                    let g = fixed8_to_double(u16be(12));
+                    Some(TagValue::Curve(cms_build_parametric_tone_curve(1, &[g])?))
+                }
+                c => {
+                    if c > 0x7FFF || 12 + 2 * c as usize > raw.len() {
+                        return None;
+                    }
+                    let mut table = Vec::with_capacity(c as usize);
+                    for i in 0..c as usize {
+                        table.push(u16be(12 + 2 * i));
+                    }
+                    Some(TagValue::Curve(cms_build_tabulated_tone_curve_16(&table)?))
+                }
+            }
+        }
+        SIG_PARA => {
+            let ty = u16be(8);
+            if ty > 4 {
+                return None;
+            }
+            let n = match ty {
+                0 => 1,
+                1 => 3,
+                2 => 4,
+                3 => 5,
+                4 => 7,
+                _ => 0,
+            };
+            if 12 + 4 * n > raw.len() {
+                return None;
+            }
+            let mut params = [0.0f64; 10];
+            for i in 0..n {
+                params[i] = fixed16_to_double(i32be(12 + 4 * i));
+            }
+            Some(TagValue::Curve(cms_build_parametric_tone_curve(ty as i32 + 1, &params[..n])?))
+        }
+        SIG_SF32 => {
+            if raw.len() < 44 {
+                return None;
+            }
+            let mut m = Mat3::identity();
+            for i in 0..3 {
+                for j in 0..3 {
+                    m.v[i][j] = fixed16_to_double(i32be(8 + 4 * (3 * i + j)));
+                }
+            }
+            Some(TagValue::Chad(m))
+        }
+        SIG_CHRM => {
+            let nch = u16be(8);
+            if nch != 3 || raw.len() < 36 {
+                return None;
+            }
+            let read = |o: usize| XyY {
+                x: fixed16_to_double(i32be(o)),
+                y: fixed16_to_double(i32be(o + 4)),
+                y_lum: 1.0,
+            };
+            Some(TagValue::Chromaticity(XyYTriple {
+                red: read(12),
+                green: read(20),
+                blue: read(28),
+            }))
+        }
+        _ => Some(TagValue::Raw(raw.to_vec())),
+    }
+}
