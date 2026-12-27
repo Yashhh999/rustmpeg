@@ -544,8 +544,6 @@ pub mod h2645_parse;
 pub mod h2645_sei;
 pub mod h2645_vui;
 pub mod wrapped_avframe;
-pub mod tak;
-pub mod takdsp;
 pub mod vc1_loopfilter;
 
 pub mod h264data;
