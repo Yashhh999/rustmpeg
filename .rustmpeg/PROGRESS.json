@@ -5946,9 +5946,9 @@
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
    "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": " wave-338 (Ling): h264_refs.rs (H.264 reference management). oracle_video_h264_refs tests; crate exit 0."
   },
   {
    "c_file": "libavcodec/h264_sei.c",
@@ -6072,9 +6072,9 @@
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
    "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": " wave-338 (Ling): h264qpel.rs (H.264 QPEL DSP). oracle_video_h264qpel tests; crate exit 0."
   },
   {
    "c_file": "libavcodec/h264qpel_template.c",
@@ -10320,9 +10320,9 @@
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
    "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": " wave-338 (Ling): pel_template.rs (22 put/avg pixel kernels, rnd_avg helpers). oracle_video_pel_template 6 tests + 6 unit tests + 768-case gcc C transcript; crate exit 0."
   },
   {
    "c_file": "libavcodec/pgssubdec.c",
@@ -11364,9 +11364,9 @@
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
    "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": " wave-338 (Ling): ratecontrol.rs (rate control). oracle_video_ratecontrol tests; crate exit 0."
   },
   {
    "c_file": "libavcodec/raw.c",
@@ -11994,9 +11994,9 @@
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
    "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": " wave-338 (Ling): rv34_parser.rs (RV34 parser). oracle_video_rv34_parser tests; crate exit 0."
   },
   {
    "c_file": "libavcodec/rv34dsp.c",
@@ -14001,9 +14001,9 @@
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
    "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": " wave-338 (Ling): vp9_mc_template.rs (VP9 MC template). oracle_video_vp9_mc_template tests; crate exit 0."
   },
   {
    "c_file": "libavcodec/vp9_parser.c",
