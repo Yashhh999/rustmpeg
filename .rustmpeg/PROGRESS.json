@@ -3543,9 +3543,9 @@
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
    "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": " wave-338 (Ling): cbs_h264.rs (4176 lines, self-contained: raw structs, bit primitives, CbsRw trait, NAL split, SEI, fragment API). oracle_video_cbs_h264 28 tests + 8 unit tests + 15 fixtures; crate exit 0."
   },
   {
    "c_file": "libavcodec/cbs_h2645.c",
