@@ -16,8 +16,9 @@
 //! - `crypto_write()` -> [`crypto_write`] / [`CryptoContext::write`];
 //! - `crypto_close()` -> [`crypto_close`] / [`CryptoContext::close`];
 //! - `crypto_options[]` + `crypto_class` -> [`crypto_option_class`] and
-//!   [`apply_crypto_options`] (the `av_opt_set_dict(priv_data, &opts)` of
-//!   `url_alloc_for_protocol()`).
+//!   [`apply_crypto_options`] (the `av_opt_set_dict(priv_data, options)` of
+//!   `url_open_whitelist()` in `libavformat/avio.c`, called by
+//!   `ffurl_open_whitelist()` before `url_open2`).
 //!
 //! # Rust model
 //!
@@ -1438,7 +1439,7 @@ mod tests {
     fn is_streamed_and_position() {
         // Read from mem: not streamed.
         let ct = encrypt(&[&pattern(32)], &KEY_A, &IV_A);
-        let mut c = open_read_mem(&ct, &KEY_A, &IV_A);
+        let c = open_read_mem(&ct, &KEY_A, &IV_A);
         assert!(!c.is_streamed());
         assert_eq!(c.position(), 0);
         // Write: always streamed (C: "for write, we must be streamed").

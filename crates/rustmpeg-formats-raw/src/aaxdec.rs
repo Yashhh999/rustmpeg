@@ -197,7 +197,7 @@ fn ffio_read_size(io: &mut dyn AvioRead, buf: &mut [u8]) -> Result<(), i32> {
     }
 }
 
-/// `ff_get_extradata` (demux.c): read exactly `size` bytes. C allocates
+/// `ff_get_extradata` (demux_utils.c): read exactly `size` bytes. C allocates
 /// `size + AV_INPUT_BUFFER_PADDING_SIZE` and zero-fills the tail; the Rust
 /// `Vec<u8>` stores the logical `size` bytes.
 #[allow(clippy::cast_sign_loss)] // size is checked >= 0 above
@@ -625,12 +625,13 @@ mod tests {
 
     #[test]
     fn get_pts_math() {
-        let mut d = AaxDemuxer::default();
-        d.segments = vec![
-            AaxSegment { start: 100, end: 172 }, // 72 bytes -> 4 packets of 18
-            AaxSegment { start: 200, end: 290 }, // 90 bytes -> 5 packets
-        ];
-        d.current_segment = 0;
+        let mut d = AaxDemuxer {
+            segments: vec![
+                AaxSegment { start: 100, end: 172 }, // 72 bytes -> 4 packets of 18
+                AaxSegment { start: 200, end: 290 }, // 90 bytes -> 5 packets
+            ],
+            ..Default::default()
+        };
         assert_eq!(d.get_pts(100, 18), 0);
         assert_eq!(d.get_pts(118, 18), 1);
         assert_eq!(d.get_pts(172, 18), 4);

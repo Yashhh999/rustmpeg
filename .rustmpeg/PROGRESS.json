@@ -21678,9 +21678,9 @@
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
    "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": " wave-338 (Ling): aadec.rs (AAudio demuxer). oracle_raw_aadec tests; crate exit 0."
   },
   {
    "c_file": "libavformat/aaxdec.c",
@@ -21714,18 +21714,18 @@
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
    "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": " wave-337 (Ling): formats-raw batch4 (ac4/mlp/astc/lc3/r3d/tedcaptions). oracle_raw_batch 22 tests; crate exit 0."
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": " wave-337 (Ling): formats-raw batch4 (ac4/mlp/astc/lc3/r3d/tedcaptions). oracle_raw_batch 22 tests; crate exit 0. wave-338 (Ling): ac4dec.rs (AC-4 demuxer). oracle_raw_ac4dec 3 tests + 17 unit tests; crate exit 0."
   },
   {
    "c_file": "libavformat/ac4enc.c",
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
    "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": " wave-338 (Ling): ac4enc.rs (AC-4 muxer, CRC-16). oracle_raw_ac4enc 10 tests + 9 unit tests; crate exit 0."
   },
   {
    "c_file": "libavformat/acedec.c",
@@ -21858,9 +21858,9 @@
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
    "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": " wave-338 (Ling): allformats.rs (format registry). oracle_raw_allformats tests; crate exit 0."
   },
   {
    "c_file": "libavformat/alp.c",
@@ -21885,9 +21885,9 @@
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
    "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": " wave-338 (Ling): amvenc.rs (AMV muxer, RIFF header). oracle_raw_amvenc 3 tests + 9 unit tests; crate exit 0."
   },
   {
    "c_file": "libavformat/anm.c",
@@ -21948,9 +21948,9 @@
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
    "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": " wave-338 (Ling): apngdec.rs (ApngDemuxer, fcTL/fdAT, loop state machine). oracle_raw_apngdec 11 tests + 23 unit tests; crate exit 0."
   },
   {
    "c_file": "libavformat/apngenc.c",
@@ -21993,9 +21993,9 @@
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
    "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": " wave-338 (Ling): apvenc.rs (APV muxer, BE size prefix). oracle_raw_apvenc 8 tests + 10 unit tests; crate exit 0."
   },
   {
    "c_file": "libavformat/aqtitledec.c",
@@ -22020,9 +22020,9 @@
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
    "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": " wave-338 (Ling): argo_brp.rs (Argo BRP demuxer). oracle_raw_argo_brp 3 tests + 7 unit tests; crate exit 0."
   },
   {
    "c_file": "libavformat/argo_cvg.c",
@@ -22146,9 +22146,9 @@
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
    "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": " wave-338 (Ling): async.rs (async URL protocol, ring buffer, background thread). oracle_raw_async 17 tests + 11 unit tests; crate exit 0."
   },
   {
    "c_file": "libavformat/au.c",
@@ -22344,9 +22344,9 @@
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
    "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": " wave-338 (Ling): bluray.rs (BdApi trait, 5 callbacks, libbluray structs). oracle_raw_bluray 19 tests + 11 unit tests; crate exit 0."
   },
   {
    "c_file": "libavformat/bmv.c",
@@ -22398,9 +22398,9 @@
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
    "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": " wave-338 (Ling): cache.rs (cache URL protocol, AVL tree, read-ahead). oracle_raw_cache 34 tests + 10 unit tests; crate exit 0."
   },
   {
    "c_file": "libavformat/caf.c",
@@ -22443,27 +22443,27 @@
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
    "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": " wave-338 (Ling): cbs.rs (ff_lavf_cbs_* complete cbs.c). oracle_raw_cbs 33 tests + 34 unit tests; crate exit 0."
   },
   {
    "c_file": "libavformat/cbs_apv.c",
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
    "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": " wave-338 (Ling): cbs_apv.rs (CBS APV). oracle_raw_cbs_apv tests; crate exit 0."
   },
   {
    "c_file": "libavformat/cbs_av1.c",
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
    "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": " wave-338 (Ling): cbs_av1.rs (CBS AV1). oracle_raw_cbs_av1 tests; crate exit 0."
   },
   {
    "c_file": "libavformat/cdg.c",
@@ -22560,27 +22560,27 @@
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
    "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": " wave-338 (Ling): dash.rs (DASHTmplId, ff_dash_fill_tmpl_params). oracle_raw_dash 4 tests + 5 unit tests; crate exit 0."
   },
   {
    "c_file": "libavformat/dashdec.c",
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
    "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": " wave-338 (Ling): dashdec.rs (DASH demuxer). oracle_raw_dashdec tests; crate exit 0."
   },
   {
    "c_file": "libavformat/dashenc.c",
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
    "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": " wave-338 (Ling): dashenc.rs (DASH muxer). oracle_raw_dashenc tests; crate exit 0."
   },
   {
    "c_file": "libavformat/data_uri.c",
@@ -22641,9 +22641,9 @@
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
    "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": " wave-337 format-core 13: PARTIAL - pure helpers ported (demux_utils.rs: ff_itunes_parse_smpb, ff_add_param_change_bytes, ff_generate_avci_extradata, ff_find_stream_index_by_id; mux_utils.rs: ff_parse_creation_time_metadata, ff_standardize_creation_time). AVFormatContext/AVIO-coupled functions not ported (handled by demux/mux modules). Stays PENDING."
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": " wave-337 format-core 13: PARTIAL - pure helpers ported (demux_utils.rs: ff_itunes_parse_smpb, ff_add_param_change_bytes, ff_generate_avci_extradata, ff_find_stream_index_by_id; mux_utils.rs: ff_parse_creation_time_metadata, ff_standardize_creation_time). AVFormatContext/AVIO-coupled functions not ported (handled by demux/mux modules). Stays PENDING. wave-338 (Ling): demux_utils.rs (avpriv_new_chapter, ff_add_attached_pic, ff_add_param_change, ff_generate_avci_extradata, ff_itunes_parse_smpb). oracle_raw_demux_utils 11 tests + 9 unit tests; crate exit 0."
   },
   {
    "c_file": "libavformat/derf.c",
@@ -22740,9 +22740,9 @@
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
    "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": " wave-338 (Ling): dtsdec.rs (dts_probe, avpriv_dca_convert_bitstream, parse_core_frame_header). oracle_raw_dtsdec 3 tests + 18 unit tests; crate exit 0."
   },
   {
    "c_file": "libavformat/dtshddec.c",
