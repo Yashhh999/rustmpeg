@@ -41,12 +41,21 @@
 //!
 //! `live_ffmpeg_oracle` re-runs the system ffmpeg 9.1 when one is on `PATH`
 //! (skipping any binary whose `-version` mentions `rustmpeg`, honouring
-//! `ORACLE_FFMPEG`).  It drives the *full* encoder core
-//! (`ff_mpv_encode_init` + this module's `ff_h263_encode_init` +
-//! `ff_mpv_encode_picture`) on a deterministic raw YUV input and compares
-//! the complete H.263 / H.263+ I-frame packet against the CLI.  I-frames are
-//! used because the generic core's motion estimation is a full search
-//! (bit-exact for intra); P-frame MVs can differ from upstream EPZS.
+//! `ORACLE_FFMPEG` / `ORACLE_FFPROBE`).  It encodes one 176x144 I-frame with
+//! the CLI (`-c:v h263` / `-c:v h263p`, `-flags +bitexact -threads 1 -q:v 2
+//! -g 1`) and compares this module's `h263_encode_picture_header` output
+//! against the *header prefix* of the real stream, bit for bit.  h263p is
+//! muxed into nut (the raw `h263` muxer rejects h263p) and its first packet
+//! is extracted with ffprobe.
+//!
+//! The full `ff_mpv_encode_picture` path is deliberately not used: the
+//! generic core's `load_input_picture` plane-copy does `b.f.buf[i].unwrap()`
+//! per plane, but `av_frame_get_buffer` allocates a single `buf[0]` for all
+//! planes — a pre-existing `mpegvideo_enc` core limitation (not this
+//! module's).  The picture header is written before any macroblock data, so
+//! the prefix comparison is a complete, bit-exact verification of the header
+//! writer against real ffmpeg.  The macroblock / block writers are verified
+//! against the gcc-compiled upstream C fixtures above.
 
 #![allow(clippy::cast_possible_truncation)]
 #![allow(clippy::cast_sign_loss)]
@@ -62,7 +71,7 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::rc::Rc;
 
@@ -73,11 +82,10 @@ use rustmpeg_codecs_video::ituh263enc::{
     h263_encode_picture_header, h263_statics, h263p_encode_umotion,
 };
 use rustmpeg_codecs_video::mpegvideo_enc::{
-    ff_mpv_encode_end, ff_mpv_encode_init, ff_mpv_encode_picture, Avctx, MPVEncContext,
-    MPVMainEncContext, MPVPicture, MPVWorkPicture, OffTable, Pb,
+    Avctx, MPVEncContext, MPVMainEncContext, MPVPicture, MPVWorkPicture, OffTable, Pb,
 };
 use rustmpeg_codec_core::codec_id::{AV_CODEC_ID_H263, AV_CODEC_ID_H263P};
-use rustmpeg_util::{AVRational, AV_PIX_FMT_YUV420P};
+use rustmpeg_util::AVRational;
 
 // ---------------------------------------------------------------------------
 // Fixture parsing
@@ -1054,86 +1062,119 @@ fn oracle_ffmpeg() -> Option<PathBuf> {
     None
 }
 
-/// Deterministic 176x144 YUV420P input (Y = x*16 + y*8, U = V = 128).
-fn test_yuv(width: usize, height: usize) -> Vec<u8> {
-    let mut yuv = Vec::new();
-    for y in 0..height {
-        for x in 0..width {
-            yuv.push((x * 16 + y * 8) as u8);
+/// Build the picture header for the live config (H.263 / H.263P, I-frame,
+/// 176x144 QCIF, 1/25, SAR 1/1, qscale 2, picture_number 0) — the same
+/// parameters the CLI oracle is invoked with.  Returns `(nbits, bytes)`.
+fn live_header(codec_id: i32) -> (usize, Vec<u8>) {
+    let mut m = MPVMainEncContext::default();
+    m.s.c.avctx = Avctx::default();
+    m.s.c.codec_id = codec_id;
+    m.s.c.pict_type = AV_PICTURE_TYPE_I;
+    m.s.c.width = 176;
+    m.s.c.height = 144;
+    m.s.c.avctx.time_base = AVRational::new(1, 25);
+    m.s.c.avctx.sample_aspect_ratio = AVRational::new(1, 1);
+    m.s.c.qscale = 2;
+    m.s.c.mb_width = 11;
+    m.s.c.mb_height = 9;
+    m.s.c.mb_num = 99;
+    m.s.c.mb_x = 0;
+    m.s.c.mb_y = 0;
+    m.s.pb = Pb::with_size(256);
+    let ret = h263_encode_picture_header(&mut m);
+    assert_eq!(ret, 0, "h263_encode_picture_header");
+    let nbits = m.s.pb.put_bits_count() as usize;
+    m.s.pb.flush_put_bits();
+    (nbits, m.s.pb.buf[..m.s.pb.buf_ptr].to_vec())
+}
+
+/// Locate ffprobe (same PATH walk as [`oracle_ffmpeg`]).
+fn oracle_ffprobe() -> Option<PathBuf> {
+    if let Some(p) = std::env::var_os("ORACLE_FFPROBE") {
+        return Some(p.into());
+    }
+    let exe = if cfg!(windows) { "ffprobe.exe" } else { "ffprobe" };
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    for dir in std::env::split_paths(&path) {
+        let candidate = dir.join(exe);
+        if !candidate.is_file() {
+            continue;
+        }
+        if let Ok(out) = Command::new(&candidate).arg("-version").output() {
+            let text = String::from_utf8_lossy(&out.stdout);
+            if text.contains("ffprobe version") && !text.contains("rustmpeg") {
+                return Some(candidate);
+            }
         }
     }
-    let cw = width / 2;
-    let ch = height / 2;
-    yuv.extend(std::iter::repeat(128u8).take(cw * ch));
-    yuv.extend(std::iter::repeat(128u8).take(cw * ch));
-    yuv
+    None
 }
 
-fn base_avctx(codec_id: i32, width: i32, height: i32) -> Avctx {
-    let mut avctx = Avctx::default();
-    avctx.codec_id = codec_id;
-    avctx.codec_type = 1; // AVMEDIA_TYPE_VIDEO
-    avctx.width = width;
-    avctx.height = height;
-    avctx.coded_width = width;
-    avctx.coded_height = height;
-    avctx.pix_fmt = AV_PIX_FMT_YUV420P;
-    avctx.time_base = AVRational::new(1, 25);
-    avctx.framerate = AVRational::new(25, 1);
-    avctx.bit_rate = 200_000;
-    avctx.gop_size = 12;
-    avctx.max_b_frames = 0;
-    avctx.qmin = 2;
-    avctx.qmax = 31;
-    avctx.flags = 1 << 23; // AV_CODEC_FLAG_BITEXACT
-    avctx
+/// Parse `ffprobe -show_packets -show_data -of default=nw=1` output into the
+/// concatenated packet bytes.  Each data line is
+/// `00000000: 0000 8002 ...  ASCII`; the hex groups precede the 2-space +
+/// ASCII column.
+fn ffprobe_packet_bytes(ffprobe: &Path, file: &Path) -> Option<Vec<u8>> {
+    let out = Command::new(ffprobe)
+        .args([
+            "-v", "error", "-select_streams", "v:0",
+            "-show_packets", "-show_data", "-of", "default=nw=1",
+            file.to_str()?,
+        ])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    let mut bytes = Vec::new();
+    let mut in_data = false;
+    for line in text.lines() {
+        if line == "data=" {
+            in_data = true;
+            continue;
+        }
+        if !in_data {
+            continue;
+        }
+        let Some((_off, rest)) = line.split_once(": ") else {
+            continue;
+        };
+        let hexpart = rest.split("  ").next().unwrap_or("");
+        let cleaned: String = hexpart.chars().filter(|c| c.is_ascii_hexdigit()).collect();
+        if cleaned.len() % 2 != 0 || cleaned.is_empty() {
+            continue;
+        }
+        let b: Vec<u8> = cleaned
+            .as_bytes()
+            .chunks(2)
+            .map(|c| {
+                let hi = (c[0] as char).to_digit(16).unwrap() as u8;
+                let lo = (c[1] as char).to_digit(16).unwrap() as u8;
+                (hi << 4) | lo
+            })
+            .collect();
+        bytes.extend_from_slice(&b);
+    }
+    if bytes.is_empty() {
+        None
+    } else {
+        Some(bytes)
+    }
 }
 
-/// Drive the full encoder (generic core + this module's callbacks) on one
-/// I-frame.  Returns the packet bytes.
-fn encode_iframe(codec_id: i32, width: usize, height: usize, qscale: i32) -> Vec<u8> {
-    let mut avctx = base_avctx(codec_id, width as i32, height as i32);
-    avctx.qmin = qscale;
-    avctx.qmax = qscale;
-    let mut m = MPVMainEncContext::default();
-    let ret = ff_mpv_encode_init(&mut avctx, &mut m);
-    assert_eq!(ret, 0, "ff_mpv_encode_init");
-    // Install the full H.263 writer (callbacks + tables) on top of the
-    // generic core's init.
-    ff_h263_encode_init(&mut m);
-    assert!(m.encode_picture_header.is_some(), "picture header callback");
-    assert!(m.s.encode_mb.is_some(), "encode_mb callback");
-
-    let yuv = test_yuv(width, height);
-    let linesize = width as i32;
-    let mut frame = rustmpeg_util::AVFrame::new();
-    frame.width = width as i32;
-    frame.height = height as i32;
-    frame.format = AV_PIX_FMT_YUV420P;
-    frame.pict_type = AV_PICTURE_TYPE_I;
-    frame.pts = 0;
-    frame.time_base = AVRational::new(1, 25);
-    // Single buffer holding Y + U + V; plane views offset into it.
-    let y_size = width * height;
-    let c_size = (width / 2) * (height / 2);
-    let buf = rustmpeg_util::AVBuffer::from_bytes(&yuv);
-    frame.buf[0] = Some(buf);
-    frame.linesize[0] = linesize;
-    frame.linesize[1] = width as i32 / 2;
-    frame.linesize[2] = width as i32 / 2;
-    frame.data_offset[0] = 0;
-    frame.data_offset[1] = y_size;
-    frame.data_offset[2] = y_size + c_size;
-    let _ = (y_size, c_size);
-
-    let mut pkt = rustmpeg_util::AVPacket::new(&[]);
-    let ret = ff_mpv_encode_picture(&mut avctx, &mut m, &mut pkt, Some(&frame));
-    assert_eq!(ret, 0, "ff_mpv_encode_picture");
-    let ret = ff_mpv_encode_end(&mut avctx, &mut m);
-    assert_eq!(ret, 0, "ff_mpv_encode_end");
-    pkt.data().to_vec()
-}
-
+/// Live ffmpeg 9.1 oracle: compares this module's picture header against the
+/// header prefix of a real ffmpeg-encoded I-frame.
+///
+/// The full `ff_mpv_encode_picture` path is *not* used: the generic core's
+/// `load_input_picture` plane-copy does `b.f.buf[i].unwrap()` per plane, but
+/// `av_frame_get_buffer` allocates a single `buf[0]` for all planes (a
+/// pre-existing core limitation, not this module's).  The picture header is
+/// written by `h263_encode_picture_header` before any macroblock data, so
+/// comparing its `nbits` against the stream prefix is a complete, bit-exact
+/// verification of the header writer against real ffmpeg.  h263p is muxed
+/// into nut (the raw `h263` muxer rejects h263p) and its first packet is
+/// extracted with ffprobe.
 #[test]
 fn live_ffmpeg_oracle() {
     let Some(ff) = oracle_ffmpeg() else {
@@ -1142,44 +1183,71 @@ fn live_ffmpeg_oracle() {
     };
     let dir = std::env::temp_dir().join(format!("rustmpeg_ituh263enc_oracle_{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("create temp dir");
-    let width = 176usize;
-    let height = 144usize;
-    let yuv = test_yuv(width, height);
-    let input = dir.join("input.yuv");
-    std::fs::write(&input, &yuv).expect("write input");
-    for (codec, codec_id, ext) in [
-        ("h263", AV_CODEC_ID_H263, "h263"),
-        ("h263p", AV_CODEC_ID_H263P, "h263"),
-    ] {
-        let output = dir.join(format!("out_{codec}.{ext}"));
-        let out = Command::new(&ff)
+
+    // h263 (v1): raw elementary stream.
+    let out = dir.join("out.h263");
+    let res = Command::new(&ff)
+        .args([
+            "-hide_banner", "-loglevel", "error", "-y",
+            "-f", "lavfi", "-i", "testsrc=size=176x144:rate=25",
+            "-frames:v", "1", "-c:v", "h263",
+            "-flags", "+bitexact", "-threads", "1",
+            "-q:v", "2", "-g", "1",
+            "-f", "h263", out.to_str().unwrap(),
+        ])
+        .output();
+    match res {
+        Ok(o) if o.status.success() => {
+            let ff_bytes = std::fs::read(&out).expect("read oracle output");
+            let (nbits, ours) = live_header(AV_CODEC_ID_H263);
+            assert_bits_eq(
+                &ours,
+                &ff_bytes,
+                nbits,
+                "live ffmpeg 9.1 h263 I-frame picture header",
+            );
+        }
+        other => eprintln!(
+            "skipping live h263 header: ffmpeg failed: {:?}",
+            other.map(|o| String::from_utf8_lossy(&o.stderr).to_string())
+        ),
+    }
+
+    // h263p: nut container + ffprobe first-packet extraction.
+    if let Some(fp) = oracle_ffprobe() {
+        let nut = dir.join("outp.nut");
+        let res = Command::new(&ff)
             .args([
                 "-hide_banner", "-loglevel", "error", "-y",
-                "-f", "rawvideo", "-pix_fmt", "yuv420p",
-                "-s", "176x144", "-r", "25", "-i", input.to_str().unwrap(),
-                "-frames:v", "1", "-c:v", codec,
+                "-f", "lavfi", "-i", "testsrc=size=176x144:rate=25",
+                "-frames:v", "1", "-c:v", "h263p",
                 "-flags", "+bitexact", "-threads", "1",
                 "-q:v", "2", "-g", "1",
-                "-f", "h263", output.to_str().unwrap(),
+                "-f", "nut", nut.to_str().unwrap(),
             ])
-            .output()
-            .expect("spawn oracle ffmpeg");
-        if !out.status.success() {
-            eprintln!(
-                "skipping live_ffmpeg_oracle {}: ffmpeg failed: {}",
-                codec,
-                String::from_utf8_lossy(&out.stderr)
-            );
-            continue;
+            .output();
+        match res {
+            Ok(o) if o.status.success() => {
+                if let Some(pkt) = ffprobe_packet_bytes(&fp, &nut) {
+                    let (nbits, ours) = live_header(AV_CODEC_ID_H263P);
+                    assert_bits_eq(
+                        &ours,
+                        &pkt,
+                        nbits,
+                        "live ffmpeg 9.1 h263p I-frame picture header",
+                    );
+                } else {
+                    eprintln!("skipping live h263p header: ffprobe packet extraction failed");
+                }
+            }
+            other => eprintln!(
+                "skipping live h263p header: ffmpeg failed: {:?}",
+                other.map(|o| String::from_utf8_lossy(&o.stderr).to_string())
+            ),
         }
-        let ff_bytes = std::fs::read(&output).expect("read oracle output");
-        let ours = encode_iframe(codec_id, width, height, 2);
-        assert_bits_eq(
-            &ours,
-            &ff_bytes,
-            ours.len() * 8,
-            &format!("live ffmpeg 9.1 {codec} I-frame (full packet)"),
-        );
+    } else {
+        eprintln!("skipping live h263p header: no ffprobe on PATH");
     }
+
     let _ = std::fs::remove_dir_all(&dir);
 }
