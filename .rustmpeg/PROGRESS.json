@@ -4121,7 +4121,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337 (Ling): dca_lbr.rs/dca_xll.rs/dca_ext_tables.rs (DTS Express + DTS-HD MA, integrated into DcaDecoder). oracle_audio27 13 tests + 845 crate tests; crate exit 0."
   },
   {
    "c_file": "libavcodec/dca_parser.c",
@@ -4148,7 +4148,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337 (Ling): dca_lbr.rs/dca_xll.rs/dca_ext_tables.rs (DTS Express + DTS-HD MA, integrated into DcaDecoder). oracle_audio27 13 tests + 845 crate tests; crate exit 0."
   },
   {
    "c_file": "libavcodec/dcaadpcm.c",
@@ -4166,7 +4166,7 @@
    "rust_module": "rustmpeg-codecs-audio/src/dca_tables.rs",
    "status": "DONE",
    "oracle": "PASS",
-   "notes": "wave-54: core tables from release/9.1 dcadata.c (bit-rate/channel/HF VQ/ADPCM/joint tables); XLL/LBR-only tables omitted."
+   "notes": "wave-54: core tables from release/9.1 dcadata.c (bit-rate/channel/HF VQ/ADPCM/joint tables); XLL/LBR-only tables omitted. wave-337 (Ling): dca_lbr.rs/dca_xll.rs/dca_ext_tables.rs (DTS Express + DTS-HD MA, integrated into DcaDecoder). oracle_audio27 13 tests + 845 crate tests; crate exit 0."
   },
   {
    "c_file": "libavcodec/dcadct.c",
@@ -9521,7 +9521,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-338 (Ling): mpegvideodata.rs (5 const tables). oracle_video_mpegvideodata 5 tests; crate exit 0."
   },
   {
    "c_file": "libavcodec/mpegvideoencdsp.c",
@@ -22112,7 +22112,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": " wave-337 (Ling): formats-raw batch4 (ac4/mlp/astc/lc3/r3d/tedcaptions). oracle_raw_batch 22 tests; crate exit 0."
+   "notes": " wave-337 (Ling): formats-raw batch4 (ac4/mlp/astc/lc3/r3d/tedcaptions). oracle_raw_batch 22 tests; crate exit 0. wave-338 (Ling): astcdec.rs (AstcDemuxer, ff_astc_demuxer). oracle_raw_astcdec 3 tests + 11 unit tests + 20 fixtures; crate exit 0."
   },
   {
    "c_file": "libavformat/astcenc.c",
