@@ -61,6 +61,44 @@
 //! * The scaled helpers take the current-frame dimensions as parameters
 //!   (the C re-reads `s->s.frames[CUR_FRAME].tf.f->width/height`); this is
 //!   the only signature deviation and is bit-identical.
+//!
+//! # Traps found while porting
+//!
+//! * **`mc[bwl]` is an hsize *index*, but `Vp9Dsp::mc` takes a pixel
+//!   *width*.**  The C `mc[3][filter][avg]` selects a size-specialised
+//!   function pointer; the Rust DSP is size-generic and receives the width.
+//!   The generic path must therefore pass `mc_width(bwl) = 64 >> bwl`
+//!   (0->64, 1->32, 2->16, 3->8, 4->4), not `bwl`.  The `BS_8x4`/`BS_4x8`/
+//!   `BS_4x4` special cases pass literal widths (8/4) and are correct.
+//! * **`AvFrame::off()` is u8-only.**  It computes
+//!   `(y + MARGIN) * linesize + x + MARGIN` without scaling `x` by
+//!   `sizeof(pixel)`, so it is wrong for the 16bpp path.  This module uses
+//!   `plane_origin() = MARGIN * linesize + MARGIN * P::BYTES` instead.
+//!   (`vp9recon.rs`'s `inter_pred_16bpp` still uses `off()` and is therefore
+//!   broken for u16 - a latent upstream bug in that sibling port.)
+//! * **Scaled-MV clamp truncates to `int16_t`.**  The C stores the
+//!   `av_clip()` result in a `VP9mv` (`int16_t x, y`), so a clamp bound that
+//!   overflows i16 (frames > ~4092 px with extreme MVs) wraps.  Reproduced
+//!   literally (`as i16`); `vp9recon.rs` omits the truncation.
+//! * **`SCALED == 1` compiles out the sub-8x8 special cases.**  The
+//!   `#if SCALED == 0` around `if (bs == BS_8x4) ... else if (bs == BS_4x8)`
+//!   means the scaled instantiation always runs the 4x4 decomposition for
+//!   every `bs > BS_8x8` block (writing an 8x8 region for 8x4/4x8/4x4).
+//!   Expressed with `!SCALED &&` guards on the const generic.
+//! * **The generic `else` path is only `BS_8x8`.**  `bs > BS_8x8` is
+//!   `{BS_8x4, BS_4x8, BS_4x4}` (the sub-8x8 blocks); everything 8x8 and
+//!   larger takes the generic `bwlog_tab`/`bwh_tab` path.
+//! * **`mc_luma_dir`/`mc_chroma_dir` macro trick.**  The C body ends in
+//!   `s->dsp.mc` where `mc` is the macro *parameter*, so the call-site
+//!   argument `mc[H][F][A]` is spliced in as `s->dsp.mc[H][F][A]` (and
+//!   `s->dsp.s##mc` -> `s->dsp.smc[H][F][A]` in the scaled case).  The
+//!   `px/py/pw/ph` arguments are unused by the unscaled expansion.
+//! * **`vp9recon.rs`'s `inter_pred_scaled` double-borrows the frame
+//!   `RefCell`** (it holds `cur.borrow_mut()` while `mc_luma_scaled`
+//!   re-borrows `frames[CUR_FRAME]`), so it panics for any scaled call.
+//!   This module passes the current-frame dimensions down instead.  The
+//!   oracle suite therefore validates the scaled path with independent
+//!   nearest-neighbour / compound models, not against that sibling port.
 
 #![allow(clippy::all)]
 #![allow(non_upper_case_globals)]

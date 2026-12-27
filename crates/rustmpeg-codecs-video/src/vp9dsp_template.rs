@@ -1245,20 +1245,20 @@ fn idct16_1d<P: Pixel>(inp: &[P::Coef], stride: usize, out: &mut [P::Coef], _pas
     let c = P::Dct::from_i32;
     let mut t0a = d(0).wrapping_add(d(8)).wrapping_mul(c(11585)).wrapping_add(c(1 << 13)).shr(14);
     let mut t1a = d(0).wrapping_sub(d(8)).wrapping_mul(c(11585)).wrapping_add(c(1 << 13)).shr(14);
-    let t2a = d(4).wrapping_mul(c(6270)).wrapping_sub(d(12).wrapping_mul(c(15137))).wrapping_add(c(1 << 13)).shr(14);
-    let t3a = d(4).wrapping_mul(c(15137)).wrapping_add(d(12).wrapping_mul(c(6270))).wrapping_add(c(1 << 13)).shr(14);
-    let t4a = d(2).wrapping_mul(c(3196)).wrapping_sub(d(14).wrapping_mul(c(16069))).wrapping_add(c(1 << 13)).shr(14);
-    let t7a = d(2).wrapping_mul(c(16069)).wrapping_add(d(14).wrapping_mul(c(3196))).wrapping_add(c(1 << 13)).shr(14);
-    let t5a = d(10).wrapping_mul(c(13623)).wrapping_sub(d(6).wrapping_mul(c(9102))).wrapping_add(c(1 << 13)).shr(14);
-    let t6a = d(10).wrapping_mul(c(9102)).wrapping_add(d(6).wrapping_mul(c(13623))).wrapping_add(c(1 << 13)).shr(14);
-    let t8a = d(1).wrapping_mul(c(1606)).wrapping_sub(d(15).wrapping_mul(c(16305))).wrapping_add(c(1 << 13)).shr(14);
-    let t15a = d(1).wrapping_mul(c(16305)).wrapping_add(d(15).wrapping_mul(c(1606))).wrapping_add(c(1 << 13)).shr(14);
-    let t9a = d(9).wrapping_mul(c(12665)).wrapping_sub(d(7).wrapping_mul(c(10394))).wrapping_add(c(1 << 13)).shr(14);
-    let t14a = d(9).wrapping_mul(c(10394)).wrapping_add(d(7).wrapping_mul(c(12665))).wrapping_add(c(1 << 13)).shr(14);
-    let t10a = d(5).wrapping_mul(c(7723)).wrapping_sub(d(11).wrapping_mul(c(14449))).wrapping_add(c(1 << 13)).shr(14);
-    let t13a = d(5).wrapping_mul(c(14449)).wrapping_add(d(11).wrapping_mul(c(7723))).wrapping_add(c(1 << 13)).shr(14);
-    let t11a = d(13).wrapping_mul(c(15679)).wrapping_sub(d(3).wrapping_mul(c(4756))).wrapping_add(c(1 << 13)).shr(14);
-    let t12a = d(13).wrapping_mul(c(4756)).wrapping_add(d(3).wrapping_mul(c(15679))).wrapping_add(c(1 << 13)).shr(14);
+    let mut t2a = d(4).wrapping_mul(c(6270)).wrapping_sub(d(12).wrapping_mul(c(15137))).wrapping_add(c(1 << 13)).shr(14);
+    let mut t3a = d(4).wrapping_mul(c(15137)).wrapping_add(d(12).wrapping_mul(c(6270))).wrapping_add(c(1 << 13)).shr(14);
+    let mut t4a = d(2).wrapping_mul(c(3196)).wrapping_sub(d(14).wrapping_mul(c(16069))).wrapping_add(c(1 << 13)).shr(14);
+    let mut t7a = d(2).wrapping_mul(c(16069)).wrapping_add(d(14).wrapping_mul(c(3196))).wrapping_add(c(1 << 13)).shr(14);
+    let mut t5a = d(10).wrapping_mul(c(13623)).wrapping_sub(d(6).wrapping_mul(c(9102))).wrapping_add(c(1 << 13)).shr(14);
+    let mut t6a = d(10).wrapping_mul(c(9102)).wrapping_add(d(6).wrapping_mul(c(13623))).wrapping_add(c(1 << 13)).shr(14);
+    let mut t8a = d(1).wrapping_mul(c(1606)).wrapping_sub(d(15).wrapping_mul(c(16305))).wrapping_add(c(1 << 13)).shr(14);
+    let mut t15a = d(1).wrapping_mul(c(16305)).wrapping_add(d(15).wrapping_mul(c(1606))).wrapping_add(c(1 << 13)).shr(14);
+    let mut t9a = d(9).wrapping_mul(c(12665)).wrapping_sub(d(7).wrapping_mul(c(10394))).wrapping_add(c(1 << 13)).shr(14);
+    let mut t14a = d(9).wrapping_mul(c(10394)).wrapping_add(d(7).wrapping_mul(c(12665))).wrapping_add(c(1 << 13)).shr(14);
+    let mut t10a = d(5).wrapping_mul(c(7723)).wrapping_sub(d(11).wrapping_mul(c(14449))).wrapping_add(c(1 << 13)).shr(14);
+    let mut t13a = d(5).wrapping_mul(c(14449)).wrapping_add(d(11).wrapping_mul(c(7723))).wrapping_add(c(1 << 13)).shr(14);
+    let mut t11a = d(13).wrapping_mul(c(15679)).wrapping_sub(d(3).wrapping_mul(c(4756))).wrapping_add(c(1 << 13)).shr(14);
+    let mut t12a = d(13).wrapping_mul(c(4756)).wrapping_add(d(3).wrapping_mul(c(15679))).wrapping_add(c(1 << 13)).shr(14);
 
     let mut t0 = t0a.wrapping_add(t3a);
     let mut t1 = t1a.wrapping_add(t2a);
@@ -1859,7 +1859,7 @@ fn loop_filter<P: Pixel>(
                 && (q3 - q0).abs() <= f;
         }
 
-        let st = |k: isize, v: i32| {
+        let mut st = |k: isize, v: i32| {
             let idx = o + k * strideb;
             debug_assert!(idx >= 0);
             dst[idx as usize] = P::clip(v);
@@ -2271,7 +2271,7 @@ pub fn do_scaled_bilin_c<P: Pixel>(
     let dsp = dst_stride / P::BYTES as isize;
     let ssp = src_stride / P::BYTES as isize;
     let mut tmp = vec![P::default(); 64 * 129];
-    let tmp_h = (((h - 1) * dy + my) >> 4) + 2;
+    let tmp_h = ((((h - 1) * dy + my) >> 4) + 2) as usize;
     let w = w as usize;
     let mut srow = src_off;
     for n in 0..tmp_h {

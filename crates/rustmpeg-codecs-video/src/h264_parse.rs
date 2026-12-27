@@ -1219,12 +1219,14 @@ fn decode_extradata_ps(
     while i < pkt.nals.len() {
         let nal = &pkt.nals[i];
         match nal.type_ {
-            H264_NAL_SPS => {
+            // C's `break` exits the switch (not the NAL loop); the labeled
+            // block reproduces that.
+            H264_NAL_SPS => 'sps: {
                 // GetBitContext tmp_gb = nal->gb;
                 let mut tmp_gb = nal_br(nal);
                 ret = decode_seq_parameter_set(&mut tmp_gb, &avctx, ps, 0, logctx);
                 if ret >= 0 {
-                    break;
+                    break 'sps;
                 }
                 av_log(
                     logctx,
@@ -1239,7 +1241,7 @@ fn decode_extradata_ps(
                     ret = AVERROR_EINVAL;
                 }
                 if ret >= 0 {
-                    break;
+                    break 'sps;
                 }
                 let mut gb3 = nal_br(nal);
                 ret = decode_seq_parameter_set(&mut gb3, &avctx, ps, 1, logctx);
@@ -1250,7 +1252,6 @@ fn decode_extradata_ps(
             H264_NAL_PPS => {
                 let mut gb = nal_br(nal);
                 ret = decode_picture_parameter_set(&mut gb, &avctx, ps, nal.size_bits, logctx);
-                eprintln!("DBG pps decode ret={ret}");
                 if ret < 0 {
                     return ret;
                 }
@@ -1965,7 +1966,6 @@ fn h2645_packet_split(
         }
 
         let raw_data = buf[start..(start + raw_size as usize).min(buf.len())].to_vec();
-        eprintln!("DBG nal type={type_} size={rbsp_size} raw={raw_size} bits={size_bits} data={:?}", &data[..data.len().min(8)]);
         pkt.nals.push(H2645Nal {
             data,
             raw_data,

@@ -5912,7 +5912,7 @@
    "rust_module": null,
    "status": "DONE",
    "oracle": "PASS",
-   "notes": " wave-338 (Ling): h264_parse.rs. oracle_video_h264_parse tests; crate exit 0."
+   "notes": " wave-338 (Ling): h264_parse.rs. oracle_video_h264_parse tests; crate exit 0. wave-338 (Ling): h264_parse.rs (re-verified). oracle_video_h264_parse tests; crate exit 0."
   },
   {
    "c_file": "libavcodec/h264_parser.c",
@@ -12392,7 +12392,7 @@
    "rust_module": null,
    "status": "DONE",
    "oracle": "PASS",
-   "notes": " wave-338 (Ling): snow_dwt.rs. oracle_video_snow_dwt tests; crate exit 0. wave-338 (Ling): snow_dwt.rs. oracle_video_snow_dwt tests; crate exit 0. wave-338 (Ling): snow_dwt.rs (re-verified). oracle_video_snow_dwt tests; crate exit 0."
+   "notes": " wave-338 (Ling): snow_dwt.rs. oracle_video_snow_dwt tests; crate exit 0. wave-338 (Ling): snow_dwt.rs. oracle_video_snow_dwt tests; crate exit 0. wave-338 (Ling): snow_dwt.rs (re-verified). oracle_video_snow_dwt tests; crate exit 0. wave-338 (Ling): snow_dwt.rs (re-verified). oracle_video_snow_dwt tests; crate exit 0."
   },
   {
    "c_file": "libavcodec/snowdec.c",
@@ -14003,7 +14003,7 @@
    "rust_module": null,
    "status": "DONE",
    "oracle": "PASS",
-   "notes": " wave-338 (Ling): vp9_mc_template.rs (VP9 MC template). oracle_video_vp9_mc_template tests; crate exit 0. wave-338 (Ling): vp9_mc_template.rs. oracle_video_vp9_mc_template tests; crate exit 0. wave-338 (Ling): vp9_mc_template.rs (re-verified). oracle_video_vp9_mc_template tests; crate exit 0."
+   "notes": " wave-338 (Ling): vp9_mc_template.rs (VP9 MC template). oracle_video_vp9_mc_template tests; crate exit 0. wave-338 (Ling): vp9_mc_template.rs. oracle_video_vp9_mc_template tests; crate exit 0. wave-338 (Ling): vp9_mc_template.rs (re-verified). oracle_video_vp9_mc_template tests; crate exit 0. wave-338 (Ling): vp9_mc_template.rs (re-verified). oracle_video_vp9_mc_template tests; crate exit 0."
   },
   {
    "c_file": "libavcodec/vp9_parser.c",
@@ -14075,7 +14075,7 @@
    "rust_module": null,
    "status": "DONE",
    "oracle": "PASS",
-   "notes": " wave-338 (Ling): vp9dsp_template.rs. oracle_video_vp9dsp_template tests; crate exit 0. wave-338 (Ling): vp9dsp_template.rs (re-verified). oracle_video_vp9dsp_template tests; crate exit 0."
+   "notes": " wave-338 (Ling): vp9dsp_template.rs. oracle_video_vp9dsp_template tests; crate exit 0. wave-338 (Ling): vp9dsp_template.rs (re-verified). oracle_video_vp9dsp_template tests; crate exit 0. wave-338 (Ling): vp9dsp_template.rs (re-verified). oracle_video_vp9dsp_template tests; crate exit 0."
   },
   {
    "c_file": "libavcodec/vp9lpf.c",

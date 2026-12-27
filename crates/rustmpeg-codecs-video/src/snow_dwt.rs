@@ -93,8 +93,8 @@
 //!
 //! `tests/oracle_video_snow_dwt.rs` replays a 10800-case table against
 //! FNV-1a-64 hashes produced by the *verbatim* FFmpeg release/9.1
-//! `snow_dwt.c` compiled with gcc 15.2.0 (`-O2` and `-O0`, identical
-//! output), plus round-trip and live-ffmpeg checks.
+//! `snow_dwt.c` compiled with gcc 15.2.0 `-fwrapv` (`-O2` and `-O0`,
+//! identical output), plus round-trip and live-ffmpeg checks.
 
 #![allow(non_snake_case)]
 // The kernels are a 1:1 translation of the C reference: identifiers mirror
@@ -411,6 +411,12 @@ impl SnowDWTContext {
         };
         ff_dwt_init(&mut c);
         c
+    }
+}
+
+impl Default for SnowDWTContext {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
@@ -1508,13 +1514,12 @@ pub fn ff_snow_inner_add_yblock_c(
     let obmc_stride = obmc_stride as usize;
     let src_stride = src_stride as usize;
     let src_x = src_x as usize;
-    for y in 0..b_h as usize {
+    for (y, &off) in line_offsets.iter().enumerate().take(b_h as usize) {
         // FIXME ugly misuse of obmc_stride
         let obmc1 = y * obmc_stride;
         let obmc2 = obmc1 + (obmc_stride >> 1);
         let obmc3 = obmc1 + obmc_stride * (obmc_stride >> 1);
         let obmc4 = obmc3 + (obmc_stride >> 1);
-        let off = line_offsets[y];
         for x in 0..b_w as usize {
             let v = ld_u8_slice(obmc, obmc1 + x) * ld_u8_slice(block[3], x + y * src_stride)
                 + ld_u8_slice(obmc, obmc2 + x) * ld_u8_slice(block[2], x + y * src_stride)
@@ -1635,4 +1640,219 @@ pub fn ff_dwt_init(c: &mut SnowDWTContext) {
     c.vertical_compose97i = snow_vertical_compose97i;
     c.horizontal_compose97i = snow_horizontal_compose97i;
     c.inner_add_yblock = ff_snow_inner_add_yblock_c;
+}
+
+// ============================================================================
+// Unit tests (lib) — the comprehensive bit-exactness oracle lives in
+// tests/oracle_video_snow_dwt.rs.
+// ============================================================================
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn avpriv_mirror_matches_c() {
+        // Verbatim avpriv_mirror(x, w) edge cases.
+        assert_eq!(avpriv_mirror(0, 0), 0);
+        assert_eq!(avpriv_mirror(5, 0), 0);
+        assert_eq!(avpriv_mirror(3, 10), 3);
+        assert_eq!(avpriv_mirror(10, 10), 10);
+        assert_eq!(avpriv_mirror(12, 10), 8);
+        assert_eq!(avpriv_mirror(-3, 10), 3);
+        assert_eq!(avpriv_mirror(-12, 10), 8);
+        assert_eq!(avpriv_mirror(25, 10), 5);
+        assert_eq!(avpriv_mirror(-1, 0), 0);
+        assert_eq!(avpriv_mirror(-1, 1), 1);
+        assert_eq!(avpriv_mirror(-2, 1), 0);
+        assert_eq!(avpriv_mirror(-5, 1), 1);
+    }
+
+    #[test]
+    fn slice_buffer_lifecycle() {
+        let mut sb = SliceBuffer::new();
+        assert_eq!(sb.data_stack_top(), -1);
+        sb.init(4, 2, 8).unwrap();
+        assert_eq!(sb.data_stack_top(), 1);
+        // Load two lines (pool exhausted), release one, reload.
+        let s0 = sb.get_line(0);
+        let s1 = sb.get_line(1);
+        assert_ne!(s0, s1);
+        assert_eq!(sb.data_stack_top(), -1);
+        sb.release_line(0);
+        assert_eq!(sb.data_stack_top(), 0);
+        let s0b = sb.get_line(2);
+        assert_eq!(s0b, s0, "LIFO slot reuse");
+        // Content round-trips through the pool.
+        {
+            let off = sb.line_off(s1);
+            let pool = sb.pool_mut();
+            for (x, v) in pool[off..off + 8].iter_mut().enumerate() {
+                *v = x as i16;
+            }
+        }
+        {
+            let off = sb.line_off(s1);
+            let pool = sb.pool();
+            assert_eq!(pool[off..off + 8], [0, 1, 2, 3, 4, 5, 6, 7]);
+        }
+        sb.flush();
+        assert_eq!(sb.data_stack_top(), 1);
+        sb.destroy();
+        assert_eq!(sb.data_stack_top(), -1);
+        // Double destroy is a no-op (C: if (!buf->line) return).
+        sb.destroy();
+    }
+
+    #[test]
+    fn slice_buffer_load_exhaustion_panics() {
+        // av_assert0(data_stack_top >= 0) -> panic when the pool is empty.
+        let mut sb = SliceBuffer::new();
+        sb.init(2, 1, 4).unwrap();
+        let _ = sb.get_line(0);
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let mut sb = sb;
+            let _ = sb.get_line(1);
+        }));
+        assert!(r.is_err(), "load_line past pool exhaustion must panic");
+    }
+
+    fn roundtrip(w: i32, h: i32, dec: i32) {
+        let mut buf: Vec<i32> = (0..w * h).map(|i| (i * 7) % 31 - 15).collect();
+        let orig: Vec<i16> = buf.iter().map(|v| *v as i16).collect();
+        let mut temp = vec![0i32; w as usize];
+        ff_spatial_dwt(&mut buf, &mut temp, w, h, w, DWT_53, dec);
+        let mut buf16: Vec<i16> = buf.iter().map(|v| *v as i16).collect();
+        let mut temp16 = vec![0i16; w as usize];
+        ff_spatial_idwt(&mut buf16, &mut temp16, w, h, w, DWT_53, dec);
+        assert_eq!(buf16, orig, "5/3 round-trip w={w} h={h} dec={dec}");
+    }
+
+    #[test]
+    fn dwt53_roundtrip() {
+        for &(w, h, dec) in &[
+            (2, 2, 1),
+            (4, 4, 2),
+            (8, 8, 3),
+            (16, 16, 4),
+            (3, 3, 1),
+            (5, 7, 1),
+            (9, 9, 2),
+            (17, 5, 1),
+        ] {
+            roundtrip(w, h, dec);
+        }
+    }
+
+    #[test]
+    fn dwt97_decompose_compose_smoke() {
+        // 9/7 is lossy; just exercise decompose+compose for panics and
+        // dimension coverage (odd sizes included).
+        for &(w, h, dec) in &[
+            (2, 2, 1),
+            (4, 4, 2),
+            (8, 8, 3),
+            (16, 16, 4),
+            (3, 3, 1),
+            (5, 7, 1),
+            (9, 9, 2),
+            (17, 5, 1),
+            (32, 64, 3),
+        ] {
+            let mut buf: Vec<i32> = (0..w * h).map(|i| (i * 13) % 101 - 50).collect();
+            let mut temp = vec![0i32; w as usize];
+            ff_spatial_dwt(&mut buf, &mut temp, w, h, w, DWT_97, dec);
+            let mut buf16: Vec<i16> = buf.iter().map(|v| *v as i16).collect();
+            let mut temp16 = vec![0i16; w as usize];
+            ff_spatial_idwt(&mut buf16, &mut temp16, w, h, w, DWT_97, dec);
+        }
+    }
+
+    #[test]
+    fn dwt_buffered_matches_flat() {
+        // The slice-buffered IDWT must produce the same pixels as the flat
+        // IDWT for identical coefficient input.
+        for &(w, h, dec) in &[(8, 8, 1), (16, 16, 2), (9, 9, 1), (5, 7, 2)] {
+            for &type_ in &[DWT_53, DWT_97] {
+                let mut flat: Vec<i16> = (0..w * h).map(|i| (i * 11) % 201 - 100).collect();
+                let mut flat2 = flat.clone();
+                let mut temp = vec![0i16; w as usize];
+                ff_spatial_idwt(&mut flat, &mut temp, w, h, w, type_, dec);
+
+                let mut sb = SliceBuffer::new();
+                sb.init(h, h, w).unwrap();
+                for y in 0..h {
+                    let slot = sb.get_line(y);
+                    let off = sb.line_off(slot);
+                    let pool = sb.pool_mut();
+                    pool[off..off + w as usize].copy_from_slice(&flat2[(y * w) as usize..(y * w + w) as usize]);
+                }
+                let dsp = SnowDWTContext::new();
+                let mut cs = [DwtCompose::default(); MAX_DECOMPOSITIONS as usize];
+                ff_spatial_idwt_buffered_init(&mut cs, &mut sb, w, h, 1, type_, dec);
+                let mut y = 0;
+                while y < h {
+                    ff_spatial_idwt_buffered_slice(&dsp, &mut cs, &mut sb, &mut temp, w, h, 1, type_, dec, y);
+                    y += 4;
+                }
+                let mut got = Vec::with_capacity((w * h) as usize);
+                for y in 0..h {
+                    let slot = sb.get_line(y);
+                    let off = sb.line_off(slot);
+                    let pool = sb.pool();
+                    got.extend_from_slice(&pool[off..off + w as usize]);
+                }
+                assert_eq!(got, flat, "buffered vs flat w={w} h={h} dec={dec} type={type_}");
+            }
+        }
+    }
+
+    #[test]
+    fn ff_dwt_init_sets_scalar_kernels() {
+        let mut c = SnowDWTContext {
+            vertical_compose97i: snow_vertical_compose97i,
+            horizontal_compose97i: snow_horizontal_compose97i,
+            inner_add_yblock: ff_snow_inner_add_yblock_c,
+        };
+        // The function pointers are set to the scalar C kernels.
+        let before = c.vertical_compose97i as usize;
+        ff_dwt_init(&mut c);
+        assert_eq!(c.vertical_compose97i as usize, before);
+        assert_eq!(c.horizontal_compose97i as usize, snow_horizontal_compose97i as usize);
+        assert_eq!(c.inner_add_yblock as usize, ff_snow_inner_add_yblock_c as usize);
+        let _ = SnowDWTContext::default();
+    }
+
+    #[test]
+    fn w53_w97_scoring_smoke() {
+        let pix1 = [0u8, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
+        let pix2 = [15u8, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0];
+        assert!(ff_w53_32_c(&pix1, &pix2, 8, 8) >= 0);
+        assert!(ff_w97_32_c(&pix1, &pix2, 8, 8) >= 0);
+        assert!(w53_8_c(&pix1, &pix2, 8, 8) >= 0);
+        assert!(w97_8_c(&pix1, &pix2, 8, 8) >= 0);
+        assert!(w53_16_c(&pix1, &pix2, 8, 8) >= 0);
+        assert!(w97_16_c(&pix1, &pix2, 8, 8) >= 0);
+        let mut ctx = MeCmpContext::default();
+        ff_dsputil_init_dwt(&mut ctx);
+        assert!(ctx.w53[0].is_some() && ctx.w53[1].is_some());
+        assert!(ctx.w97[0].is_some() && ctx.w97[1].is_some());
+        let f = ctx.w53[1].unwrap();
+        assert!(f(&pix1, &pix2, 8, 8) >= 0);
+    }
+
+    #[test]
+    fn inner_add_yblock_smoke() {
+        let obmc = [1u8; 64];
+        let block = [[2u8; 16]; 4];
+        let mut pool = [0i16; 16];
+        let offsets = [0usize];
+        let mut dst8 = [0u8; 16];
+        ff_snow_inner_add_yblock_c(&obmc, 8, block, 4, 4, 16, 0, &mut pool, &offsets, 1, &mut dst8);
+        // All-zero input -> zero output.
+        assert_eq!(dst8, [0u8; 16]);
+        let mut pool2 = [100i16; 16];
+        ff_snow_inner_add_yblock_c(&obmc, 8, block, 4, 4, 16, 0, &mut pool2, &offsets, 0, &mut dst8);
+        assert!(pool2.iter().all(|v| *v <= 100), "add=0 subtracts");
+    }
 }
