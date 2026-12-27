@@ -22238,7 +22238,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-338 (Ling): avisynth.rs (AviSynth demuxer). oracle_raw_avisynth tests; crate exit 0."
   },
   {
    "c_file": "libavformat/avlanguage.c",
