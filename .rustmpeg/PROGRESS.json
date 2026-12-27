@@ -22490,7 +22490,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-338 (Ling): chromaprint.rs (ChromaprintMuxer + full libchromaprint 1.6.2 engine: AudioProcessor, internal avresample, kissfft, Chroma, FingerprintCalculator/Compressor, SimHash). oracle_raw_chromaprint 3 tests + 14 unit tests + 7 fixtures; crate exit 0."
   },
   {
    "c_file": "libavformat/cinedec.c",
