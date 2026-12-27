@@ -10,14 +10,16 @@
 //!
 //! # Scope
 //!
-//! Backward-compatible DTS core only. The XCH/XXCH/X96 core extensions, the
-//! extension sub-stream (EXSS) with its XBR/X96/XXCH/XLL/LBR assets, and the
-//! XLL/LBR codecs are **not** decoded. In-core extensions are ignored
-//! exactly like the C decoder with `core_only=1`; an EXSS-only packet (no
-//! core frame) is rejected with `AVERROR_PATCHWELCOME`. Extension speaker
-//! masks, 96 kHz upsampling and the ES downmix undo paths are therefore
-//! absent. The 64-band fixed QMF (`imdct_half_64`) is omitted for the same
-//! reason (it is only reachable through X96 synthesis).
+//! Backward-compatible DTS core plus the DTS-HD extension sub-stream (EXSS)
+//! XLL (DTS-HD Master Audio, `dca_xll.c`) and LBR (DTS Express, `dca_lbr.c`)
+//! assets. The XCH/XXCH/X96 core extensions and the XBR/XXCH/X96 EXSS
+//! assets are not decoded; in-core extensions are ignored exactly like the C
+//! decoder with `core_only=1`. XLL residual decoding combines with the core
+//! fixed-point output (`ff_dca_core_filter_fixed`); self-contained XLL
+//! (all channels residual coded) and LBR decode without a core frame.
+//! Extension speaker masks, 96 kHz upsampling and the ES downmix undo paths
+//! are therefore absent. The 64-band fixed QMF (`imdct_half_64`) is omitted
+//! for the same reason (it is only reachable through X96 synthesis).
 //!
 //! # API
 //!
@@ -35,9 +37,9 @@
 //! - fixed path (C: `AV_CODEC_FLAG_BITEXACT`, here
 //!   [`DcaDecoder::set_bitexact`]): `AV_SAMPLE_FMT_S32P`.
 //!
-//! `AV_SAMPLE_FMT_S16P` is only produced by the C XLL decoder
-//! (`dca_xll.c`), which is out of scope, so this decoder never emits it.
-//! Channel order is the C default (`CHANNEL_ORDER_DEFAULT`): WAV order
+//! `AV_SAMPLE_FMT_S16P` is produced by the XLL decoder (`dca_xll.c`) for
+//! 16-bit storage channel sets; the core decoder itself only emits FLTP or
+//! S32P. Channel order is the C default (`CHANNEL_ORDER_DEFAULT`): WAV order
 //! derived from the DCA speaker mask; the `coded` order option is not
 //! exposed. `nb_samples = npcmblocks * 32`.
 //!
@@ -92,6 +94,10 @@ use rustmpeg_util::error::AVERROR_INVALIDDATA;
 use rustmpeg_util::*;
 use std::collections::VecDeque;
 
+use crate::dca_exss::{ff_dca_exss_parse, DcaExssParser, DCA_EXSS_LBR, DCA_EXSS_XLL};
+use crate::dca_lbr::DcaLbrDecoder;
+use crate::dca_xll::DcaXllDecoder;
+
 // ---------------------------------------------------------------------------
 // Constants (dca_core.h / dca.h)
 // ---------------------------------------------------------------------------
@@ -112,6 +118,19 @@ const DCA_SYNCWORD_CORE_14B_BE: u32 = 0x1FFF_E800;
 const DCA_SYNCWORD_CORE_14B_LE: u32 = 0xFF1F_00E8;
 const DCA_SYNCWORD_SUBSTREAM: u32 = 0x6458_2025;
 const DCA_SYNCWORD_REV1AUX: u32 = 0x9A11_05A0;
+
+/// `DCA_PACKET_*` (dcadec.h).
+const DCA_PACKET_CORE: u32 = 0x01;
+const DCA_PACKET_EXSS: u32 = 0x02;
+const DCA_PACKET_XLL: u32 = 0x04;
+const DCA_PACKET_LBR: u32 = 0x08;
+const DCA_PACKET_RECOVERY: u32 = 0x10;
+const DCA_PACKET_RESIDUAL: u32 = 0x20;
+
+/// `AV_EF_EXPLODE` (avcodec.h).
+const AV_EF_EXPLODE: i32 = 1 << 3;
+/// `AVERROR(ENOMEM)`.
+const AVERROR_ENOMEM: i32 = -12;
 
 const DCA_AMODE_COUNT: i32 = 10;
 
@@ -1274,6 +1293,8 @@ struct DcaCore {
     // Output
     output_rate: i32,
     npcmsamples: i32,
+    /// Raw int32 output samples per speaker (`ff_dca_core_filter_fixed`).
+    output_samples: Vec<Option<Vec<i32>>>,
 
     vlcs: Vlcs,
 }
@@ -1330,6 +1351,7 @@ impl DcaCore {
             filter_mode: 0,
             output_rate: 0,
             npcmsamples: 0,
+            output_samples: Vec::new(),
             vlcs: Vlcs::new(),
         }
     }
@@ -2112,15 +2134,16 @@ impl DcaCore {
         Ok(frame)
     }
 
-    /// `filter_frame_fixed` (dca_core.c) + `ff_dca_core_filter_fixed`.
-    fn filter_frame_fixed(
-        &mut self,
-        ch_remap: &[usize],
-        wav_mask: u64,
-        nch_out: usize,
-        nsamples: usize,
-    ) -> Result<AVFrame, i32> {
-        let mut samples: Vec<Option<Vec<i32>>> = (0..DCA_SPEAKER_COUNT)
+    /// `ff_dca_core_filter_fixed` (dca_core.c): raw int32 output samples
+    /// per speaker in `self.output_samples`, plus output_rate/npcmsamples.
+    /// No sum/difference steering, no downmix, no AVFrame.
+    fn filter_frame_fixed_raw(&mut self, x96_synth: i32) -> Result<(), i32> {
+        // C: if (x96_synth < 0) x96_synth = 0;
+        let x96_synth = x96_synth.max(0);
+        let nsamples = ((self.npcmblocks * DCA_PCMBLOCK_SAMPLES) << x96_synth) as usize;
+        self.output_rate = self.sample_rate << x96_synth;
+        self.npcmsamples = nsamples as i32;
+        self.output_samples = (0..DCA_SPEAKER_COUNT)
             .map(|spkr| {
                 if self.ch_mask & (1u32 << spkr) != 0 {
                     Some(vec![0i32; nsamples])
@@ -2130,12 +2153,13 @@ impl DcaCore {
             })
             .collect();
 
-        // set_filter_mode(s, DCA_FILTER_MODE_FIXED)
-        if self.filter_mode != DCA_FILTER_MODE_FIXED {
+        // set_filter_mode(s, x96_synth | DCA_FILTER_MODE_FIXED)
+        let mode = x96_synth | DCA_FILTER_MODE_FIXED;
+        if self.filter_mode != mode {
             for s in &mut self.synth {
                 s.reset();
             }
-            self.filter_mode = DCA_FILTER_MODE_FIXED;
+            self.filter_mode = mode;
         }
         let filter_coeff: &[i32; 512] = if self.filter_perfect {
             &FIR_32BANDS_PERFECT_FIXED
@@ -2149,7 +2173,7 @@ impl DcaCore {
             if spkr < 0 {
                 return Err(-22);
             }
-            let out = samples[spkr as usize].as_mut().ok_or(-22)?;
+            let out = self.output_samples[spkr as usize].as_mut().ok_or(-22)?;
             for j in 0..self.npcmblocks as usize {
                 let mut input = [0i32; 32];
                 for i in 0..32 {
@@ -2166,7 +2190,7 @@ impl DcaCore {
             if self.lfe_present == DCA_LFE_FLAG_128 {
                 return Err(-22); // C: "Fixed point mode doesn't support LFF=1"
             }
-            let out = samples[DCA_SPEAKER_LFE1].as_mut().ok_or(-22)?;
+            let out = self.output_samples[DCA_SPEAKER_LFE1].as_mut().ok_or(-22)?;
             let nlfesamples = self.npcmblocks >> 1;
             for i in 0..nlfesamples as usize {
                 for j in 0..32 {
@@ -2185,20 +2209,33 @@ impl DcaCore {
                 self.lfe_samples[n] = self.lfe_samples[nlfesamples as usize + n];
             }
         }
+        Ok(())
+    }
+
+    /// `filter_frame_fixed` (dca_core.c) + `ff_dca_core_filter_fixed`.
+    fn filter_frame_fixed(
+        &mut self,
+        ch_remap: &[usize],
+        wav_mask: u64,
+        nch_out: usize,
+        nsamples: usize,
+    ) -> Result<AVFrame, i32> {
+        self.filter_frame_fixed_raw(0)?;
+        let samples = &mut self.output_samples;
 
         // Sum/difference steering (no extension channels in scope).
         if (self.sumdiff_front && self.audio_mode > DCA_AMODE_MONO)
             || self.audio_mode == DCA_AMODE_STEREO_SUMDIFF
         {
-            butterflies_fixed(&mut samples, DCA_SPEAKER_L, DCA_SPEAKER_R, nsamples);
+            butterflies_fixed(samples, DCA_SPEAKER_L, DCA_SPEAKER_R, nsamples);
         }
         if self.sumdiff_surround && self.audio_mode >= DCA_AMODE_2F2R {
-            butterflies_fixed(&mut samples, DCA_SPEAKER_Ls, DCA_SPEAKER_Rs, nsamples);
+            butterflies_fixed(samples, DCA_SPEAKER_Ls, DCA_SPEAKER_Rs, nsamples);
         }
 
         // Downmix primary channel set to stereo
         if self.request_mask != self.ch_mask {
-            downmix_to_stereo_fixed(&mut samples, &self.prim_dmix_coeff, nsamples, self.ch_mask)?;
+            downmix_to_stereo_fixed(samples, &self.prim_dmix_coeff, nsamples, self.ch_mask)?;
         }
 
         let mut frame = AVFrame::new();
@@ -2542,6 +2579,16 @@ pub struct DcaDecoder {
     queue: VecDeque<AVFrame>,
     flushed: bool,
     bitexact: bool,
+    /// EXSS parser (DTS-HD extension sub-stream).
+    exss: DcaExssParser,
+    /// XLL (DTS-HD Master Audio) lossless decoder.
+    xll: DcaXllDecoder,
+    /// LBR (DTS Express) decoder.
+    lbr: DcaLbrDecoder,
+    /// `DCAContext.packet` flags.
+    packet: u32,
+    /// Previous packet flags (XLL recovery detection).
+    prev_packet: u32,
 }
 
 impl DcaDecoder {
@@ -2552,6 +2599,11 @@ impl DcaDecoder {
             queue: VecDeque::new(),
             flushed: false,
             bitexact: false,
+            exss: DcaExssParser::default(),
+            xll: DcaXllDecoder::new(),
+            lbr: DcaLbrDecoder::new(),
+            packet: 0,
+            prev_packet: 0,
         }
     }
 
@@ -2580,11 +2632,9 @@ impl DcaDecoder {
         }
         // Normalize to big-endian 16-bit core framing when needed.
         let converted;
-        let buf: &[u8] = match u32::from_be_bytes([data[0], data[1], data[2], data[3]]) {
+        let mut buf: &[u8] = match u32::from_be_bytes([data[0], data[1], data[2], data[3]]) {
             DCA_SYNCWORD_CORE_BE => data,
-            // Pure DTS-HD sub-stream (EXSS) without a core frame: EXSS
-            // decoding is not implemented.
-            DCA_SYNCWORD_SUBSTREAM => return Err(rustmpeg_util::error::AVERROR_PATCHWELCOME),
+            DCA_SYNCWORD_SUBSTREAM => data,
             _ => {
                 let mut found = None;
                 for i in 0..data.len().saturating_sub(15) {
@@ -2597,14 +2647,129 @@ impl DcaDecoder {
                 &converted
             }
         };
-        if buf.len() < 4
-            || u32::from_be_bytes([buf[0], buf[1], buf[2], buf[3]]) != DCA_SYNCWORD_CORE_BE
+
+        // dcadec_decode_frame
+        let prev_packet = self.packet;
+        self.packet = 0;
+
+        // Parse backward compatible core sub-stream
+        if buf.len() >= 4 && u32::from_be_bytes([buf[0], buf[1], buf[2], buf[3]]) == DCA_SYNCWORD_CORE_BE
         {
-            // EXSS / DTS-HD sub-stream without a core: not implemented.
-            return Err(rustmpeg_util::error::AVERROR_PATCHWELCOME);
+            self.core.parse(buf)?;
+            self.packet |= DCA_PACKET_CORE;
+
+            // EXXS data must be aligned on 4-byte boundary
+            let frame_size = (self.core.frame_size + 3) & !3;
+            if buf.len() as i32 - 4 > frame_size {
+                buf = &buf[frame_size as usize..];
+            }
         }
-        self.core.parse(buf)?;
-        self.core.filter_frame(self.bitexact)
+
+        // Parse extension sub-stream (EXSS)
+        let mut asset: Option<crate::dca_exss::DcaExssAsset> = None;
+        if buf.len() >= 4 && u32::from_be_bytes([buf[0], buf[1], buf[2], buf[3]]) == DCA_SYNCWORD_SUBSTREAM
+        {
+            let ret = ff_dca_exss_parse(&mut self.exss, buf, buf.len());
+            if ret < 0 {
+                if self.exss.err_recognition & AV_EF_EXPLODE != 0 {
+                    return Err(ret);
+                }
+            } else {
+                self.packet |= DCA_PACKET_EXSS;
+                asset = Some(self.exss.assets[0].clone());
+            }
+        }
+
+        // Parse XLL component in EXSS
+        if let Some(a) = &asset {
+            if a.extension_mask & DCA_EXSS_XLL != 0 {
+                let ret = self.xll.parse(buf, a);
+                if ret < 0 {
+                    // Conceal XLL synchronization error
+                    if ret == AVERROR_EAGAIN {
+                        if prev_packet & DCA_PACKET_XLL != 0 && self.packet & DCA_PACKET_CORE != 0 {
+                            self.packet |= DCA_PACKET_XLL | DCA_PACKET_RECOVERY;
+                        }
+                    } else if ret == AVERROR_ENOMEM {
+                        return Err(ret);
+                    }
+                } else {
+                    self.packet |= DCA_PACKET_XLL;
+                }
+            }
+        }
+
+        // Parse LBR component in EXSS
+        if let Some(a) = &asset {
+            if a.extension_mask & DCA_EXSS_LBR != 0 {
+                let ret = self.lbr.parse(buf, a);
+                if ret < 0 {
+                    if ret == AVERROR_ENOMEM {
+                        return Err(ret);
+                    }
+                } else {
+                    self.packet |= DCA_PACKET_LBR;
+                }
+            }
+        }
+
+        // Filter the frame
+        let frame = if self.packet & DCA_PACKET_LBR != 0 {
+            self.lbr.filter_frame()?
+        } else if self.packet & DCA_PACKET_XLL != 0 {
+            if self.packet & DCA_PACKET_CORE != 0 {
+                // Enable X96 synthesis if needed
+                let x96_synth = if self.xll.chset_freq0() == 96000 && self.core.sample_rate == 48000
+                {
+                    1
+                } else {
+                    -1
+                };
+                self.core.filter_frame_fixed_raw(x96_synth)?;
+
+                // Force lossy downmixed output on the first core frame filtered.
+                if prev_packet & DCA_PACKET_RESIDUAL == 0
+                    && self.xll.nreschsets() > 0
+                    && self.xll.nchsets() > 1
+                {
+                    self.packet |= DCA_PACKET_RECOVERY;
+                }
+                self.packet |= DCA_PACKET_RESIDUAL;
+            }
+            // Copy the core samples into the XLL core context for residual.
+            self.xll.set_core_from_dca(
+                self.packet,
+                self.core.request_channel_layout,
+                self.core.ch_mask,
+                self.core.output_rate,
+                self.core.npcmsamples,
+                &self.core.output_samples,
+            );
+            match self.xll.filter_frame() {
+                Ok(f) => f,
+                Err(ret) => {
+                    // Fall back to core unless hard error
+                    if self.packet & DCA_PACKET_CORE == 0 {
+                        return Err(ret);
+                    }
+                    if ret != AVERROR_INVALIDDATA {
+                        return Err(ret);
+                    }
+                    self.core.filter_frame(self.bitexact)?
+                }
+            }
+        } else if self.packet & DCA_PACKET_CORE != 0 {
+            let f = self.core.filter_frame(self.bitexact)?;
+            if self.core.filter_mode & DCA_FILTER_MODE_FIXED != 0 {
+                self.packet |= DCA_PACKET_RESIDUAL;
+            }
+            f
+        } else {
+            return Err(AVERROR_INVALIDDATA);
+        };
+
+        self.prev_packet = self.packet;
+        Ok(frame)
     }
 }
 
@@ -2655,6 +2820,11 @@ impl Decoder for DcaDecoder {
         self.queue.clear();
         self.flushed = false;
         self.core.flush();
+        self.xll.flush();
+        self.lbr.flush();
+        // dcadec_flush: s->packet &= DCA_PACKET_MASK;
+        self.packet &= 0x0f;
+        self.prev_packet &= 0x0f;
     }
 
     fn codec_id(&self) -> i32 {

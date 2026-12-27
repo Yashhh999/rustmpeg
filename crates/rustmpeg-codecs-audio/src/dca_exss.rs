@@ -132,6 +132,9 @@ pub struct DcaExssParser {
     pub nmixoutchs: [i32; 4],
 
     pub assets: [DcaExssAsset; 1],
+
+    /// `avctx->err_recognition` (default 0). Used by the EXPLODE checks.
+    pub err_recognition: i32,
 }
 
 impl Default for DcaExssParser {
@@ -147,6 +150,7 @@ impl Default for DcaExssParser {
             nmixoutconfigs: 0,
             nmixoutchs: [0; 4],
             assets: [DcaExssAsset::default()],
+            err_recognition: 0,
         }
     }
 }

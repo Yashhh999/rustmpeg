@@ -98,6 +98,9 @@ pub mod wma;
 pub mod wmaenc;
 pub mod dca;
 pub mod dca_exss;
+pub mod dca_lbr;
+pub mod dca_xll;
+mod dca_ext_tables;
 pub mod atrac3plus;
 pub mod ac3enc;
 pub mod alac;
@@ -199,6 +202,8 @@ pub mod dcaenc;
 pub mod eac3enc;
 pub mod ac4_parser;
 pub mod opus_parser;
+pub mod mpegaudio_parser;
+pub mod vorbis_parser;
 pub mod mlpenc;
 
 pub use pcm::{pcm_desc, PcmDecoder, PcmEncoder, PCM_TABLE};
@@ -272,6 +277,12 @@ pub use cook_parser::CookParser;
 pub use ftr_parser::FtrParser;
 pub use dolby_e_parser::DolbyEParser;
 pub use latm_parser::LatmParser;
+pub use mpegaudio_parser::{
+    ff_mpa_check_header, ff_mpa_decode_header, MpegAudioParser,
+};
+pub use vorbis_parser::{
+    VorbisParser, VORBIS_FLAG_COMMENT, VORBIS_FLAG_HEADER, VORBIS_FLAG_SETUP,
+};
 
 pub use aac::AacDecoder;
 
@@ -285,6 +296,8 @@ pub use opus_parser::OpusParser;
 pub use mlpenc::MlpEncoder;
 
 pub use dca::{DcaDecoder, DcaParser};
+pub use dca_lbr::DcaLbrDecoder;
+pub use dca_xll::{DcaXllCore, DcaXllDecoder};
 
 pub use als::AlsDecoder;
 
