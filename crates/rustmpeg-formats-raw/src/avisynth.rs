@@ -1678,7 +1678,7 @@ mod tests {
             cs::YUV444PS,
             cs::YUV422PS,
             cs::YUV420PS,
-            cs::RGBAP14,
+            cs::GENERIC_RGBAP | cs::SAMPLE_BITS_14, // RGBAP14 (no constant; absent from switch)
             cs::YUV9,
             cs::UNKNOWN,
             0x1234_5678,
@@ -1689,7 +1689,7 @@ mod tests {
 
     #[test]
     fn plane_selection_matches_c_switch() {
-        assert_eq!(planes_for_planar(0), (1, &[0]));
+        assert_eq!(planes_for_planar(0), (1, &[0i32][..]));
         assert_eq!(planes_for_planar(1), (3, &[plane::Y, plane::U, plane::V]));
         assert_eq!(planes_for_planar(2), (1, &[plane::Y]));
         assert_eq!(planes_for_planar(3), (3, &[plane::G, plane::B, plane::R]));
@@ -1764,8 +1764,8 @@ mod tests {
         assert_eq!(transfer_from_prop(2), color::TRC_UNSPECIFIED);
         assert_eq!(transfer_from_prop(4), color::TRC_BT470M);
         assert_eq!(transfer_from_prop(5), color::TRC_BT470BG);
-        assert_eq!(transfer_from_prop(6), color::TRC_SMPTE170M);
-        assert_eq!(transfer_from_prop(7), color::TRC_SMPTE240M);
+        assert_eq!(transfer_from_prop(6), TRC_SMPTE170M);
+        assert_eq!(transfer_from_prop(7), TRC_SMPTE240M);
         assert_eq!(transfer_from_prop(8), color::TRC_LINEAR);
         assert_eq!(transfer_from_prop(9), color::TRC_LOG100);
         assert_eq!(transfer_from_prop(10), color::TRC_LOG316);
@@ -1929,7 +1929,7 @@ mod tests {
         assert!(d.vi.is_none());
         assert_eq!(d.n_planes, 0);
         assert!(d.planes.is_empty());
-        assert_eq!(load_library(), Err(AVERROR_UNKNOWN));
+        assert_eq!(load_library().err(), Some(AVERROR_UNKNOWN));
         assert_eq!(AVISYNTH_FRAMEPROP_DEFAULT, 0x3f);
         assert_eq!(AVISYNTH_FRAMEPROP_SAR, 1 << 6);
     }
