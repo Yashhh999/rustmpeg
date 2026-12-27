@@ -67,7 +67,7 @@
 
 use crate::vp9recon::{
     ff_progress_frame_await, BWH_TAB, BS_4x4, BS_4x8, BS_8x4, BS_8x8, CUR_FRAME,
-    N_BS_SIZES, Pixel, ProgressFrame, Vp9Mv, Vp9TileData,
+    N_BS_SIZES, Pixel, ProgressFrame, Vp9Mv, Vp9TileData, AvFrame,
 };
 
 /// `bwlog_tab[2][N_BS_SIZES]` (function-local static in the C file).
@@ -82,6 +82,21 @@ const BWLOG_TAB: [[u8; N_BS_SIZES]; 2] = [
 #[inline]
 fn mc_width(bwl: usize) -> usize {
     64 >> bwl
+}
+
+/// `PIXEL_MARGIN` (vp9recon.rs): guard pixels around every plane; the picture
+/// origin is `(PIXEL_MARGIN, PIXEL_MARGIN)`.
+const PIXEL_MARGIN: usize = 64;
+
+/// Byte offset of visible pixel `(0, 0)` in plane `p`, correct for both u8
+/// and u16 (`PIXEL_MARGIN * linesize + PIXEL_MARGIN * sizeof(pixel)`).
+///
+/// `AvFrame::off()` is *u8-only* (it adds `x + PIXEL_MARGIN` without scaling
+/// by `sizeof(pixel)`), so it must not be used for the 16bpp path - this is
+/// a latent bug in `vp9recon.rs`'s `inter_pred_16bpp` that this port fixes.
+#[inline]
+fn plane_origin<P: Pixel>(f: &AvFrame, p: usize) -> usize {
+    PIXEL_MARGIN * f.linesize[p] + PIXEL_MARGIN * P::BYTES
 }
 
 // ============================================================================
@@ -845,16 +860,16 @@ fn inter_pred<P: Pixel, const SCALED: bool>(td: &mut Vp9TileData<P>) {
     let dst1 = &mut d1[0][td.dst_off[1]..];
     let dst2 = &mut d2[0][td.dst_off[2]..];
 
-    let r0 = ref1.off(0, 0, 0);
-    let ro1 = ref1.off(1, 0, 0);
-    let ro2 = ref1.off(2, 0, 0);
+    let r0 = plane_origin::<P>(&ref1, 0);
+    let ro1 = plane_origin::<P>(&ref1, 1);
+    let ro2 = plane_origin::<P>(&ref1, 2);
     let src0 = &ref1.data[0][r0..];
     let src1 = &ref1.data[1][ro1..];
     let src2 = &ref1.data[2][ro2..];
     let (src2_0, src2_1, src2_2) = if let Some(rb) = ref2.as_ref() {
-        let o0 = rb.off(0, 0, 0);
-        let o1 = rb.off(1, 0, 0);
-        let o2 = rb.off(2, 0, 0);
+        let o0 = plane_origin::<P>(rb, 0);
+        let o1 = plane_origin::<P>(rb, 1);
+        let o2 = plane_origin::<P>(rb, 2);
         (
             &rb.data[0][o0..],
             &rb.data[1][o1..],

@@ -152,6 +152,7 @@
     clippy::cast_possible_truncation,
     clippy::cast_possible_wrap,
     clippy::cast_sign_loss,
+    clippy::doc_markdown,
     clippy::many_single_char_names,
     clippy::similar_names,
     clippy::too_many_arguments
@@ -1253,9 +1254,9 @@ pub fn ff_h264qpel_init(c: &mut H264QpelContext, bit_depth: i32) {
     c.avg_h264_qpel_pixels_tab[2][0] = a00_4;
 
     // dspfunc2: c->PFX_pixels_tab[IDX][1..15] = FUNCC(PFX NUM _mc10..33, depth)
-    // (switch default -> 8-bit kernels).
+    // (switch default -> 8-bit kernels; bit_depth 8 has no case arm and
+    // falls through to default, exactly like the C switch).
     let (p16, p8, p4, a16, a8, a4) = match bit_depth {
-        8 => (&PUT16_MC_8, &PUT8_MC_8, &PUT4_MC_8, &AVG16_MC_8, &AVG8_MC_8, &AVG4_MC_8),
         9 => (&PUT16_MC_9, &PUT8_MC_9, &PUT4_MC_9, &AVG16_MC_9, &AVG8_MC_9, &AVG4_MC_9),
         10 => (&PUT16_MC_10, &PUT8_MC_10, &PUT4_MC_10, &AVG16_MC_10, &AVG8_MC_10, &AVG4_MC_10),
         12 => (&PUT16_MC_12, &PUT8_MC_12, &PUT4_MC_12, &AVG16_MC_12, &AVG8_MC_12, &AVG4_MC_12),

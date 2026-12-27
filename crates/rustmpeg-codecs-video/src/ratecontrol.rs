@@ -387,12 +387,12 @@ pub fn get_qminmax(
         AV_PICTURE_TYPE_B => {
             // C: (int)(qmin * FFABS(float) + float + 0.5) — float math up to
             // the double `+ 0.5`.
-            qmin = f32_to_i32_c((qmin as f32 * a.b_quant_factor.abs() + a.b_quant_offset) as f64 + 0.5);
-            qmax = f32_to_i32_c((qmax as f32 * a.b_quant_factor.abs() + a.b_quant_offset) as f64 + 0.5);
+            qmin = f64_to_i32_c((qmin as f32 * a.b_quant_factor.abs() + a.b_quant_offset) as f64 + 0.5);
+            qmax = f64_to_i32_c((qmax as f32 * a.b_quant_factor.abs() + a.b_quant_offset) as f64 + 0.5);
         }
         AV_PICTURE_TYPE_I => {
-            qmin = f32_to_i32_c((qmin as f32 * a.i_quant_factor.abs() + a.i_quant_offset) as f64 + 0.5);
-            qmax = f32_to_i32_c((qmax as f32 * a.i_quant_factor.abs() + a.i_quant_offset) as f64 + 0.5);
+            qmin = f64_to_i32_c((qmin as f32 * a.i_quant_factor.abs() + a.i_quant_offset) as f64 + 0.5);
+            qmax = f64_to_i32_c((qmax as f32 * a.i_quant_factor.abs() + a.i_quant_offset) as f64 + 0.5);
         }
         _ => {}
     }
@@ -571,7 +571,7 @@ pub fn get_qscale(
     // The C callbacks receive a pointer to the live entry; the callbacks only
     // read it, so a bit-identical copy is used as the Any opaque.
     let mut rce_copy = *rce;
-    let mut opaque: &mut dyn Any = &mut rce_copy;
+    let opaque: &mut dyn Any = &mut rce_copy;
     let mut bits = match &mut rcc.rc_eq_eval {
         Some(e) => av_expr_eval(e, &const_values, opaque),
         None => 0.0,
@@ -1053,7 +1053,6 @@ pub fn ff_rate_control_init(m: &mut MPVMainEncContext) -> i32 {
                 rcc.mv_bits_sum[pt] = rcc.mv_bits_sum[pt].wrapping_add(rce.mv_bits as u64);
                 rcc.frame_count[pt] = rcc.frame_count[pt].wrapping_add(1);
                 let rate_factor = rcc.pass1_wanted_bits / rcc.pass1_rc_eq_output_sum;
-                drop(rcc);
 
                 let _ = get_qscale(m, &rce, rate_factor, i);
 
@@ -1355,7 +1354,7 @@ pub fn ff_rate_estimate_qscale(m: &mut MPVMainEncContext, dry_run: bool) -> f32 
 
     let mut q: f32;
     let mut short_term_q = 0.0f64; /* avoid warning */
-    let mut wanted_bits: i64;
+    let wanted_bits: i64;
     let mut local_rce = RateControlEntry::default();
     let mut use_pass2 = false;
     let mut rce_idx = 0usize;
@@ -1388,7 +1387,7 @@ pub fn ff_rate_estimate_qscale(m: &mut MPVMainEncContext, dry_run: bool) -> f32 
             }
             _ => m.bit_rate as f64 * picture_number as f64 / fps,
         };
-        if wanted_bits_double >= 0x1p63 {
+        if wanted_bits_double >= 9223372036854775808.0 {
             av_log(
                 None,
                 rustmpeg_util::AV_LOG_WARNING,
@@ -1455,7 +1454,6 @@ pub fn ff_rate_estimate_qscale(m: &mut MPVMainEncContext, dry_run: bool) -> f32 
         rcc.frame_count[pt] = rcc.frame_count[pt].wrapping_add(1);
         let rate_factor =
             rcc.pass1_wanted_bits / rcc.pass1_rc_eq_output_sum * br_compensation as f64;
-        drop(rcc);
 
         q = get_qscale(m, &local_rce, rate_factor, picture_number) as f32;
         if q < 0.0 {

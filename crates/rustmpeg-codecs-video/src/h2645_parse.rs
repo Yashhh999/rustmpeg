@@ -72,9 +72,11 @@
     clippy::cast_sign_loss,
     clippy::comparison_chain,
     clippy::doc_markdown,
+    clippy::manual_range_contains,
     clippy::missing_errors_doc,
     clippy::missing_panics_doc,
     clippy::must_use_candidate,
+    clippy::redundant_else,
     clippy::similar_names,
     clippy::too_many_lines,
     clippy::module_name_repetitions
@@ -481,8 +483,8 @@ fn at(src: &[u8], i: i64) -> u8 {
 /// `AV_RN64` (native unaligned 64-bit read), zero-padded past the end.
 fn rn64(src: &[u8], i: i64) -> u64 {
     let mut b = [0u8; 8];
-    for k in 0..8 {
-        b[k] = at(src, i + k as i64);
+    for (k, slot) in b.iter_mut().enumerate() {
+        *slot = at(src, i + k as i64);
     }
     u64::from_ne_bytes(b)
 }
@@ -1091,4 +1093,92 @@ pub fn ff_h2645_packet_uninit(pkt: &mut H2645Packet) {
     pkt.rbsp.rbsp_buffer.clear();
     pkt.rbsp.rbsp_buffer_alloc_size = 0;
     pkt.rbsp.rbsp_buffer_size = 0;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rustmpeg_codec_core::codec_id::{AV_CODEC_ID_HEVC, AV_CODEC_ID_H264, AV_CODEC_ID_VVC};
+
+    #[test]
+    fn h2645_parse_extract_rbsp_smoke() {
+        // 00 00 03 00 -> 00 00 00 (one escape removed).
+        let src = [0x00, 0x00, 0x03, 0x00, 0x65];
+        let mut rbsp = H2645Rbsp::default();
+        let mut nal = H2645Nal {
+            skipped_bytes_pos_size: 4,
+            skipped_bytes_pos: vec![0; 4],
+            ..Default::default()
+        };
+        let ret = ff_h2645_extract_rbsp(&src, 5, &mut rbsp, &mut nal, false);
+        assert_eq!(ret, 5);
+        assert_eq!(nal.data, vec![0x00, 0x00, 0x00, 0x65]);
+        assert_eq!(nal.raw_data, src.to_vec());
+        assert_eq!(nal.skipped_bytes, 1);
+        assert_eq!(nal.skipped_bytes_pos[0], 1);
+    }
+
+    #[test]
+    fn h2645_parse_packet_split_smoke() {
+        let buf: &[u8] = &[
+            0x00, 0x00, 0x00, 0x01, 0x67, 0x42, 0x00, 0x0a,
+            0x00, 0x00, 0x01, 0x68, 0xce, 0x3c, 0x80,
+            0x00, 0x00, 0x01, 0x65, 0x88, 0x84, 0xfc,
+        ];
+        let mut pkt = H2645Packet::default();
+        let ret = ff_h2645_packet_split(&mut pkt, buf, buf.len() as i32, 0, AV_CODEC_ID_H264, 0);
+        assert_eq!(ret, 0);
+        assert_eq!(pkt.nb_nals, 3);
+        assert_eq!(pkt.nals[0].type_, H264_NAL_SPS);
+        assert_eq!(pkt.nals[1].type_, H264_NAL_PPS);
+        assert_eq!(pkt.nals[2].type_, H264_NAL_IDR_SLICE);
+        // 0xFC = 11111100 -> ctz 2 -> trailing_padding 3 -> 32 - 3 = 29 bits.
+        assert_eq!(pkt.nals[2].size_bits, 29);
+    }
+
+    #[test]
+    fn h2645_parse_get_nalsize() {
+        let buf = [0x00, 0x00, 0x00, 0x04, 0x67, 0x42, 0x00, 0x0a];
+        let mut idx = 0;
+        assert_eq!(get_nalsize(4, &buf, buf.len() as i32, &mut idx), 4);
+        assert_eq!(idx, 4);
+        // zero length is invalid
+        let buf0 = [0x00, 0x00, 0x00, 0x00];
+        let mut idx = 0;
+        assert_eq!(get_nalsize(4, &buf0, 4, &mut idx), AVERROR_INVALIDDATA);
+        // overrun is invalid
+        let bufo = [0x00, 0x00, 0x00, 0x64];
+        let mut idx = 0;
+        assert_eq!(get_nalsize(4, &bufo, 4, &mut idx), AVERROR_INVALIDDATA);
+    }
+
+    #[test]
+    fn h2645_parse_unit_requires_zero_byte_smoke() {
+        assert_eq!(ff_h2645_unit_requires_zero_byte(AV_CODEC_ID_H264, H264_NAL_SPS as u32, 0), 1);
+        assert_eq!(ff_h2645_unit_requires_zero_byte(AV_CODEC_ID_H264, H264_NAL_SPS as u32, 1), 1);
+        assert_eq!(ff_h2645_unit_requires_zero_byte(AV_CODEC_ID_H264, H264_NAL_SLICE as u32, 1), 0);
+        assert_eq!(ff_h2645_unit_requires_zero_byte(AV_CODEC_ID_HEVC, HEVC_NAL_VPS as u32, 1), 1);
+        assert_eq!(ff_h2645_unit_requires_zero_byte(AV_CODEC_ID_HEVC, HEVC_NAL_TRAIL_N as u32, 1), 0);
+        assert_eq!(ff_h2645_unit_requires_zero_byte(AV_CODEC_ID_VVC, VVC_OPI_NUT as u32, 1), 1);
+        assert_eq!(ff_h2645_unit_requires_zero_byte(AV_CODEC_ID_VVC, VVC_TRAIL_NUT as u32, 1), 0);
+    }
+
+    #[test]
+    fn h2645_parse_hevc_layer63_skipped() {
+        // header 0x01 0xF9 -> forbidden 0, type 0, nuh_layer_id 63, tid+1 1.
+        let buf: &[u8] = &[0x00, 0x00, 0x01, 0x01, 0xF9, 0x00];
+        let mut pkt = H2645Packet::default();
+        let ret = ff_h2645_packet_split(&mut pkt, buf, buf.len() as i32, 0, AV_CODEC_ID_HEVC, 0);
+        assert_eq!(ret, 0);
+        assert_eq!(pkt.nb_nals, 0);
+    }
+
+    #[test]
+    fn h2645_parse_vvc_temporal_id_zero_invalid() {
+        let buf: &[u8] = &[0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00];
+        let mut pkt = H2645Packet::default();
+        let ret = ff_h2645_packet_split(&mut pkt, buf, buf.len() as i32, 0, AV_CODEC_ID_VVC, 0);
+        assert_eq!(ret, 0);
+        assert_eq!(pkt.nb_nals, 0);
+    }
 }

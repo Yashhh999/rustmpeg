@@ -76,6 +76,19 @@
 //! This module contains no `unsafe` code (`#![forbid(unsafe_code)]` in the
 //! crate root).
 
+// The port is deliberately literal: C-style index loops, `0 ^ dir` /
+// `1 ^ list` identity XORs and late-initialised C locals are kept as-is so
+// the control flow matches the C source line for line.
+#![allow(clippy::needless_range_loop)]
+#![allow(clippy::identity_op)]
+#![allow(clippy::needless_late_init)]
+#![allow(clippy::too_many_arguments)]
+#![allow(clippy::cast_possible_truncation)]
+#![allow(clippy::cast_sign_loss)]
+#![allow(clippy::cast_possible_wrap)]
+#![allow(clippy::similar_names)]
+#![allow(clippy::doc_markdown)]
+
 use rustmpeg_bitstream::{get_ue_golomb_31, get_ue_golomb_long, GetBitContext};
 use rustmpeg_codec_core::avcodec::{
     avcodec_alloc_context3, AVCodecContext, AV_EF_EXPLODE, FF_DEBUG_MMCO,
@@ -575,7 +588,7 @@ pub fn build_def_list(
 
 /// `add_sorted` (h264_refs.c).
 pub fn add_sorted(
-    sorted: &mut [usize],
+    sorted: &mut [Option<usize>],
     h: &H264Context,
     len: usize,
     mut limit: i32,
@@ -590,13 +603,13 @@ pub fn add_sorted(
             let poc = h.pool[h.short_ref[i].expect("add_sorted: short_ref")].poc;
             if ((poc > limit) ^ (dir != 0)) && ((poc < best_poc) ^ (dir != 0)) {
                 best_poc = poc;
-                sorted[out_i] = h.short_ref[i].unwrap();
+                sorted[out_i] = Some(h.short_ref[i].unwrap());
             }
         }
         if best_poc == (if dir != 0 { i32::MIN } else { i32::MAX }) {
             break;
         }
-        let p = sorted[out_i];
+        let p = sorted[out_i].expect("add_sorted: sorted");
         limit = h.pool[p].poc.wrapping_sub(dir);
         out_i += 1;
     }
@@ -615,7 +628,7 @@ fn h264_initialise_ref_list(h: &mut H264Context, sl: &mut H264SliceContext) {
     let mut len;
 
     if sl.slice_type_nos == AV_PICTURE_TYPE_B {
-        let mut sorted = [0usize; 32];
+        let mut sorted = [None; 32];
         let cur_poc;
         let mut lens = [0i32; 2];
 
@@ -627,27 +640,28 @@ fn h264_initialise_ref_list(h: &mut H264Context, sl: &mut H264SliceContext) {
         }
 
         for list in 0..2usize {
-            len = add_sorted(
+            let n = add_sorted(
                 &mut sorted,
                 h,
                 h.short_ref_count as usize,
                 cur_poc,
                 1 ^ list as i32,
             );
-            len += add_sorted(
-                &mut sorted[len..],
-                h,
-                h.short_ref_count as usize,
-                cur_poc,
-                0 ^ list as i32,
-            );
-            assert!(len <= 32, "h264_initialise_ref_list: sorted overflow");
+            let n = n
+                + add_sorted(
+                    &mut sorted[n..],
+                    h,
+                    h.short_ref_count as usize,
+                    cur_poc,
+                    0 ^ list as i32,
+                );
+            assert!(n <= 32, "h264_initialise_ref_list: sorted overflow");
 
             len = build_def_list(
                 &mut sl.ref_list[list],
                 &mut h.pool,
-                &h.short_ref,
-                h.short_ref_count as usize,
+                &sorted[..n],
+                n,
                 false,
                 h.picture_structure,
             );
@@ -1703,4 +1717,240 @@ pub fn ff_h264_ref_picture(dst: &mut H264Picture, src: &H264Picture) {
     dst.mb_width = src.mb_width;
     dst.mb_height = src.mb_height;
     dst.mb_stride = src.mb_stride;
+}
+
+// ===========================================================================
+// Unit tests
+// ===========================================================================
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rustmpeg_bitstream::GetBitContext;
+    use rustmpeg_util::frame::{picture_type, AVBuffer, AVFrame};
+
+    fn pic(h: &mut H264Context, slot: usize, frame_num: i32, poc: i32, reference: i32) {
+        let p = &mut h.pool[slot];
+        *p = H264Picture::default();
+        let mut f = AVFrame::new();
+        f.buf[0] = Some(AVBuffer::from_bytes(&[0u8; 64]));
+        f.buf[1] = Some(AVBuffer::from_bytes(&[0u8; 64]));
+        f.buf[2] = Some(AVBuffer::from_bytes(&[0u8; 64]));
+        f.linesize[0] = 16;
+        f.linesize[1] = 8;
+        f.linesize[2] = 8;
+        f.width = 16;
+        f.height = 16;
+        f.pict_type = picture_type::I;
+        p.f = f;
+        p.frame_num = frame_num;
+        p.poc = poc;
+        p.field_poc = [poc, poc + 1];
+        p.reference = reference;
+    }
+
+    fn ctx() -> H264Context {
+        let mut h = H264Context::new();
+        h.ps.sps = Some(Sps {
+            log2_max_frame_num: 8,
+            ref_frame_count: 16,
+        });
+        h.ps.pps_list[0] = Some(Pps {
+            ref_count: [1, 1],
+            cabac: false,
+        });
+        h
+    }
+
+    #[test]
+    fn pic_num_extract_frame_and_field() {
+        let h = ctx();
+        let mut structure = -1;
+        assert_eq!(pic_num_extract(&h, 5, &mut structure), 5);
+        assert_eq!(structure, PICT_FRAME);
+        let mut h = h;
+        h.picture_structure = PICT_TOP_FIELD;
+        assert_eq!(pic_num_extract(&h, 6, &mut structure), 3);
+        assert_eq!(structure, PICT_BOTTOM_FIELD);
+        assert_eq!(pic_num_extract(&h, 7, &mut structure), 3);
+        assert_eq!(structure, PICT_TOP_FIELD);
+    }
+
+    #[test]
+    fn add_sorted_orders() {
+        let mut h = ctx();
+        pic(&mut h, 0, 0, 10, PICT_FRAME);
+        pic(&mut h, 1, 1, 2, PICT_FRAME);
+        pic(&mut h, 2, 2, 6, PICT_FRAME);
+        pic(&mut h, 3, 3, 2, PICT_FRAME);
+        h.short_ref = [Some(0), Some(1), Some(2), Some(3), None, None, None, None,
+                       None, None, None, None, None, None, None, None,
+                       None, None, None, None, None, None, None, None,
+                       None, None, None, None, None, None, None, None];
+        h.short_ref_count = 4;
+        let mut sorted = [None; 32];
+        let len = add_sorted(&mut sorted, &h, 4, 5, 0);
+        let v: Vec<usize> = sorted[..len].iter().flatten().copied().collect();
+        assert_eq!(v, [2, 0]);
+        let len = add_sorted(&mut sorted, &h, 4, 5, 1);
+        let v: Vec<usize> = sorted[..len].iter().flatten().copied().collect();
+        assert_eq!(v, [3]);
+        let len = add_sorted(&mut sorted, &h, 4, 10, 0);
+        let v: Vec<usize> = sorted[..len].iter().flatten().copied().collect();
+        assert!(v.is_empty());
+    }
+
+    #[test]
+    fn build_def_list_frame_field_long() {
+        let mut h = ctx();
+        pic(&mut h, 0, 0, 0, PICT_FRAME);
+        pic(&mut h, 1, 1, 2, PICT_FRAME);
+        pic(&mut h, 2, 2, 4, PICT_FRAME);
+        h.short_ref = [Some(2), Some(1), Some(0), None, None, None, None, None,
+                       None, None, None, None, None, None, None, None,
+                       None, None, None, None, None, None, None, None,
+                       None, None, None, None, None, None, None, None];
+        h.short_ref_count = 3;
+        let mut def = [H264Ref::default(); 48];
+        let len = build_def_list(&mut def, &mut h.pool, &h.short_ref, 3, false, PICT_FRAME);
+        assert_eq!(len, 3);
+        assert_eq!(def[0].parent, Some(2));
+        assert_eq!(def[0].pic_id, 2);
+        assert_eq!(def[1].parent, Some(1));
+        assert_eq!(def[2].parent, Some(0));
+
+        let len = build_def_list(&mut def, &mut h.pool, &h.short_ref, 3, false, PICT_TOP_FIELD);
+        assert_eq!(len, 6);
+        assert_eq!(def[0].pic_id, 5);
+        assert_eq!(def[0].reference, PICT_TOP_FIELD);
+        assert_eq!(def[1].pic_id, 4);
+        assert_eq!(def[1].reference, PICT_BOTTOM_FIELD);
+        assert_eq!(def[1].linesize[0], 32);
+
+        let len = build_def_list(&mut def, &mut h.pool, &h.short_ref, 3, true, PICT_FRAME);
+        assert_eq!(len, 3);
+        assert_eq!(def[0].pic_id, 0);
+        assert_eq!(def[2].pic_id, 2);
+    }
+
+    #[test]
+    fn pic_as_field_bottom() {
+        let mut h = ctx();
+        pic(&mut h, 0, 0, 0, PICT_FRAME);
+        let mut r = H264Ref::default();
+        ref_from_h264pic(&mut r, &h.pool, 0);
+        pic_as_field(&mut r, &h.pool, PICT_BOTTOM_FIELD);
+        assert_eq!(r.reference, PICT_BOTTOM_FIELD);
+        assert_eq!(r.linesize[0], 32);
+        assert_eq!(r.poc, 1);
+        assert_eq!(r.data[0], frame_data(&h.pool[0].f, 0) + 16);
+    }
+
+    #[test]
+    fn av_zero_extend_bounds() {
+        assert_eq!(av_zero_extend(0x1234, 8), 0x34);
+        assert_eq!(av_zero_extend(0xffff_ffff, 16), 0xffff);
+        assert_eq!(av_zero_extend(5, 4), 5);
+    }
+
+    #[test]
+    fn decode_ref_pic_list_reordering_ops() {
+        // flag=1, (0,0), (1,1), (2,2), end  (20 bits, MSB first)
+        let bits: [u8; 4] = [0xE9, 0x36, 0x40, 0x00];
+        let gb = GetBitContext::init_get_bits(&bits);
+        let mut sl = H264SliceContext::new(gb);
+        sl.list_count = 1;
+        sl.ref_count = [3, 1];
+        assert_eq!(
+            ff_h264_decode_ref_pic_list_reordering(&mut sl, None),
+            0
+        );
+        assert_eq!(sl.nb_ref_modifications[0], 3);
+        assert_eq!(sl.ref_modifications[0][0].op, 0);
+        assert_eq!(sl.ref_modifications[0][0].val, 0);
+        assert_eq!(sl.ref_modifications[0][1].op, 1);
+        assert_eq!(sl.ref_modifications[0][1].val, 1);
+        assert_eq!(sl.ref_modifications[0][2].op, 2);
+        assert_eq!(sl.ref_modifications[0][2].val, 2);
+    }
+
+    #[test]
+    fn decode_ref_pic_marking_idr() {
+        // IDR: broken_link=0, long_reference_flag=1
+        let bits: [u8; 1] = [0b01000000];
+        let mut gb = GetBitContext::init_get_bits(&bits);
+        let mut sl = H264SliceContext::new(GetBitContext::init_get_bits(&[]));
+        let nal = H2645Nal {
+            typ: H264_NAL_IDR_SLICE,
+        };
+        assert_eq!(ff_h264_decode_ref_pic_marking(&mut sl, &mut gb, &nal, None), 0);
+        assert_eq!(sl.nb_mmco, 1);
+        assert_eq!(sl.mmco[0].opcode, MMCO_LONG);
+        assert_eq!(sl.explicit_ref_marking, 1);
+    }
+
+    #[test]
+    fn execute_ref_pic_marking_sliding_window() {
+        let mut h = ctx();
+        pic(&mut h, 0, 0, 0, PICT_FRAME);
+        pic(&mut h, 1, 1, 2, PICT_FRAME);
+        h.short_ref[0] = Some(1);
+        h.short_ref[1] = Some(0);
+        h.short_ref_count = 2;
+        h.cur_pic_ptr = Some(2);
+        pic(&mut h, 2, 2, 4, 0);
+        h.ps.sps = Some(Sps {
+            log2_max_frame_num: 8,
+            ref_frame_count: 2,
+        });
+        assert_eq!(ff_h264_execute_ref_pic_marking(&mut h), 0);
+        assert_eq!(h.short_ref_count, 2);
+        assert_eq!(h.short_ref[0], Some(2));
+        assert_eq!(h.short_ref[1], Some(1));
+    }
+
+    #[test]
+    fn remove_all_refs_clears() {
+        let mut h = ctx();
+        pic(&mut h, 0, 0, 0, PICT_FRAME);
+        pic(&mut h, 1, 1, 2, PICT_FRAME);
+        h.short_ref[0] = Some(0);
+        h.short_ref_count = 1;
+        h.long_ref[0] = Some(1);
+        h.long_ref_count = 1;
+        h.pool[1].long_ref = 1;
+        h.delayed_pic[0] = Some(0);
+        ff_h264_remove_all_refs(&mut h);
+        assert_eq!(h.short_ref_count, 0);
+        assert_eq!(h.long_ref_count, 0);
+        assert!(h.short_ref.iter().all(|x| x.is_none()));
+        assert!(h.long_ref.iter().all(|x| x.is_none()));
+        assert_eq!(h.default_ref[0], H264Ref::default());
+    }
+
+    #[test]
+    fn build_ref_list_p_frame() {
+        let mut h = ctx();
+        pic(&mut h, 0, 0, 0, PICT_FRAME);
+        pic(&mut h, 1, 1, 2, PICT_FRAME);
+        pic(&mut h, 2, 2, 4, PICT_FRAME);
+        h.short_ref[0] = Some(2);
+        h.short_ref[1] = Some(1);
+        h.short_ref[2] = Some(0);
+        h.short_ref_count = 3;
+        h.cur_pic_ptr = Some(3);
+        pic(&mut h, 3, 3, 6, 0);
+        let mut sl = H264SliceContext::new(GetBitContext::init_get_bits(&[]));
+        sl.slice_type_nos = AV_PICTURE_TYPE_P;
+        sl.picture_structure = PICT_FRAME;
+        sl.list_count = 1;
+        sl.ref_count = [3, 1];
+        sl.curr_pic_num = 3;
+        sl.max_pic_num = 8;
+        assert_eq!(ff_h264_build_ref_list(&mut h, &mut sl), 0);
+        assert_eq!(sl.ref_list[0][0].parent, Some(2));
+        assert_eq!(sl.ref_list[0][1].parent, Some(1));
+        assert_eq!(sl.ref_list[0][2].parent, Some(0));
+        assert_eq!(h.default_ref[0].parent, Some(2));
+    }
 }

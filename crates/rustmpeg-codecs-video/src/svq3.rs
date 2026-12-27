@@ -1680,6 +1680,9 @@ impl Svq3Context {
                         .get(b_xy as usize)
                         .copied()
                         .unwrap_or([0, 0]);
+                    if std::env::var("SVQ3_DEBUG").is_ok() && self.slice_num == 3 && self.mb_x == 7 && self.mb_y == 4 {
+                        eprintln!("BDIRRAW k={} dir={} b_xy={} next={:?} next_pic={}", k, dir, b_xy, next, self.next_pic);
+                    }
                     mx = next[0] as i32 * 2;
                     my = next[1] as i32 * 2;
                     let denom = self.prev_frame_num_offset;
@@ -2797,6 +2800,12 @@ impl Svq3Context {
             }
         }
 
+        if std::env::var("SVQ3_DEBUG").is_ok() && self.slice_num == 3 {
+            eprintln!("FRAMEMGMT slice_num={} pict={} cur={} last={} next={} frame_num={} prev_frame_num={} fno={} pfno={}", self.slice_num, self.pict_type, self.cur_pic, self.last_pic, self.next_pic, self.frame_num, self.prev_frame_num, self.frame_num_offset, self.prev_frame_num_offset);
+            for fi in 0..3usize {
+                eprintln!("  frame{} pict={} key={} has_data={} mv0[1182]={:?}", fi, self.frames[fi].pict_type, self.frames[fi].key, self.frames[fi].has_data(), self.frames[fi].motion_val[0].get(1182).copied());
+            }
+        }
         if self.pict_type == picture_type::B {
             self.frame_num_offset = self.slice_num - self.prev_frame_num;
             if self.frame_num_offset < 0 {

@@ -1571,7 +1571,7 @@ pub fn ff_h2645_sei_to_frame(
         }
 
         if let Some(lcevc) = itut_t35.lcevc.take() {
-            let mut fb = AVBuffer::from_bytes(lcevc.data());
+            let fb = AVBuffer::from_bytes(lcevc.data());
             let mut fb_opt = Some(fb);
             let ret = ff_frame_new_side_data_from_buf_ext(
                 &mut frame.side_data,

@@ -108,6 +108,7 @@
 //!   writes 8 rows.  The port transcribes this literally.
 
 #![allow(
+    clippy::cast_lossless,
     clippy::cast_possible_truncation,
     clippy::cast_possible_wrap,
     clippy::cast_sign_loss,
@@ -214,7 +215,7 @@ fn qpel8_h_lowpass_impl(
     c2: i32,
     shift: i32,
 ) {
-    debug_assert!(shift >= 1 && shift <= 30);
+    debug_assert!((1..=30).contains(&shift));
     debug_assert!(src_off >= 2);
     for y in 0..h {
         let d = dst_off + y as usize * dst_stride;
@@ -256,7 +257,7 @@ fn qpel8_v_lowpass_impl(
     c2: i32,
     shift: i32,
 ) {
-    debug_assert!(shift >= 1 && shift <= 30);
+    debug_assert!((1..=30).contains(&shift));
     debug_assert!(src_off >= 2 * src_stride);
     for x in 0..w {
         let d = dst_off + x as usize;
@@ -1692,7 +1693,7 @@ mod tests {
         let mut src = [7u8; 128];
         let mut dst = [0u8; 128];
         fill(&mut src, 1);
-        src.iter_mut().for_each(|b| *b = 100);
+        src.fill(100);
         put_rv40_qpel8_mc10_c(&mut dst, 0, 8, &src, 2);
         assert!(dst[..64].iter().all(|&b| b == 100));
     }

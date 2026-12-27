@@ -61,8 +61,8 @@
 //!   lets tests inject OOM, matching the libavutil executor port.
 //! * C `t->priority % priorities` with a negative `priority` is UB
 //!   (out-of-bounds queue pointer). Rust panics (index out of bounds); the
-//!   header contract (`priority >= 0`, `< priorities` after the modulo) is
-//!   unchanged.
+//!   header contract (`priority >= 0`) is unchanged. The modulo itself
+//!   wraps `priority >= priorities` (exercised by the C harness).
 //! * C `ff_executor_free()` does not free tasks still queued (they leak);
 //!   dropping the Rust executor drops the queues and therefore the queued
 //!   tasks. Completed tasks are dropped after `run` returns (C: the callback
@@ -115,7 +115,8 @@ pub struct FFTaskCallbacks<T, U> {
     /// C `void *user_data`; the executor rejects NULL, impossible here.
     pub user_data: Arc<U>,
     /// C `int local_context_size`: bytes of per-worker local context handed
-    /// to `run`. Must be `>= 0` (C: negative overflows `av_calloc` -> NULL).
+    /// to `run`. A negative C value overflows `av_calloc` -> NULL
+    /// (unrepresentable as `usize`).
     pub local_context_size: usize,
     /// C `int priorities`: number of priority queues (>= 1; `0` is rejected
     /// by [`ff_executor_alloc`]). Task `priority` is taken modulo this.
@@ -434,10 +435,10 @@ where
 
 /// `av_cold FFExecutor* ff_executor_alloc(const FFTaskCallbacks *callbacks, int thread_count)`.
 ///
-/// Returns `None` when `cb.priorities == 0`, when `priorities < 0` or
-/// `local_context_size < 0` (C `av_calloc` overflow -> NULL), on OOM (the
-/// `av_max_alloc` policy is honoured), or when a worker thread cannot be
-/// spawned.
+/// Returns `None` when `cb.priorities == 0`, when `priorities < 0` (C
+/// `av_calloc` overflow -> NULL; a negative C `local_context_size` is
+/// unrepresentable as `usize`), on OOM (the `av_max_alloc` policy is
+/// honoured), or when a worker thread cannot be spawned.
 #[cold]
 pub fn ff_executor_alloc<T, U>(
     cb: FFTaskCallbacks<T, U>,

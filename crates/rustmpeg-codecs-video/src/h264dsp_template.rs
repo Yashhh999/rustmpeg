@@ -81,7 +81,7 @@
 //! # Documented limits
 //!
 //! * Negative strides are unsupported: a Rust slice cannot address memory
-//! *before* its start, so `nonneg_stride` panics on a negative `stride` /
+//!   before its start, so `nonneg_stride` panics on a negative `stride` /
 //!   `xstride` / `ystride` (C would walk backwards; no upstream call site
 //!   ever passes a negative stride - all pass `linesize` or
 //!   `sizeof(pixel)`).
@@ -935,7 +935,7 @@ mod tests {
         h264_v_loop_filter_luma_8_c(&mut p, 1040, 64, 11, 5, &tc0);
         for r in 0..PLANE {
             for c in 0..PLANE {
-                let want = match (r, c >= 16 && c < 32) {
+                let want = match (r, (16..32).contains(&c)) {
                     (14, true) => 102,
                     (15, true) => 104,
                     (16, true) => 106,
@@ -963,7 +963,7 @@ mod tests {
         h264_v_loop_filter_luma_intra_8_c(&mut p, 1040, 64, 11, 5);
         for r in 0..PLANE {
             for c in 0..PLANE {
-                let want = match (r, c >= 16 && c < 32) {
+                let want = match (r, (16..32).contains(&c)) {
                     (15, true) => 103,
                     (16, true) => 108,
                     _ => if r < 16 { 100 } else { 110 },

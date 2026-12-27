@@ -94,7 +94,10 @@
     clippy::cast_possible_truncation,
     clippy::cast_possible_wrap,
     clippy::cast_sign_loss,
-    clippy::cast_lossless
+    clippy::cast_lossless,
+    clippy::doc_markdown,
+    clippy::needless_range_loop,
+    clippy::too_many_lines
 )]
 
 use std::collections::VecDeque;
@@ -115,7 +118,7 @@ use rustmpeg_util::frame::{
     AVFrameSideData, AV_NUM_DATA_POINTERS, AV_CHANNEL_ORDER_CUSTOM, pkt_flag,
 };
 use rustmpeg_util::opt::{av_dict_set, AVDictionary, AV_DICT_MULTIKEY};
-use rustmpeg_util::{AVRational, AV_INPUT_BUFFER_PADDING_SIZE};
+use rustmpeg_util::AVRational;
 
 /// POSIX `ENOMEM`.
 const ENOMEM: i32 = -12;
@@ -424,13 +427,12 @@ fn frame_to_image(frame: &AVFrame) -> Vec<u8> {
     for i in 0..AV_NUM_DATA_POINTERS {
         let Some(b) = &frame.buf[i] else { continue };
         let ptr = b.data_ptr();
-        let o = match unique.iter().find(|(p, _)| *p == ptr) {
-            Some((_, o)) => *o,
-            None => {
-                let o = w.push_buffer(b.as_slice());
-                unique.push((ptr, o));
-                o
-            }
+        let o = if let Some((_, o)) = unique.iter().find(|(p, _)| *p == ptr) {
+            *o
+        } else {
+            let o = w.push_buffer(b.as_slice());
+            unique.push((ptr, o));
+            o
         };
         buf_offsets[i] = o;
         w.put_u64(off::BUF + i * 8, o);
@@ -438,13 +440,12 @@ fn frame_to_image(frame: &AVFrame) -> Vec<u8> {
     let mut ext_offsets: Vec<u64> = Vec::new();
     for b in &frame.extended_buf {
         let ptr = b.data_ptr();
-        let o = match unique.iter().find(|(p, _)| *p == ptr) {
-            Some((_, o)) => *o,
-            None => {
-                let o = w.push_buffer(b.as_slice());
-                unique.push((ptr, o));
-                o
-            }
+        let o = if let Some((_, o)) = unique.iter().find(|(p, _)| *p == ptr) {
+            *o
+        } else {
+            let o = w.push_buffer(b.as_slice());
+            unique.push((ptr, o));
+            o
         };
         ext_offsets.push(o);
     }
@@ -502,7 +503,7 @@ fn frame_to_image(frame: &AVFrame) -> Vec<u8> {
         let (buf_off, buf_len) = if slot < AV_NUM_DATA_POINTERS {
             (
                 buf_offsets[slot],
-                frame.buf[slot].as_ref().map_or(0, |b| b.len()),
+                frame.buf[slot].as_ref().map_or(0, AVBuffer::len),
             )
         } else {
             (
@@ -1066,10 +1067,7 @@ impl Decoder for WrappedAvframeDecoder {
                 if pkt.size() < SIZEOF_AVFRAME {
                     return Err(EINVAL);
                 }
-                let mut frame = match frame_from_image(pkt) {
-                    Ok(f) => f,
-                    Err(e) => return Err(e),
-                };
+                let mut frame = frame_from_image(pkt)?;
                 // ff_decode_frame_props() with the actual packet: the local
                 // trait hands the packet to send_packet() directly, and
                 // avctx->internal->last_pkt_props is a property-only copy of
@@ -1146,6 +1144,7 @@ mod tests {
     use rustmpeg_codec_core::traits::AVERROR_EAGAIN as EAGAIN;
     use rustmpeg_util::frame::frame_side_data;
     use rustmpeg_util::pixfmt::AV_PIX_FMT_YUV420P;
+    use rustmpeg_util::AV_INPUT_BUFFER_PADDING_SIZE;
 
     /// Open a decoder `AVCodecContext` carrying the real
     /// `ff_wrapped_avframe_decoder` descriptor (so `avcodec_open2`'s codec

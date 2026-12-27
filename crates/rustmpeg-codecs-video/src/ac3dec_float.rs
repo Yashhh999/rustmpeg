@@ -1538,8 +1538,14 @@ pub const EAC3_MANTISSA_VQ: [[i16; 6]; 956] = [
     [3231, -3284, 27336, 4174, -1683, 497],
 ];
 
-/// Row offsets of the flattened `EAC3_MANTISSA_VQ` (cumulative sizes).
-pub const EAC3_VQ_OFFSETS: [usize; 8] = [0, 4, 12, 28, 60, 188, 444, 956];
+/// Start row of each hebap's VQ codebook inside the flattened
+/// `EAC3_MANTISSA_VQ`, indexed by hebap (0 is unused: hebap 0 never indexes
+/// the VQ table). Cumulative sizes of `vq_hebap1..7` are
+/// 4, 8, 16, 32, 128, 256, 512 rows, so the starts are
+/// 0, 4, 12, 28, 60, 188, 444 (total 956).
+pub const EAC3_VQ_OFFSETS: [usize; 8] = [0, 0, 4, 12, 28, 60, 188, 444];
+/// Number of VQ codewords per hebap (`vq_hebap1..7` sizes).
+pub const EAC3_VQ_SIZES: [usize; 8] = [0, 4, 8, 16, 32, 128, 256, 512];
 
 /// `ff_eac3_frm_expstr[32][6]` (Table E2.14).
 pub const EAC3_FRM_EXPSTR: [[u8; 6]; 32] = [
@@ -1744,7 +1750,7 @@ pub fn ac3_bit_alloc_calc_bap(
 
     /* the first 28 bands have one coefficient each */
     while bin < end.min(28) {
-        let m = (mask[bin as usize] as i32 - snr_offset - floor).max(0) & 0x1fe0 + floor;
+        let m = ((mask[bin as usize] as i32 - snr_offset - floor).max(0) & 0x1fe0) + floor;
         let address = av_clip_uintp2((psd[bin as usize] as i32 - m) >> 5, 6);
         bap[bin as usize] = bap_tab[address as usize];
         bin += 1;
@@ -1755,7 +1761,7 @@ pub fn ac3_bit_alloc_calc_bap(
 
     let mut band = FF_AC3_BIN_TO_BAND_TAB[bin as usize] as i32;
     loop {
-        let m = (mask[band as usize] as i32 - snr_offset - floor).max(0) & 0x1fe0 + floor;
+        let m = ((mask[band as usize] as i32 - snr_offset - floor).max(0) & 0x1fe0) + floor;
         band += 1;
         let mut band_end = FF_AC3_BAND_START_TAB[band as usize] as i32;
         band_end = band_end.min(end);
@@ -4183,7 +4189,10 @@ impl AC3DecodeContext {
 /// `ff_eac3_apply_spectral_extension()` (eac3dec.c).
 impl AC3DecodeContext {
     fn ff_eac3_apply_spectral_extension(&mut self) {
+        // C: `uint8_t wrapflag[SPX_MAX_BANDS]={1,0,};` — band 0 always gets a
+        // notch filter at the normal/extension transition.
         let mut wrapflag = [false; SPX_MAX_BANDS];
+        wrapflag[0] = true;
         let mut copy_sizes = [0u8; SPX_MAX_BANDS];
         let mut num_copy_sections = 0usize;
         let mut rms_energy = [0f32; SPX_MAX_BANDS];

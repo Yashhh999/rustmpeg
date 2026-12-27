@@ -2164,11 +2164,12 @@ mod tests {
 
     #[test]
     fn block_off_layout() {
+        // (block_num & 2) * 4 * linesize + (block_num & 1) * 8
         assert_eq!(block_off(0, 0, 64), 0);
         assert_eq!(block_off(0, 1, 64), 8);
-        assert_eq!(block_off(0, 2, 64), 256);
-        assert_eq!(block_off(0, 3, 64), 264);
-        assert_eq!(block_off(100, 2, 64), 356);
+        assert_eq!(block_off(0, 2, 64), 8 * 64);
+        assert_eq!(block_off(0, 3, 64), 8 * 64 + 8);
+        assert_eq!(block_off(100, 2, 64), 100 + 8 * 64);
         assert_eq!(block_off(100, 5, 64), 108);
     }
 
@@ -2234,9 +2235,15 @@ mod tests {
 
     #[test]
     fn loop_filter_kernels_deterministic() {
+        // Non-periodic pseudo-random data (xorshift32) so the deblocking
+        // decision actually fires; a stride-periodic pattern would be a no-op.
         let mut base = vec![0u8; 4096];
-        for (i, v) in base.iter_mut().enumerate() {
-            *v = ((i * 37) & 0x3F) as u8;
+        let mut state = 0x1234_5678u32;
+        for v in base.iter_mut() {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            *v = (state & 0x3F) as u8;
         }
         let mut a = base.clone();
         let mut b = base.clone();

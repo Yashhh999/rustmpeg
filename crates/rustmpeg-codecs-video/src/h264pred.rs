@@ -1036,6 +1036,13 @@ fn pix_off<const BD: u32>(src: usize, stride: isize, n: isize) -> usize {
     (src as isize + n * pix_stride::<BD>(stride) * ps) as usize
 }
 
+/// Byte offset of `src + n` pixels to the *right* (`n * sizeof(pixel)`).
+#[inline(always)]
+fn col_off<const BD: u32>(src: usize, n: isize) -> usize {
+    let ps: isize = if BD == 8 { 1 } else { 2 };
+    (src as isize + n * ps) as usize
+}
+
 // ---------------------------------------------------------------------------
 // pred8x8_mad_cow_dc_* (libavcodec/h264pred_template.c, FUNC not FUNCC)
 // ---------------------------------------------------------------------------
@@ -1069,7 +1076,7 @@ pub fn pred8x8_mad_cow_dc_l00<const BD: u32>(buf: &mut [u8], src: usize, stride:
     pred8x8_left_dc::<BD>(buf, src, stride);
     let s2 = pix_off::<BD>(src, stride, 4);
     pred4x4_128_dc::<BD>(buf, s2, &[], stride);
-    let s3 = pix_off::<BD>(src, stride, 8);
+    let s3 = col_off::<BD>(s2, 4);
     pred4x4_128_dc::<BD>(buf, s3, &[], stride);
 }
 
@@ -1078,7 +1085,7 @@ pub fn pred8x16_mad_cow_dc_l00<const BD: u32>(buf: &mut [u8], src: usize, stride
     pred8x16_left_dc::<BD>(buf, src, stride);
     let s2 = pix_off::<BD>(src, stride, 4);
     pred4x4_128_dc::<BD>(buf, s2, &[], stride);
-    let s3 = pix_off::<BD>(src, stride, 8);
+    let s3 = col_off::<BD>(s2, 4);
     pred4x4_128_dc::<BD>(buf, s3, &[], stride);
 }
 
@@ -1086,7 +1093,7 @@ pub fn pred8x16_mad_cow_dc_l00<const BD: u32>(buf: &mut [u8], src: usize, stride
 pub fn pred8x8_mad_cow_dc_0l0<const BD: u32>(buf: &mut [u8], src: usize, stride: isize) {
     pred8x8_left_dc::<BD>(buf, src, stride);
     pred4x4_128_dc::<BD>(buf, src, &[], stride);
-    let s3 = pix_off::<BD>(src, stride, 4);
+    let s3 = col_off::<BD>(src, 4);
     pred4x4_128_dc::<BD>(buf, s3, &[], stride);
 }
 
@@ -1094,7 +1101,7 @@ pub fn pred8x8_mad_cow_dc_0l0<const BD: u32>(buf: &mut [u8], src: usize, stride:
 pub fn pred8x16_mad_cow_dc_0l0<const BD: u32>(buf: &mut [u8], src: usize, stride: isize) {
     pred8x16_left_dc::<BD>(buf, src, stride);
     pred4x4_128_dc::<BD>(buf, src, &[], stride);
-    let s3 = pix_off::<BD>(src, stride, 4);
+    let s3 = col_off::<BD>(src, 4);
     pred4x4_128_dc::<BD>(buf, s3, &[], stride);
 }
 
@@ -1719,13 +1726,13 @@ pub fn pred8x8l_horizontal_add<T: DctCoef, const BD: u32>(
 /// `pred16x16_vertical_add`.
 pub fn pred16x16_vertical_add<T: DctCoef, const BD: u32>(
     buf: &mut [u8],
-    _src: usize,
+    src: usize,
     block_offset: &[i32],
     block: &mut [T],
     stride: isize,
 ) {
     for i in 0..16 {
-        let off = block_offset[i] as usize;
+        let off = src + block_offset[i] as usize;
         let b = &mut block[i * 16..i * 16 + 16];
         pred4x4_vertical_add::<T, BD>(buf, off, b, stride);
     }
@@ -1734,13 +1741,13 @@ pub fn pred16x16_vertical_add<T: DctCoef, const BD: u32>(
 /// `pred16x16_horizontal_add`.
 pub fn pred16x16_horizontal_add<T: DctCoef, const BD: u32>(
     buf: &mut [u8],
-    _src: usize,
+    src: usize,
     block_offset: &[i32],
     block: &mut [T],
     stride: isize,
 ) {
     for i in 0..16 {
-        let off = block_offset[i] as usize;
+        let off = src + block_offset[i] as usize;
         let b = &mut block[i * 16..i * 16 + 16];
         pred4x4_horizontal_add::<T, BD>(buf, off, b, stride);
     }
@@ -1749,13 +1756,13 @@ pub fn pred16x16_horizontal_add<T: DctCoef, const BD: u32>(
 /// `pred8x8_vertical_add`.
 pub fn pred8x8_vertical_add<T: DctCoef, const BD: u32>(
     buf: &mut [u8],
-    _src: usize,
+    src: usize,
     block_offset: &[i32],
     block: &mut [T],
     stride: isize,
 ) {
     for i in 0..4 {
-        let off = block_offset[i] as usize;
+        let off = src + block_offset[i] as usize;
         let b = &mut block[i * 16..i * 16 + 16];
         pred4x4_vertical_add::<T, BD>(buf, off, b, stride);
     }
@@ -1764,13 +1771,13 @@ pub fn pred8x8_vertical_add<T: DctCoef, const BD: u32>(
 /// `pred8x16_vertical_add`.
 pub fn pred8x16_vertical_add<T: DctCoef, const BD: u32>(
     buf: &mut [u8],
-    _src: usize,
+    src: usize,
     block_offset: &[i32],
     block: &mut [T],
     stride: isize,
 ) {
     for i in 0..4 {
-        let off = block_offset[i] as usize;
+        let off = src + block_offset[i] as usize;
         let b = &mut block[i * 16..i * 16 + 16];
         pred4x4_vertical_add::<T, BD>(buf, off, b, stride);
     }
@@ -1784,13 +1791,13 @@ pub fn pred8x16_vertical_add<T: DctCoef, const BD: u32>(
 /// `pred8x8_horizontal_add`.
 pub fn pred8x8_horizontal_add<T: DctCoef, const BD: u32>(
     buf: &mut [u8],
-    _src: usize,
+    src: usize,
     block_offset: &[i32],
     block: &mut [T],
     stride: isize,
 ) {
     for i in 0..4 {
-        let off = block_offset[i] as usize;
+        let off = src + block_offset[i] as usize;
         let b = &mut block[i * 16..i * 16 + 16];
         pred4x4_horizontal_add::<T, BD>(buf, off, b, stride);
     }
@@ -1799,13 +1806,13 @@ pub fn pred8x8_horizontal_add<T: DctCoef, const BD: u32>(
 /// `pred8x16_horizontal_add`.
 pub fn pred8x16_horizontal_add<T: DctCoef, const BD: u32>(
     buf: &mut [u8],
-    _src: usize,
+    src: usize,
     block_offset: &[i32],
     block: &mut [T],
     stride: isize,
 ) {
     for i in 0..4 {
-        let off = block_offset[i] as usize;
+        let off = src + block_offset[i] as usize;
         let b = &mut block[i * 16..i * 16 + 16];
         pred4x4_horizontal_add::<T, BD>(buf, off, b, stride);
     }

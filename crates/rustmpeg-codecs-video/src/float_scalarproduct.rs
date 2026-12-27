@@ -63,6 +63,10 @@
 //!   above); do not "verify" this port against a default-CPU-flags ffmpeg
 //!   run of an `fdsp->scalarproduct_float` consumer.
 
+// C identifier spelling and doc prose are inherent to a literal port
+// (same convention as g728_template.rs / mpeg4videodsp.rs).
+#![allow(clippy::doc_markdown)]
+
 /// `ff_scalarproduct_float_c()` (libavutil/float_scalarproduct.c, included
 /// by libavcodec/float_scalarproduct.c):
 /// `p = 0.0f; for (i = 0; i < len; i++) p += v1[i] * v2[i]; return p;`
@@ -70,6 +74,7 @@
 /// # Panics
 ///
 /// Panics if `v1.len() < len` or `v2.len() < len` (C reads out of bounds).
+#[must_use]
 pub fn ff_scalarproduct_float_c(v1: &[f32], v2: &[f32], len: usize) -> f32 {
     let mut p = 0.0f32;
     for i in 0..len {
@@ -143,13 +148,13 @@ mod tests {
     }
 
     #[test]
-    #[should_panic]
+    #[should_panic(expected = "index out of bounds")]
     fn short_v1_panics() {
         let _ = ff_scalarproduct_float_c(&[1.0f32], &[1.0f32], 2);
     }
 
     #[test]
-    #[should_panic]
+    #[should_panic(expected = "index out of bounds")]
     fn short_v2_panics() {
         let _ = ff_scalarproduct_float_c(&[1.0f32; 2], &[1.0f32], 2);
     }

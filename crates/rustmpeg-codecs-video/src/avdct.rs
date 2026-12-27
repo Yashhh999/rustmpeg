@@ -183,6 +183,7 @@ pub fn avcodec_dct_alloc() -> AVDCT {
 ///
 /// Returns `0` (the C `AVERROR(ENOMEM)` path is unreachable: the local
 /// `avcodec_alloc_context3` is infallible).
+#[must_use]
 pub fn avcodec_dct_init(dsp: &mut AVDCT) -> i32 {
     // C: AVCodecContext *avctx = avcodec_alloc_context3(NULL);
     //    if (!avctx) return AVERROR(ENOMEM);
@@ -253,30 +254,6 @@ pub fn avcodec_dct_init(dsp: &mut AVDCT) -> i32 {
     0
 }
 
-/// One `AVOption` of the `dct` / `idct` units (`AV_OPT_TYPE_INT`).
-fn int_option(
-    name: &str,
-    help: &str,
-    offset: usize,
-    default: i64,
-    min: f64,
-    max: f64,
-    flags: i32,
-    unit: &str,
-) -> AVOption {
-    AVOption {
-        name: name.into(),
-        help: help.into(),
-        offset,
-        type_: AVOptionType::INT,
-        default_val: OptDefaultValue::Int(default),
-        min,
-        max,
-        flags,
-        unit: Some(unit.into()),
-    }
-}
-
 /// One named constant of the `dct` / `idct` units (`AV_OPT_TYPE_CONST`).
 fn const_option(name: &str, help: &str, value: i64, flags: i32, unit: &str) -> AVOption {
     AVOption {
@@ -304,16 +281,17 @@ fn avdct_options() -> Vec<AVOption> {
 
     let mut o = Vec::with_capacity(23);
     // {"dct", "DCT algorithm", OFFSET(dct_algo), AV_OPT_TYPE_INT, {.i64 = DEFAULT }, 0, INT_MAX, V|E, .unit = "dct"},
-    o.push(int_option(
-        "dct",
-        "DCT algorithm",
-        offset_of!(AVDCT, dct_algo),
-        0,
-        0.0,
-        i32::MAX as f64,
-        v | e,
-        "dct",
-    ));
+    o.push(AVOption {
+        name: "dct".into(),
+        help: "DCT algorithm".into(),
+        offset: offset_of!(AVDCT, dct_algo),
+        type_: AVOptionType::INT,
+        default_val: OptDefaultValue::Int(0),
+        min: 0.0,
+        max: i32::MAX as f64,
+        flags: v | e,
+        unit: Some("dct".into()),
+    });
     o.push(const_option("auto", "autoselect a good one", FF_DCT_AUTO as i64, v | e, "dct"));
     o.push(const_option(
         "fastint",
@@ -340,16 +318,17 @@ fn avdct_options() -> Vec<AVOption> {
     ));
 
     // {"idct", "select IDCT implementation", OFFSET(idct_algo), AV_OPT_TYPE_INT, {.i64 = DEFAULT }, 0, INT_MAX, V|E|D, .unit = "idct"},
-    o.push(int_option(
-        "idct",
-        "select IDCT implementation",
-        offset_of!(AVDCT, idct_algo),
-        0,
-        0.0,
-        i32::MAX as f64,
-        v | e | d,
-        "idct",
-    ));
+    o.push(AVOption {
+        name: "idct".into(),
+        help: "select IDCT implementation".into(),
+        offset: offset_of!(AVDCT, idct_algo),
+        type_: AVOptionType::INT,
+        default_val: OptDefaultValue::Int(0),
+        min: 0.0,
+        max: i32::MAX as f64,
+        flags: v | e | d,
+        unit: Some("idct".into()),
+    });
     o.push(const_option("auto", "autoselect a good one", FF_IDCT_AUTO as i64, v | e | d, "idct"));
     o.push(const_option(
         "int",
@@ -520,8 +499,8 @@ mod tests {
         d.idct_algo = FF_IDCT_INT;
         assert_eq!(avcodec_dct_init(&mut d), 0);
         let mut expect = [0u8; 64];
-        for i in 0..64 {
-            expect[i] = ((i & 0x38) | ((i & 6) >> 1) | ((i & 1) << 2)) as u8;
+        for (i, slot) in expect.iter_mut().enumerate() {
+            *slot = ((i & 0x38) | ((i & 6) >> 1) | ((i & 1) << 2)) as u8;
         }
         assert_eq!(d.idct_permutation, expect);
     }

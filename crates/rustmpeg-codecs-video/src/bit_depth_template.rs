@@ -296,23 +296,22 @@ pub const fn av_rn64a(p: &[u8]) -> u64 {
 /// `AV_WN32A(p, v)` — native-endian write of a `u32`.
 #[inline]
 pub const fn av_wn32a(p: &mut [u8], v: u32) {
-    av_wn32(p, v)
+    av_wn32(p, v);
 }
 
 /// `AV_WN64A(p, v)` — native-endian write of a `u64`.
 #[inline]
 pub const fn av_wn64a(p: &mut [u8], v: u64) {
-    av_wn64(p, v)
+    av_wn64(p, v);
 }
 
 // ---------------------------------------------------------------------------
 // #else branch: BIT_DEPTH == 8
 // ---------------------------------------------------------------------------
 
-/// The `#else` branch of `#if BIT_DEPTH > 8` — the `BIT_DEPTH == 8`
-/// instantiation (`pixel = u8`, `PIXELSIZE 8`).
 pub mod b8 {
-    //! `BIT_DEPTH == 8` instantiation (the C `#else` branch).
+    //! The `#else` branch of `#if BIT_DEPTH > 8` — the `BIT_DEPTH == 8`
+    //! instantiation (`pixel = u8`, `PIXELSIZE 8`).
 
     /// `PIXELSIZE` = 8.
     pub const PIXELSIZE: usize = 8;
@@ -365,19 +364,19 @@ pub mod b8 {
     /// `AV_WN2P` = `AV_WN16`.
     #[inline]
     pub const fn av_wn2p(p: &mut [u8], v: u16) {
-        super::av_wn16(p, v)
+        super::av_wn16(p, v);
     }
 
     /// `AV_WN4P` = `AV_WN32`.
     #[inline]
     pub const fn av_wn4p(p: &mut [u8], v: u32) {
-        super::av_wn32(p, v)
+        super::av_wn32(p, v);
     }
 
     /// `AV_WN4PA` = `AV_WN32A`.
     #[inline]
     pub const fn av_wn4pa(p: &mut [u8], v: u32) {
-        super::av_wn32a(p, v)
+        super::av_wn32a(p, v);
     }
 
     /// `PIXEL_SPLAT_X4(x)` = `((x) * 0x01010101U)` (wrapping multiply).
@@ -406,13 +405,12 @@ pub mod b8 {
 // #if BIT_DEPTH > 8 branch
 // ---------------------------------------------------------------------------
 
-/// The `#if BIT_DEPTH > 8` branch — the high-bit-depth instantiation
-/// (`pixel = u16`, `PIXELSIZE 16`).  The types are identical for every
-/// `BIT_DEPTH > 8`; only `av_clip_pixel` / `CLIP` depend on the depth value
-/// (const-generic `BD`, the literal translation of C's compile-time
-/// `BIT_DEPTH` macro).
 pub mod b16 {
-    //! `BIT_DEPTH > 8` instantiation (the C `#if BIT_DEPTH > 8` branch).
+    //! The `#if BIT_DEPTH > 8` branch — the high-bit-depth instantiation
+    //! (`pixel = u16`, `PIXELSIZE 16`).  The types are identical for every
+    //! `BIT_DEPTH > 8`; only `av_clip_pixel` / `CLIP` depend on the depth
+    //! value (const-generic `BD`, the literal translation of C's
+    //! compile-time `BIT_DEPTH` macro).
 
     /// `PIXELSIZE` = 16.
     pub const PIXELSIZE: usize = 16;
@@ -467,19 +465,19 @@ pub mod b16 {
     /// `AV_WN2P` = `AV_WN32`.
     #[inline]
     pub const fn av_wn2p(p: &mut [u8], v: u32) {
-        super::av_wn32(p, v)
+        super::av_wn32(p, v);
     }
 
     /// `AV_WN4P` = `AV_WN64`.
     #[inline]
     pub const fn av_wn4p(p: &mut [u8], v: u64) {
-        super::av_wn64(p, v)
+        super::av_wn64(p, v);
     }
 
     /// `AV_WN4PA` = `AV_WN64A`.
     #[inline]
     pub const fn av_wn4pa(p: &mut [u8], v: u64) {
-        super::av_wn64a(p, v)
+        super::av_wn64a(p, v);
     }
 
     /// `PIXEL_SPLAT_X4(x)` = `((x) * 0x0001000100010001ULL)` (wrapping
@@ -503,5 +501,164 @@ pub mod b16 {
     #[inline]
     pub const fn clip<const BD: u32>(a: i32) -> u32 {
         super::av_clip_uintp2(a, BD)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Known answers from the gcc-compiled C oracle
+    /// (`tests/oracle_video_bit_depth_template.rs`, which `#include`s the
+    /// verbatim release/9.1 sources).
+    #[test]
+    fn rnd_avg_known_answers() {
+        assert_eq!(rnd_avg32(0xDEAD_BEEF, 0xCAFE_BABE), 0xD4D6_BCD7);
+        assert_eq!(no_rnd_avg32(0xDEAD_BEEF, 0xCAFE_BABE), 0xD4D5_BCD6);
+        assert_eq!(rnd_avg32(0xAAAA_AAAA, 0x5555_5555), 0x8080_8080);
+        assert_eq!(no_rnd_avg32(0xAAAA_AAAA, 0x5555_5555), 0x7F7F_7F7F);
+        assert_eq!(rnd_avg32(0, 0), 0);
+        assert_eq!(rnd_avg32(u32::MAX, u32::MAX), u32::MAX);
+        assert_eq!(rnd_avg32(0, u32::MAX), 0x8080_8080);
+        assert_eq!(no_rnd_avg32(0, u32::MAX), 0x7F7F_7F7F);
+        assert_eq!(
+            rnd_avg64(0xDEAD_BEEF_DEAD_BEEF, 0xCAFE_BABE_CAFE_BABE),
+            0xD4D6_BCD7_D4D6_BCD7
+        );
+        assert_eq!(
+            no_rnd_avg64(0xDEAD_BEEF_DEAD_BEEF, 0xCAFE_BABE_CAFE_BABE),
+            0xD4D5_BCD6_D4D5_BCD6
+        );
+        assert_eq!(
+            rnd_avg64(0x0001_0001_0001_0001, 0xFEFE_FEFE_FEFE_FEFE),
+            0x7F80_7F80_7F80_7F80
+        );
+        assert_eq!(
+            no_rnd_avg64(0x0001_0001_0001_0001, 0xFEFE_FEFE_FEFE_FEFE),
+            0x7F7F_7F7F_7F7F_7F7F
+        );
+        assert_eq!(rnd_avg64(u64::MAX, u64::MAX), u64::MAX);
+        assert_eq!(rnd_avg64(u64::MAX, 0), 0x8000_8000_8000_8000);
+    }
+
+    #[test]
+    fn byte_vec_and_splat() {
+        assert_eq!(byte_vec32(1), 0x0101_0101);
+        assert_eq!(byte_vec64(1), 0x0001_0001_0001_0001);
+        assert_eq!(byte_vec32(u32::MAX), 0xFEFE_FEFF);
+        // PIXEL_SPLAT_X4 is a wrapping multiply, not a shift: it only
+        // broadcasts when x <= 0xFF (8-bit) / x <= 0xFFFF (>8).
+        assert_eq!(b8::pixel_splat_x4(1), 0x0101_0101);
+        assert_eq!(b8::pixel_splat_x4(0x100), 0x0101_0100);
+        assert_eq!(b8::pixel_splat_x4(u32::MAX), 0xFEFE_FEFF);
+        assert_eq!(b16::pixel_splat_x4(1), 0x0001_0001_0001_0001);
+        assert_eq!(b16::pixel_splat_x4(0x1_0000), 0x0001_0001_0001_0000);
+    }
+
+    #[test]
+    fn clip_known_answers() {
+        assert_eq!(av_clip_uintp2(-1, 10), 0);
+        assert_eq!(av_clip_uintp2(0x400, 10), 0x3FF);
+        assert_eq!(av_clip_uintp2(0x3FF, 10), 0x3FF);
+        assert_eq!(av_clip_uintp2(0, 10), 0);
+        assert_eq!(av_clip_uintp2(i32::MAX, 16), 0xFFFF);
+        assert_eq!(av_clip_uintp2(i32::MIN, 16), 0);
+        assert_eq!(av_clip_uintp2(5, 0), 0);
+        assert_eq!(av_clip_uintp2(i32::MAX, 31), 0x7FFF_FFFF);
+        assert_eq!(av_clip_uintp2(-1, 31), 0);
+        assert_eq!(b8::av_clip_pixel(-1), 0);
+        assert_eq!(b8::av_clip_pixel(256), 255);
+        assert_eq!(b8::av_clip_pixel(0x7F), 0x7F);
+        assert_eq!(b8::clip(-129), 0);
+        assert_eq!(b8::clip(0x100), 255);
+        assert_eq!(b16::av_clip_pixel::<9>(0x200), 0x1FF);
+        assert_eq!(b16::av_clip_pixel::<10>(0x400), 0x3FF);
+        assert_eq!(b16::av_clip_pixel::<12>(0x1000), 0xFFF);
+        assert_eq!(b16::av_clip_pixel::<14>(0x4000), 0x3FFF);
+        assert_eq!(b16::av_clip_pixel::<16>(0x1_0000), 0xFFFF);
+        assert_eq!(b16::av_clip_pixel::<10>(-1), 0);
+        assert_eq!(b16::clip::<10>(0x3FF), 0x3FF);
+        assert_eq!(b16::clip::<16>(i32::MAX), 0xFFFF);
+    }
+
+    #[test]
+    fn rn_wn_round_trips() {
+        let mut buf = [0xAAu8; 16];
+        b8::av_wn2p(&mut buf, 0x0102);
+        assert_eq!(&buf[..2], &[0x02, 0x01]);
+        assert_eq!(b8::av_rn2p(&buf), 0x0102);
+        b8::av_wn4p(&mut buf, 0x0102_0304);
+        assert_eq!(&buf[..4], &[0x04, 0x03, 0x02, 0x01]);
+        assert_eq!(b8::av_rn4p(&buf), 0x0102_0304);
+        b8::av_wn4pa(&mut buf, 0x0102_0304);
+        assert_eq!(b8::av_rn4pa(&buf), 0x0102_0304);
+        // AV_WN2P at BIT_DEPTH > 8 is AV_WN32: 2 *pixels* = 4 bytes.
+        b16::av_wn2p(&mut buf, 0x0102);
+        assert_eq!(&buf[..4], &[0x02, 0x01, 0x00, 0x00]);
+        assert_eq!(b16::av_rn2p(&buf), 0x0102);
+        b16::av_wn4p(&mut buf, 0x0102_0304_0506_0708);
+        assert_eq!(
+            &buf[..8],
+            &[0x08, 0x07, 0x06, 0x05, 0x04, 0x03, 0x02, 0x01]
+        );
+        assert_eq!(b16::av_rn4p(&buf), 0x0102_0304_0506_0708);
+        b16::av_wn4pa(&mut buf, 0x0102_0304_0506_0708);
+        assert_eq!(b16::av_rn4pa(&buf), 0x0102_0304_0506_0708);
+        av_wn32a(&mut buf, 0x0102_0304);
+        assert_eq!(av_rn32a(&buf), 0x0102_0304);
+        av_wn64a(&mut buf, 0x0102_0304_0506_0708);
+        assert_eq!(av_rn64a(&buf), 0x0102_0304_0506_0708);
+    }
+
+    #[test]
+    fn naming_macros() {
+        assert_eq!(func("put_pixels", 8), "put_pixels_8");
+        assert_eq!(func("put_pixels", 10), "put_pixels_10");
+        assert_eq!(funcc("put_pixels", 8), "put_pixels_8_c");
+        assert_eq!(funcc2("put_pixels", 8), "put_pixels_8_c");
+        assert_eq!(funcc2("put_pixels", 16), "put_pixels_16_c");
+        assert_eq!(func4("put_pixels", 16, 8), "put_pixels_int16_8bit");
+        assert_eq!(func5("put_pixels", 16, 10), "put_pixels_int16_10bit");
+        assert_eq!(func6("idct", 16, 8), "idct_int16_8bit");
+        assert_eq!(func6("idct", 32, 10), "idct_int32_10bit");
+        assert_eq!(func3("a", "b", "c"), "a_bc");
+        assert_eq!(func2("a", "b", "c"), "a_bc");
+    }
+
+    #[test]
+    fn type_sizes() {
+        assert_eq!(std::mem::size_of::<b8::Pixel>(), 1);
+        assert_eq!(std::mem::size_of::<b8::Pixel2>(), 2);
+        assert_eq!(std::mem::size_of::<b8::Pixel4>(), 4);
+        assert_eq!(std::mem::size_of::<b8::DctCoef>(), 2);
+        assert_eq!(std::mem::size_of::<b8::IdctIn>(), 2);
+        assert_eq!(b8::PIXELSIZE, 8);
+        assert_eq!(std::mem::size_of::<b16::Pixel>(), 2);
+        assert_eq!(std::mem::size_of::<b16::Pixel2>(), 4);
+        assert_eq!(std::mem::size_of::<b16::Pixel4>(), 8);
+        assert_eq!(std::mem::size_of::<b16::DctCoef>(), 4);
+        assert_eq!(std::mem::size_of::<b16::IdctIn>(), 2);
+        assert_eq!(std::mem::size_of::<b16::IdctIn32>(), 4);
+        assert_eq!(b16::PIXELSIZE, 16);
+        assert_eq!(DEFAULT_BIT_DEPTH, 8);
+    }
+
+    /// C reads/writes out of bounds and shifts by >= 32 (UB); Rust panics.
+    #[test]
+    fn panic_on_short_slices() {
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let buf = [0u8; 1];
+            let _ = b8::av_rn2p(&buf);
+        }));
+        assert!(r.is_err(), "av_rn2p on a 1-byte slice must panic");
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let mut buf = [0u8; 1];
+            b8::av_wn4p(&mut buf, 0);
+        }));
+        assert!(r.is_err(), "av_wn4p on a 1-byte slice must panic");
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _ = av_clip_uintp2(5, 32);
+        }));
+        assert!(r.is_err(), "av_clip_uintp2 p=32 must panic in debug");
     }
 }

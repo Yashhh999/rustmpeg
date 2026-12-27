@@ -91,6 +91,13 @@
 //! * **`ff_lcevc_depth_type` uses native-endian pixel formats** (the C
 //!   `AV_PIX_FMT_YUV420P10` aliases resolve to the `*LE` enum values on this
 //!   little-endian host).
+//! * **`processed_planes_type_flag` skips 8 bits** (`planes_type` u(4) +
+//!   `reserved_zeros_4bit` u(4), ISO/IEC 23094-2:2021 Table 9). The system
+//!   `liblcevc-dec` (used by ffprobe/ffmpeg) reads only the 4-bit
+//!   `planes_type` there, so a stream with `processed_planes_type_flag == 1`
+//!   yields a different custom width/height in the *decoder* than in this
+//!   parser. The parser is spec- and upstream-faithful; the live-ffprobe
+//!   oracle therefore skips that one synthetic case.
 //!
 //! # Documented limits
 //!
@@ -633,6 +640,7 @@ pub fn lcevc_parser_init() -> Option<AVCodecParserContext> {
 mod tests {
     use super::*;
     use rustmpeg_codec_core::avcodec::avcodec_alloc_context3;
+    use rustmpeg_codec_core::parser::av_parser_parse2;
 
     /// A bit-writer for LCEVC Process Blocks (big-endian, MSB first).
     struct BitWriter {
@@ -669,13 +677,13 @@ mod tests {
     /// Encode one Process Block: `payload_size_type` 0..5 (size = type) or 7
     /// (multi-byte), the 5-bit `payload_type`, the optional `get_mb` size and
     /// the payload bytes. Returns the block bytes (header + payload).
-    fn block(payload_type: u32, payload: &[u8], force_mb: bool) -> Vec<u8> {
+    fn block(payload_type: i32, payload: &[u8], force_mb: bool) -> Vec<u8> {
         let n = payload.len();
         let use_mb = force_mb || n > 5;
         let mut w = BitWriter::new();
         if use_mb {
             w.put(7, 3);
-            w.put(payload_type, 5);
+            w.put(payload_type as u32, 5);
             // get_mb: big-endian base-128, continuation bit 0x80.
             let mut groups = [0u8; 10];
             let mut g = 0;
@@ -697,7 +705,7 @@ mod tests {
             }
         } else {
             w.put(n as u32, 3);
-            w.put(payload_type, 5);
+            w.put(payload_type as u32, 5);
         }
         for &b in payload {
             w.put(u32::from(b), 8);
@@ -706,7 +714,7 @@ mod tests {
     }
 
     /// A LCEVC NAL *body*: 2-byte NAL header + payload + rbsp_trailing_bits.
-    fn nal_data(nut: u32, payload: &[u8]) -> Vec<u8> {
+    fn nal_data(nut: i32, payload: &[u8]) -> Vec<u8> {
         let mut v = vec![0x40 | ((nut as u8) << 1), 0x00];
         v.extend_from_slice(payload);
         v.push(0x80); // rbsp_trailing_bits (rbsp_stop_one_bit + alignment)
@@ -714,7 +722,7 @@ mod tests {
     }
 
     /// A LCEVC Annex-B NAL: 3-byte start code + [`nal_data`].
-    fn nal(nut: u32, payload: &[u8]) -> Vec<u8> {
+    fn nal(nut: i32, payload: &[u8]) -> Vec<u8> {
         let mut v = vec![0x00, 0x00, 0x01];
         v.extend_from_slice(&nal_data(nut, payload));
         v
@@ -1032,9 +1040,10 @@ mod tests {
         w.put(0, 4); // skip
         w.put(0xAA, 8); // processed planes
         w.put(0xBB, 8); // temporal step width
-        w.put(0xCCCC_CCCC_CCCC_CCCCu64, 64); // upsample
+        w.put(0xCCCC_CCCC, 32); // upsample (high half)
+        w.put(0xCCCC_CCCC, 32); // upsample (low half)
         w.put(0xDD, 8); // level1 filtering
-        w.put(0xEEEE_EEEEu64, 32); // tile dimensions
+        w.put(0xEEEE_EEEE, 32); // tile dimensions
         w.put(0xFF, 8); // tile dimensions extra
         w.put(4321, 16);
         w.put(876, 16);
@@ -1058,9 +1067,9 @@ mod tests {
         let (snap, pkt, index) = run_complete(&au);
         assert_eq!(index, au.len() as i32);
         assert!(pkt.is_some(), "frame is still output");
-        // profile/level never written (AVCodecContext defaults to 0).
-        assert_eq!(snap.profile, 0);
-        assert_eq!(snap.level, 0);
+        // profile/level never written (AVCodecContext defaults to -99).
+        assert_eq!(snap.profile, -99);
+        assert_eq!(snap.level, -99);
     }
 
     #[test]
@@ -1089,7 +1098,7 @@ mod tests {
         ];
         let (snap, pkt, _index) = run_complete(&au);
         assert!(pkt.is_some(), "frame is still output");
-        assert_eq!(snap.profile, 0);
+        assert_eq!(snap.profile, -99);
     }
 
     #[test]
@@ -1146,8 +1155,8 @@ mod tests {
         let (snaps, pkts, _idxs) = run_stream(&stream);
         assert_eq!(pkts.len(), 3);
         assert_eq!(snaps[0].key_frame, 1);
-        assert_eq!(snaps[2].key_frame, 0);
-        assert_eq!(snaps[4].key_frame, 1);
+        assert_eq!(snaps[1].key_frame, 0);
+        assert_eq!(snaps[3].key_frame, 1);
         // parse_nal_units resets the defaults on every frame.
         assert_eq!(snaps[0].pict_type, AV_PICTURE_TYPE_NONE);
         assert_eq!(snaps[0].picture_structure, AV_PICTURE_STRUCTURE_UNKNOWN);

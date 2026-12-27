@@ -104,7 +104,9 @@
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,
     clippy::cast_possible_wrap,
-    clippy::cast_lossless
+    clippy::cast_lossless,
+    clippy::doc_markdown,
+    clippy::unreadable_literal
 )]
 
 use crate::dnxhd_tables::get_cid_table;
@@ -131,6 +133,8 @@ pub const DNXHD_VARIABLE: u32 = 0;
 /// byte 4 is `0x03`, byte 5 is the flags byte (don't care). Returns
 /// `prefix` when it matches, `0` otherwise.
 #[inline]
+#[must_use]
+#[allow(clippy::verbose_bit_mask)] // C: (data_offset & 3) == 0
 pub fn ff_dnxhd_check_header_prefix_hr(prefix: u64) -> u64 {
     let data_offset = prefix >> 16;
     if (prefix & 0x0000_FFFF_0000_FFFF) == 0x0300
@@ -147,6 +151,7 @@ pub fn ff_dnxhd_check_header_prefix_hr(prefix: u64) -> u64 {
 /// Matches `DNXHD_HEADER_INITIAL`, `DNXHD_HEADER_444` or the DNxHR prefix.
 /// Returns `prefix` when it matches, `0` otherwise.
 #[inline]
+#[must_use]
 pub fn ff_dnxhd_check_header_prefix(prefix: u64) -> u64 {
     if prefix == DNXHD_HEADER_INITIAL
         || prefix == DNXHD_HEADER_444
@@ -163,6 +168,7 @@ pub fn ff_dnxhd_check_header_prefix(prefix: u64) -> u64 {
 /// and runs [`ff_dnxhd_check_header_prefix`]. The caller must guarantee
 /// `buf.len() >= 5` (C reads unconditionally).
 #[inline]
+#[must_use]
 pub fn ff_dnxhd_parse_header_prefix(buf: &[u8]) -> u64 {
     let prefix = u64::from(buf[0]) << 24
         | u64::from(buf[1]) << 16
@@ -190,6 +196,7 @@ fn dnxhd_packet_scale(cid: i32) -> (i32, i32) {
 /// Returns the fixed `frame_size` of `cid`, or `-1` when the CID is not in
 /// the table. The DNxHR CIDs 1270..1274 have `frame_size == DNXHD_VARIABLE
 /// == 0` (the caller then falls back to [`ff_dnxhd_get_hr_frame_size`]).
+#[must_use]
 pub fn ff_dnxhd_get_frame_size(cid: i32) -> i32 {
     match get_cid_table(cid) {
         Some(entry) => entry.frame_size as i32,
@@ -210,6 +217,7 @@ pub fn ff_dnxhd_get_frame_size(cid: i32) -> i32 {
 /// the two's-complement wrap of `(result + 2048)` (C UB, gcc/msvc wrap)
 /// are reproduced exactly. `den == 0` (non-DNxHR CID) returns `-1`
 /// instead of C's SIGFPE; unreachable from the parser.
+#[must_use]
 pub fn ff_dnxhd_get_hr_frame_size(cid: i32, w: i32, h: i32) -> i32 {
     if get_cid_table(cid).is_none() {
         return -1;
@@ -265,6 +273,7 @@ impl DnxhdParser {
 /// next frame (`> 0`), `0` for the EOF flush of a buffered frame whose
 /// size was never resolved, or [`END_NOT_FOUND`]. Never returns a negative
 /// value other than [`END_NOT_FOUND`].
+#[must_use]
 pub fn dnxhd_find_frame_end(dctx: &mut DnxhdParser, buf: &[u8]) -> i32 {
     let pc = &mut dctx.pc;
     let mut state: u64 = pc.state64;
@@ -324,13 +333,14 @@ pub fn dnxhd_find_frame_end(dctx: &mut DnxhdParser, buf: &[u8]) -> i32 {
                     dctx.cur_byte = 0;
                     dctx.remaining = 0;
                     return remaining;
-                } else {
-                    dctx.remaining -= buf_size;
-                    // Update variables for correctness, they are currently not used beyond here
-                    state = u64::MAX; // C: state = -1
-                    dctx.cur_byte += buf_size - i;
-                    break;
                 }
+                // C: else { ...; break; } — the if branch returns, so the
+                // else is redundant (clippy::redundant_else).
+                dctx.remaining -= buf_size;
+                // Update variables for correctness, they are currently not used beyond here
+                state = u64::MAX; // C: state = -1
+                dctx.cur_byte += buf_size - i;
+                break;
             }
             i += 1;
         }
@@ -356,6 +366,7 @@ pub fn dnxhd_find_frame_end(dctx: &mut DnxhdParser, buf: &[u8]) -> i32 {
 ///
 /// `PARSER_CODEC_LIST(AV_CODEC_ID_DNXHD)` zero-pads `codec_ids[7]` with
 /// `AV_CODEC_ID_NONE`; `.parse = dnxhd_parse`, `.close = ff_parse_close`.
+#[must_use]
 pub fn ff_dnxhd_parser() -> AVCodecParser {
     AVCodecParser::new(&[AV_CODEC_ID_DNXHD], "dnxhd", dnxhd_parser_create)
 }
@@ -442,9 +453,9 @@ mod tests {
 
     /// Build a synthetic frame: 6-byte prefix, height @ 0x18, width @ 0x1a,
     /// CID @ 0x28, zero payload out to `frame_size`.
-    fn build_frame(prefix: &[u8; 6], w: u16, h: u16, cid: u32, frame_size: usize) -> Vec<u8> {
+    fn build_frame(prefix: [u8; 6], w: u16, h: u16, cid: u32, frame_size: usize) -> Vec<u8> {
         let mut v = vec![0u8; frame_size];
-        v[..6].copy_from_slice(prefix);
+        v[..6].copy_from_slice(&prefix);
         v[24..26].copy_from_slice(&h.to_be_bytes());
         v[26..28].copy_from_slice(&w.to_be_bytes());
         v[40..44].copy_from_slice(&cid.to_be_bytes());
@@ -452,7 +463,9 @@ mod tests {
     }
 
     /// Independent reference for `ff_dnxhd_get_hr_frame_size` (u64
-    /// intermediates; identical for every reachable w/h).
+    /// intermediates; identical for every reachable w/h). The C formula
+    /// `(h + 15) / 16` is kept verbatim (clippy::manual_div_ceil).
+    #[allow(clippy::manual_div_ceil)]
     fn ref_hr_frame_size(cid: i32, w: i32, h: i32) -> Option<i32> {
         let (num, den) = match cid {
             1270 => (57344u64, 255u64),
@@ -700,8 +713,8 @@ mod tests {
     fn find_frame_end_whole_buffer() {
         // Two HR frames back to back: the first call must return the first
         // frame size and leave the state reset.
-        let f1 = build_frame(&PREFIX_HR, 256, 120, 1272, 16384);
-        let f2 = build_frame(&PREFIX_HR, 256, 120, 1272, 16384);
+        let f1 = build_frame(PREFIX_HR, 256, 120, 1272, 16384);
+        let f2 = build_frame(PREFIX_HR, 256, 120, 1272, 16384);
         let mut data = f1.clone();
         data.extend_from_slice(&f2);
 
@@ -721,8 +734,8 @@ mod tests {
         // same frames as the whole-buffer framework for every chunk size.
         // (1-byte chunks over the 188416-byte standard frame are O(n^2)
         // through ff_combine_frame; covered separately on small frames.)
-        let f1 = build_frame(&PREFIX_HR, 256, 120, 1272, 16384);
-        let f2 = build_frame(&PREFIX_HR, 256, 120, 1272, 16384);
+        let f1 = build_frame(PREFIX_HR, 256, 120, 1272, 16384);
+        let f2 = build_frame(PREFIX_HR, 256, 120, 1272, 16384);
         let mut data = f1.clone();
         data.extend_from_slice(&f2);
 
@@ -764,7 +777,7 @@ mod tests {
     fn find_frame_end_leading_garbage() {
         // 100 garbage bytes before the header: the emitted frame includes
         // them (remaining = frame_size + header_offset), ffprobe-verified.
-        let f = build_frame(&PREFIX_HR, 256, 120, 1272, 16384);
+        let f = build_frame(PREFIX_HR, 256, 120, 1272, 16384);
         let mut data = vec![0xAAu8; 100];
         data.extend_from_slice(&f);
         let mut dctx = DnxhdParser::new();
@@ -774,7 +787,7 @@ mod tests {
 
     #[test]
     fn find_frame_end_straddled_header() {
-        let f = build_frame(&PREFIX_HR, 256, 120, 1272, 16384);
+        let f = build_frame(PREFIX_HR, 256, 120, 1272, 16384);
         let mut dctx = DnxhdParser::new();
         // Feed the first 5 bytes: prefix not yet complete.
         assert_eq!(dnxhd_find_frame_end(&mut dctx, &f[..5]), END_NOT_FOUND);
@@ -801,7 +814,7 @@ mod tests {
         // returns END_NOT_FOUND; ff_combine_frame's internal EOF flush
         // (next == END_NOT_FOUND && buf_size == 0 -> next = 0) emits the
         // buffered bytes.
-        let f = build_frame(&PREFIX_HR, 256, 120, 1272, 16384);
+        let f = build_frame(PREFIX_HR, 256, 120, 1272, 16384);
         let mut dctx = DnxhdParser::new();
         assert_eq!(dnxhd_find_frame_end(&mut dctx, &f[..1000]), END_NOT_FOUND);
         assert_eq!(dctx.remaining, 16384 - 1000);
@@ -816,7 +829,7 @@ mod tests {
         // resolved; everything is buffered and the EOF call returns 0
         // (pic_found && remaining == 0), which flushes the buffered bytes.
         for cid in [9999u32, 0] {
-            let f = build_frame(&PREFIX_STD, 256, 120, cid, 512);
+            let f = build_frame(PREFIX_STD, 256, 120, cid, 512);
             let mut dctx = DnxhdParser::new();
             assert_eq!(dnxhd_find_frame_end(&mut dctx, &f), END_NOT_FOUND);
             assert_eq!(dctx.pc.frame_start_found, 1);
@@ -824,7 +837,7 @@ mod tests {
         }
         // Bad HR data offset (not a multiple of 4): no prefix match at all,
         // so even the EOF call returns END_NOT_FOUND.
-        let mut f = build_frame(&PREFIX_HR, 256, 120, 1272, 512);
+        let mut f = build_frame(PREFIX_HR, 256, 120, 1272, 512);
         f[2] = 0x02;
         f[3] = 0x81;
         let mut dctx = DnxhdParser::new();
@@ -863,8 +876,8 @@ mod tests {
         // chunks. (av_parser_parse2 costs ~1ms/call in debug builds due to
         // AVOption lookups in the core framework, so keep the call count
         // low; byte-by-byte equivalence is covered by the direct driver.)
-        let hr = build_frame(&PREFIX_HR, 256, 120, 1272, 16384);
-        let std = build_frame(&PREFIX_STD, 1920, 1080, 1253, 188416);
+        let hr = build_frame(PREFIX_HR, 256, 120, 1272, 16384);
+        let std = build_frame(PREFIX_STD, 1920, 1080, 1253, 188416);
         let mut data = hr.clone();
         data.extend_from_slice(&hr);
         data.extend_from_slice(&std);
@@ -882,7 +895,7 @@ mod tests {
         // entry point. (Two *truncated* frames would merge into one packet
         // — the first header wins and the rest is payload — which is
         // correct C behavior, so complete frames are used here.)
-        let f = build_frame(&PREFIX_HR, 256, 120, 1274, 8192);
+        let f = build_frame(PREFIX_HR, 256, 120, 1274, 8192);
         let mut data = f.clone();
         data.extend_from_slice(&f);
         let expect = vec![f.clone(), f.clone()];
@@ -897,7 +910,7 @@ mod tests {
         // Byte-by-byte through the framework on a truncated frame: one
         // EOF-flushed packet. (Byte-by-byte on complete frames is covered
         // by the direct driver in find_frame_end_chunked_equivalence.)
-        let f = build_frame(&PREFIX_HR, 256, 120, 1272, 512);
+        let f = build_frame(PREFIX_HR, 256, 120, 1272, 512);
         let got = parse_all(&f, 1);
         assert_eq!(got.len(), 1);
         assert_eq!(got[0], f);
@@ -907,7 +920,7 @@ mod tests {
     fn framework_full_standard_frame() {
         // The complete 188416-byte standard frame (CID 1253) is emitted
         // whole; moderate chunk sizes only.
-        let std = build_frame(&PREFIX_STD, 1920, 1080, 1253, 188416);
+        let std = build_frame(PREFIX_STD, 1920, 1080, 1253, 188416);
         let expect = vec![std.clone()];
         for chunk in [std.len(), 1000, 16384, 100000] {
             let got = parse_all(&std, chunk);
@@ -919,7 +932,7 @@ mod tests {
     fn framework_444_standard_prefix() {
         // 00 00 02 80 02 XX (DNXHD_HEADER_444) with CID 1256 (4:4:4,
         // frame_size 1835008): truncated to 512 bytes, EOF-flushed whole.
-        let f = build_frame(&PREFIX_444, 1920, 1080, 1256, 512);
+        let f = build_frame(PREFIX_444, 1920, 1080, 1256, 512);
         let got = parse_all(&f, f.len());
         assert_eq!(got.len(), 1);
         assert_eq!(got[0], f);
@@ -928,7 +941,7 @@ mod tests {
 
     #[test]
     fn framework_leading_trailing_garbage() {
-        let f = build_frame(&PREFIX_HR, 256, 120, 1272, 16384);
+        let f = build_frame(PREFIX_HR, 256, 120, 1272, 16384);
         // Leading garbage is part of the frame.
         let mut lead = vec![0xAAu8; 100];
         lead.extend_from_slice(&f);
@@ -946,8 +959,9 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::assert_is_empty)] // assert!(x.is_empty()) is the intent
     fn framework_eof_flush_and_empty() {
-        let f = build_frame(&PREFIX_HR, 256, 120, 1272, 16384);
+        let f = build_frame(PREFIX_HR, 256, 120, 1272, 16384);
         // Truncated frame -> one EOF-flushed packet.
         let got = parse_all(&f[..1000], 1000);
         assert_eq!(got.len(), 1);

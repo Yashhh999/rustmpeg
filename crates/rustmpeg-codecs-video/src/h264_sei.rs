@@ -1400,7 +1400,7 @@ mod tests {
             0b00001000, 0b00000001, 0b00000100, 0b00100001, 0b10000000, 0, 0, 0,
         ];
         let mut pt = H264SEIPictureTiming::default();
-        pt.payload = payload;
+        pt.payload[..8].copy_from_slice(&payload);
         pt.payload_size_bytes = 8;
         let ret = ff_h264_sei_process_picture_timing(&mut pt, &sps, None);
         assert_eq!(ret, 0);
