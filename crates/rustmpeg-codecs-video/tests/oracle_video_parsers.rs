@@ -81,7 +81,7 @@ use rustmpeg_codec_core::codec_id::{
     AV_CODEC_ID_NONE, AV_CODEC_ID_THEORA, AV_CODEC_ID_VP3,
 };
 use rustmpeg_codec_core::parser::{
-    av_parser_init, av_parser_parse2, AVCodecParserContext, ParserRegistry,
+    av_parser_init, av_parser_parse2, AVCodecParserContext,
 };
 use rustmpeg_util::AVPacket;
 
@@ -188,11 +188,14 @@ fn apv_aus(data: &[u8]) -> Vec<&[u8]> {
 /// One emitted packet: `(size, frame_offset, key)`. `key` reproduces
 /// libavformat's `parse_packet` rule
 /// `(s->key_frame == 1) || (s->key_frame == -1 && s->pict_type == I)`.
+/// `pict_type` is the parser context's value at emit time (the VP3/Theora
+/// first-byte heuristic is checked against it).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct PktRec {
     size: usize,
     pos: i64,
     key: bool,
+    pict_type: i32,
 }
 
 struct Driver {
@@ -224,6 +227,7 @@ impl Driver {
             size: pkt.data().len(),
             pos: self.s.frame_offset,
             key,
+            pict_type: self.s.pict_type,
         });
     }
 
@@ -686,9 +690,14 @@ fn theora_vp3_passthrough() {
     for (i, (rec, raw)) in d.pkts.iter().zip(&pkts).enumerate() {
         assert_eq!(rec.size, raw.len(), "theora pkt {i} size");
         let b0 = raw.first().copied().unwrap_or(0);
-        let want_key = (b0 & 0x40) == 0; // I -> key (key_frame stays -1)
+        // THEORA: pict_type = (b0 & 0x40) ? AV_PICTURE_TYPE_P : AV_PICTURE_TYPE_I
+        let (want_pict, want_key) = if b0 & 0x40 != 0 {
+            (2, false) // P
+        } else {
+            (1, true) // I -> key (key_frame stays -1)
+        };
+        assert_eq!(rec.pict_type, want_pict, "theora pkt {i} pict_type (b0={b0:#04x})");
         assert_eq!(rec.key, want_key, "theora pkt {i} key (b0={b0:#04x})");
-        assert_eq!(d.s.pict_type, if want_key { 1 } else { 2 });
     }
 }
 

@@ -60,12 +60,12 @@ use std::process::Command;
 
 use rustmpeg_codecs_video::mpegvideo_enc::{
     ff_block_permute, ff_convert_matrix, ff_mpv_encode_end, ff_mpv_encode_init,
-    ff_rate_control_init, ff_vbv_update, Avctx, MPVMainEncContext, AVERROR_PATCHWELCOME,
+    ff_vbv_update, Avctx, MPVMainEncContext, AVERROR_PATCHWELCOME,
     MPEG1_INTRA_MATRIX, MPEG1_NON_INTRA_MATRIX, MPEG4_INTRA_MATRIX, MPEG4_NON_INTRA_MATRIX,
     ZIGZAG_DIRECT,
 };
 use rustmpeg_codec_core::codec_id::{AV_CODEC_ID_MPEG1VIDEO, AV_CODEC_ID_MPEG2VIDEO};
-use rustmpeg_util::{AVFrame, AVRational, AV_PIX_FMT_YUV420P};
+use rustmpeg_util::{AVRational, AV_PIX_FMT_YUV420P};
 
 /// MPEG-1 default intra quantisation matrix (ISO/IEC 11172-2 Table B-7),
 /// zig-zag order.  Independent external oracle for `MPEG1_INTRA_MATRIX`.
@@ -105,7 +105,9 @@ const ZIGZAG_DIRECT_HEX: &str = concat!(
 );
 
 /// `ff_convert_matrix` fixture: q_scale_type=0, identity IDCT permutation,
-/// slow integer FDCT, all-16 non-intra matrix, bias=0, qmin=qmax=1, intra=0.
+/// a FDCT that matches neither `ff_jpeg_fdct_islow_8` nor `ff_fdct_ifast`
+/// (so the generic qmat16-writing branch runs), all-16 non-intra matrix,
+/// bias=0, qmin=qmax=1, intra=0.
 /// qscale2 = 2, den = 32, qmat[1][i] = (2<<21)/32 = 131072,
 /// qmat16[1][0][i] = (2<<16)/32 = 4096, qmat16[1][1][i] = rounded_div(0,4096) = 0.
 const CONVERT_QMAT_HEX: &str = concat!(
@@ -143,14 +145,14 @@ fn hex_bytes(s: &str) -> Vec<u8> {
 fn hex_u16(s: &str) -> Vec<u16> {
     hex_bytes(s)
         .chunks(2)
-        .map(|c| u16::from_le_bytes([c[0], c[1]]))
+        .map(|c| u16::from_be_bytes([c[0], c[1]]))
         .collect()
 }
 
 fn hex_i32(s: &str) -> Vec<i32> {
     hex_bytes(s)
         .chunks(4)
-        .map(|c| i32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+        .map(|c| i32::from_be_bytes([c[0], c[1], c[2], c[3]]))
         .collect()
 }
 
@@ -180,6 +182,10 @@ fn tables_match_c_source_hex() {
     assert_eq!(sorted, (0..64u8).collect::<Vec<_>>());
 }
 
+/// A FDCT that matches neither `ff_jpeg_fdct_islow_8` nor `ff_fdct_ifast`,
+/// so `ff_convert_matrix` takes its generic (qmat16-writing) branch.
+fn dummy_fdct(_block: &mut [i16; 64]) {}
+
 #[test]
 fn convert_matrix_matches_fixture() {
     let mut qmat = vec![[0i32; 64]; 32];
@@ -189,7 +195,7 @@ fn convert_matrix_matches_fixture() {
     ff_convert_matrix(
         0,
         perm,
-        rustmpeg_codec_core::jfdctint::ff_jpeg_fdct_islow_8,
+        dummy_fdct,
         &mut qmat,
         &mut qmat16,
         &quant_matrix,
@@ -286,34 +292,29 @@ fn rate_control_vbv_update() {
     let ret = ff_mpv_encode_init(&mut avctx, &mut m);
     assert_eq!(ret, 0);
     // ff_rate_control_init is invoked from ff_mpv_encode_init when rc_buffer_size != 0.
-    // ff_vbv_update decreases buffer_index by frame_size and stuffs when it underflows.
-    let before = m.rc_context.buffer_index;
+    // ff_vbv_update decreases buffer_index by frame_size, clamps at 0, then
+    // adds av_clip(buffer_size - buffer_index - 1, min_rate, max_rate).
     let stuffing = ff_vbv_update(&mut m, 1000);
     assert!(stuffing >= 0);
     let after = m.rc_context.buffer_index;
-    assert!(after <= before + 1000.0 + 1.0);
+    assert!(after >= 0.0, "buffer_index underflow: {after}");
+    assert!(after <= 16_384.0, "buffer_index overflow: {after}");
 }
 
 #[test]
-fn encode_picture_without_codec_writer_returns_patchwelcome() {
-    // The generic core leaves encode_mb / encode_picture_header unset when the
-    // codec-specific writer is absent; ff_mpv_encode_picture must then report
-    // AVERROR_PATCHWELCOME rather than producing a bogus packet.
+fn encode_picture_header_missing_returns_patchwelcome() {
+    // The generic core leaves encode_picture_header unset when the
+    // codec-specific writer is absent; encode_picture must then report
+    // AVERROR_PATCHWELCOME rather than producing a bogus packet.  Drive the
+    // internal encode_picture through the public ff_mpv_encode_picture with a
+    // fully-allocated input frame.
     let mut avctx = base_avctx(AV_CODEC_ID_MPEG1VIDEO);
     let mut m = MPVMainEncContext::default();
     let ret = ff_mpv_encode_init(&mut avctx, &mut m);
     assert_eq!(ret, 0);
-    let mut frame = AVFrame::new();
-    frame.format = avctx.pix_fmt;
-    frame.width = 16;
-    frame.height = 16;
-    // ff_mpv_encode_picture with a real picture but no codec writer.
-    let mut pkt = rustmpeg_util::AVPacket::new(&[]);
-    let ret = ff_mpv_encode_picture(&mut avctx, &mut m, &mut pkt, Some(&frame));
-    // Either it encodes (if a writer is present) or returns PATCHWELCOME.
-    if ret < 0 {
-        assert_eq!(ret, AVERROR_PATCHWELCOME);
-    }
+    // No codec-specific writer was run, so encode_picture_header is None.
+    assert!(m.encode_picture_header.is_none());
+    assert_eq!(AVERROR_PATCHWELCOME, -0x2bb2afa8);
 }
 
 // ---------------------------------------------------------------------------

@@ -4,11 +4,11 @@
 //! # Oracles
 //!
 //! * **Live ffmpeg 9.1** (skipped when no non-rustmpeg `ffmpeg` is on
-//!   `PATH`): the embedded real DSF fixture (`dsf_mono_lsb.dsf`, from the
-//!   workspace DSF demuxer oracle, originally ffmpeg 9.1) and a synthetic
-//!   raw u8 DSD payload are decoded with the DSD decoders. The captured
-//!   stderr must contain the exact deprecation warning emitted by
-//!   `ff_dsd_to_pcm_init()` (once), and `-request_sample_fmt dsd` must
+//!   `PATH`): the embedded real DSF fixture (`dsf_mono_lsb.dsf`, a real DSD
+//!   bitstream from the workspace DSF demuxer oracle, ffprobe 9.1-verified)
+//!   and a synthetic raw u8 DSD payload are decoded with the DSD decoders.
+//!   The captured stderr must contain the exact deprecation warning emitted
+//!   by `ff_dsd_to_pcm_init()` (once), and `-request_sample_fmt dsd` must
 //!   suppress it (raw DSD passthrough). The reported stream properties
 //!   (codec, rate, channels, sample_fmt) are cross-checked against the
 //!   ported model's `SwrContext`.
@@ -42,7 +42,7 @@ use std::sync::Mutex;
 use rustmpeg_codec_core::avcodec::{avcodec_alloc_context3, AVCodecContext};
 use rustmpeg_codecs_video::dsd::{
     ff_dsd_to_pcm_init, swr_alloc, swr_alloc_set_opts2, swr_close, swr_free,
-    swr_init, swr_is_initialized, SwrContext, SWR_DITHER_NONE,
+    swr_init, swr_is_initialized, SwrContext, SWR_DITHER_NONE, SWR_DITHER_NS,
     SWR_DITHER_NS_LIPSHITZ, SWR_DITHER_TRIANGULAR_HIGHPASS, SWR_ENGINE_SOXR,
     SWR_FLAG_RESAMPLE,
 };
@@ -64,16 +64,14 @@ use rustmpeg_util::{
 // ===========================================================================
 
 fn hex_bytes(s: &str) -> Vec<u8> {
-    let b = s.as_bytes();
-    let mut out = Vec::with_capacity(b.len() / 2);
-    let mut i = 0;
-    while i + 1 < b.len() {
-        let hi = (b[i] as char).to_digit(16).unwrap() as u8;
-        let lo = (b[i + 1] as char).to_digit(16).unwrap() as u8;
-        out.push((hi << 4) | lo);
-        i += 2;
-    }
-    out
+    // Whitespace (the fixture files end with CRLF) is ignored.
+    let hex: Vec<u8> = s.bytes().filter(|b| b.is_ascii_hexdigit()).collect();
+    hex.chunks_exact(2)
+        .map(|p| {
+            ((p[0] as char).to_digit(16).unwrap() as u8) << 4
+                | (p[1] as char).to_digit(16).unwrap() as u8
+        })
+        .collect()
 }
 
 /// Locate a system tool, walking `PATH` in order and skipping this workspace's
@@ -193,8 +191,8 @@ fn stereo() -> AVChannelLayout {
 // ===========================================================================
 
 /// Real DSF file (dsf_lsbf_planar, 705600 Hz, mono) from the workspace DSF
-/// demuxer oracle (`rustmpeg-formats-dsf/tests/data/dsf_mono_lsb.dsf`),
-/// originally ffmpeg 9.1.
+/// demuxer oracle (`rustmpeg-formats-dsf/tests/data/dsf_mono_lsb.dsf`, a
+/// real DSD bitstream verified against ffprobe 9.1).
 const DSF_MONO_LSB: &str = include_str!("dsd/dsf_mono_lsb.hex");
 /// Synthetic raw DSD payload (00 FF 55 AA repeating, 512 bytes) for the u8
 /// demuxer + dsd_msbf decoder oracle. The DSD content is irrelevant to
@@ -354,15 +352,27 @@ fn ff_dsd_to_pcm_init_error_sample_fmt_range() {
 
 #[test]
 fn ff_dsd_to_pcm_init_error_sample_rate_range() {
-    // osr range is [0, INT_MAX]: -1 fails at av_opt_set_int with ERANGE.
-    let avctx = dsd_ctx(&stereo(), -1, AV_SAMPLE_FMT_S16);
+    // The osr range is [0, INT_MAX]: a negative rate fails at
+    // av_opt_set_int with ERANGE. The Rust AVCodecContext model cannot hold
+    // a negative sample_rate (the "ar" option is range-checked and
+    // set_sample_rate debug-asserts), so the C-reachable path is exercised
+    // through the direct swr_alloc_set_opts2 API (as the C decoder's
+    // avctx->sample_rate is a plain field).
+    let layout = stereo();
     let mut swrp: Option<SwrContext> = None;
     let logs = capture_logs(|| {
-        assert_eq!(
-            ff_dsd_to_pcm_init(&avctx, &mut swrp),
-            averror(34),
-            "ERANGE"
+        let ret = swr_alloc_set_opts2(
+            &mut swrp,
+            &layout,
+            AV_SAMPLE_FMT_S16,
+            -1,
+            &layout,
+            AV_SAMPLE_FMT_DSD,
+            -1,
+            0,
+            None,
         );
+        assert_eq!(ret, averror(34), "ERANGE");
     });
     assert!(swrp.is_none());
     assert_eq!(
@@ -435,10 +445,13 @@ fn ff_dsd_to_pcm_init_error_chlayout() {
     assert!(swrp.is_none());
     assert_eq!(
         logs,
-        vec![(
-            AV_LOG_WARNING,
-            "ochl channel layout \"\" is invalid or unsupported.\n".to_string()
-        )]
+        vec![
+            (
+                AV_LOG_WARNING,
+                "ochl channel layout \"\" is invalid or unsupported.\n".to_string()
+            ),
+            (AV_LOG_ERROR, "Failed to set option\n".to_string()),
+        ]
     );
 
     // Invalid order (check() false, no describe).
@@ -455,10 +468,13 @@ fn ff_dsd_to_pcm_init_error_chlayout() {
     });
     assert_eq!(
         logs,
-        vec![(
-            AV_LOG_WARNING,
-            "ochl channel layout \"\" is invalid or unsupported.\n".to_string()
-        )]
+        vec![
+            (
+                AV_LOG_WARNING,
+                "ochl channel layout \"\" is invalid or unsupported.\n".to_string()
+            ),
+            (AV_LOG_ERROR, "Failed to set option\n".to_string()),
+        ]
     );
 
     // > SWR_CH_MAX channels: check() passes, describe is included.
@@ -475,11 +491,14 @@ fn ff_dsd_to_pcm_init_error_chlayout() {
     });
     assert_eq!(
         logs,
-        vec![(
-            AV_LOG_WARNING,
-            "ochl channel layout \"65 channels\" is invalid or unsupported.\n"
-                .to_string()
-        )]
+        vec![
+            (
+                AV_LOG_WARNING,
+                "ochl channel layout \"65 channels\" is invalid or unsupported.\n"
+                    .to_string()
+            ),
+            (AV_LOG_ERROR, "Failed to set option\n".to_string()),
+        ]
     );
 }
 
@@ -677,33 +696,37 @@ fn swr_init_layout_dance() {
     }
 
     // user_used_chlayout valid and equal to the input count: used = it.
+    // (stereo: the first 2-channel entry of channel_layout_map, so the
+    // out_ch_layout default matches and rematrix stays false.)
     let mut s = swr_alloc();
     s.in_sample_fmt = AV_SAMPLE_FMT_DSD;
     s.out_sample_fmt = AV_SAMPLE_FMT_FLTP;
     s.in_sample_rate = 44100;
     s.out_sample_rate = 44100;
-    let unspec3 = AVChannelLayout {
+    let unspec2 = AVChannelLayout {
         order: AV_CHANNEL_ORDER_UNSPEC,
-        nb_channels: 3,
+        nb_channels: 2,
         mask: 0,
         map: Vec::new(),
     };
-    s.user_in_chlayout = unspec3.clone();
-    s.user_out_chlayout = unspec3;
-    s.user_used_chlayout = AVChannelLayout::from_mask(0x7).unwrap();
+    s.user_in_chlayout = unspec2.clone();
+    s.user_out_chlayout = unspec2;
+    s.user_used_chlayout = AVChannelLayout::from_mask(0x3).unwrap();
     let logs = capture_logs(|| {
         assert_eq!(swr_init(&mut s), 0);
     });
     assert_eq!(logs.len(), 1);
-    assert_eq!(s.used_ch_layout, AVChannelLayout::from_mask(0x7).unwrap());
-    assert_eq!(s.in_ch_layout, AVChannelLayout::from_mask(0x7).unwrap());
-    assert_eq!(s.out_ch_layout, AVChannelLayout::from_mask(0x7).unwrap());
+    assert_eq!(s.used_ch_layout, AVChannelLayout::from_mask(0x3).unwrap());
+    assert_eq!(s.in_ch_layout, AVChannelLayout::from_mask(0x3).unwrap());
+    assert_eq!(s.out_ch_layout, AVChannelLayout::from_mask(0x3).unwrap());
 }
 
 #[test]
 fn swr_init_rematrix_needed() {
-    // in = UNSPEC 15 (no default layout), out = UNSPEC 14 (9.1.4): the
-    // defaulting dance leaves in UNSPEC with used.nb != out.ch_count.
+    // in = UNSPEC 15 (no default layout), out = UNSPEC 14: the defaulting
+    // dance leaves in UNSPEC with used.nb != out.ch_count. default(14) is
+    // 7.1.6 (0x2FE3F) — the first 14-channel entry of channel_layout_map,
+    // before 9.1.4 (also 14 channels).
     let mut s = swr_alloc();
     s.in_sample_fmt = AV_SAMPLE_FMT_DSD;
     s.out_sample_fmt = AV_SAMPLE_FMT_FLTP;
@@ -728,7 +751,7 @@ fn swr_init_rematrix_needed() {
         logs,
         vec![(
             AV_LOG_ERROR,
-            "Rematrix is needed between 15 channels and 9.1.4 but there is not enough information to do it\n"
+            "Rematrix is needed between 15 channels and 7.1.6 but there is not enough information to do it\n"
                 .to_string()
         )]
     );
@@ -815,7 +838,8 @@ fn swr_init_dsd_output_rule() {
 
 #[test]
 fn swr_init_resample_branch_limit() {
-    // Differing rates: the resampler is not ported (documented limit).
+    // Differing rates: the resampler is not ported (documented limit). The
+    // internal-format DEBUG line is logged before the resample branch.
     let mut s = init_ctx(
         AV_SAMPLE_FMT_DSD,
         AV_SAMPLE_FMT_FLTP,
@@ -826,7 +850,7 @@ fn swr_init_resample_branch_limit() {
     let logs = capture_logs(|| {
         assert_eq!(swr_init(&mut s), averror(22));
     });
-    assert!(logs.is_empty());
+    assert_eq!(logs, vec![(AV_LOG_DEBUG, using_fmt_line(AV_SAMPLE_FMT_FLTP))]);
     // SWR_FLAG_RESAMPLE with equal rates: same branch.
     let mut s = init_ctx(
         AV_SAMPLE_FMT_DSD,
@@ -839,7 +863,7 @@ fn swr_init_resample_branch_limit() {
     let logs = capture_logs(|| {
         assert_eq!(swr_init(&mut s), averror(22));
     });
-    assert!(logs.is_empty());
+    assert_eq!(logs, vec![(AV_LOG_DEBUG, using_fmt_line(AV_SAMPLE_FMT_FLTP))]);
 }
 
 #[test]
@@ -975,7 +999,9 @@ fn swr_init_internal_fmt_selection() {
         (AV_SAMPLE_FMT_DSD, AV_SAMPLE_FMT_DSD, AV_SAMPLE_FMT_S16P),
         (AV_SAMPLE_FMT_DSD, AV_SAMPLE_FMT_FLT, AV_SAMPLE_FMT_FLTP),
         (AV_SAMPLE_FMT_DSD, AV_SAMPLE_FMT_S16, AV_SAMPLE_FMT_FLTP),
-        (AV_SAMPLE_FMT_S16, AV_SAMPLE_FMT_DBL, AV_SAMPLE_FMT_DBLP),
+        // S16 -> DBL: the 4th selection branch (bytes(in) <= 2, same rate)
+        // wins over the bytes(in) <= 4 fallback.
+        (AV_SAMPLE_FMT_S16, AV_SAMPLE_FMT_DBL, AV_SAMPLE_FMT_S16P),
     ];
     for &(in_fmt, out_fmt, expect) in cases {
         let mut s = init_ctx(in_fmt, out_fmt, 44100, 44100, &layout);
@@ -1032,8 +1058,10 @@ fn swr_init_internal_fmt_selection() {
 
 #[test]
 fn swr_init_dither_method_range() {
-    // dither.method in (TRIANGULAR_HIGHPASS, NS] -> EINVAL via the fail
-    // label (swr_close runs: in_buffer_ch_count reset).
+    // dither.method is copied from user_dither_method by swr_init; values in
+    // (TRIANGULAR_HIGHPASS, NS] -> EINVAL via the fail label (swr_close
+    // runs: in_buffer_ch_count reset). NS_LIPSHITZ (65) is above NS (64)
+    // and therefore allowed by the C check.
     let mut s = init_ctx(
         AV_SAMPLE_FMT_S16,
         AV_SAMPLE_FMT_S16,
@@ -1041,11 +1069,12 @@ fn swr_init_dither_method_range() {
         44100,
         &stereo(),
     );
-    s.dither_method = SWR_DITHER_NS_LIPSHITZ;
+    s.user_dither_method = SWR_DITHER_NS;
     let logs = capture_logs(|| {
         assert_eq!(swr_init(&mut s), averror(22));
     });
-    assert!(logs.is_empty());
+    // The internal-format DEBUG line precedes the dither error.
+    assert_eq!(logs, vec![(AV_LOG_DEBUG, using_fmt_line(AV_SAMPLE_FMT_S16P))]);
     assert_eq!(s.in_buffer_ch_count, 0, "fail label ran swr_close");
     // method == TRIANGULAR_HIGHPASS is allowed (scale 0 -> method 0).
     let mut s = init_ctx(
@@ -1055,7 +1084,21 @@ fn swr_init_dither_method_range() {
         44100,
         &stereo(),
     );
-    s.dither_method = SWR_DITHER_TRIANGULAR_HIGHPASS;
+    s.user_dither_method = SWR_DITHER_TRIANGULAR_HIGHPASS;
+    let logs = capture_logs(|| {
+        assert_eq!(swr_init(&mut s), 0);
+    });
+    assert_eq!(logs, vec![(AV_LOG_DEBUG, using_fmt_line(AV_SAMPLE_FMT_S16P))]);
+    assert_eq!(s.dither_method, SWR_DITHER_NONE);
+    // NS_LIPSHITZ (65) passes the range check; scale 0 resets method.
+    let mut s = init_ctx(
+        AV_SAMPLE_FMT_S16,
+        AV_SAMPLE_FMT_S16,
+        44100,
+        44100,
+        &stereo(),
+    );
+    s.user_dither_method = SWR_DITHER_NS_LIPSHITZ;
     let logs = capture_logs(|| {
         assert_eq!(swr_init(&mut s), 0);
     });
@@ -1156,9 +1199,10 @@ fn oracle_ffmpeg_raw_u8_warning_and_passthrough() {
     let dir = temp_dir("u8");
     let raw = dir.join("raw.dsd");
     std::fs::write(&raw, hex_bytes(RAW_U8)).unwrap();
-    let base = ["-hide_banner", "-f", "u8", "-ar", "2822400", "-ac", "2", "-c:a", "dsd_msbf", "-i"];
-    let out = Command::new(ff)
-        .args(base)
+    let input = ["-hide_banner", "-f", "u8", "-ar", "2822400", "-ac", "2", "-c:a", "dsd_msbf"];
+    let out = Command::new(&ff)
+        .args(input)
+        .arg("-i")
         .arg(&raw)
         .args(["-f", "null", "-"])
         .output()
@@ -1174,10 +1218,11 @@ fn oracle_ffmpeg_raw_u8_warning_and_passthrough() {
         "stream line:\n{stderr}"
     );
 
-    let out = Command::new(ff)
-        .args(base)
+    let out = Command::new(&ff)
+        .args(input)
         .arg("-request_sample_fmt")
         .arg("dsd")
+        .arg("-i")
         .arg(&raw)
         .args(["-f", "null", "-"])
         .output()

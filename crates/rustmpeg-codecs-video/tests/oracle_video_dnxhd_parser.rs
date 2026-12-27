@@ -102,7 +102,7 @@ const FIXTURES: &[(&str, &str)] = &[
 ];
 
 fn hex_decode(s: &str) -> Vec<u8> {
-    let s: String = s.chars().filter(|c| c.is_ascii_hexdigit()).collect();
+    let s: String = s.chars().filter(char::is_ascii_hexdigit).collect();
     (0..s.len())
         .step_by(2)
         .filter_map(|i| u8::from_str_radix(s.get(i..i + 2)?, 16).ok())

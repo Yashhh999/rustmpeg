@@ -561,7 +561,10 @@ fn ffmpeg_snow_codec_present() {
     let stdout = String::from_utf8_lossy(&out.stdout);
     let snow = stdout
         .lines()
-        .find(|l| l.split_whitespace().last() == Some("snow"))
+        .find(|l| {
+            let toks: Vec<&str> = l.split_whitespace().collect();
+            toks.len() >= 2 && toks[1] == "snow"
+        })
         .expect("snow codec line");
     // D = decoder, E = encoder, V = video, L = lossless, S = slice threads.
     assert!(

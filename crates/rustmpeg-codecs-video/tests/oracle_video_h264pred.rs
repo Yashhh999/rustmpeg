@@ -167,10 +167,14 @@ fn post_dims(table: &str) -> (usize, usize) {
 }
 
 /// Residual block length for a table name (`None` for prediction tables).
+///
+/// `pa8` (8x16) needs 128 coefficients: the C drivers address
+/// `block + i*16` for `i = 0..7`.
 fn blk_len(table: &str) -> Option<usize> {
     match table {
         "pa4" => Some(16),
-        "pa8l" | "paf" | "pa8" => Some(64),
+        "pa8l" | "paf" => Some(64),
+        "pa8" => Some(128),
         "pa16" => Some(256),
         _ => None,
     }
@@ -181,6 +185,7 @@ fn blk_len(table: &str) -> Option<usize> {
 // ============================================================================
 
 fn hex_bytes(s: &str) -> Vec<u8> {
+    let s: String = s.split_whitespace().collect();
     let b = s.as_bytes();
     assert_eq!(b.len() % 2, 0, "odd hex length");
     (0..b.len())
@@ -304,6 +309,19 @@ fn make_offsets(n: usize, ps: usize, stride: isize) -> Vec<i32> {
         .collect()
 }
 
+/// 8x16 chroma layout: the C drivers read `block_offset[0..3]` (top 8x8) and
+/// `block_offset[8..11]` (bottom 8x8); `[4..7]` are unused.
+fn make_offsets_8x16(ps: usize, stride: isize) -> Vec<i32> {
+    let mut off = vec![0i32; 16];
+    for i in 0..4 {
+        let x = (i % 2) * 4;
+        let y = (i / 2) * 4;
+        off[i] = (x * ps) as i32 + (y as isize * stride) as i32;
+        off[i + 8] = (x * ps) as i32 + ((y + 8) as isize * stride) as i32;
+    }
+    off
+}
+
 // ============================================================================
 // 1. Compiled-C oracle differential test
 // ============================================================================
@@ -377,7 +395,7 @@ fn golden_matches_compiled_c_oracle() {
         let tl = case & 1 != 0;
         let trf = (case >> 1) & 1 != 0;
         let offsets = if table == "pa8" {
-            make_offsets(4, ps, stride)
+            make_offsets_8x16(ps, stride)
         } else if table == "pa16" {
             make_offsets(16, ps, stride)
         } else {
@@ -633,8 +651,12 @@ fn init_dispatch_matches_c() {
     let h10c2 = ff_h264_pred_init_16(10, AV_CODEC_ID_H264, 2);
     assert_eq!(some_count(&h10c2.pred8x8), 11);
 
-    // Unsupported bit depths panic (the C switch has no default).
+    // Unsupported bit depths panic (the C switch has no default).  Silence the
+    // panic hook for the expected panic so the test output stays clean.
+    let prev = std::panic::take_hook();
+    std::panic::set_hook(Box::new(|_| {}));
     let r = std::panic::catch_unwind(|| ff_h264_pred_init_16(11, AV_CODEC_ID_H264, 1));
+    std::panic::set_hook(prev);
     assert!(r.is_err());
 }
 
@@ -653,7 +675,6 @@ fn system_bin(name: &str, env_var: &str) -> Option<PathBuf> {
         }
     }
     let path = std::env::var_os("PATH")?;
-    let sep = if cfg!(windows) { ';' } else { ':' };
     let exts: &[&str] = if cfg!(windows) { &[".exe", ".cmd", ".bat", ""] } else { &[""] };
     for dir in std::env::split_paths(&path) {
         for ext in exts {

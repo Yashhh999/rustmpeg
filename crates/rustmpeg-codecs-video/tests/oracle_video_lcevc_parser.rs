@@ -44,7 +44,7 @@ use rustmpeg_codec_core::parser::{
 };
 use rustmpeg_codecs_video::lcevc_parser::{
     lcevc_find_frame_end, lcevc_parser_init, FF_LCEVC_DEPTH_TYPE, FF_LCEVC_RESOLUTION_TYPE,
-    FFLcevcDim, AV_PICTURE_STRUCTURE_UNKNOWN,
+    FFLcevcDim,
 };
 use rustmpeg_util::pixfmt::av_pix_fmt_name;
 use rustmpeg_util::AVPacket;
@@ -364,9 +364,9 @@ struct Fixture {
 
 const FIXTURES: &[Fixture] = &[
     Fixture {
-        name: 'seq_config',
+        name: "seq_config",
         kind: Kind::Complete,
-        data: '0000017a00207580',
+        data: "0000017a00207580",
         extradata: None,
         expect: Snap {
             key_frame: 1,
@@ -379,13 +379,13 @@ const FIXTURES: &[Fixture] = &[
             level: 5,
         },
         packets: &[
-            '0000017a00207580',
+            "0000017a00207580",
         ],
     },
     Fixture {
-        name: 'global_420_8',
+        name: "global_420_8",
         kind: Kind::Complete,
-        data: '000001780041344080',
+        data: "000001780041344080",
         extradata: None,
         expect: Snap {
             key_frame: 0,
@@ -398,13 +398,13 @@ const FIXTURES: &[Fixture] = &[
             level: -99,
         },
         packets: &[
-            '000001780041344080',
+            "000001780041344080",
         ],
     },
     Fixture {
-        name: 'depth_0_0',
+        name: "depth_0_0",
         kind: Kind::Complete,
-        data: '000001780041220080',
+        data: "000001780041220080",
         extradata: None,
         expect: Snap {
             key_frame: 0,
@@ -417,13 +417,13 @@ const FIXTURES: &[Fixture] = &[
             level: -99,
         },
         packets: &[
-            '000001780041220080',
+            "000001780041220080",
         ],
     },
     Fixture {
-        name: 'depth_0_1',
+        name: "depth_0_1",
         kind: Kind::Complete,
-        data: '000001780041224080',
+        data: "000001780041224080",
         extradata: None,
         expect: Snap {
             key_frame: 0,
@@ -436,13 +436,13 @@ const FIXTURES: &[Fixture] = &[
             level: -99,
         },
         packets: &[
-            '000001780041224080',
+            "000001780041224080",
         ],
     },
     Fixture {
-        name: 'depth_0_2',
+        name: "depth_0_2",
         kind: Kind::Complete,
-        data: '000001780041228080',
+        data: "000001780041228080",
         extradata: None,
         expect: Snap {
             key_frame: 0,
@@ -455,13 +455,13 @@ const FIXTURES: &[Fixture] = &[
             level: -99,
         },
         packets: &[
-            '000001780041228080',
+            "000001780041228080",
         ],
     },
     Fixture {
-        name: 'depth_0_3',
+        name: "depth_0_3",
         kind: Kind::Complete,
-        data: '00000178004122c080',
+        data: "00000178004122c080",
         extradata: None,
         expect: Snap {
             key_frame: 0,
@@ -474,13 +474,13 @@ const FIXTURES: &[Fixture] = &[
             level: -99,
         },
         packets: &[
-            '00000178004122c080',
+            "00000178004122c080",
         ],
     },
     Fixture {
-        name: 'depth_1_0',
+        name: "depth_1_0",
         kind: Kind::Complete,
-        data: '000001780041220480',
+        data: "000001780041220480",
         extradata: None,
         expect: Snap {
             key_frame: 0,
@@ -493,13 +493,13 @@ const FIXTURES: &[Fixture] = &[
             level: -99,
         },
         packets: &[
-            '000001780041220480',
+            "000001780041220480",
         ],
     },
     Fixture {
-        name: 'depth_1_1',
+        name: "depth_1_1",
         kind: Kind::Complete,
-        data: '000001780041224480',
+        data: "000001780041224480",
         extradata: None,
         expect: Snap {
             key_frame: 0,
@@ -512,13 +512,13 @@ const FIXTURES: &[Fixture] = &[
             level: -99,
         },
         packets: &[
-            '000001780041224480',
+            "000001780041224480",
         ],
     },
     Fixture {
-        name: 'depth_1_2',
+        name: "depth_1_2",
         kind: Kind::Complete,
-        data: '000001780041228480',
+        data: "000001780041228480",
         extradata: None,
         expect: Snap {
             key_frame: 0,
@@ -531,13 +531,13 @@ const FIXTURES: &[Fixture] = &[
             level: -99,
         },
         packets: &[
-            '000001780041228480',
+            "000001780041228480",
         ],
     },
     Fixture {
-        name: 'depth_1_3',
+        name: "depth_1_3",
         kind: Kind::Complete,
-        data: '00000178004122c480',
+        data: "00000178004122c480",
         extradata: None,
         expect: Snap {
             key_frame: 0,
@@ -550,13 +550,13 @@ const FIXTURES: &[Fixture] = &[
             level: -99,
         },
         packets: &[
-            '00000178004122c480',
+            "00000178004122c480",
         ],
     },
     Fixture {
-        name: 'depth_2_0',
+        name: "depth_2_0",
         kind: Kind::Complete,
-        data: '000001780041220880',
+        data: "000001780041220880",
         extradata: None,
         expect: Snap {
             key_frame: 0,
@@ -569,13 +569,13 @@ const FIXTURES: &[Fixture] = &[
             level: -99,
         },
         packets: &[
-            '000001780041220880',
+            "000001780041220880",
         ],
     },
     Fixture {
-        name: 'depth_2_1',
+        name: "depth_2_1",
         kind: Kind::Complete,
-        data: '000001780041224880',
+        data: "000001780041224880",
         extradata: None,
         expect: Snap {
             key_frame: 0,
@@ -588,13 +588,13 @@ const FIXTURES: &[Fixture] = &[
             level: -99,
         },
         packets: &[
-            '000001780041224880',
+            "000001780041224880",
         ],
     },
     Fixture {
-        name: 'depth_2_2',
+        name: "depth_2_2",
         kind: Kind::Complete,
-        data: '000001780041228880',
+        data: "000001780041228880",
         extradata: None,
         expect: Snap {
             key_frame: 0,
@@ -607,13 +607,13 @@ const FIXTURES: &[Fixture] = &[
             level: -99,
         },
         packets: &[
-            '000001780041228880',
+            "000001780041228880",
         ],
     },
     Fixture {
-        name: 'depth_2_3',
+        name: "depth_2_3",
         kind: Kind::Complete,
-        data: '00000178004122c880',
+        data: "00000178004122c880",
         extradata: None,
         expect: Snap {
             key_frame: 0,
@@ -626,13 +626,13 @@ const FIXTURES: &[Fixture] = &[
             level: -99,
         },
         packets: &[
-            '00000178004122c880',
+            "00000178004122c880",
         ],
     },
     Fixture {
-        name: 'depth_3_0',
+        name: "depth_3_0",
         kind: Kind::Complete,
-        data: '000001780041220c80',
+        data: "000001780041220c80",
         extradata: None,
         expect: Snap {
             key_frame: 0,
@@ -645,13 +645,13 @@ const FIXTURES: &[Fixture] = &[
             level: -99,
         },
         packets: &[
-            '000001780041220c80',
+            "000001780041220c80",
         ],
     },
     Fixture {
-        name: 'depth_3_1',
+        name: "depth_3_1",
         kind: Kind::Complete,
-        data: '000001780041224c80',
+        data: "000001780041224c80",
         extradata: None,
         expect: Snap {
             key_frame: 0,
@@ -664,13 +664,13 @@ const FIXTURES: &[Fixture] = &[
             level: -99,
         },
         packets: &[
-            '000001780041224c80',
+            "000001780041224c80",
         ],
     },
     Fixture {
-        name: 'depth_3_2',
+        name: "depth_3_2",
         kind: Kind::Complete,
-        data: '000001780041228c80',
+        data: "000001780041228c80",
         extradata: None,
         expect: Snap {
             key_frame: 0,
@@ -683,13 +683,13 @@ const FIXTURES: &[Fixture] = &[
             level: -99,
         },
         packets: &[
-            '000001780041228c80',
+            "000001780041228c80",
         ],
     },
     Fixture {
-        name: 'depth_3_3',
+        name: "depth_3_3",
         kind: Kind::Complete,
-        data: '00000178004122cc80',
+        data: "00000178004122cc80",
         extradata: None,
         expect: Snap {
             key_frame: 0,
@@ -702,13 +702,13 @@ const FIXTURES: &[Fixture] = &[
             level: -99,
         },
         packets: &[
-            '00000178004122cc80',
+            "00000178004122cc80",
         ],
     },
     Fixture {
-        name: 'res_0',
+        name: "res_0",
         kind: Kind::Complete,
-        data: '000001780041004080',
+        data: "000001780041004080",
         extradata: None,
         expect: Snap {
             key_frame: 0,
@@ -721,13 +721,13 @@ const FIXTURES: &[Fixture] = &[
             level: -99,
         },
         packets: &[
-            '000001780041004080',
+            "000001780041004080",
         ],
     },
     Fixture {
-        name: 'res_1',
+        name: "res_1",
         kind: Kind::Complete,
-        data: '000001780041024080',
+        data: "000001780041024080",
         extradata: None,
         expect: Snap {
             key_frame: 0,
@@ -740,13 +740,13 @@ const FIXTURES: &[Fixture] = &[
             level: -99,
         },
         packets: &[
-            '000001780041024080',
+            "000001780041024080",
         ],
     },
     Fixture {
-        name: 'res_2',
+        name: "res_2",
         kind: Kind::Complete,
-        data: '000001780041044080',
+        data: "000001780041044080",
         extradata: None,
         expect: Snap {
             key_frame: 0,
@@ -759,13 +759,13 @@ const FIXTURES: &[Fixture] = &[
             level: -99,
         },
         packets: &[
-            '000001780041044080',
+            "000001780041044080",
         ],
     },
     Fixture {
-        name: 'res_3',
+        name: "res_3",
         kind: Kind::Complete,
-        data: '000001780041064080',
+        data: "000001780041064080",
         extradata: None,
         expect: Snap {
             key_frame: 0,
@@ -778,13 +778,13 @@ const FIXTURES: &[Fixture] = &[
             level: -99,
         },
         packets: &[
-            '000001780041064080',
+            "000001780041064080",
         ],
     },
     Fixture {
-        name: 'res_4',
+        name: "res_4",
         kind: Kind::Complete,
-        data: '000001780041084080',
+        data: "000001780041084080",
         extradata: None,
         expect: Snap {
             key_frame: 0,
@@ -797,13 +797,13 @@ const FIXTURES: &[Fixture] = &[
             level: -99,
         },
         packets: &[
-            '000001780041084080',
+            "000001780041084080",
         ],
     },
     Fixture {
-        name: 'res_5',
+        name: "res_5",
         kind: Kind::Complete,
-        data: '0000017800410a4080',
+        data: "0000017800410a4080",
         extradata: None,
         expect: Snap {
             key_frame: 0,
@@ -816,13 +816,13 @@ const FIXTURES: &[Fixture] = &[
             level: -99,
         },
         packets: &[
-            '0000017800410a4080',
+            "0000017800410a4080",
         ],
     },
     Fixture {
-        name: 'res_6',
+        name: "res_6",
         kind: Kind::Complete,
-        data: '0000017800410c4080',
+        data: "0000017800410c4080",
         extradata: None,
         expect: Snap {
             key_frame: 0,
@@ -835,13 +835,13 @@ const FIXTURES: &[Fixture] = &[
             level: -99,
         },
         packets: &[
-            '0000017800410c4080',
+            "0000017800410c4080",
         ],
     },
     Fixture {
-        name: 'res_7',
+        name: "res_7",
         kind: Kind::Complete,
-        data: '0000017800410e4080',
+        data: "0000017800410e4080",
         extradata: None,
         expect: Snap {
             key_frame: 0,
@@ -854,13 +854,13 @@ const FIXTURES: &[Fixture] = &[
             level: -99,
         },
         packets: &[
-            '0000017800410e4080',
+            "0000017800410e4080",
         ],
     },
     Fixture {
-        name: 'res_8',
+        name: "res_8",
         kind: Kind::Complete,
-        data: '000001780041104080',
+        data: "000001780041104080",
         extradata: None,
         expect: Snap {
             key_frame: 0,
@@ -873,13 +873,13 @@ const FIXTURES: &[Fixture] = &[
             level: -99,
         },
         packets: &[
-            '000001780041104080',
+            "000001780041104080",
         ],
     },
     Fixture {
-        name: 'res_9',
+        name: "res_9",
         kind: Kind::Complete,
-        data: '000001780041124080',
+        data: "000001780041124080",
         extradata: None,
         expect: Snap {
             key_frame: 0,
@@ -892,13 +892,13 @@ const FIXTURES: &[Fixture] = &[
             level: -99,
         },
         packets: &[
-            '000001780041124080',
+            "000001780041124080",
         ],
     },
     Fixture {
-        name: 'res_10',
+        name: "res_10",
         kind: Kind::Complete,
-        data: '000001780041144080',
+        data: "000001780041144080",
         extradata: None,
         expect: Snap {
             key_frame: 0,
@@ -911,13 +911,13 @@ const FIXTURES: &[Fixture] = &[
             level: -99,
         },
         packets: &[
-            '000001780041144080',
+            "000001780041144080",
         ],
     },
     Fixture {
-        name: 'res_11',
+        name: "res_11",
         kind: Kind::Complete,
-        data: '000001780041164080',
+        data: "000001780041164080",
         extradata: None,
         expect: Snap {
             key_frame: 0,
@@ -930,13 +930,13 @@ const FIXTURES: &[Fixture] = &[
             level: -99,
         },
         packets: &[
-            '000001780041164080',
+            "000001780041164080",
         ],
     },
     Fixture {
-        name: 'res_12',
+        name: "res_12",
         kind: Kind::Complete,
-        data: '000001780041184080',
+        data: "000001780041184080",
         extradata: None,
         expect: Snap {
             key_frame: 0,
@@ -949,13 +949,13 @@ const FIXTURES: &[Fixture] = &[
             level: -99,
         },
         packets: &[
-            '000001780041184080',
+            "000001780041184080",
         ],
     },
     Fixture {
-        name: 'res_13',
+        name: "res_13",
         kind: Kind::Complete,
-        data: '0000017800411a4080',
+        data: "0000017800411a4080",
         extradata: None,
         expect: Snap {
             key_frame: 0,
@@ -968,13 +968,13 @@ const FIXTURES: &[Fixture] = &[
             level: -99,
         },
         packets: &[
-            '0000017800411a4080',
+            "0000017800411a4080",
         ],
     },
     Fixture {
-        name: 'res_14',
+        name: "res_14",
         kind: Kind::Complete,
-        data: '0000017800411c4080',
+        data: "0000017800411c4080",
         extradata: None,
         expect: Snap {
             key_frame: 0,
@@ -987,13 +987,13 @@ const FIXTURES: &[Fixture] = &[
             level: -99,
         },
         packets: &[
-            '0000017800411c4080',
+            "0000017800411c4080",
         ],
     },
     Fixture {
-        name: 'res_15',
+        name: "res_15",
         kind: Kind::Complete,
-        data: '0000017800411e4080',
+        data: "0000017800411e4080",
         extradata: None,
         expect: Snap {
             key_frame: 0,
@@ -1006,13 +1006,13 @@ const FIXTURES: &[Fixture] = &[
             level: -99,
         },
         packets: &[
-            '0000017800411e4080',
+            "0000017800411e4080",
         ],
     },
     Fixture {
-        name: 'res_16',
+        name: "res_16",
         kind: Kind::Complete,
-        data: '000001780041204080',
+        data: "000001780041204080",
         extradata: None,
         expect: Snap {
             key_frame: 0,
@@ -1025,13 +1025,13 @@ const FIXTURES: &[Fixture] = &[
             level: -99,
         },
         packets: &[
-            '000001780041204080',
+            "000001780041204080",
         ],
     },
     Fixture {
-        name: 'res_17',
+        name: "res_17",
         kind: Kind::Complete,
-        data: '000001780041224080',
+        data: "000001780041224080",
         extradata: None,
         expect: Snap {
             key_frame: 0,
@@ -1044,13 +1044,13 @@ const FIXTURES: &[Fixture] = &[
             level: -99,
         },
         packets: &[
-            '000001780041224080',
+            "000001780041224080",
         ],
     },
     Fixture {
-        name: 'res_18',
+        name: "res_18",
         kind: Kind::Complete,
-        data: '000001780041244080',
+        data: "000001780041244080",
         extradata: None,
         expect: Snap {
             key_frame: 0,
@@ -1063,13 +1063,13 @@ const FIXTURES: &[Fixture] = &[
             level: -99,
         },
         packets: &[
-            '000001780041244080',
+            "000001780041244080",
         ],
     },
     Fixture {
-        name: 'res_19',
+        name: "res_19",
         kind: Kind::Complete,
-        data: '000001780041264080',
+        data: "000001780041264080",
         extradata: None,
         expect: Snap {
             key_frame: 0,
@@ -1082,13 +1082,13 @@ const FIXTURES: &[Fixture] = &[
             level: -99,
         },
         packets: &[
-            '000001780041264080',
+            "000001780041264080",
         ],
     },
     Fixture {
-        name: 'res_20',
+        name: "res_20",
         kind: Kind::Complete,
-        data: '000001780041284080',
+        data: "000001780041284080",
         extradata: None,
         expect: Snap {
             key_frame: 0,
@@ -1101,13 +1101,13 @@ const FIXTURES: &[Fixture] = &[
             level: -99,
         },
         packets: &[
-            '000001780041284080',
+            "000001780041284080",
         ],
     },
     Fixture {
-        name: 'res_21',
+        name: "res_21",
         kind: Kind::Complete,
-        data: '0000017800412a4080',
+        data: "0000017800412a4080",
         extradata: None,
         expect: Snap {
             key_frame: 0,
@@ -1120,13 +1120,13 @@ const FIXTURES: &[Fixture] = &[
             level: -99,
         },
         packets: &[
-            '0000017800412a4080',
+            "0000017800412a4080",
         ],
     },
     Fixture {
-        name: 'res_22',
+        name: "res_22",
         kind: Kind::Complete,
-        data: '0000017800412c4080',
+        data: "0000017800412c4080",
         extradata: None,
         expect: Snap {
             key_frame: 0,
@@ -1139,13 +1139,13 @@ const FIXTURES: &[Fixture] = &[
             level: -99,
         },
         packets: &[
-            '0000017800412c4080',
+            "0000017800412c4080",
         ],
     },
     Fixture {
-        name: 'res_23',
+        name: "res_23",
         kind: Kind::Complete,
-        data: '0000017800412e4080',
+        data: "0000017800412e4080",
         extradata: None,
         expect: Snap {
             key_frame: 0,
@@ -1158,13 +1158,13 @@ const FIXTURES: &[Fixture] = &[
             level: -99,
         },
         packets: &[
-            '0000017800412e4080',
+            "0000017800412e4080",
         ],
     },
     Fixture {
-        name: 'res_24',
+        name: "res_24",
         kind: Kind::Complete,
-        data: '000001780041304080',
+        data: "000001780041304080",
         extradata: None,
         expect: Snap {
             key_frame: 0,
@@ -1177,13 +1177,13 @@ const FIXTURES: &[Fixture] = &[
             level: -99,
         },
         packets: &[
-            '000001780041304080',
+            "000001780041304080",
         ],
     },
     Fixture {
-        name: 'res_25',
+        name: "res_25",
         kind: Kind::Complete,
-        data: '000001780041324080',
+        data: "000001780041324080",
         extradata: None,
         expect: Snap {
             key_frame: 0,
@@ -1196,13 +1196,13 @@ const FIXTURES: &[Fixture] = &[
             level: -99,
         },
         packets: &[
-            '000001780041324080',
+            "000001780041324080",
         ],
     },
     Fixture {
-        name: 'res_26',
+        name: "res_26",
         kind: Kind::Complete,
-        data: '000001780041344080',
+        data: "000001780041344080",
         extradata: None,
         expect: Snap {
             key_frame: 0,
@@ -1215,13 +1215,13 @@ const FIXTURES: &[Fixture] = &[
             level: -99,
         },
         packets: &[
-            '000001780041344080',
+            "000001780041344080",
         ],
     },
     Fixture {
-        name: 'res_27',
+        name: "res_27",
         kind: Kind::Complete,
-        data: '000001780041364080',
+        data: "000001780041364080",
         extradata: None,
         expect: Snap {
             key_frame: 0,
@@ -1234,13 +1234,13 @@ const FIXTURES: &[Fixture] = &[
             level: -99,
         },
         packets: &[
-            '000001780041364080',
+            "000001780041364080",
         ],
     },
     Fixture {
-        name: 'res_28',
+        name: "res_28",
         kind: Kind::Complete,
-        data: '000001780041384080',
+        data: "000001780041384080",
         extradata: None,
         expect: Snap {
             key_frame: 0,
@@ -1253,13 +1253,13 @@ const FIXTURES: &[Fixture] = &[
             level: -99,
         },
         packets: &[
-            '000001780041384080',
+            "000001780041384080",
         ],
     },
     Fixture {
-        name: 'res_29',
+        name: "res_29",
         kind: Kind::Complete,
-        data: '0000017800413a4080',
+        data: "0000017800413a4080",
         extradata: None,
         expect: Snap {
             key_frame: 0,
@@ -1272,13 +1272,13 @@ const FIXTURES: &[Fixture] = &[
             level: -99,
         },
         packets: &[
-            '0000017800413a4080',
+            "0000017800413a4080",
         ],
     },
     Fixture {
-        name: 'res_30',
+        name: "res_30",
         kind: Kind::Complete,
-        data: '0000017800413c4080',
+        data: "0000017800413c4080",
         extradata: None,
         expect: Snap {
             key_frame: 0,
@@ -1291,13 +1291,13 @@ const FIXTURES: &[Fixture] = &[
             level: -99,
         },
         packets: &[
-            '0000017800413c4080',
+            "0000017800413c4080",
         ],
     },
     Fixture {
-        name: 'res_31',
+        name: "res_31",
         kind: Kind::Complete,
-        data: '0000017800413e4080',
+        data: "0000017800413e4080",
         extradata: None,
         expect: Snap {
             key_frame: 0,
@@ -1310,13 +1310,13 @@ const FIXTURES: &[Fixture] = &[
             level: -99,
         },
         packets: &[
-            '0000017800413e4080',
+            "0000017800413e4080",
         ],
     },
     Fixture {
-        name: 'res_32',
+        name: "res_32",
         kind: Kind::Complete,
-        data: '000001780041404080',
+        data: "000001780041404080",
         extradata: None,
         expect: Snap {
             key_frame: 0,
@@ -1329,13 +1329,13 @@ const FIXTURES: &[Fixture] = &[
             level: -99,
         },
         packets: &[
-            '000001780041404080',
+            "000001780041404080",
         ],
     },
     Fixture {
-        name: 'res_33',
+        name: "res_33",
         kind: Kind::Complete,
-        data: '000001780041424080',
+        data: "000001780041424080",
         extradata: None,
         expect: Snap {
             key_frame: 0,
@@ -1348,13 +1348,13 @@ const FIXTURES: &[Fixture] = &[
             level: -99,
         },
         packets: &[
-            '000001780041424080',
+            "000001780041424080",
         ],
     },
     Fixture {
-        name: 'res_34',
+        name: "res_34",
         kind: Kind::Complete,
-        data: '000001780041444080',
+        data: "000001780041444080",
         extradata: None,
         expect: Snap {
             key_frame: 0,
@@ -1367,13 +1367,13 @@ const FIXTURES: &[Fixture] = &[
             level: -99,
         },
         packets: &[
-            '000001780041444080',
+            "000001780041444080",
         ],
     },
     Fixture {
-        name: 'res_35',
+        name: "res_35",
         kind: Kind::Complete,
-        data: '000001780041464080',
+        data: "000001780041464080",
         extradata: None,
         expect: Snap {
             key_frame: 0,
@@ -1386,13 +1386,13 @@ const FIXTURES: &[Fixture] = &[
             level: -99,
         },
         packets: &[
-            '000001780041464080',
+            "000001780041464080",
         ],
     },
     Fixture {
-        name: 'res_36',
+        name: "res_36",
         kind: Kind::Complete,
-        data: '000001780041484080',
+        data: "000001780041484080",
         extradata: None,
         expect: Snap {
             key_frame: 0,
@@ -1405,13 +1405,13 @@ const FIXTURES: &[Fixture] = &[
             level: -99,
         },
         packets: &[
-            '000001780041484080',
+            "000001780041484080",
         ],
     },
     Fixture {
-        name: 'res_37',
+        name: "res_37",
         kind: Kind::Complete,
-        data: '0000017800414a4080',
+        data: "0000017800414a4080",
         extradata: None,
         expect: Snap {
             key_frame: 0,
@@ -1424,13 +1424,13 @@ const FIXTURES: &[Fixture] = &[
             level: -99,
         },
         packets: &[
-            '0000017800414a4080',
+            "0000017800414a4080",
         ],
     },
     Fixture {
-        name: 'res_38',
+        name: "res_38",
         kind: Kind::Complete,
-        data: '0000017800414c4080',
+        data: "0000017800414c4080",
         extradata: None,
         expect: Snap {
             key_frame: 0,
@@ -1443,13 +1443,13 @@ const FIXTURES: &[Fixture] = &[
             level: -99,
         },
         packets: &[
-            '0000017800414c4080',
+            "0000017800414c4080",
         ],
     },
     Fixture {
-        name: 'res_39',
+        name: "res_39",
         kind: Kind::Complete,
-        data: '0000017800414e4080',
+        data: "0000017800414e4080",
         extradata: None,
         expect: Snap {
             key_frame: 0,
@@ -1462,13 +1462,13 @@ const FIXTURES: &[Fixture] = &[
             level: -99,
         },
         packets: &[
-            '0000017800414e4080',
+            "0000017800414e4080",
         ],
     },
     Fixture {
-        name: 'res_40',
+        name: "res_40",
         kind: Kind::Complete,
-        data: '000001780041504080',
+        data: "000001780041504080",
         extradata: None,
         expect: Snap {
             key_frame: 0,
@@ -1481,13 +1481,13 @@ const FIXTURES: &[Fixture] = &[
             level: -99,
         },
         packets: &[
-            '000001780041504080',
+            "000001780041504080",
         ],
     },
     Fixture {
-        name: 'res_41',
+        name: "res_41",
         kind: Kind::Complete,
-        data: '000001780041524080',
+        data: "000001780041524080",
         extradata: None,
         expect: Snap {
             key_frame: 0,
@@ -1500,13 +1500,13 @@ const FIXTURES: &[Fixture] = &[
             level: -99,
         },
         packets: &[
-            '000001780041524080',
+            "000001780041524080",
         ],
     },
     Fixture {
-        name: 'res_42',
+        name: "res_42",
         kind: Kind::Complete,
-        data: '000001780041544080',
+        data: "000001780041544080",
         extradata: None,
         expect: Snap {
             key_frame: 0,
@@ -1519,13 +1519,13 @@ const FIXTURES: &[Fixture] = &[
             level: -99,
         },
         packets: &[
-            '000001780041544080',
+            "000001780041544080",
         ],
     },
     Fixture {
-        name: 'res_43',
+        name: "res_43",
         kind: Kind::Complete,
-        data: '000001780041564080',
+        data: "000001780041564080",
         extradata: None,
         expect: Snap {
             key_frame: 0,
@@ -1538,13 +1538,13 @@ const FIXTURES: &[Fixture] = &[
             level: -99,
         },
         packets: &[
-            '000001780041564080',
+            "000001780041564080",
         ],
     },
     Fixture {
-        name: 'res_44',
+        name: "res_44",
         kind: Kind::Complete,
-        data: '000001780041584080',
+        data: "000001780041584080",
         extradata: None,
         expect: Snap {
             key_frame: 0,
@@ -1557,13 +1557,13 @@ const FIXTURES: &[Fixture] = &[
             level: -99,
         },
         packets: &[
-            '000001780041584080',
+            "000001780041584080",
         ],
     },
     Fixture {
-        name: 'res_45',
+        name: "res_45",
         kind: Kind::Complete,
-        data: '0000017800415a4080',
+        data: "0000017800415a4080",
         extradata: None,
         expect: Snap {
             key_frame: 0,
@@ -1576,13 +1576,13 @@ const FIXTURES: &[Fixture] = &[
             level: -99,
         },
         packets: &[
-            '0000017800415a4080',
+            "0000017800415a4080",
         ],
     },
     Fixture {
-        name: 'res_46',
+        name: "res_46",
         kind: Kind::Complete,
-        data: '0000017800415c4080',
+        data: "0000017800415c4080",
         extradata: None,
         expect: Snap {
             key_frame: 0,
@@ -1595,13 +1595,13 @@ const FIXTURES: &[Fixture] = &[
             level: -99,
         },
         packets: &[
-            '0000017800415c4080',
+            "0000017800415c4080",
         ],
     },
     Fixture {
-        name: 'res_47',
+        name: "res_47",
         kind: Kind::Complete,
-        data: '0000017800415e4080',
+        data: "0000017800415e4080",
         extradata: None,
         expect: Snap {
             key_frame: 0,
@@ -1614,13 +1614,13 @@ const FIXTURES: &[Fixture] = &[
             level: -99,
         },
         packets: &[
-            '0000017800415e4080',
+            "0000017800415e4080",
         ],
     },
     Fixture {
-        name: 'res_48',
+        name: "res_48",
         kind: Kind::Complete,
-        data: '000001780041604080',
+        data: "000001780041604080",
         extradata: None,
         expect: Snap {
             key_frame: 0,
@@ -1633,13 +1633,13 @@ const FIXTURES: &[Fixture] = &[
             level: -99,
         },
         packets: &[
-            '000001780041604080',
+            "000001780041604080",
         ],
     },
     Fixture {
-        name: 'res_49',
+        name: "res_49",
         kind: Kind::Complete,
-        data: '000001780041624080',
+        data: "000001780041624080",
         extradata: None,
         expect: Snap {
             key_frame: 0,
@@ -1652,13 +1652,13 @@ const FIXTURES: &[Fixture] = &[
             level: -99,
         },
         packets: &[
-            '000001780041624080',
+            "000001780041624080",
         ],
     },
     Fixture {
-        name: 'res_50',
+        name: "res_50",
         kind: Kind::Complete,
-        data: '000001780041644080',
+        data: "000001780041644080",
         extradata: None,
         expect: Snap {
             key_frame: 0,
@@ -1671,13 +1671,13 @@ const FIXTURES: &[Fixture] = &[
             level: -99,
         },
         packets: &[
-            '000001780041644080',
+            "000001780041644080",
         ],
     },
     Fixture {
-        name: 'res_51',
+        name: "res_51",
         kind: Kind::Complete,
-        data: '000001780041664080',
+        data: "000001780041664080",
         extradata: None,
         expect: Snap {
             key_frame: 0,
@@ -1690,13 +1690,13 @@ const FIXTURES: &[Fixture] = &[
             level: -99,
         },
         packets: &[
-            '000001780041664080',
+            "000001780041664080",
         ],
     },
     Fixture {
-        name: 'res_52',
+        name: "res_52",
         kind: Kind::Complete,
-        data: '000001780041684080',
+        data: "000001780041684080",
         extradata: None,
         expect: Snap {
             key_frame: 0,
@@ -1709,13 +1709,13 @@ const FIXTURES: &[Fixture] = &[
             level: -99,
         },
         packets: &[
-            '000001780041684080',
+            "000001780041684080",
         ],
     },
     Fixture {
-        name: 'res_53',
+        name: "res_53",
         kind: Kind::Complete,
-        data: '0000017800416a4080',
+        data: "0000017800416a4080",
         extradata: None,
         expect: Snap {
             key_frame: 0,
@@ -1728,13 +1728,13 @@ const FIXTURES: &[Fixture] = &[
             level: -99,
         },
         packets: &[
-            '0000017800416a4080',
+            "0000017800416a4080",
         ],
     },
     Fixture {
-        name: 'res_54',
+        name: "res_54",
         kind: Kind::Complete,
-        data: '0000017800416c4080',
+        data: "0000017800416c4080",
         extradata: None,
         expect: Snap {
             key_frame: 0,
@@ -1747,13 +1747,13 @@ const FIXTURES: &[Fixture] = &[
             level: -99,
         },
         packets: &[
-            '0000017800416c4080',
+            "0000017800416c4080",
         ],
     },
     Fixture {
-        name: 'res_55',
+        name: "res_55",
         kind: Kind::Complete,
-        data: '0000017800416e4080',
+        data: "0000017800416e4080",
         extradata: None,
         expect: Snap {
             key_frame: 0,
@@ -1766,13 +1766,13 @@ const FIXTURES: &[Fixture] = &[
             level: -99,
         },
         packets: &[
-            '0000017800416e4080',
+            "0000017800416e4080",
         ],
     },
     Fixture {
-        name: 'res_56',
+        name: "res_56",
         kind: Kind::Complete,
-        data: '000001780041704080',
+        data: "000001780041704080",
         extradata: None,
         expect: Snap {
             key_frame: 0,
@@ -1785,13 +1785,13 @@ const FIXTURES: &[Fixture] = &[
             level: -99,
         },
         packets: &[
-            '000001780041704080',
+            "000001780041704080",
         ],
     },
     Fixture {
-        name: 'res_57',
+        name: "res_57",
         kind: Kind::Complete,
-        data: '000001780041724080',
+        data: "000001780041724080",
         extradata: None,
         expect: Snap {
             key_frame: 0,
@@ -1804,13 +1804,13 @@ const FIXTURES: &[Fixture] = &[
             level: -99,
         },
         packets: &[
-            '000001780041724080',
+            "000001780041724080",
         ],
     },
     Fixture {
-        name: 'res_58',
+        name: "res_58",
         kind: Kind::Complete,
-        data: '000001780041744080',
+        data: "000001780041744080",
         extradata: None,
         expect: Snap {
             key_frame: 0,
@@ -1823,13 +1823,13 @@ const FIXTURES: &[Fixture] = &[
             level: -99,
         },
         packets: &[
-            '000001780041744080',
+            "000001780041744080",
         ],
     },
     Fixture {
-        name: 'res_59',
+        name: "res_59",
         kind: Kind::Complete,
-        data: '000001780041764080',
+        data: "000001780041764080",
         extradata: None,
         expect: Snap {
             key_frame: 0,
@@ -1842,13 +1842,13 @@ const FIXTURES: &[Fixture] = &[
             level: -99,
         },
         packets: &[
-            '000001780041764080',
+            "000001780041764080",
         ],
     },
     Fixture {
-        name: 'res_60',
+        name: "res_60",
         kind: Kind::Complete,
-        data: '000001780041784080',
+        data: "000001780041784080",
         extradata: None,
         expect: Snap {
             key_frame: 0,
@@ -1861,13 +1861,13 @@ const FIXTURES: &[Fixture] = &[
             level: -99,
         },
         packets: &[
-            '000001780041784080',
+            "000001780041784080",
         ],
     },
     Fixture {
-        name: 'res_61',
+        name: "res_61",
         kind: Kind::Complete,
-        data: '0000017800417a4080',
+        data: "0000017800417a4080",
         extradata: None,
         expect: Snap {
             key_frame: 0,
@@ -1880,13 +1880,13 @@ const FIXTURES: &[Fixture] = &[
             level: -99,
         },
         packets: &[
-            '0000017800417a4080',
+            "0000017800417a4080",
         ],
     },
     Fixture {
-        name: 'res_62',
+        name: "res_62",
         kind: Kind::Complete,
-        data: '0000017800417c4080',
+        data: "0000017800417c4080",
         extradata: None,
         expect: Snap {
             key_frame: 0,
@@ -1899,13 +1899,13 @@ const FIXTURES: &[Fixture] = &[
             level: -99,
         },
         packets: &[
-            '0000017800417c4080',
+            "0000017800417c4080",
         ],
     },
     Fixture {
-        name: 'custom_dims',
+        name: "custom_dims",
         kind: Kind::Complete,
-        data: '0000017800e1087e40000004d2023780',
+        data: "0000017800e1087e40000004d2023780",
         extradata: None,
         expect: Snap {
             key_frame: 0,
@@ -1918,13 +1918,13 @@ const FIXTURES: &[Fixture] = &[
             level: -99,
         },
         packets: &[
-            '0000017800e1087e40000004d2023780',
+            "0000017800e1087e40000004d2023780",
         ],
     },
     Fixture {
-        name: 'custom_all_skips',
+        name: "custom_all_skips",
         kind: Kind::Complete,
-        data: '0000017800e118fece2430aabbccccccccccccccccddeeeeeeeeff10e1036c80',
+        data: "0000017800e118fece2430aabbccccccccccccccccddeeeeeeeeff10e1036c80",
         extradata: None,
         expect: Snap {
             key_frame: 0,
@@ -1937,13 +1937,13 @@ const FIXTURES: &[Fixture] = &[
             level: -99,
         },
         packets: &[
-            '0000017800e118fece2430aabbccccccccccccccccddeeeeeeeeff10e1036c80',
+            "0000017800e118fece2430aabbccccccccccccccccddeeeeeeeeff10e1036c80",
         ],
     },
     Fixture {
-        name: 'multi_block',
+        name: "multi_block",
         kind: Kind::Complete,
-        data: '0000017a00203441224080',
+        data: "0000017a00203441224080",
         extradata: None,
         expect: Snap {
             key_frame: 1,
@@ -1956,14 +1956,14 @@ const FIXTURES: &[Fixture] = &[
             level: 4,
         },
         packets: &[
-            '0000017a00203441224080',
+            "0000017a00203441224080",
         ],
     },
     Fixture {
-        name: 'lvcc',
+        name: "lvcc",
         kind: Kind::Complete,
-        data: '000000057a00201280',
-        extradata: Some('01000000c0'),
+        data: "000000057a00201280",
+        extradata: Some("01000000c0"),
         expect: Snap {
             key_frame: 1,
             pict_type: 0,
@@ -1975,13 +1975,13 @@ const FIXTURES: &[Fixture] = &[
             level: 2,
         },
         packets: &[
-            '000000057a00201280',
+            "000000057a00201280",
         ],
     },
     Fixture {
-        name: 'payload_type_6',
+        name: "payload_type_6",
         kind: Kind::Complete,
-        data: '0000017a00c080',
+        data: "0000017a00c080",
         extradata: None,
         expect: Snap {
             key_frame: 1,
@@ -1994,13 +1994,13 @@ const FIXTURES: &[Fixture] = &[
             level: -99,
         },
         packets: &[
-            '0000017a00c080',
+            "0000017a00c080",
         ],
     },
     Fixture {
-        name: 'payload_type_7',
+        name: "payload_type_7",
         kind: Kind::Complete,
-        data: '0000017a00e00611223344556680',
+        data: "0000017a00e00611223344556680",
         extradata: None,
         expect: Snap {
             key_frame: 1,
@@ -2013,13 +2013,13 @@ const FIXTURES: &[Fixture] = &[
             level: 1,
         },
         packets: &[
-            '0000017a00e00611223344556680',
+            "0000017a00e00611223344556680",
         ],
     },
     Fixture {
-        name: 'emulation_prevention',
+        name: "emulation_prevention",
         kind: Kind::Complete,
-        data: '0000017a002056660000030080',
+        data: "0000017a002056660000030080",
         extradata: None,
         expect: Snap {
             key_frame: 1,
@@ -2032,13 +2032,13 @@ const FIXTURES: &[Fixture] = &[
             level: 6,
         },
         packets: &[
-            '0000017a002056660000030080',
+            "0000017a002056660000030080",
         ],
     },
     Fixture {
-        name: 'block_size_bounds',
+        name: "block_size_bounds",
         kind: Kind::Complete,
-        data: '0000017a00280080',
+        data: "0000017a00280080",
         extradata: None,
         expect: Snap {
             key_frame: 1,
@@ -2051,13 +2051,13 @@ const FIXTURES: &[Fixture] = &[
             level: -99,
         },
         packets: &[
-            '0000017a00280080',
+            "0000017a00280080",
         ],
     },
     Fixture {
-        name: 'two_frames',
+        name: "two_frames",
         kind: Kind::Stream,
-        data: '0000017a002012800000017a00201280',
+        data: "0000017a002012800000017a00201280",
         extradata: None,
         expect: Snap {
             key_frame: 1,
@@ -2070,16 +2070,17 @@ const FIXTURES: &[Fixture] = &[
             level: 2,
         },
         packets: &[
-            '0000017a00201280',
+            "0000017a00201280",
+            "0000017a00201280",
         ],
     },
     Fixture {
-        name: 'idr_non_idr',
+        name: "idr_non_idr",
         kind: Kind::Stream,
-        data: '0000017a0020118000000178002011800000017a00201180',
+        data: "0000017a0020118000000178002011800000017a00201180",
         extradata: None,
         expect: Snap {
-            key_frame: 0,
+            key_frame: 1,
             pict_type: 0,
             picture_structure: 0,
             width: 0,
@@ -2089,14 +2090,15 @@ const FIXTURES: &[Fixture] = &[
             level: 1,
         },
         packets: &[
-            '0000017a00201180',
-            '00000178002011800000017a002011800000017800201180',
+            "0000017a00201180",
+            "0000017800201180",
+            "0000017a00201180",
         ],
     },
     Fixture {
-        name: 'four_byte_start_code',
+        name: "four_byte_start_code",
         kind: Kind::Stream,
-        data: '000000017a00202380000000017a00202380',
+        data: "000000017a00202380000000017a00202380",
         extradata: None,
         expect: Snap {
             key_frame: 1,
@@ -2109,16 +2111,17 @@ const FIXTURES: &[Fixture] = &[
             level: 3,
         },
         packets: &[
-            '000000017a00202380',
+            "000000017a00202380",
+            "000000017a00202380",
         ],
     },
     Fixture {
-        name: 'garbage',
+        name: "garbage",
         kind: Kind::Stream,
-        data: '00bb7733efab6622de9a5611cd894501bc7834f0ac6723df9b5712ce8a4602bd7935f1ad6824e09c5813cf8b4703be7a36f2ae6925e19d5914d08c4804bf7b37f3af6a26e29e5a16d18d4905c17c38f4b06c27e39f5b17d28e4a06c27d39f5b16d28e4a05c18d38f4b07c37e3af6b26e29e5a15d19d4904c08c47f3bf7b36f2ae6a25e1ad5914d09c5803cf8b4702ce7a35f1bd7924e0ac6823df9b5712de8a4601cd8934f0bc7833efab6722ee9a5611dd994500cc8843ffbb7732feaa6621eda95510dc98540fcb87430eba7631fdb96520eca8642fdb97531eda86420dc98530fcb8743feba7632eea96521dd995410cc8844ffbb7733efaa6622de9a5511cd894500bc7834f0ab6723df9b5612ce8a4601bd7935f1ac6824e09c5813cf8b4703be7a36f2ae6925e19d5914d08c4804bf7b37f3af6a26e29e5a15d18d4905c07c38f4b06b27e39f5b16d28e4a06c17d39f5b16c28e4a05c17d38f4b07c27e3af6b26e29e5a15d19d4904c08c47f3bf7b36f2ae6a25e1ad5914d09c5803cf8b4702be7a35f1bd6924e0ac6813df9b5712ce8a4601cd7934f0bc7823efab6722de9a5611dd994500cc8843ffbb7732feaa6621eda95510dc98540fcb87430eba7631fdb96520eca8641fdb97531eca86420dc97530fcb8742feba7632eda96521dd985410cc8843ffbb7733efaa6622de9a5511cd894500bc7834f0ab6723df',
+        data: "00bb7733efab6622de9a5611cd894501bc7834f0ac6723df9b5712ce8a4602bd7935f1ad6824e09c5813cf8b4703be7a36f2ae6925e19d5914d08c4804bf7b37f3af6a26e29e5a16d18d4905c17c38f4b06c27e39f5b17d28e4a06c27d39f5b16d28e4a05c18d38f4b07c37e3af6b26e29e5a15d19d4904c08c47f3bf7b36f2ae6a25e1ad5914d09c5803cf8b4702ce7a35f1bd7924e0ac6823df9b5712de8a4601cd8934f0bc7833efab6722ee9a5611dd994500cc8843ffbb7732feaa6621eda95510dc98540fcb87430eba7631fdb96520eca8642fdb97531eda86420dc98530fcb8743feba7632eea96521dd995410cc8844ffbb7733efaa6622de9a5511cd894500bc7834f0ab6723df9b5612ce8a4601bd7935f1ac6824e09c5813cf8b4703be7a36f2ae6925e19d5914d08c4804bf7b37f3af6a26e29e5a15d18d4905c07c38f4b06b27e39f5b16d28e4a06c17d39f5b16c28e4a05c17d38f4b07c27e3af6b26e29e5a15d19d4904c08c47f3bf7b36f2ae6a25e1ad5914d09c5803cf8b4702be7a35f1bd6924e0ac6813df9b5712ce8a4601cd7934f0bc7823efab6722de9a5611dd994500cc8843ffbb7732feaa6621eda95510dc98540fcb87430eba7631fdb96520eca8641fdb97531eca86420dc97530fcb8742feba7632eda96521dd985410cc8843ffbb7733efaa6622de9a5511cd894500bc7834f0ab6723df",
         extradata: None,
         expect: Snap {
-            key_frame: -1,
+            key_frame: 0,
             pict_type: 0,
             picture_structure: 0,
             width: 0,
@@ -2128,6 +2131,7 @@ const FIXTURES: &[Fixture] = &[
             level: -99,
         },
         packets: &[
+            "00bb7733efab6622de9a5611cd894501bc7834f0ac6723df9b5712ce8a4602bd7935f1ad6824e09c5813cf8b4703be7a36f2ae6925e19d5914d08c4804bf7b37f3af6a26e29e5a16d18d4905c17c38f4b06c27e39f5b17d28e4a06c27d39f5b16d28e4a05c18d38f4b07c37e3af6b26e29e5a15d19d4904c08c47f3bf7b36f2ae6a25e1ad5914d09c5803cf8b4702ce7a35f1bd7924e0ac6823df9b5712de8a4601cd8934f0bc7833efab6722ee9a5611dd994500cc8843ffbb7732feaa6621eda95510dc98540fcb87430eba7631fdb96520eca8642fdb97531eda86420dc98530fcb8743feba7632eea96521dd995410cc8844ffbb7733efaa6622de9a5511cd894500bc7834f0ab6723df9b5612ce8a4601bd7935f1ac6824e09c5813cf8b4703be7a36f2ae6925e19d5914d08c4804bf7b37f3af6a26e29e5a15d18d4905c07c38f4b06b27e39f5b16d28e4a06c17d39f5b16c28e4a05c17d38f4b07c27e3af6b26e29e5a15d19d4904c08c47f3bf7b36f2ae6a25e1ad5914d09c5803cf8b4702be7a35f1bd6924e0ac6813df9b5712ce8a4601cd7934f0bc7823efab6722de9a5611dd994500cc8843ffbb7732feaa6621eda95510dc98540fcb87430eba7631fdb96520eca8641fdb97531eca86420dc97530fcb8742feba7632eda96521dd985410cc8843ffbb7733efaa6622de9a5511cd894500bc7834f0ab6723df",
         ],
     },
 ];
@@ -2258,11 +2262,19 @@ fn ffprobe_oracle() {
     let mut checked = 0;
     for fx in FIXTURES {
         // Skip fixtures that are not a single well-formed LCEVC elementary
-        // stream (garbage / malformed / LVCC length-prefixed).
+        // stream (garbage / malformed / LVCC length-prefixed), and
+        // `custom_all_skips`: it sets processed_planes_type_flag = 1, where
+        // the system liblcevc-dec reads only 4 bits for the conditional
+        // (planes_type) instead of the 8 bits (planes_type + reserved_zeros_4bit)
+        // mandated by ISO/IEC 23094-2:2021 Table 9 and implemented by
+        // FFmpeg's parser. ffprobe therefore reports a different width for
+        // that one synthetic stream; the parser's 8-bit skip is verified by
+        // the embedded fixture instead.
         if fx.name == "garbage"
             || fx.name == "payload_type_6"
             || fx.name == "block_size_bounds"
             || fx.name == "lvcc"
+            || fx.name == "custom_all_skips"
         {
             continue;
         }

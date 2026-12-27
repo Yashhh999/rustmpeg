@@ -1,0 +1,434 @@
+wlf c=0 step=1 stride=1 lim=0 fnv=9d8f9ad2088d0325 b0=9f722974 last=7443c66d
+wlf c=1 step=1 stride=1 lim=1 fnv=f170d242f8315a57 b0=aa1dbc06 last=06a07fd2
+wlf c=2 step=1 stride=1 lim=3 fnv=57a06e2c0737a303 b0=b9be5993 last=93fd3837
+wlf c=3 step=1 stride=1 lim=5 fnv=9de2e7780ef2c99b b0=bc77de2c last=2c5af19c
+wlf c=4 step=1 stride=16 lim=0 fnv=ee414f491d2bbb25 b0=d3167db8 last=03862da8
+wlf c=5 step=1 stride=16 lim=1 fnv=d7763855b33faba5 b0=dfbf1249 last=d1ef82f9
+wlf c=6 step=1 stride=16 lim=3 fnv=adf6e27aae81da69 b0=ea68a7da last=9a58d74a
+wlf c=7 step=1 stride=16 lim=5 fnv=351b7ad42074b0ed b0=f5113c6b last=6fc12c9b
+wlf c=8 step=1 stride=64 lim=0 fnv=c00b90930aa10b25 b0=07bad1fc last=c77a91bc
+wlf c=9 step=1 stride=64 lim=1 fnv=e72147f6ebebb3c5 b0=1563668d last=d323264d
+wlf c=10 step=1 stride=64 lim=3 fnv=9ceae4f1b896a0bd b0=1e0cfb1e last=deccbbde
+wlf c=11 step=1 stride=64 lim=5 fnv=ae893bc940a494d5 b0=33b590af last=e975506f
+wlf c=12 step=2 stride=1 lim=0 fnv=232bdfb893fe0b25 b0=3b5e2540 last=409f7229
+wlf c=13 step=2 stride=1 lim=1 fnv=1c893d3227a73bd9 b0=4809b9d0 last=d0fc2b8e
+wlf c=14 step=2 stride=1 lim=3 fnv=d7c25702440ad939 b0=5baa4c65 last=6559e4f3
+wlf c=15 step=2 stride=1 lim=5 fnv=18f50f58521d5501 b0=6c63dfee last=eeb69d58
+wlf c=16 step=2 stride=16 lim=0 fnv=585e86d447a38b25 b0=6f027984 last=9f722974
+wlf c=17 step=2 stride=16 lim=1 fnv=2abf2ff79189b1dd b0=7bab0e15 last=6ddb7ec5
+wlf c=18 step=2 stride=16 lim=3 fnv=d2eb1c6e84d03ec9 b0=8c54a3a6 last=3c44d316
+wlf c=19 step=2 stride=16 lim=5 fnv=da4837713baec4dd b0=9bfd3837 last=0bad2867
+wlf c=20 step=2 stride=64 lim=0 fnv=783215596bab4325 b0=a3a6cdc8 last=63668d88
+wlf c=21 step=2 stride=64 lim=1 fnv=978dd205774d85f5 b0=af4f6259 last=6f0f2219
+wlf c=22 step=2 stride=64 lim=3 fnv=6c3f7100d9c7203d b0=baf8f7ea last=80b8b7aa
+wlf c=23 step=2 stride=64 lim=5 fnv=e4ce122477b31d95 b0=cfa18c7b last=85614c3b
+wlf c=24 step=4 stride=1 lim=0 fnv=3f1cbe1cccf74325 b0=d74a210c last=0cfb1ee5
+wlf c=25 step=4 stride=1 lim=1 fnv=94411df27f7afd39 b0=e3f2b59c last=9c58d74a
+wlf c=26 step=4 stride=1 lim=3 fnv=4eb7058961ce38e1 b0=ee9f4831 last=31b590af
+wlf c=27 step=4 stride=1 lim=5 fnv=16a6c2e6b3e9bb1f b0=f94ae2ba last=ba124914
+wlf c=28 step=4 stride=16 lim=0 fnv=dec9b871b8000b25 b0=0bee7550 last=3b5e2540
+wlf c=29 step=4 stride=16 lim=1 fnv=bbdaebe8a0c0b82d b0=19970ae1 last=09c77a91
+wlf c=30 step=4 stride=16 lim=3 fnv=c34122e2d7ba4f85 b0=28409f72 last=d230cfe2
+wlf c=31 step=4 stride=16 lim=5 fnv=5f8414bddf04b45d b0=30e93403 last=a0992433
+wlf c=32 step=4 stride=64 lim=0 fnv=b28e3bf5af9c1b25 b0=3f92c994 last=ff528954
+wlf c=33 step=4 stride=64 lim=1 fnv=7409a0dfed5a2445 b0=4d3b5e25 last=0dfb1ee5
+wlf c=34 step=4 stride=64 lim=3 fnv=02b1c1f2953aa325 b0=59e4f3b6 last=19a4b376
+wlf c=35 step=4 stride=64 lim=5 fnv=da2ce881a7e82be5 b0=618d8847 last=2b4d4807
+wlf c=36 step=3 stride=31 lim=2 fnv=bedd935d48280645 b0=30b590af last=537cab0e
+wlf c=37 step=6 stride=31 lim=2 fnv=01482a25baae774d b0=3d5e2540 last=68c12c9b
+wlf c=38 step=5 stride=31 lim=2 fnv=89788b0ec9377aad b0=4607bad1 last=8106ad28
+wlf c=39 step=8 stride=31 lim=2 fnv=1a7a70fa46fc52c7 b0=53b04f62 last=9a4b2eb5
+wlf c=40 step=7 stride=31 lim=2 fnv=a3c828ba00a78c65 b0=6459e4f3 last=b790af42
+wlf c=41 step=2 stride=31 lim=2 fnv=ef745f81bbb3a90d b0=71027984 last=ccd530cf
+wlf c=42 step=1 stride=31 lim=2 fnv=293d05433ce5af15 b0=7aab0e15 last=e51ab15c
+wlf c=43 step=4 stride=31 lim=2 fnv=a174aa1a82768401 b0=8954a3a6 last=025f32e9
+wlf c=44 step=3 stride=31 lim=2 fnv=ee819641d020207d b0=98fd3837 last=1ba4b376
+wlf c=45 step=6 stride=31 lim=2 fnv=ac15b6c19bfca4d5 b0=a1a6cdc8 last=30e93403
+wlf c=46 step=5 stride=31 lim=2 fnv=04edebbf29c6ed6d b0=ae4f6259 last=4d2eb590
+wlf c=47 step=8 stride=31 lim=2 fnv=a019418558df90b7 b0=bbf8f7ea last=6273361d
+wlf c=48 step=7 stride=31 lim=2 fnv=7bd52a3fa2237b2d b0=cca18c7b last=7bb8b7aa
+wlf c=49 step=2 stride=31 lim=2 fnv=4251ae105b803f1d b0=d54a210c last=98fd3837
+wlf c=50 step=1 stride=31 lim=2 fnv=904ca856f11ad5ed b0=e2f3b69d last=ad42b9c4
+wlf c=51 step=4 stride=31 lim=2 fnv=d5b1ae79679b8f25 b0=ef9c4b2e last=c6873a51
+wlf c=52 step=3 stride=31 lim=2 fnv=187b9c4fba73ea45 b0=fc45e0bf last=dfccbbde
+wlf c=53 step=6 stride=31 lim=2 fnv=094b27537c2293ed b0=0dee7550 last=f8113c6b
+wlf c=54 step=5 stride=31 lim=2 fnv=579beb1e68c4c51d b0=1a970ae1 last=1556bdf8
+wlf c=55 step=8 stride=31 lim=2 fnv=8118f5ccfef1ee17 b0=27409f72 last=2a9b3e85
+wlf c=56 step=7 stride=31 lim=2 fnv=ab4fcf31a07cfc1d b0=30e93403 last=43e0bf12
+wlf c=57 step=2 stride=31 lim=2 fnv=c379e736b0b7865d b0=4192c994 last=5c25409f
+wlf c=58 step=1 stride=31 lim=2 fnv=7425a03a994f54e7 b0=4d3b5e25 last=796ac12c
+wlf c=59 step=4 stride=31 lim=2 fnv=59a2f45ca0486491 b0=59e4f3b6 last=92af42b9
+wlf c=60 step=3 stride=31 lim=2 fnv=b66d9c7638ca4755 b0=648d8847 last=a7f4c346
+wlf c=61 step=6 stride=31 lim=2 fnv=636a153065ea68cd b0=75361dd8 last=c03944d3
+wlf c=62 step=5 stride=31 lim=2 fnv=6431131d6c67c445 b0=82dfb269 last=d97ec560
+wlf c=63 step=8 stride=31 lim=2 fnv=73db1e174facc5c7 b0=8b8847fa last=f2c346ed
+wlf c=64 step=7 stride=31 lim=2 fnv=aa291d72eb55b925 b0=9831dc8b last=0f08c77a
+wlf c=65 step=2 stride=31 lim=2 fnv=0270cfe9af810f7d b0=a9da711c last=284d4807
+wlf c=66 step=1 stride=31 lim=2 fnv=9589cdf9f22b3415 b0=b28306ad last=4192c994
+wlf c=67 step=4 stride=31 lim=2 fnv=826fa88d363fa465 b0=bf2c9b3e last=5ad74a21
+wlf c=68 step=3 stride=31 lim=2 fnv=ab2b7b0b4e34569d b0=ccd530cf last=6f1ccbae
+wlf c=69 step=6 stride=31 lim=2 fnv=bc5e6fe6735f55cd b0=d97ec560 last=88614c3b
+wlf c=70 step=5 stride=31 lim=2 fnv=9fa41f499b8e559d b0=e6275af1 last=a1a6cdc8
+wlf c=71 step=8 stride=31 lim=2 fnv=634d10d717775ff7 b0=f3d0ef82 last=baeb4e55
+wlf c=72 step=7 stride=31 lim=2 fnv=120cc73cf1b3207d b0=04798413 last=d330cfe2
+wlf c=73 step=2 stride=31 lim=2 fnv=d04dfa83269e7625 b0=0d2219a4 last=ec75506f
+wlf c=74 step=1 stride=31 lim=2 fnv=8b2011cf30d7e6dd b0=1ecbae35 last=09bad1fc
+wlf c=75 step=4 stride=31 lim=2 fnv=8cb75b9355ea0631 b0=297443c6 last=22ff5289
+dit c=0 stride=8 dst_pos=36 nbits=128 ret=-1 idx=3 fnv=a6749c81e02842d0 b0=0902 last=00ff log=Incorrect intra prediction mode
+
+dit c=1 stride=8 dst_pos=36 nbits=128 ret=-1 idx=5 fnv=0f4ede03b7a3c576 b0=0702 last=0302 log=Incorrect intra prediction mode
+
+dit c=2 stride=8 dst_pos=36 nbits=128 ret=0 idx=30 fnv=ba9bcc2956c0e07e b0=0406 last=0600 log=
+dit c=3 stride=8 dst_pos=36 nbits=128 ret=-1 idx=7 fnv=7c4f416d661d5f50 b0=0202 last=0508 log=Incorrect intra prediction mode
+
+dit c=4 stride=8 dst_pos=36 nbits=128 ret=0 idx=16 fnv=d3a17e7c339212eb b0=0101 last=0802 log=
+dit c=5 stride=8 dst_pos=36 nbits=128 ret=-1 idx=11 fnv=38d981e5889837a4 b0=0202 last=0108 log=Incorrect intra prediction mode
+
+dit c=6 stride=8 dst_pos=36 nbits=128 ret=-1 idx=1 fnv=9b3a4907d8d33754 b0=0904 last=0401 log=Incorrect intra prediction mode
+
+dit c=7 stride=8 dst_pos=36 nbits=128 ret=-1 idx=1 fnv=e1eb242c4d46f559 b0=0905 last=0704 log=Incorrect intra prediction mode
+
+dit c=8 stride=8 dst_pos=36 nbits=128 ret=0 idx=26 fnv=676e4ad2d5236a41 b0=0000 last=0001 log=
+dit c=9 stride=8 dst_pos=36 nbits=128 ret=0 idx=14 fnv=66d683732dec5776 b0=0106 last=0301 log=
+dit c=10 stride=8 dst_pos=36 nbits=128 ret=0 idx=12 fnv=0cceac33a1b1cd81 b0=0202 last=0202 log=
+dit c=11 stride=8 dst_pos=36 nbits=128 ret=-1 idx=3 fnv=b6381977944b3755 b0=0202 last=0506 log=Incorrect intra prediction mode
+
+dit c=12 stride=12 dst_pos=52 nbits=128 ret=0 idx=28 fnv=db44bde376d4c85a b0=0502 last=0105 log=
+dit c=13 stride=12 dst_pos=52 nbits=128 ret=-1 idx=12 fnv=651987a552271158 b0=0005 last=ff06 log=Incorrect intra prediction mode
+
+dit c=14 stride=12 dst_pos=52 nbits=128 ret=0 idx=28 fnv=5c96c1889169d8c8 b0=0100 last=0503 log=
+dit c=15 stride=12 dst_pos=52 nbits=128 ret=-1 idx=6 fnv=b102f7f97c4302f2 b0=0208 last=0304 log=Incorrect intra prediction mode
+
+dit c=16 stride=12 dst_pos=52 nbits=128 ret=0 idx=18 fnv=e2c9f2d87d068fab b0=0006 last=0105 log=
+dit c=17 stride=12 dst_pos=52 nbits=128 ret=-1 idx=5 fnv=582cc11e9ed6a529 b0=0907 last=0306 log=Incorrect intra prediction mode
+
+dit c=18 stride=12 dst_pos=52 nbits=128 ret=0 idx=20 fnv=944c69c31d7e8430 b0=0206 last=0207 log=
+dit c=19 stride=12 dst_pos=52 nbits=128 ret=0 idx=34 fnv=30b5208afc30a18d b0=0101 last=0204 log=
+dit c=20 stride=12 dst_pos=52 nbits=128 ret=0 idx=28 fnv=23449d524eb37e34 b0=0202 last=0205 log=
+dit c=21 stride=12 dst_pos=52 nbits=128 ret=0 idx=20 fnv=793996e62586b307 b0=0601 last=0106 log=
+dit c=22 stride=12 dst_pos=52 nbits=128 ret=0 idx=28 fnv=7511d9ab918837f4 b0=0402 last=0807 log=
+dit c=23 stride=12 dst_pos=52 nbits=128 ret=0 idx=24 fnv=a3024b665d339496 b0=0202 last=0204 log=
+dit c=24 stride=16 dst_pos=68 nbits=128 ret=-1 idx=1 fnv=81c2d9d4ebf52d04 b0=0902 last=0603 log=Incorrect intra prediction mode
+
+dit c=25 stride=16 dst_pos=68 nbits=128 ret=0 idx=26 fnv=a551440048019dc8 b0=0101 last=0305 log=
+dit c=26 stride=16 dst_pos=68 nbits=128 ret=0 idx=26 fnv=3217761e54add589 b0=0101 last=0601 log=
+dit c=27 stride=16 dst_pos=68 nbits=128 ret=0 idx=20 fnv=eeb83539a898e173 b0=0202 last=0302 log=
+dit c=28 stride=16 dst_pos=68 nbits=128 ret=-1 idx=2 fnv=ecb4f45ab0993b60 b0=0101 last=0001 log=Incorrect intra prediction mode
+
+dit c=29 stride=16 dst_pos=68 nbits=128 ret=-1 idx=1 fnv=8189c4167e92728f b0=0109 last=0306 log=Incorrect intra prediction mode
+
+dit c=30 stride=16 dst_pos=68 nbits=128 ret=0 idx=18 fnv=cfa13689e13953e5 b0=0202 last=0000 log=
+dit c=31 stride=16 dst_pos=68 nbits=128 ret=0 idx=8 fnv=a6afcc4e964e5719 b0=0000 last=0302 log=
+dit c=32 stride=16 dst_pos=68 nbits=128 ret=-1 idx=6 fnv=12fccc3709e74fa9 b0=0201 last=0003 log=Incorrect intra prediction mode
+
+dit c=33 stride=16 dst_pos=68 nbits=128 ret=-1 idx=5 fnv=a2991f78a9404851 b0=0907 last=0704 log=Incorrect intra prediction mode
+
+dit c=34 stride=16 dst_pos=68 nbits=128 ret=-1 idx=3 fnv=344f27978dcb0b42 b0=0900 last=00ff log=Incorrect intra prediction mode
+
+dit c=35 stride=16 dst_pos=68 nbits=128 ret=0 idx=12 fnv=22b892ab2fddf6d7 b0=0207 last=0702 log=
+dit c=36 stride=20 dst_pos=84 nbits=128 ret=-1 idx=9 fnv=85cc68a988784546 b0=0908 last=06ff log=Incorrect intra prediction mode
+
+dit c=37 stride=20 dst_pos=84 nbits=128 ret=-1 idx=5 fnv=20f7ce8a2ddd8cc8 b0=0409 last=ff04 log=Incorrect intra prediction mode
+
+dit c=38 stride=20 dst_pos=84 nbits=128 ret=0 idx=22 fnv=6fee77acf52c3036 b0=0104 last=0203 log=
+dit c=39 stride=20 dst_pos=84 nbits=128 ret=-1 idx=7 fnv=0ec9481b8066c688 b0=0702 last=0508 log=Incorrect intra prediction mode
+
+dit c=40 stride=20 dst_pos=84 nbits=128 ret=0 idx=26 fnv=3e68cd229d300a2f b0=0202 last=0807 log=
+dit c=41 stride=20 dst_pos=84 nbits=128 ret=0 idx=24 fnv=bd0c975f55e9282c b0=0101 last=0102 log=
+dit c=42 stride=20 dst_pos=84 nbits=128 ret=0 idx=20 fnv=30f19ab12f8c67c6 b0=0406 last=0407 log=
+dit c=43 stride=20 dst_pos=84 nbits=128 ret=0 idx=14 fnv=3f209c5041878d15 b0=0106 last=0706 log=
+dit c=44 stride=20 dst_pos=84 nbits=128 ret=-1 idx=1 fnv=f058687bf6017726 b0=0902 last=0001 log=Incorrect intra prediction mode
+
+dit c=45 stride=20 dst_pos=84 nbits=128 ret=0 idx=24 fnv=38168faa686aa61a b0=0101 last=0306 log=
+dit c=46 stride=20 dst_pos=84 nbits=128 ret=0 idx=26 fnv=44f2d2176b0cf9e1 b0=0101 last=0605 log=
+dit c=47 stride=20 dst_pos=84 nbits=128 ret=0 idx=10 fnv=10cfcf7befa2ad9e b0=0101 last=ff00 log=
+dit c=48 stride=32 dst_pos=132 nbits=128 ret=0 idx=22 fnv=2a6b0a3d8e107ca2 b0=0202 last=00ff log=
+dit c=49 stride=32 dst_pos=132 nbits=128 ret=-1 idx=1 fnv=1d2af81cde39f8e9 b0=0901 last=0306 log=Incorrect intra prediction mode
+
+dit c=50 stride=32 dst_pos=132 nbits=128 ret=0 idx=14 fnv=1a2fc7c369f5f1ab b0=0202 last=0203 log=
+dit c=51 stride=32 dst_pos=132 nbits=128 ret=-1 idx=9 fnv=289604cbcd1b43cb b0=0802 last=0504 log=Incorrect intra prediction mode
+
+dit c=52 stride=32 dst_pos=132 nbits=128 ret=0 idx=28 fnv=7108b6a17d5caa53 b0=0600 last=0801 log=
+dit c=53 stride=32 dst_pos=132 nbits=128 ret=0 idx=24 fnv=f305bffbdf2c8c05 b0=0201 last=0108 log=
+dit c=54 stride=32 dst_pos=132 nbits=128 ret=-1 idx=16 fnv=2406b4ec3adc1fda b0=0208 last=04ff log=Incorrect intra prediction code
+
+dit c=55 stride=32 dst_pos=132 nbits=128 ret=-1 idx=3 fnv=4401515274a7bb07 b0=0109 last=0306 log=Incorrect intra prediction mode
+
+dit c=56 stride=32 dst_pos=132 nbits=128 ret=0 idx=28 fnv=e7c080c598b2ff11 b0=0107 last=0603 log=
+dit c=57 stride=32 dst_pos=132 nbits=128 ret=0 idx=30 fnv=a94a33cf2969051e b0=0706 last=ff00 log=
+dit c=58 stride=32 dst_pos=132 nbits=128 ret=-1 idx=6 fnv=faa7ec3872f599eb b0=0106 last=0201 log=Incorrect intra prediction mode
+
+dit c=59 stride=32 dst_pos=132 nbits=128 ret=-1 idx=9 fnv=e8bab14b54039f83 b0=0702 last=0508 log=Incorrect intra prediction mode
+
+dit c=60 stride=16 dst_pos=68 nbits=1 ret=0 idx=16 fnv=8e382255f2eba761 b0=0101 last=0100 log=
+dit c=61 stride=16 dst_pos=68 nbits=8 ret=0 idx=8 fnv=18932bcfeb99cc39 b0=0202 last=0402 log=
+dit c=62 stride=16 dst_pos=68 nbits=15 ret=-1 idx=120 fnv=885f7171f8d17385 b0=0205 last=0106 log=Incorrect intra prediction code
+
+dit c=63 stride=16 dst_pos=68 nbits=22 ret=0 idx=8 fnv=f3b399b1955fff49 b0=0202 last=0802 log=
+dit c=64 stride=16 dst_pos=68 nbits=29 ret=-1 idx=232 fnv=cd3ebf6954b6744d b0=0007 last=0108 log=Incorrect intra prediction code
+
+dit c=65 stride=16 dst_pos=68 nbits=36 ret=-1 idx=2 fnv=46f21b09469fb2ec b0=0101 last=0803 log=Incorrect intra prediction mode
+
+dit c=66 stride=16 dst_pos=68 nbits=43 ret=-1 idx=344 fnv=8dd3707efcd5f468 b0=0203 last=0504 log=Incorrect intra prediction code
+
+dit c=67 stride=16 dst_pos=68 nbits=50 ret=0 idx=8 fnv=c5563155f79fd2fc b0=0000 last=0802 log=
+dit c=68 stride=16 dst_pos=68 nbits=57 ret=-1 idx=456 fnv=2545779630921620 b0=0005 last=0500 log=Incorrect intra prediction code
+
+dit c=69 stride=16 dst_pos=68 nbits=64 ret=0 idx=8 fnv=e1c4a53b1f32c60d b0=0500 last=0202 log=
+dit c=70 stride=8 dst_pos=36 nbits=4 ret=0 idx=8 fnv=091ea70e7f871e8f b0=0101 last=0001 log=
+dit c=71 stride=8 dst_pos=36 nbits=4 ret=0 idx=8 fnv=3d2ae82cd2be5ddd b0=0000 last=ff00 log=
+dit c=72 stride=8 dst_pos=36 nbits=4 ret=0 idx=8 fnv=3f388cba0f13f70d b0=0202 last=0802 log=
+dmb c=0 pict=1 nbits=64 ret=6 idx=1 fnv=cad7be17bc05e8f2 log=
+dmb c=1 pict=1 nbits=64 ret=6 idx=1 fnv=cad7be17bc05e8f2 log=
+dmb c=2 pict=1 nbits=64 ret=6 idx=1 fnv=cad7be17bc05e8f2 log=
+dmb c=3 pict=1 nbits=64 ret=6 idx=1 fnv=cad7be17bc05e8f2 log=
+dmb c=4 pict=1 nbits=64 ret=-1 idx=5 fnv=2eaab19f4e682894 log=
+dmb c=5 pict=1 nbits=64 ret=0 idx=7 fnv=c8d7f41925790412 log=dquant needed
+
+dmb c=6 pict=1 nbits=64 ret=2 idx=3 fnv=06cd822b3b579854 log=
+dmb c=7 pict=1 nbits=64 ret=2 idx=3 fnv=06cd822b3b579854 log=
+dmb c=8 pict=1 nbits=64 ret=2 idx=3 fnv=06cd822b3b579854 log=
+dmb c=9 pict=1 nbits=64 ret=1 idx=5 fnv=a9dd2d101a89b9f1 log=
+dmb c=10 pict=1 nbits=64 ret=-1 idx=7 fnv=6ea009affad3a1b6 log=Incorrect MB type code
+
+dmb c=11 pict=1 nbits=64 ret=3 idx=3 fnv=27c81332dcd3c755 log=
+dmb c=12 pict=2 nbits=64 ret=3 idx=3 fnv=27c81332dcd3c755 log=
+dmb c=13 pict=2 nbits=64 ret=3 idx=3 fnv=27c81332dcd3c755 log=
+dmb c=14 pict=2 nbits=64 ret=6 idx=1 fnv=cad7be17bc05e8f2 log=
+dmb c=15 pict=2 nbits=64 ret=6 idx=1 fnv=cad7be17bc05e8f2 log=
+dmb c=16 pict=2 nbits=64 ret=6 idx=1 fnv=cad7be17bc05e8f2 log=
+dmb c=17 pict=2 nbits=64 ret=6 idx=1 fnv=cad7be17bc05e8f2 log=
+dmb c=18 pict=2 nbits=64 ret=6 idx=1 fnv=cad7be17bc05e8f2 log=
+dmb c=19 pict=2 nbits=64 ret=6 idx=1 fnv=cad7be17bc05e8f2 log=
+dmb c=20 pict=2 nbits=64 ret=6 idx=1 fnv=cad7be17bc05e8f2 log=
+dmb c=21 pict=2 nbits=64 ret=6 idx=1 fnv=cad7be17bc05e8f2 log=
+dmb c=22 pict=2 nbits=64 ret=6 idx=1 fnv=cad7be17bc05e8f2 log=
+dmb c=23 pict=2 nbits=64 ret=-1 idx=13 fnv=2e8011e200160d1c log=Incorrect MB type code
+
+dmb c=24 pict=3 nbits=64 ret=5 idx=5 fnv=2dc7712ea07a75f5 log=
+dmb c=25 pict=3 nbits=64 ret=0 idx=5 fnv=88e29c08790d8af0 log=
+dmb c=26 pict=3 nbits=64 ret=7 idx=3 fnv=abdcf70eb1169ed1 log=
+dmb c=27 pict=3 nbits=64 ret=7 idx=3 fnv=abdcf70eb1169ed1 log=
+dmb c=28 pict=3 nbits=64 ret=-1 idx=9 fnv=ae9561c0a73f1ad8 log=Incorrect MB type code
+
+dmb c=29 pict=3 nbits=64 ret=1 idx=5 fnv=a9dd2d101a89b9f1 log=
+dmb c=30 pict=3 nbits=64 ret=6 idx=5 fnv=4ac26e3914dcdb36 log=dquant needed
+
+dmb c=31 pict=3 nbits=64 ret=4 idx=3 fnv=ccd788165292cdd2 log=
+dmb c=32 pict=3 nbits=64 ret=4 idx=3 fnv=ccd788165292cdd2 log=
+dmb c=33 pict=3 nbits=64 ret=6 idx=1 fnv=cad7be17bc05e8f2 log=
+dmb c=34 pict=3 nbits=64 ret=6 idx=1 fnv=cad7be17bc05e8f2 log=
+dmb c=35 pict=3 nbits=64 ret=6 idx=1 fnv=cad7be17bc05e8f2 log=
+dmb c=36 pict=2 nbits=1 ret=-1 idx=8 fnv=4e900dc8fd74d769 log=Incorrect MB type code
+
+dmb c=37 pict=3 nbits=1 ret=6 idx=1 fnv=cad7be17bc05e8f2 log=
+dmb c=38 pict=2 nbits=6 ret=-1 idx=48 fnv=4e656e0baf22bbf1 log=Incorrect MB type code
+
+dmb c=39 pict=3 nbits=6 ret=6 idx=1 fnv=cad7be17bc05e8f2 log=
+dmb c=40 pict=2 nbits=11 ret=-1 idx=88 fnv=503a4b2e0ca9ea19 log=Incorrect MB type code
+
+dmb c=41 pict=3 nbits=11 ret=6 idx=1 fnv=cad7be17bc05e8f2 log=
+dmb c=42 pict=2 nbits=16 ret=-1 idx=128 fnv=4c10b1b166a53b61 log=Incorrect MB type code
+
+dmb c=43 pict=3 nbits=16 ret=6 idx=1 fnv=cad7be17bc05e8f2 log=
+dmb c=44 pict=2 nbits=21 ret=-1 idx=168 fnv=4b3b92fedf0ab209 log=Incorrect MB type code
+
+dmb c=45 pict=3 nbits=21 ret=6 idx=1 fnv=cad7be17bc05e8f2 log=
+dmb c=46 pict=2 nbits=26 ret=-1 idx=208 fnv=4dbaef1675da4e11 log=Incorrect MB type code
+
+dmb c=47 pict=3 nbits=26 ret=6 idx=1 fnv=cad7be17bc05e8f2 log=
+psh c=0 max_rpr=0 orig=320x240 extra_size=0 nbits=64 ret=0 idx=36 type=0 quant=0 start=0 w=320 h=240 pts=0 fnv=cee18b4ce61fba66 log=
+psh c=1 max_rpr=0 orig=320x240 extra_size=0 nbits=64 ret=0 idx=36 type=0 quant=2 start=8 w=320 h=240 pts=137 fnv=8ce4e0b48b459809 log=
+psh c=2 max_rpr=0 orig=320x240 extra_size=0 nbits=64 ret=0 idx=36 type=2 quant=4 start=16 w=320 h=240 pts=274 fnv=9d8f5ff4b2d71b79 log=
+psh c=3 max_rpr=0 orig=320x240 extra_size=0 nbits=64 ret=0 idx=36 type=3 quant=6 start=24 w=320 h=240 pts=411 fnv=219d1d41455d3ea7 log=
+psh c=4 max_rpr=0 orig=320x240 extra_size=0 nbits=64 ret=0 idx=36 type=0 quant=8 start=32 w=320 h=240 pts=548 fnv=d97a73070a515994 log=
+psh c=5 max_rpr=0 orig=320x240 extra_size=0 nbits=64 ret=0 idx=36 type=0 quant=10 start=40 w=320 h=240 pts=685 fnv=598982d4a27e78bf log=
+psh c=6 max_rpr=0 orig=320x240 extra_size=0 nbits=64 ret=0 idx=36 type=2 quant=12 start=48 w=320 h=240 pts=822 fnv=fc8816040545ba27 log=
+psh c=7 max_rpr=0 orig=320x240 extra_size=0 nbits=64 ret=0 idx=36 type=3 quant=14 start=56 w=320 h=240 pts=959 fnv=b20e9ba232ce9021 log=
+psh c=8 max_rpr=0 orig=320x240 extra_size=0 nbits=64 ret=0 idx=36 type=0 quant=16 start=64 w=320 h=240 pts=1096 fnv=cccb195ac72ed6aa log=
+psh c=9 max_rpr=0 orig=320x240 extra_size=0 nbits=64 ret=0 idx=36 type=0 quant=18 start=72 w=320 h=240 pts=1233 fnv=79a974a3614e2acd log=
+psh c=10 max_rpr=0 orig=320x240 extra_size=0 nbits=64 ret=0 idx=36 type=2 quant=20 start=80 w=320 h=240 pts=1370 fnv=474c2506ff0344ad log=
+psh c=11 max_rpr=0 orig=320x240 extra_size=0 nbits=64 ret=0 idx=36 type=3 quant=22 start=88 w=320 h=240 pts=1507 fnv=788ad72432798353 log=
+psh c=12 max_rpr=0 orig=320x240 extra_size=0 nbits=64 ret=0 idx=36 type=0 quant=24 start=96 w=320 h=240 pts=1644 fnv=d3470d1549dbb0f0 log=
+psh c=13 max_rpr=0 orig=320x240 extra_size=0 nbits=64 ret=0 idx=36 type=0 quant=26 start=104 w=320 h=240 pts=1781 fnv=423122c3d702469b log=
+psh c=14 max_rpr=0 orig=320x240 extra_size=0 nbits=64 ret=0 idx=36 type=2 quant=28 start=112 w=320 h=240 pts=1918 fnv=1fca1f15a476bd93 log=
+psh c=15 max_rpr=0 orig=320x240 extra_size=0 nbits=64 ret=0 idx=36 type=3 quant=30 start=120 w=320 h=240 pts=2055 fnv=bce9526bae87e810 log=
+psh c=16 max_rpr=7 orig=320x240 extra_size=64 nbits=64 ret=0 idx=38 type=2 quant=10 start=24 w=288 h=292 pts=100 fnv=2c494d35130a6803 log=
+psh c=17 max_rpr=7 orig=320x240 extra_size=64 nbits=64 ret=0 idx=38 type=2 quant=10 start=24 w=296 h=300 pts=100 fnv=cf90a06ab3875a53 log=
+psh c=18 max_rpr=7 orig=320x240 extra_size=64 nbits=64 ret=0 idx=38 type=2 quant=10 start=24 w=304 h=308 pts=100 fnv=90d516aa10f95103 log=
+psh c=19 max_rpr=7 orig=320x240 extra_size=64 nbits=64 ret=0 idx=40 type=2 quant=10 start=96 w=312 h=316 pts=100 fnv=69f684527d71450d log=
+psh c=20 max_rpr=7 orig=320x240 extra_size=64 nbits=64 ret=0 idx=40 type=2 quant=10 start=96 w=320 h=324 pts=100 fnv=82ca8686811c259d log=
+psh c=21 max_rpr=7 orig=320x240 extra_size=64 nbits=64 ret=0 idx=40 type=2 quant=10 start=96 w=328 h=332 pts=100 fnv=24bcdbd1af083c2d log=
+psh c=22 max_rpr=7 orig=320x240 extra_size=64 nbits=64 ret=0 idx=40 type=2 quant=10 start=96 w=336 h=340 pts=100 fnv=1e3ebd11832d3c9d log=
+psh c=23 max_rpr=0 orig=320x240 extra_size=64 nbits=64 ret=-1094995529 idx=26 type=0 quant=0 start=0 w=0 h=0 pts=0 fnv=4814eb1beb360016 log=rpr too large
+
+psh c=24 max_rpr=2 orig=320x240 extra_size=64 nbits=64 ret=-1094995529 idx=27 type=0 quant=0 start=0 w=0 h=0 pts=0 fnv=9f34c619c0c44527 log=rpr too large
+
+psh c=25 max_rpr=4 orig=320x240 extra_size=64 nbits=64 ret=-1094995529 idx=28 type=0 quant=0 start=0 w=0 h=0 pts=0 fnv=3d55c928e9e061b0 log=rpr too large
+
+psh c=26 max_rpr=4 orig=320x240 extra_size=64 nbits=64 ret=-1094995529 idx=28 type=0 quant=0 start=0 w=0 h=0 pts=0 fnv=3d55c928e9e061b0 log=rpr too large
+
+psh c=27 max_rpr=4 orig=320x240 extra_size=64 nbits=64 ret=-1094995529 idx=28 type=0 quant=0 start=0 w=0 h=0 pts=0 fnv=3d55c928e9e061b0 log=rpr too large
+
+psh c=28 max_rpr=7 orig=320x240 extra_size=9 nbits=64 ret=-22 idx=28 type=0 quant=0 start=0 w=0 h=0 pts=0 fnv=f434612dcf578490 log=Insufficient extradata - need at least 10 bytes, got 9
+
+psh c=29 max_rpr=7 orig=320x240 extra_size=11 nbits=64 ret=-22 idx=28 type=0 quant=0 start=0 w=0 h=0 pts=0 fnv=f434612dcf578490 log=Insufficient extradata - need at least 12 bytes, got 11
+
+psh c=30 max_rpr=7 orig=320x240 extra_size=13 nbits=64 ret=-22 idx=28 type=0 quant=0 start=0 w=0 h=0 pts=0 fnv=f434612dcf578490 log=Insufficient extradata - need at least 14 bytes, got 13
+
+psh c=31 max_rpr=7 orig=320x240 extra_size=15 nbits=64 ret=-22 idx=28 type=0 quant=0 start=0 w=0 h=0 pts=0 fnv=f434612dcf578490 log=Insufficient extradata - need at least 16 bytes, got 15
+
+psh c=32 max_rpr=7 orig=320x240 extra_size=17 nbits=64 ret=-22 idx=28 type=0 quant=0 start=0 w=0 h=0 pts=0 fnv=f434612dcf578490 log=Insufficient extradata - need at least 18 bytes, got 17
+
+psh c=33 max_rpr=7 orig=320x240 extra_size=19 nbits=64 ret=-22 idx=28 type=0 quant=0 start=0 w=0 h=0 pts=0 fnv=f434612dcf578490 log=Insufficient extradata - need at least 20 bytes, got 19
+
+psh c=34 max_rpr=7 orig=320x240 extra_size=21 nbits=64 ret=-22 idx=28 type=0 quant=0 start=0 w=0 h=0 pts=0 fnv=f434612dcf578490 log=Insufficient extradata - need at least 22 bytes, got 21
+
+psh c=35 max_rpr=0 orig=320x240 extra_size=0 nbits=64 ret=-1 idx=3 type=0 quant=0 start=0 w=0 h=0 pts=0 fnv=b58a3da187bce872 log=
+psh c=36 max_rpr=0 orig=320x240 extra_size=0 nbits=64 ret=-1 idx=3 type=0 quant=0 start=0 w=0 h=0 pts=0 fnv=b58a3da187bce872 log=
+psh c=37 max_rpr=0 orig=320x240 extra_size=0 nbits=64 ret=-1 idx=3 type=0 quant=0 start=0 w=0 h=0 pts=0 fnv=b58a3da187bce872 log=
+psh c=38 max_rpr=0 orig=320x240 extra_size=0 nbits=64 ret=-1 idx=3 type=0 quant=0 start=0 w=0 h=0 pts=0 fnv=b58a3da187bce872 log=
+psh c=39 max_rpr=0 orig=320x240 extra_size=0 nbits=64 ret=-1 idx=3 type=0 quant=0 start=0 w=0 h=0 pts=0 fnv=b58a3da187bce872 log=
+psh c=40 max_rpr=0 orig=320x240 extra_size=0 nbits=64 ret=-1 idx=3 type=0 quant=0 start=0 w=0 h=0 pts=0 fnv=b58a3da187bce872 log=
+psh c=41 max_rpr=0 orig=320x240 extra_size=0 nbits=64 ret=-1 idx=3 type=0 quant=0 start=0 w=0 h=0 pts=0 fnv=b58a3da187bce872 log=
+psh c=42 max_rpr=0 orig=320x240 extra_size=0 nbits=64 ret=-1 idx=3 type=0 quant=0 start=0 w=0 h=0 pts=0 fnv=b58a3da187bce872 log=
+psh c=43 max_rpr=0 orig=320x240 extra_size=0 nbits=64 ret=-1 idx=6 type=0 quant=0 start=0 w=0 h=0 pts=0 fnv=69298496b38441c7 log=
+psh c=44 max_rpr=0 orig=320x240 extra_size=0 nbits=64 ret=-1 idx=6 type=0 quant=0 start=0 w=0 h=0 pts=0 fnv=69298496b38441c7 log=
+psh c=45 max_rpr=0 orig=320x240 extra_size=0 nbits=64 ret=-1 idx=6 type=2 quant=0 start=0 w=0 h=0 pts=0 fnv=5e781ec96d97c0c5 log=
+psh c=46 max_rpr=0 orig=320x240 extra_size=0 nbits=64 ret=-1 idx=6 type=3 quant=0 start=0 w=0 h=0 pts=0 fnv=591f6be2caa18044 log=
+psh c=47 max_rpr=0 orig=16x16 extra_size=0 nbits=64 ret=-1 idx=3 type=0 quant=0 start=0 w=0 h=0 pts=0 fnv=b58a3da187bce872 log=
+psh c=48 max_rpr=1 orig=32x32 extra_size=1 nbits=64 ret=-1 idx=3 type=0 quant=0 start=0 w=0 h=0 pts=0 fnv=b58a3da187bce872 log=
+psh c=49 max_rpr=2 orig=48x48 extra_size=2 nbits=64 ret=-1 idx=3 type=0 quant=0 start=0 w=0 h=0 pts=0 fnv=b58a3da187bce872 log=
+psh c=50 max_rpr=3 orig=64x16 extra_size=3 nbits=64 ret=-1 idx=6 type=0 quant=0 start=0 w=0 h=0 pts=0 fnv=69298496b38441c7 log=
+psh c=51 max_rpr=4 orig=16x32 extra_size=4 nbits=64 ret=-1094995529 idx=28 type=3 quant=13 start=0 w=0 h=0 pts=2406 fnv=0a7e30ad6306319b log=rpr too large
+
+psh c=52 max_rpr=5 orig=32x48 extra_size=5 nbits=64 ret=-1 idx=3 type=0 quant=0 start=0 w=0 h=0 pts=0 fnv=b58a3da187bce872 log=
+psh c=53 max_rpr=6 orig=48x16 extra_size=6 nbits=64 ret=-1 idx=3 type=0 quant=0 start=0 w=0 h=0 pts=0 fnv=b58a3da187bce872 log=
+psh c=54 max_rpr=7 orig=64x32 extra_size=7 nbits=64 ret=-1 idx=3 type=0 quant=0 start=0 w=0 h=0 pts=0 fnv=b58a3da187bce872 log=
+psh c=55 max_rpr=0 orig=16x48 extra_size=8 nbits=64 ret=-1 idx=3 type=0 quant=0 start=0 w=0 h=0 pts=0 fnv=b58a3da187bce872 log=
+psh c=56 max_rpr=1 orig=32x16 extra_size=9 nbits=64 ret=-1 idx=3 type=0 quant=0 start=0 w=0 h=0 pts=0 fnv=b58a3da187bce872 log=
+psh c=57 max_rpr=2 orig=48x32 extra_size=10 nbits=64 ret=-1 idx=3 type=0 quant=0 start=0 w=0 h=0 pts=0 fnv=b58a3da187bce872 log=
+psh c=58 max_rpr=3 orig=64x48 extra_size=11 nbits=64 ret=-1 idx=3 type=0 quant=0 start=0 w=0 h=0 pts=0 fnv=b58a3da187bce872 log=
+psh c=59 max_rpr=4 orig=16x16 extra_size=12 nbits=64 ret=-1 idx=3 type=0 quant=0 start=0 w=0 h=0 pts=0 fnv=b58a3da187bce872 log=
+psh c=60 max_rpr=5 orig=32x32 extra_size=13 nbits=64 ret=-1 idx=3 type=0 quant=0 start=0 w=0 h=0 pts=0 fnv=b58a3da187bce872 log=
+psh c=61 max_rpr=6 orig=48x48 extra_size=14 nbits=64 ret=-1 idx=3 type=0 quant=0 start=0 w=0 h=0 pts=0 fnv=b58a3da187bce872 log=
+psh c=62 max_rpr=7 orig=64x16 extra_size=15 nbits=64 ret=-1 idx=3 type=0 quant=0 start=0 w=0 h=0 pts=0 fnv=b58a3da187bce872 log=
+psh c=63 max_rpr=0 orig=16x32 extra_size=16 nbits=64 ret=-1 idx=3 type=0 quant=0 start=0 w=0 h=0 pts=0 fnv=b58a3da187bce872 log=
+psh c=64 max_rpr=1 orig=32x48 extra_size=17 nbits=64 ret=-1 idx=3 type=0 quant=0 start=0 w=0 h=0 pts=0 fnv=b58a3da187bce872 log=
+psh c=65 max_rpr=2 orig=48x16 extra_size=18 nbits=64 ret=-1 idx=3 type=0 quant=0 start=0 w=0 h=0 pts=0 fnv=b58a3da187bce872 log=
+psh c=66 max_rpr=3 orig=64x32 extra_size=19 nbits=64 ret=-1 idx=3 type=0 quant=0 start=0 w=0 h=0 pts=0 fnv=b58a3da187bce872 log=
+psh c=67 max_rpr=4 orig=16x48 extra_size=20 nbits=64 ret=-1 idx=3 type=0 quant=0 start=0 w=0 h=0 pts=0 fnv=b58a3da187bce872 log=
+psh c=68 max_rpr=5 orig=32x16 extra_size=21 nbits=64 ret=-1 idx=3 type=0 quant=0 start=0 w=0 h=0 pts=0 fnv=b58a3da187bce872 log=
+psh c=69 max_rpr=6 orig=48x32 extra_size=22 nbits=64 ret=0 idx=38 type=0 quant=28 start=284 w=296 h=300 pts=3163 fnv=d8796232ffd6f083 log=
+psh c=70 max_rpr=7 orig=64x48 extra_size=23 nbits=64 ret=0 idx=38 type=2 quant=1 start=296 w=304 h=308 pts=8068 fnv=ca1c7a1986d4c502 log=
+gso c=0 mb_size=1 nbits=32 ret=1 idx=6 fnv=49d7d91870bf7682
+gso c=1 mb_size=2 nbits=32 ret=4 idx=6 fnv=ecbce440019f7ca7
+gso c=2 mb_size=47 nbits=32 ret=7 idx=6 fnv=8bccfb27b3b7d484
+gso c=3 mb_size=48 nbits=32 ret=11 idx=6 fnv=ffb8ef5185416988
+gso c=4 mb_size=49 nbits=32 ret=28 idx=7 fnv=3444e110b1d8b32e
+gso c=5 mb_size=98 nbits=32 ret=35 idx=7 fnv=c88481f0261390f1
+gso c=6 mb_size=99 nbits=32 ret=41 idx=7 fnv=024fdc47c0863ffb
+gso c=7 mb_size=100 nbits=32 ret=192 idx=9 fnv=44b7f334b709fa7c
+gso c=8 mb_size=395 nbits=32 ret=219 idx=9 fnv=8b7ffaa21177e7c7
+gso c=9 mb_size=396 nbits=32 ret=245 idx=9 fnv=fa1af7877dd45ee9
+gso c=10 mb_size=397 nbits=32 ret=1081 idx=11 fnv=5c726f1332b06d6b
+gso c=11 mb_size=1583 nbits=32 ret=1191 idx=11 fnv=34730c8c3531044d
+gso c=12 mb_size=1584 nbits=32 ret=1292 idx=11 fnv=d4da7aaa416f39c1
+gso c=13 mb_size=1585 nbits=32 ret=5574 idx=13 fnv=c19cc70bccfe37f9
+gso c=14 mb_size=6399 nbits=32 ret=12023 idx=14 fnv=8d3f899cbd85da06
+gso c=15 mb_size=6400 nbits=32 ret=12833 idx=14 fnv=74b068d9b55e6ee4
+gso c=16 mb_size=6401 nbits=32 ret=13644 idx=14 fnv=1e548860e2a5ca04
+gso c=17 mb_size=9215 nbits=32 ret=14518 idx=14 fnv=0d8cc37f9ec29ac5
+gso c=18 mb_size=9216 nbits=32 ret=15328 idx=14 fnv=4bb72ca4c3bd9842
+gso c=19 mb_size=9217 nbits=32 ret=16138 idx=14 fnv=f9258050db01b678
+gso c=20 mb_size=100000 nbits=32 ret=629 idx=14 fnv=a781b5dc4e5ecc28
+gso c=21 mb_size=14665 nbits=1 ret=512 idx=14 fnv=5e6d98a8cd824421
+gso c=22 mb_size=2710 nbits=2 ret=686 idx=13 fnv=6b1da13cdb6882dc
+gso c=23 mb_size=18051 nbits=3 ret=2182 idx=14 fnv=fdc20a20f5ffb3c5
+gso c=24 mb_size=6096 nbits=4 ret=1528 idx=13 fnv=324ff9281a01120b
+gso c=25 mb_size=14141 nbits=5 ret=3866 idx=14 fnv=93aa383c6cb92ad8
+gso c=26 mb_size=2186 nbits=6 ret=2338 idx=13 fnv=8c8b6214cbe6fcb9
+gso c=27 mb_size=10231 nbits=7 ret=5551 idx=14 fnv=fca3fb6eb95e5967
+gso c=28 mb_size=18276 nbits=8 ret=6361 idx=14 fnv=42b14ca9cdb5500a
+gso c=29 mb_size=6321 nbits=9 ret=3585 idx=13 fnv=f479b9eb99f161eb
+gso c=30 mb_size=14366 nbits=10 ret=8046 idx=14 fnv=322a08b8cce156b4
+gso c=31 mb_size=2411 nbits=11 ret=4428 idx=13 fnv=9374af5826c42b23
+gso c=32 mb_size=10456 nbits=12 ret=9666 idx=14 fnv=b23b3d17c9b7f3ce
+lf c=0 mb=1x1 pad=0 fnv=053074adcf81eb3e b0=0386 last=e934
+lf c=1 mb=1x1 pad=1 fnv=60f7bc8d41951e6f b0=102f last=4e55
+lf c=2 mb=1x1 pad=2 fnv=7eed187e069fa17d b0=1dd8 last=b376
+lf c=3 mb=1x1 pad=3 fnv=be5afabc2b810af2 b0=2a81 last=1897
+lf c=4 mb=1x1 pad=4 fnv=bb55bccd52b0ef69 b0=372a last=7db8
+lf c=5 mb=1x1 pad=5 fnv=f00c5b9129881245 b0=44d3 last=e2d9
+lf c=6 mb=2x2 pad=0 fnv=9438151059d3a9f1 b0=517c last=873a
+lf c=7 mb=2x2 pad=1 fnv=94d124d56086c786 b0=5e25 last=3c6b
+lf c=8 mb=2x2 pad=2 fnv=8e3a0ec1ccb9ce24 b0=6bce last=711c
+lf c=9 mb=2x2 pad=3 fnv=628bb0bb5a73c32a b0=7877 last=264d
+lf c=10 mb=2x2 pad=4 fnv=f8643fac0c75fb7f b0=8520 last=5bfe
+lf c=11 mb=2x2 pad=5 fnv=59afbaaf3f7273c2 b0=92c9 last=102f
+lf c=12 mb=3x2 pad=0 fnv=a1c61b93d6266eae b0=9f72 last=2540
+lf c=13 mb=3x2 pad=1 fnv=fe435e94ace7060b b0=ac1b last=5af1
+lf c=14 mb=3x2 pad=2 fnv=a8438e6d6ab11b8f b0=b9c4 last=0f22
+lf c=15 mb=3x2 pad=3 fnv=4574bfc34bedbcec b0=c66d last=44d3
+lf c=16 mb=3x2 pad=4 fnv=941e73ca04679c00 b0=d316 last=f904
+lf c=17 mb=3x2 pad=5 fnv=a36fee0183d97753 b0=e0bf last=2eb5
+lf c=18 mb=4x4 pad=0 fnv=def1d72cfb461020 b0=ed68 last=c346
+lf c=19 mb=4x4 pad=1 fnv=f61b629ebf9abbe1 b0=fa11 last=1897
+lf c=20 mb=4x4 pad=2 fnv=2dcaf34df9aee8e3 b0=07ba last=ed68
+lf c=21 mb=4x4 pad=3 fnv=69ea02829c4bffe9 b0=1463 last=42b9
+lf c=22 mb=4x4 pad=4 fnv=f7fbfdf0ad02fd3c b0=210c last=178a
+lf c=23 mb=4x4 pad=5 fnv=6f30bda3bb80b435 b0=2eb5 last=6cdb
+lf c=24 mb=1x3 pad=0 fnv=b865979d0aa7e825 b0=3b5e last=614c
+lf c=25 mb=1x3 pad=1 fnv=bc2c540f3f6fb1e0 b0=4807 last=668d
+lf c=26 mb=1x3 pad=2 fnv=722563ab11684a0f b0=55b0 last=6bce
+lf c=27 mb=1x3 pad=3 fnv=f6fae5df6b3f3a80 b0=6259 last=700f
+lf c=28 mb=1x3 pad=4 fnv=392c365025a9108c b0=6f02 last=7550
+lf c=29 mb=1x3 pad=5 fnv=3b58ae13c941228a b0=7cab last=7a91
+lf c=30 mb=5x1 pad=0 fnv=4f441b66d61c06a4 b0=8954 last=ff52
+lf c=31 mb=5x1 pad=1 fnv=8d6ae9bcb714b323 b0=96fd last=6473
+lf c=32 mb=5x1 pad=2 fnv=249a364bb83552ea b0=a3a6 last=c994
+lf c=33 mb=5x1 pad=3 fnv=851abae6c61443c5 b0=b04f last=2eb5
+lf c=34 mb=5x1 pad=4 fnv=663d11e1807dfb60 b0=bdf8 last=93d6
+lf c=35 mb=5x1 pad=5 fnv=8fb0773084eb5d24 b0=caa1 last=f8f7
+lf c=36 mb=1x1 pad=0 fnv=0c235df47e1a36cd b0=776a last=3d78
+lf c=37 mb=2x1 pad=7 fnv=bf69ecdaeb50d59c b0=8413 last=6259
+lf c=38 mb=3x2 pad=14 fnv=03fe727e62bd8a22 b0=91bc last=679a
+lf c=39 mb=4x2 pad=4 fnv=045795c27abb647f b0=9e65 last=4c3b
+lf c=40 mb=5x3 pad=11 fnv=276ffa604dfa673c b0=ab0e last=113c
+lf c=41 mb=1x3 pad=1 fnv=e73d65da0d6f04e5 b0=b8b7 last=56bd
+lf c=42 mb=2x4 pad=8 fnv=354ff0367c36afb9 b0=c560 last=5bfe
+lf c=43 mb=3x4 pad=15 fnv=af28572a054f9b69 b0=d209 last=102f
+lf c=44 mb=4x1 pad=5 fnv=5c33a25be4150cab b0=dfb2 last=05a0
+lf c=45 mb=5x1 pad=12 fnv=58b05877e4ff0287 b0=ec5b last=aa01
+init c=0 extra_size=0 coded=320x240 ret=-22 max_rpr=0 rv30=0 orig=320x240 fnv=1316d3237ef4f4d7 log=Extradata is too small.
+
+init c=1 extra_size=1 coded=320x240 ret=-22 max_rpr=0 rv30=0 orig=320x240 fnv=1316d3237ef4f4d7 log=Extradata is too small.
+
+init c=2 extra_size=2 coded=320x240 ret=0 max_rpr=5 rv30=1 orig=320x240 fnv=4c461ebd1c590fa6 log=Insufficient extradata - need at least 18 bytes, got 2
+
+init c=3 extra_size=3 coded=320x240 ret=0 max_rpr=6 rv30=1 orig=320x240 fnv=0c400ce2c550323d log=Insufficient extradata - need at least 20 bytes, got 3
+
+init c=4 extra_size=4 coded=320x240 ret=0 max_rpr=7 rv30=1 orig=320x240 fnv=8d65e58bd35d40a8 log=Insufficient extradata - need at least 22 bytes, got 4
+
+init c=5 extra_size=8 coded=320x240 ret=0 max_rpr=0 rv30=1 orig=320x240 fnv=a612ba547294e43f log=
+init c=6 extra_size=16 coded=320x240 ret=0 max_rpr=1 rv30=1 orig=320x240 fnv=273892fd80a1f2aa log=
+init c=7 extra_size=21 coded=320x240 ret=0 max_rpr=2 rv30=1 orig=320x240 fnv=0f11ecdd83597721 log=
+init c=8 extra_size=22 coded=320x240 ret=0 max_rpr=3 rv30=1 orig=320x240 fnv=685859cc37a623ac log=
+init c=9 extra_size=23 coded=320x240 ret=0 max_rpr=4 rv30=1 orig=320x240 fnv=cb2046140e4c013b log=
+init c=10 extra_size=30 coded=320x240 ret=0 max_rpr=5 rv30=1 orig=320x240 fnv=4c461ebd1c590fa6 log=
+init c=11 extra_size=64 coded=320x240 ret=0 max_rpr=6 rv30=1 orig=320x240 fnv=0c400ce2c550323d log=
+init c=12 extra_size=2 coded=16x16 ret=0 max_rpr=1 rv30=1 orig=16x16 fnv=c83e9ab012a291f5 log=Insufficient extradata - need at least 10 bytes, got 2
+
+init c=13 extra_size=3 coded=32x32 ret=0 max_rpr=2 rv30=1 orig=32x32 fnv=f1d9aca4c6e76c36 log=Insufficient extradata - need at least 12 bytes, got 3
+
+init c=14 extra_size=4 coded=48x48 ret=0 max_rpr=3 rv30=1 orig=48x48 fnv=d86c74d3b0d03937 log=Insufficient extradata - need at least 14 bytes, got 4
+
+init c=15 extra_size=5 coded=64x16 ret=0 max_rpr=4 rv30=1 orig=64x16 fnv=79378a97a1a00d80 log=Insufficient extradata - need at least 16 bytes, got 5
+
+init c=16 extra_size=6 coded=80x32 ret=0 max_rpr=5 rv30=1 orig=80x32 fnv=5fca52c68b88da81 log=Insufficient extradata - need at least 18 bytes, got 6
+
+init c=17 extra_size=7 coded=96x48 ret=0 max_rpr=6 rv30=1 orig=96x48 fnv=8d4d19f5112cb082 log=Insufficient extradata - need at least 20 bytes, got 7
+
+init c=18 extra_size=8 coded=112x16 ret=0 max_rpr=7 rv30=1 orig=112x16 fnv=dff02c46ce354c93 log=Insufficient extradata - need at least 22 bytes, got 8
+
+init c=19 extra_size=9 coded=128x32 ret=0 max_rpr=0 rv30=1 orig=128x32 fnv=b5e4b18cfd9a6754 log=

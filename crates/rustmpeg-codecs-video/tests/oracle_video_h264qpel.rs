@@ -230,7 +230,7 @@ fn c_oracle_transcript_matches() {
         let want_src: u64 = u64::from_str_radix(f[6], 16).unwrap();
         let want_dst: u64 = u64::from_str_radix(f[7], 16).unwrap();
 
-        let mut src = gen_src(depth, size_idx as i32, mc as i32, op as i32, stride);
+        let src = gen_src(depth, size_idx as i32, mc as i32, op as i32, stride);
         let mut dst = gen_dst(size_idx as i32, mc as i32, op as i32, stride, depth);
         replay(depth, size_idx, mc, op, stride, &src, &mut dst);
         assert_eq!(
@@ -243,8 +243,6 @@ fn c_oracle_transcript_matches() {
             want_dst,
             "dst hash mismatch depth={depth} size={size_idx} mc={mc} op={op} stride={stride}"
         );
-        // src must be untouched (it is `&[u8]`, so this is a LCG cross-check).
-        let _ = &mut src;
         n += 1;
     }
     assert_eq!(n, 864, "expected 864 transcript cases");
@@ -307,7 +305,7 @@ fn fixtures_are_non_trivial() {
         let mc: usize = f[3].parse().unwrap();
         let op: usize = f[4].parse().unwrap();
         let stride: isize = f[5].parse().unwrap();
-        let mut src = gen_src(depth, size_idx as i32, mc as i32, op as i32, stride);
+        let src = gen_src(depth, size_idx as i32, mc as i32, op as i32, stride);
         let mut dst = gen_dst(size_idx as i32, mc as i32, op as i32, stride, depth);
         let before = dst.clone();
         replay(depth, size_idx, mc, op, stride, &src, &mut dst);
@@ -320,7 +318,6 @@ fn fixtures_are_non_trivial() {
                 avg_changed += 1;
             }
         }
-        let _ = &mut src;
     }
     assert!(
         changed > 700,

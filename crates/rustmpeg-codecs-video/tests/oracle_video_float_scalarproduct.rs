@@ -80,6 +80,7 @@
     clippy::cast_sign_loss,
     clippy::doc_markdown,
     clippy::float_cmp,
+    clippy::many_single_char_names,
     clippy::needless_raw_string_hashes,
     clippy::too_many_lines,
     clippy::unreadable_literal
@@ -513,9 +514,12 @@ impl Class {
 }
 
 /// `special_v1[16]` from the C harness (fixed hand-written pattern).
+///
+/// NB: C `FLT_MIN` is the smallest *positive normal*; the Rust equivalent
+/// is [`f32::MIN_POSITIVE`], NOT [`f32::MIN`] (which is `-f32::MAX`).
 const SPECIAL_V1: [f32; 16] = [
     1.0, -1.0, 0.5, -0.5, 0.1, -0.1, 1e-30, -1e-30,
-    3.402823466e+38, -3.402823466e+38, 1.175494351e-38, -1.175494351e-38,
+    f32::MAX, -f32::MAX, f32::MIN_POSITIVE, -f32::MIN_POSITIVE,
     0.0, -0.0, 1.0 / 3.0, 3.0,
 ];
 
@@ -580,8 +584,9 @@ fn fill(cls: Class, len: usize, state: &mut u32) -> (Vec<f32>, Vec<f32>) {
 // helpers
 // ---------------------------------------------------------------------------
 
-/// Decode a hex string of 8-digit f32 bit patterns (little-endian byte
-/// order within each word, as printed by the C harness `%08x`).
+/// Decode a hex string of 8-digit f32 bit patterns (the C harness prints
+/// each `float` as its `%08x` u32 bit pattern, most-significant digit
+/// first).
 fn f32_vec_from_hex(s: &str) -> Vec<f32> {
     assert_eq!(s.len() % 8, 0, "hex length not a multiple of 8: {s}");
     (0..s.len() / 8)
@@ -774,14 +779,14 @@ fn edge_cases() {
 
 /// C does not bounds-check; Rust panics where C would read out of bounds.
 #[test]
-#[should_panic]
+#[should_panic(expected = "index out of bounds")]
 fn short_v1_panics() {
     let _ = ff_scalarproduct_float_c(&[1.0f32], &[1.0f32], 2);
 }
 
 /// C does not bounds-check; Rust panics where C would read out of bounds.
 #[test]
-#[should_panic]
+#[should_panic(expected = "index out of bounds")]
 fn short_v2_panics() {
     let _ = ff_scalarproduct_float_c(&[1.0f32; 2], &[1.0f32], 2);
 }

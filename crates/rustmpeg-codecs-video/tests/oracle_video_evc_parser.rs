@@ -57,14 +57,13 @@
     clippy::unreadable_literal,
     clippy::too_many_lines,
     clippy::similar_names,
-    clippy::module_name_repetitions
+    clippy::module_name_repetitions,
+    clippy::manual_is_multiple_of
 )]
 
 use rustmpeg_codec_core::avcodec::avcodec_alloc_context3;
 use rustmpeg_codec_core::codec_id::{AVMEDIA_TYPE_VIDEO, AV_CODEC_ID_EVC};
-use rustmpeg_codec_core::parser::{
-    av_parser_init, av_parser_parse2, ParserImpl, PARSER_FLAG_COMPLETE_FRAMES,
-};
+use rustmpeg_codec_core::parser::{av_parser_parse2, ParserImpl, PARSER_FLAG_COMPLETE_FRAMES};
 use rustmpeg_codecs_video::evc_parser::{
     evc_parser_descriptor, evc_parser_init, EvcParser, EVC_IDR_NUT, EVC_NOIDR_NUT, EVC_PPS_NUT,
     EVC_SPS_NUT, EVC_SLICE_TYPE_B, EVC_SLICE_TYPE_I, EVC_SLICE_TYPE_P, AV_PICTURE_STRUCTURE_FRAME,
@@ -237,7 +236,7 @@ struct AuInfo {
 
 /// Fresh `av_parser_init(AV_CODEC_ID_EVC)` + video `AVCodecContext`.
 fn ctx() -> (rustmpeg_codec_core::parser::AVCodecParserContext, rustmpeg_codec_core::avcodec::AVCodecContext) {
-    let mut s = evc_parser_init().expect("evc parser");
+    let s = evc_parser_init().expect("evc parser");
     let mut avctx = avcodec_alloc_context3(None);
     avctx.codec_id = AV_CODEC_ID_EVC;
     avctx.codec_type = AVMEDIA_TYPE_VIDEO;
@@ -310,7 +309,7 @@ fn captured_oracle_packetization() {
         // Every AU packet is an exact slice of the elementary stream and the
         // adler32 matches the framecrc oracle.
         let mut off = 0usize;
-        for (i, p) in got.iter().enumerate() {
+        for i in 0..got.len() {
             let au = &data[off..off + c.sizes[i]];
             assert_eq!(av_adler32_update(0, au), c.adler[i], "{} adler32 AU {i}", c.name);
             off += c.sizes[i];
@@ -618,7 +617,7 @@ impl BitWriter {
     }
 
     fn bytes(&mut self) -> Vec<u8> {
-        while self.bits.len() % 8 != 0 {
+        while !self.bits.len().is_multiple_of(8) {
             self.bits.push(0);
         }
         let mut out = Vec::new();
@@ -847,7 +846,6 @@ struct SliceDesc {
     first_tile_id: u32,
     arbitrary_slice: bool,
     last_tile_id: u32,
-    alf: bool,
 }
 
 impl Default for SliceDesc {
@@ -861,7 +859,6 @@ impl Default for SliceDesc {
             first_tile_id: 0,
             arbitrary_slice: false,
             last_tile_id: 0,
-            alf: false,
         }
     }
 }
@@ -1428,7 +1425,6 @@ fn synth_pps_tile_fields() {
         arbitrary_slice: true,
         constrained_intra: true,
         cu_qp_delta: true,
-        ..Default::default()
     };
     let slice = SliceDesc {
         nalu_type: EVC_NOIDR_NUT as u32,

@@ -53,11 +53,16 @@
 // The case battery below is a literal mirror of the C harness (same LCG,
 // same hash, same argument order), so the cast lints are inherent here.
 #![allow(
+    clippy::cast_lossless,
     clippy::cast_possible_truncation,
     clippy::cast_possible_wrap,
     clippy::cast_sign_loss,
+    clippy::collapsible_if,
     clippy::doc_markdown,
+    clippy::many_single_char_names,
+    clippy::manual_is_multiple_of,
     clippy::needless_raw_string_hashes,
+    clippy::similar_names,
     clippy::too_many_arguments,
     clippy::too_many_lines,
     clippy::type_complexity
@@ -1075,7 +1080,7 @@ fn run_kernel(kind: &str, p: &Params, src: &[u8], dst: &mut [u8]) {
             let stride = p.get("stride") as isize;
             let src_off = p.get("src_off") as usize;
             let ctx = Rv40DspContext::default();
-            let idx = if size == 16 { 0 } else { 1 };
+            let idx = usize::from(size != 16);
             if op == 0 {
                 ctx.put_pixels_tab[idx][mode](dst, 0, stride, src, src_off);
             } else {
@@ -1087,7 +1092,7 @@ fn run_kernel(kind: &str, p: &Params, src: &[u8], dst: &mut [u8]) {
             let w = p.get("w");
             let stride = p.get("stride") as isize;
             let ctx = Rv40DspContext::default();
-            let idx = if w == 8 { 0 } else { 1 };
+            let idx = usize::from(w != 8);
             if op == 0 {
                 ctx.put_chroma_pixels_tab[idx](dst, 0, stride, src, 0, w, 3, 5);
             } else {
@@ -1099,14 +1104,15 @@ fn run_kernel(kind: &str, p: &Params, src: &[u8], dst: &mut [u8]) {
             let size = p.get("size");
             let stride = p.get("stride") as isize;
             let ctx = Rv40DspContext::default();
-            let sidx = if size == 16 { 0 } else { 1 };
+            let sidx = usize::from(size != 16);
             ctx.rv40_weight_pixels_tab[rnd as usize][sidx](dst, 0, src, 0, src, 1, 8192, 8192, stride);
         }
         "ctxlf" => {
             let dir = p.get("dir") as usize;
             let kind = p.get("kind");
-            let stride = p.get("stride") as isize;
-            let q0 = (4 * p.get("stride") + 8) as usize;
+            // The C harness fixes stride = 16 (q0_off = 4*16 + 8 = 72).
+            let stride: isize = 16;
+            let q0 = 72usize;
             let ctx = Rv40DspContext::default();
             match kind {
                 0 => ctx.rv40_weak_loop_filter[dir](dst, q0, stride, 1, 1, 1, 1, 1, 1, 1),
@@ -1251,7 +1257,6 @@ fn system_oracle(name: &str) -> Option<(PathBuf, String)> {
     }
     None
 }
-
 /// Real-FFmpeg 9.1 smoke test: version + `rv40` decoder presence.  A
 /// functional RV40 decode is not possible (no encoder, no sample checked
 /// in); the bit-exactness oracle is the C harness above.

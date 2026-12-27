@@ -32,6 +32,7 @@
 //! (Gyan.ffmpeg, libx264 / libx265 / libvvenc), 64x48 testsrc2, 1 frame.
 
 #![allow(
+    clippy::assert_is_empty,
     clippy::cast_lossless,
     clippy::cast_possible_truncation,
     clippy::cast_possible_wrap,
@@ -39,8 +40,12 @@
     clippy::doc_markdown,
     clippy::field_reassign_with_default,
     clippy::format_push_string,
+    clippy::match_same_arms,
+    clippy::needless_range_loop,
+    clippy::redundant_else,
     clippy::similar_names,
     clippy::too_many_lines,
+    clippy::type_complexity,
     clippy::uninlined_format_args,
     clippy::unreadable_literal
 )]
@@ -176,7 +181,7 @@ const FX_HEVC: &str = concat!(
     "6e646f773d3020636c6c3d302c30206d696e2d6c756d613d30206d61782d6c756d613d323535206c6f67322d6d61782d",
     "706f632d6c73623d38207675692d74696d696e672d696e666f207675692d6872642d696e666f20736c696365733d3120",
     "6e6f2d6f70742d71702d707073206e6f2d6f70742d7265662d6c6973742d6c656e6774682d707073206e6f2d6d756c74",
-    "692d706173732d6f70742d727073207363656e6563742d626961733d302e3035206e6f2d6f70742d63752d64656c74",
+    "692d706173732d6f70742d727073207363656e656375742d626961733d302e3035206e6f2d6f70742d63752d64656c74",
     "612d7170206e6f2d61712d6d6f74696f6e206e6f2d6864723130206e6f2d68647231302d6f7074206e6f2d6468647231",
     "302d6f7074206e6f2d6964722d7265636f766572792d73656920616e616c797369732d72657573652d6c6576656c3d30",
     "20616e616c797369732d736176652d72657573652d6c6576656c3d3020616e616c797369732d6c6f61642d7265757365",
@@ -412,7 +417,7 @@ fn packet_split_golden() {
     let idr = &pkt.nals[2];
     assert_eq!(idr.data, vec![0x65, 0x00, 0x00, 0x00, 0x88, 0x84, 0xfc]);
     assert_eq!(idr.skipped_bytes, 1);
-    assert_eq!(idr.skipped_bytes_pos[0], 3);
+    assert_eq!(idr.skipped_bytes_pos[0], 2);
 
     // No start code at all -> AVERROR_INVALIDDATA.
     let buf: &[u8] = &[0x67, 0x42, 0x00, 0x0a, 0x68];
@@ -475,8 +480,8 @@ fn packet_split_golden() {
     assert!(meta.is_empty());
 
     // HEVC: nuh_layer_id == 63 -> skipped even with a valid header.
-    // header bytes: forbidden 0, type 0, layer 63, tid+1 1 -> 0x00 0xFC 0x01
-    let buf: &[u8] = &[0x00, 0x00, 0x01, 0x00, 0xFC, 0x01, 0x00];
+    // header: forbidden 0, type 0, layer 63, tid+1 1 -> 0x01 0xF9
+    let buf: &[u8] = &[0x00, 0x00, 0x01, 0x01, 0xF9, 0x00];
     let (ret, meta) = split_meta(buf, AV_CODEC_ID_HEVC, 0, 0);
     assert_eq!(ret, 0);
     assert!(meta.is_empty());
@@ -604,8 +609,8 @@ fn fixture_vvc() {
 // ---------------------------------------------------------------------------
 
 /// Independently split an annex-B buffer on 3/4-byte start codes and
-/// re-emit it as 4-byte big-endian length-prefixed NALs.
-fn annexb_to_nalff(annexb: &[u8]) -> Vec<u8> {
+/// re-emit it as big-endian length-prefixed NALs (`len_size` bytes each).
+fn annexb_to_nalff(annexb: &[u8], len_size: usize) -> Vec<u8> {
     let mut nals: Vec<&[u8]> = Vec::new();
     let mut i = 0;
     let mut start: Option<usize> = None;
@@ -626,7 +631,10 @@ fn annexb_to_nalff(annexb: &[u8]) -> Vec<u8> {
     }
     let mut out = Vec::new();
     for n in nals {
-        out.extend_from_slice(&(n.len() as u32).to_be_bytes());
+        let len = n.len() as u32;
+        for k in 0..len_size {
+            out.push((len >> (8 * (len_size - 1 - k))) as u8);
+        }
         out.extend_from_slice(n);
     }
     out
@@ -639,14 +647,13 @@ fn nalff_reconstruction() {
         (FX_H264_MULTI, FX_H264_MULTI_NALS),
     ] {
         let annexb = hex_bytes(fixture);
-        let nalff = annexb_to_nalff(&annexb);
-        let (ret, meta) = split_meta(&nalff, AV_CODEC_ID_H264, 4, H2645_FLAG_IS_NALFF);
-        assert_eq!(ret, 0);
-        assert_eq!(meta, golden);
-        // nal_length_size = 2 variant (lengths here are < 65536).
-        let (ret, meta) = split_meta(&nalff, AV_CODEC_ID_H264, 2, H2645_FLAG_IS_NALFF);
-        assert_eq!(ret, 0);
-        assert_eq!(meta, golden);
+        for len_size in [4usize, 2] {
+            let nalff = annexb_to_nalff(&annexb, len_size);
+            let (ret, meta) =
+                split_meta(&nalff, AV_CODEC_ID_H264, len_size as i32, H2645_FLAG_IS_NALFF);
+            assert_eq!(ret, 0, "len_size {len_size}");
+            assert_eq!(meta, golden, "len_size {len_size}");
+        }
     }
 }
 
@@ -725,7 +732,7 @@ fn cross_check_format_core_fixtures() {
             compare_with_format_core(&buf, codec_id, 0, flags);
         }
         // NALFF variant.
-        let nalff = annexb_to_nalff(&buf);
+        let nalff = annexb_to_nalff(&buf, 4);
         for flags in [H2645_FLAG_IS_NALFF, H2645_FLAG_IS_NALFF | H2645_FLAG_SMALL_PADDING] {
             compare_with_format_core(&nalff, codec_id, 4, flags);
         }
@@ -815,7 +822,7 @@ fn naive_scan(src: &[u8], length: i32) -> (i64, i32) {
 /// Independent byte-at-a-time `ff_h2645_extract_rbsp` reference. Returns
 /// `(ret, data, raw_data, size, raw_size)`.
 fn naive_extract(src: &[u8], length: i32, small_padding: bool) -> (i32, Vec<u8>, Vec<u8>, i32, i32) {
-    let (mut i, mut length) = naive_scan(src, length);
+    let (mut i, length) = naive_scan(src, length);
     if i >= i64::from(length) - 1 && small_padding {
         let d = src[..length as usize].to_vec();
         return (length, d.clone(), d, length, length);
@@ -1097,7 +1104,7 @@ fn live_ffmpeg_trace_headers() {
     assert!(!pkts.is_empty(), "mp4 trace has no packet:\n{trace}");
     // The MP4 packet carries the same NALs as the annex-B golden (the muxer
     // keeps the in-band SPS/PPS/SEI/IDR).
-    let nalff = annexb_to_nalff(&annexb);
+    let nalff = annexb_to_nalff(&annexb, 4);
     let (ret, meta) = split_meta(&nalff, AV_CODEC_ID_H264, 4, H2645_FLAG_IS_NALFF);
     assert_eq!(ret, 0);
     assert_eq!(meta, FX_H264_BASE_NALS.to_vec());

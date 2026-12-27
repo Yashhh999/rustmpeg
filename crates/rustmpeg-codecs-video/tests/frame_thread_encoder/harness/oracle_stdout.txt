@@ -1,0 +1,26 @@
+=== frame_thread_encoder.c oracle (release/9.1) ===
+INIT g1 ret=0
+INIT g2 ret=0
+INIT g3 ret=0
+INIT g4 ret=-22
+INIT g5 ret=0 tc=1
+INIT g6 ret=0 tc=2
+INIT g7 ret=0 tc=2
+INIT g8 ret=0 tc=1
+INIT g9 ret=0 tc=4
+INIT g10 ret=0 tc=4
+INIT g11 ret=0
+RING tc2 init=0 tc=2 ctx=1
+RING tc2 sub_rets=0,0,0,0,0,0,0,0,0,0
+RING tc2 seq=0,1,2,3,4,5,6,7,8,9
+RING tc2 count=10 encoded=10
+RING tc3 init=0 tc=3 ctx=1
+RING tc3 sub_rets=0,0,0,0,0,0,0,0,0,0
+RING tc3 seq=0,1,2,3,4,5,6,7,8,9
+RING tc3 count=10 encoded=10
+RING tc4 init=0 tc=4 ctx=1
+RING tc4 sub_rets=0,0,0,0,0,0,0
+RING tc4 seq=0,1,2,3,4,5,6
+RING tc4 count=7 encoded=7
+RING tc1 init=0 tc=1 ctx=0
+=== end ===

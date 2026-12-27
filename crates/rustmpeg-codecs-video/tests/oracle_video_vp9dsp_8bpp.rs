@@ -11,20 +11,23 @@
 //!    configured `--disable-asm`) into a standalone C harness with gcc 15.2.0
 //!    (MSYS2 ucrt64), initialising the DSP context exactly as the decoder does
 //!    (`ff_vp9dsp_init(&dsp, 8, 1)`) and driving every kernel through the
-//!    `VP9DSPContext` function-pointer tables.  2236 deterministic cases cover
+//!    `VP9DSPContext` function-pointer tables.  2247 deterministic cases cover
 //!    all 60 intra predictors, all 20 inverse-transform instantiations (plus
 //!    DC-only / zero / 0xff coefficient edge cases), all 12 loop-filter
-//!    kernels, and the full-pel / 8-tap / bilinear / scaled-MC kernels for
-//!    every size, filter, put/avg and sub-pel position.  Each case replays
-//!    through the Rust port and requires byte-identical output:
+//!    kernels (including hand-built flat / hev edge patterns that random
+//!    pixels never reach), and the full-pel / 8-tap / bilinear / scaled-MC
+//!    kernels for every size, filter, put/avg and sub-pel position.  Each case
+//!    replays through the Rust port and requires byte-identical output:
 //!
 //!    * *witness* cases embed every input and output buffer (hex) and are
 //!      compared byte-for-byte;
 //!    * *bulk* cases embed the FNV-1a-64 of the whole final destination
-//!      buffer; the inputs are regenerated from the embedded seed with the
-//!      documented 32-bit LCG (`s = s*1664525 + 1013904223`, byte = `s>>24`,
-//!      buffer `i` filled with `seed+i`).  A witness-case test additionally
-//!      verifies the Rust LCG reproduces the C harness's input bytes exactly.
+//!      buffer; the inputs are regenerated deterministically — either from the
+//!      embedded seed with the documented 32-bit LCG (`s = s*1664525 +
+//!      1013904223`, byte = `s>>24`, buffer `i` filled with `seed+i`) or, for
+//!      the hand-built flat/hev loop-filter patterns, from the embedded `fill`
+//!      parameter.  A witness-case test additionally verifies the Rust input
+//!      regeneration reproduces the C harness's bytes exactly.
 //!
 //! 2. **Live FFmpeg 9.1 end-to-end oracle (runs when a system `ffmpeg` is on
 //!    `PATH`).**  Walks `PATH`, skipping binaries whose `-version` mentions
@@ -40,8 +43,7 @@
 
 use rustmpeg_codecs_video::vp9dsp_8bpp::{
     ff_vp9_subpel_filters, ff_vp9dsp_init_8, Vp9DspContext, FILTER_BILINEAR, FILTER_8TAP_REGULAR,
-    FILTER_8TAP_SHARP, FILTER_8TAP_SMOOTH, N_FILTERS, N_INTRA_PRED_MODES, N_TXFM_SIZES,
-    N_TXFM_TYPES, TX_4X4,
+    FILTER_8TAP_SHARP, FILTER_8TAP_SMOOTH, N_INTRA_PRED_MODES, N_TXFM_SIZES, N_TXFM_TYPES, TX_4X4,
 };
 
 // ============================================================================
@@ -69,7 +71,7 @@ fn p64(s: &str) -> u64 {
 }
 
 /// Number of u32 parameters per family (see the harness for the layout).
-const NPARAMS: [usize; 10] = [9, 10, 10, 9, 13, 12, 12, 12, 14, 13];
+const NPARAMS: [usize; 10] = [9, 10, 11, 9, 13, 12, 12, 11, 14, 13];
 /// Number of embedded buffers per witness family.
 const NWITBUF: [usize; 10] = [4, 4, 2, 3, 3, 3, 3, 3, 3, 3];
 
@@ -184,9 +186,50 @@ fn gen_inputs(c: &Case) -> (Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>) {
             (dst, Vec::new(), Vec::new(), block)
         }
         2 => {
+            // kind, a, b, dir, base, stride, e, i, h, dst_len, fill
             let dst_len = p[9] as usize;
+            let fill = p[10];
             let mut dst = vec![0u8; dst_len];
-            lcg_fill(&mut dst, c.seed + 0);
+            match fill {
+                0 => lcg_fill(&mut dst, c.seed + 0),
+                1 => {
+                    for (k, b) in dst.iter_mut().enumerate() {
+                        *b = 0x80 + (k as u8 & 1);
+                    }
+                }
+                2 => {
+                    // alternating + p7 = 0x82 (dir-aware)
+                    for (k, b) in dst.iter_mut().enumerate() {
+                        *b = 0x80 + (k as u8 & 1);
+                    }
+                    let base = p[4] as usize;
+                    let dir = p[3];
+                    let stride = p[5] as usize;
+                    let p7 = if dir == 0 { base - 8 } else { base - 8 * stride };
+                    dst[p7] = 0x82;
+                }
+                3 => {
+                    // hev spike (dir-aware): p1=0x80, p0=0x90, q0=0x70, q1=0x80
+                    for (k, b) in dst.iter_mut().enumerate() {
+                        *b = 0x80 + (k as u8 & 1);
+                    }
+                    let base = p[4] as usize;
+                    let dir = p[3];
+                    let stride = p[5] as usize;
+                    if dir == 0 {
+                        dst[base - 2] = 0x80;
+                        dst[base - 1] = 0x90;
+                        dst[base] = 0x70;
+                        dst[base + 1] = 0x80;
+                    } else {
+                        dst[base - 2 * stride] = 0x80;
+                        dst[base - stride] = 0x90;
+                        dst[base] = 0x70;
+                        dst[base + stride] = 0x80;
+                    }
+                }
+                f => panic!("bad lf fill {f}"),
+            }
             (dst, Vec::new(), Vec::new(), Vec::new())
         }
         _ => {
@@ -592,9 +635,9 @@ fn run_case(c: &Case) {
 #[test]
 fn c_oracle_cases_match() {
     let cs = cases();
-    assert_eq!(cs.len(), 2236, "expected 2236 embedded C-oracle cases");
+    assert_eq!(cs.len(), 2247, "expected 2247 embedded C-oracle cases");
     let witnesses = cs.iter().filter(|c| c.witness).count();
-    assert_eq!(witnesses, 24, "expected 24 witness cases");
+    assert_eq!(witnesses, 35, "expected 35 witness cases");
     for c in &cs {
         run_case(c);
     }
@@ -634,9 +677,9 @@ fn fixtures_exercise_every_family() {
     assert!(changed >= 20, "only {changed} witness cases changed pixels");
 }
 
-/// The Rust LCG must reproduce the C harness's input bytes exactly: regenerate
-/// every witness case's inputs from its seed and compare against the embedded
-/// buffers.
+/// The Rust input regeneration must reproduce the C harness's input bytes
+/// exactly: regenerate every witness case's inputs (LCG or fill pattern) and
+/// compare against the embedded buffers.
 #[test]
 fn witness_lcg_matches_c_harness() {
     let cs = cases();

@@ -27,7 +27,16 @@
 //! frame types / display order). The byte-exact `h264_refs` logic itself is
 //! validated by the compiled-C fixtures above.
 
-use std::path::{Path, PathBuf};
+// Literal C-style index loops / casts, mirroring the oracle harness.
+#![allow(clippy::needless_range_loop)]
+#![allow(clippy::cast_possible_truncation)]
+#![allow(clippy::cast_sign_loss)]
+#![allow(clippy::cast_possible_wrap)]
+#![allow(clippy::similar_names)]
+#![allow(clippy::doc_markdown)]
+#![allow(clippy::too_many_arguments)]
+
+use std::path::PathBuf;
 use std::process::Command;
 use std::sync::Mutex;
 
@@ -35,14 +44,13 @@ use rustmpeg_bitstream::GetBitContext;
 use rustmpeg_codecs_video::h264_refs::{
     add_sorted, build_def_list, find_short, ff_h264_build_ref_list,
     ff_h264_decode_ref_pic_list_reordering, ff_h264_decode_ref_pic_marking,
-    ff_h264_execute_ref_pic_marking, ff_h264_ref_picture, ff_h264_remove_all_refs,
-    ff_h264_unref_picture, generate_sliding_window_mmcos, mismatches_ref, pic_as_field,
-    pic_num_extract, ref_from_h264pic, remove_long, remove_short, split_field_copy,
-    unreference_pic, H2645Nal, H264Context, H264Picture, H264Ref, H264SliceContext, Mmco,
-    Pps, Sps, AV_PICTURE_TYPE_B, AV_PICTURE_TYPE_I, AV_PICTURE_TYPE_P, DELAYED_PIC_REF,
-    H264_MAX_MMCO_COUNT, H264_NAL_IDR_SLICE, MMCO_END, MMCO_LONG, MMCO_LONG2UNUSED,
-    MMCO_RESET, MMCO_SET_MAX_LONG, MMCO_SHORT2LONG, MMCO_SHORT2UNUSED, PICT_BOTTOM_FIELD,
-    PICT_FRAME, PICT_TOP_FIELD,
+    ff_h264_execute_ref_pic_marking, ff_h264_remove_all_refs,
+    generate_sliding_window_mmcos, mismatches_ref, pic_num_extract, ref_from_h264pic,
+    remove_long, remove_short, split_field_copy, unreference_pic, H2645Nal, H264Context,
+    H264Picture, H264Ref, H264SliceContext, Mmco, Pps, Sps, AV_PICTURE_TYPE_B,
+    AV_PICTURE_TYPE_I, AV_PICTURE_TYPE_P, H264_MAX_MMCO_COUNT, H264_NAL_IDR_SLICE,
+    MMCO_END, MMCO_LONG, MMCO_LONG2UNUSED, MMCO_RESET, MMCO_SET_MAX_LONG,
+    MMCO_SHORT2LONG, MMCO_SHORT2UNUSED, PICT_BOTTOM_FIELD, PICT_FRAME, PICT_TOP_FIELD,
 };
 use rustmpeg_util::frame::{picture_type, AVBuffer, AVFrame};
 use rustmpeg_util::log::{
@@ -120,7 +128,9 @@ fn capture_logs() {
 }
 
 fn take_logs() -> String {
-    std::mem::take(&mut *LOG_BUF.lock().unwrap_or_else(|e| e.into_inner()))
+    let s = std::mem::take(&mut *LOG_BUF.lock().unwrap_or_else(|e| e.into_inner()));
+    // C stderr is text mode: \n -> \r\n.
+    s.replace('\n', "\r\n")
 }
 
 // ---------------------------------------------------------------------------
@@ -355,7 +365,7 @@ impl BitWriter {
         }
     }
     fn bytes(&self) -> &[u8] {
-        &self.buf[..(self.bitpos + 7) / 8]
+        &self.buf[..self.bitpos.div_ceil(8)]
     }
 }
 
@@ -956,8 +966,7 @@ fn scenario_build_ref_list(out: &mut Out) {
     {
         let mut h = H264Context::new();
         ctx_init(&mut h);
-        h.avctx
-            .set_option_int("err_detect", rustmpeg_util::error::AVERROR_INVALIDDATA & 0 | 8);
+        h.avctx.set_option_int("err_detect", 8);
         mk_pic(&mut h, 0, 0, 0, PICT_FRAME, 0, 0);
         mk_pic(&mut h, 1, 1, 2, PICT_FRAME, 0, 0);
         h.pool[1].f.height = 32;
@@ -1848,25 +1857,25 @@ fn scenario_helpers(out: &mut Out) {
         h.short_ref[2] = Some(2);
         h.short_ref[3] = Some(3);
         h.short_ref_count = 4;
-        let mut sorted = [0usize; 32];
+        let mut sorted = [None; 32];
         for dir in 0..2 {
             let len = add_sorted(&mut sorted, &h, 4, 5, dir);
             let mut s = format!("H3 add_sorted dir={} len={}:", dir, len);
             for i in 0..len {
-                s.push_str(&format!(" {}", sorted[i]));
+                s.push_str(&format!(" {}", sorted[i].unwrap()));
             }
             out.p(s);
         }
         let len = add_sorted(&mut sorted, &h, 4, 2, 1);
         let mut s = format!("H4 add_sorted limit2 dir1 len={}:", len);
         for i in 0..len {
-            s.push_str(&format!(" {}", sorted[i]));
+            s.push_str(&format!(" {}", sorted[i].unwrap()));
         }
         out.p(s);
         let len = add_sorted(&mut sorted, &h, 4, 10, 0);
         let mut s = format!("H5 add_sorted limit10 dir0 len={}:", len);
         for i in 0..len {
-            s.push_str(&format!(" {}", sorted[i]));
+            s.push_str(&format!(" {}", sorted[i].unwrap()));
         }
         out.p(s);
     }
@@ -1883,9 +1892,7 @@ fn scenario_helpers(out: &mut Out) {
         h.short_ref[2] = Some(0);
         h.short_ref_count = 3;
         let mut in_ = [None; 32];
-        for i in 0..3 {
-            in_[i] = h.short_ref[i];
-        }
+        in_[..3].copy_from_slice(&h.short_ref[..3]);
         let mut def = [H264Ref::default(); 48];
         for e in def.iter_mut() {
             *e = H264Ref {
@@ -1986,18 +1993,18 @@ fn scenario_helpers(out: &mut Out) {
         h.cur_pic_ptr = Some(1);
         out.p(format!(
             "H12 mismatch same={}",
-            mismatches_ref(&h, &h.pool[0]) as i32
+            mismatches_ref(&h, 0) as i32
         ));
         h.pool[0].f.width = 32;
         out.p(format!(
             "H13 mismatch width={}",
-            mismatches_ref(&h, &h.pool[0]) as i32
+            mismatches_ref(&h, 0) as i32
         ));
         h.pool[0].f.width = 16;
         h.pool[0].f.format = 1;
         out.p(format!(
             "H14 mismatch format={}",
-            mismatches_ref(&h, &h.pool[0]) as i32
+            mismatches_ref(&h, 0) as i32
         ));
     }
 
@@ -2232,27 +2239,27 @@ fn oracle_h264_refs() {
     let got_stderr = logs.into_bytes();
 
     if got_stdout != want_stdout {
-        // Print the first differing line for debugging.
-        let got = String::from_utf8_lossy(&got_stdout);
-        let want = String::from_utf8_lossy(&want_stdout);
-        let mut gl = got.lines();
-        let mut wl = want.lines();
-        let mut line = 0;
-        loop {
-            line += 1;
-            match (gl.next(), wl.next()) {
-                (Some(g), Some(w)) if g != w => {
-                    panic!(
-                        "stdout mismatch at line {}:\n  got:  {g}\n  want: {w}",
-                        line
-                    );
-                }
-                (Some(_), None) => panic!("stdout has extra lines starting at {}", line),
-                (None, Some(_)) => panic!("stdout is missing lines starting at {}", line),
-                _ => break,
+        // Locate the first differing byte for debugging.
+        let n = got_stdout.len().min(want_stdout.len());
+        let mut pos = n;
+        for i in 0..n {
+            if got_stdout[i] != want_stdout[i] {
+                pos = i;
+                break;
             }
         }
-        panic!("stdout mismatch ({} vs {} bytes)", got_stdout.len(), want_stdout.len());
+        let lo = pos.saturating_sub(80);
+        let hi = (pos + 80).min(n);
+        let got = String::from_utf8_lossy(&got_stdout[lo..hi]).to_string();
+        let want = String::from_utf8_lossy(&want_stdout[lo..hi]).to_string();
+        panic!(
+            "stdout mismatch at byte {} ({} vs {} bytes):\n  got:  {:?}\n  want: {:?}",
+            pos,
+            got_stdout.len(),
+            want_stdout.len(),
+            got,
+            want
+        );
     }
     if got_stderr != want_stderr {
         let got = String::from_utf8_lossy(&got_stderr);

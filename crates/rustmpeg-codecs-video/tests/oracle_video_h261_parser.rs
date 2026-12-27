@@ -496,10 +496,13 @@ fn descriptor_and_codec_id() {
 
 #[test]
 fn chunked_equivalence_all_fixtures() {
+    // A representative set of chunk sizes (the full 1..=64 sweep is
+    // redundant with captured_oracle_packetization and far too slow on the
+    // 77 KB qcif_long_1m fixture).
     for c in CAPTURED {
         let data = captured_data(c.name);
         let whole = parse_all(&data, c.len.max(1));
-        for chunk in 1..=64usize {
+        for chunk in [1usize, 2, 3, 5, 7, 13, 64] {
             let got = parse_all(&data, chunk);
             assert_eq!(
                 got.iter().map(|p| &p.data).collect::<Vec<_>>(),
@@ -583,17 +586,19 @@ fn overread_negative_index() {
 fn truncation_never_panics() {
     // Every truncation must decode (or fail) without panicking. Short
     // prefixes are probed byte-by-byte (start-code splits); longer ones use
-    // a coarse step. Chunk=1 over full fixtures is covered by
-    // chunked_equivalence_all_fixtures.
+    // a coarse step and a whole-buffer parse (the large real fixtures don't
+    // need a per-chunk sweep). Chunk=1 over full fixtures is covered by
+    // captured_oracle_packetization.
     for c in CAPTURED {
         let data = captured_data(c.name);
         let mut lens: Vec<usize> = (0..=64.min(data.len())).collect();
-        lens.extend((65..data.len()).step_by(251));
+        let step = if data.len() > 4096 { 4096 } else { 251 };
+        lens.extend((65..data.len()).step_by(step));
         lens.push(data.len());
         lens.sort_unstable();
         lens.dedup();
         for len in lens {
-            let _ = parse_all(&data[..len], 7);
+            let _ = parse_all(&data[..len], len.max(1));
             if len <= 128 {
                 let _ = parse_all(&data[..len], 1);
             }

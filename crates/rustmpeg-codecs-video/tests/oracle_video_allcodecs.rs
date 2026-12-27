@@ -15,10 +15,9 @@
 //!   mentions "rustmpeg"). Every ported codec name must exist upstream, and
 //!   the six listing flag bits (V/A/S, F, S, X, B, D) must match the ported
 //!   `AVCodec.capabilities` bit-for-bit.
-//! * End-to-end registration: `register_video_codecs` ->
-//!   `rustmpeg_codec_core::avcodec::avcodec_find_decoder` -> H.261 decode of
-//!   an embedded hex packet, compared against the ffmpeg-produced reference
-//!   frame (same fixture as `oracle_h261.rs`).
+//! * End-to-end registration: `new_decoder` -> H.261 decode of an embedded
+//!   hex packet, compared against the ffmpeg-produced reference frame (same
+//!   fixture as `oracle_h261.rs`).
 //!
 //! # Embedded fixtures
 //!
@@ -26,12 +25,12 @@
 //!   ffmpeg 9.1 build.
 //! * `h261_ref.hex` - the decoded 176x144 YUV420P reference frame (hex).
 
-use rustmpeg_codec_core::avcodec::{avcodec_find_decoder, AVCodecInstance};
+use rustmpeg_codec_core::avcodec::AVCodecKind;
 use rustmpeg_codec_core::codec_id::{
-    AV_CODEC_ID_AVUI, AV_CODEC_ID_H261, AV_CODEC_ID_NONE, AV_CODEC_ID_PDV, AV_CODEC_ID_PRORES,
-    AVMEDIA_TYPE_SUBTITLE, AVMEDIA_TYPE_VIDEO,
+    AV_CODEC_ID_AVUI, AV_CODEC_ID_EIA_608, AV_CODEC_ID_H261, AV_CODEC_ID_MOV_TEXT,
+    AV_CODEC_ID_NONE, AV_CODEC_ID_PDV, AV_CODEC_ID_PRORES, AV_CODEC_ID_SNOW,
+    AV_CODEC_ID_THEORA, AVMEDIA_TYPE_SUBTITLE, AVMEDIA_TYPE_VIDEO,
 };
-use rustmpeg_codec_core::traits::CodecRegistry;
 use rustmpeg_util::AVPacket;
 use std::path::PathBuf;
 use std::process::Command;
@@ -42,7 +41,7 @@ use rustmpeg_codecs_video::allcodecs::{
     avcodec_find_decoder_by_name as ac_find_decoder_by_name,
     avcodec_find_encoder as ac_find_encoder,
     avcodec_find_encoder_by_name as ac_find_encoder_by_name, ff_codec_is_decoder,
-    ff_codec_is_encoder, CODEC_LIST,
+    ff_codec_is_encoder, new_decoder, new_encoder, CODEC_LIST,
 };
 
 /// Decode a hex string (whitespace tolerant) into bytes.
@@ -117,7 +116,11 @@ fn parse_codec_listing(text: &str) -> Vec<(String, String, char)> {
         if flags.chars().all(|c| c == '.') {
             continue;
         }
-        out.push((name.to_string(), flags.to_string(), flags.chars().next().unwrap()));
+        out.push((
+            name.to_string(),
+            flags.to_string(),
+            flags.chars().next().unwrap(),
+        ));
     }
     out
 }
@@ -151,6 +154,10 @@ fn ported_caps_bits(caps: i32) -> (bool, bool, bool, bool, bool) {
     )
 }
 
+fn is_encoder(c: &rustmpeg_codec_core::avcodec::AVCodec) -> bool {
+    c.kind == AVCodecKind::Encoder
+}
+
 // ---------------------------------------------------------------------------
 // Iteration
 // ---------------------------------------------------------------------------
@@ -169,11 +176,11 @@ fn iteration_walks_every_entry_and_terminates() {
             c.name
         );
         assert!(
-            seen.insert((c.name, c.id, c.kind == rustmpeg_codec_core::avcodec::AVCodecKind::Encoder)),
+            seen.insert((c.name, c.id, is_encoder(c))),
             "duplicate (name,id,kind) {} {} {}",
             c.name,
             c.id,
-            c.kind == rustmpeg_codec_core::avcodec::AVCodecKind::Encoder
+            is_encoder(c)
         );
         count += 1;
     }
@@ -189,8 +196,7 @@ fn configure_order_encoders_then_decoders() {
     // extern order. So all encoders precede all decoders.
     let mut seen_decoder = false;
     for c in CODEC_LIST {
-        let is_enc = c.kind == rustmpeg_codec_core::avcodec::AVCodecKind::Encoder;
-        if !is_enc {
+        if !is_encoder(c) {
             seen_decoder = true;
         } else {
             assert!(!seen_decoder, "encoder {} after a decoder", c.name);
@@ -200,9 +206,7 @@ fn configure_order_encoders_then_decoders() {
     assert_eq!(CODEC_LIST[0].name, "a64multi");
     assert_eq!(CODEC_LIST[1].name, "a64multi5");
     // First decoder is aasc (first _decoder extern in allcodecs.c).
-    let first_dec = CODEC_LIST.iter().find(|c| {
-        c.kind == rustmpeg_codec_core::avcodec::AVCodecKind::Decoder
-    }).unwrap();
+    let first_dec = CODEC_LIST.iter().find(|c| !is_encoder(c)).unwrap();
     assert_eq!(first_dec.name, "aasc");
 }
 
@@ -217,13 +221,13 @@ fn known_upstream_descriptors_are_bit_exact() {
 
     let avui_enc = ac_find_encoder(AV_CODEC_ID_AVUI).unwrap();
     assert_eq!(avui_enc.name, "avui");
-    assert_eq!(avui_enc.capabilities & CAP_EXPERIMENTAL != 0, true);
+    assert_ne!(avui_enc.capabilities & CAP_EXPERIMENTAL, 0);
 
     let pdv_enc = ac_find_encoder(AV_CODEC_ID_PDV).unwrap();
     assert_eq!(pdv_enc.name, "pdv");
-    assert_eq!(pdv_enc.capabilities & CAP_EXPERIMENTAL != 0, true);
+    assert_ne!(pdv_enc.capabilities & CAP_EXPERIMENTAL, 0);
 
-    let snow = ac_find_decoder(rustmpeg_codec_core::codec_id::AV_CODEC_ID_SNOW).unwrap();
+    let snow = ac_find_decoder(AV_CODEC_ID_SNOW).unwrap();
     assert_eq!(snow.name, "snow");
     assert_eq!(snow.capabilities, CAP_DR1);
 }
@@ -235,7 +239,7 @@ fn known_upstream_descriptors_are_bit_exact() {
 #[test]
 fn find_decoder_by_id_roundtrips_every_decoder() {
     for c in CODEC_LIST {
-        if c.kind != rustmpeg_codec_core::avcodec::AVCodecKind::Decoder {
+        if is_encoder(c) {
             continue;
         }
         let found = ac_find_decoder(c.id).expect("every ported decoder id resolves");
@@ -247,7 +251,7 @@ fn find_decoder_by_id_roundtrips_every_decoder() {
 #[test]
 fn find_encoder_by_id_roundtrips_every_encoder() {
     for c in CODEC_LIST {
-        if c.kind != rustmpeg_codec_core::avcodec::AVCodecKind::Encoder {
+        if !is_encoder(c) {
             continue;
         }
         let found = ac_find_encoder(c.id).expect("every ported encoder id resolves");
@@ -303,8 +307,10 @@ fn find_codec_experimental_fallback_synthetic() {
     // Build a synthetic non-experimental + experimental pair sharing an id
     // to prove the preference branch (non-experimental wins even when listed
     // second), and the first-experimental remembrance.
-    use rustmpeg_codec_core::avcodec::{AVCodec, AVCodecKind};
-    use rustmpeg_codecs_video::allcodecs::{find_codec_in, ff_codec_is_decoder, ff_codec_is_encoder};
+    use rustmpeg_codec_core::avcodec::AVCodec;
+    use rustmpeg_codecs_video::allcodecs::{
+        find_codec_in, ff_codec_is_decoder, ff_codec_is_encoder,
+    };
     const ID: i32 = AV_CODEC_ID_PRORES;
     let experimental = AVCodec {
         name: "synthetic_exp",
@@ -350,16 +356,16 @@ fn find_by_name_exact_match_and_kind_filter() {
     assert!(ac_find_encoder_by_name(Some("theora")).is_none());
     assert_eq!(
         ac_find_decoder_by_name(Some("theora")).unwrap().id,
-        rustmpeg_codec_core::codec_id::AV_CODEC_ID_THEORA
+        AV_CODEC_ID_THEORA
     );
     // mov_text / cc_dec carry their upstream (non-module) names
     assert_eq!(
         ac_find_decoder_by_name(Some("mov_text")).unwrap().id,
-        rustmpeg_codec_core::codec_id::AV_CODEC_ID_MOV_TEXT
+        AV_CODEC_ID_MOV_TEXT
     );
     assert_eq!(
         ac_find_decoder_by_name(Some("cc_dec")).unwrap().id,
-        rustmpeg_codec_core::codec_id::AV_CODEC_ID_EIA_608
+        AV_CODEC_ID_EIA_608
     );
 }
 
@@ -392,8 +398,8 @@ fn av_codec_is_encoder_decoder_null_safe() {
     assert!(!av_codec_is_encoder(None));
     assert!(!av_codec_is_decoder(None));
     // the codec_internal.h inlines (non-NULL argument)
-    assert!(rustmpeg_codecs_video::allcodecs::ff_codec_is_decoder(h261));
-    assert!(!rustmpeg_codecs_video::allcodecs::ff_codec_is_encoder(h261));
+    assert!(ff_codec_is_decoder(h261));
+    assert!(!ff_codec_is_encoder(h261));
 }
 
 // ---------------------------------------------------------------------------
@@ -419,14 +425,13 @@ fn ported_codecs_exist_in_ffmpeg_oracle() {
 
     let mut missing = Vec::new();
     for c in CODEC_LIST {
-        let is_enc = c.kind == rustmpeg_codec_core::avcodec::AVCodecKind::Encoder;
-        let present = if is_enc {
+        let present = if is_encoder(c) {
             enc_names.contains(c.name)
         } else {
             dec_names.contains(c.name)
         };
         if !present {
-            missing.push(format!("{}{}", c.name, if is_enc { " (enc)" } else { " (dec)" }));
+            missing.push(format!("{}{}", c.name, if is_encoder(c) { " (enc)" } else { " (dec)" }));
         }
     }
     assert!(
@@ -463,8 +468,7 @@ fn capability_flags_match_ffmpeg_oracle_bit_for_bit() {
 
     let mut mismatches = Vec::new();
     for c in CODEC_LIST {
-        let is_enc = c.kind == rustmpeg_codec_core::avcodec::AVCodecKind::Encoder;
-        let flags_list = if is_enc {
+        let flags_list = if is_encoder(c) {
             enc_flags.get(c.name).map(|v| v.as_slice())
         } else {
             dec_flags.get(c.name).map(|v| v.as_slice())
@@ -497,19 +501,12 @@ fn capability_flags_match_ffmpeg_oracle_bit_for_bit() {
 }
 
 // ---------------------------------------------------------------------------
-// End-to-end: registration -> core find -> H.261 decode vs embedded reference
+// End-to-end: new_decoder factory -> H.261 decode vs embedded reference
 // ---------------------------------------------------------------------------
 
 #[test]
-fn registry_end_to_end_h261_decode() {
-    let registry = rustmpeg_codecs_video::allcodecs::video_codec_registry();
-    // The registry is a plain CodecRegistry; the core crate's find builds the
-    // handle (descriptor + live instance) exactly like avcodec_alloc_context3.
-    let handle = avcodec_find_decoder(&registry, AV_CODEC_ID_H261)
-        .expect("h261 decoder registered");
-    assert_eq!(handle.codec.id, AV_CODEC_ID_H261);
-    assert_eq!(handle.codec.name, "h261");
-
+fn new_decoder_end_to_end_h261_decode() {
+    let mut d = new_decoder(AV_CODEC_ID_H261).expect("h261 decoder factory");
     let mut par = rustmpeg_codec_core::codec_par::AVCodecParameters::new(
         AVMEDIA_TYPE_VIDEO,
         AV_CODEC_ID_H261,
@@ -521,9 +518,6 @@ fn registry_end_to_end_h261_decode() {
     assert_eq!(want.len(), 176 * 144 * 3 / 2);
     let pkt = hex_bytes(include_str!("h261_pkts.hex"));
 
-    let AVCodecInstance::Decoder(mut d) = handle.instance else {
-        panic!("expected a decoder instance");
-    };
     d.open(&par).unwrap();
     d.send_packet(Some(&AVPacket::new(&pkt))).unwrap();
     let f = d.receive_frame().unwrap();
@@ -537,25 +531,23 @@ fn registry_end_to_end_h261_decode() {
 }
 
 #[test]
-fn registry_roundtrip_encoder_and_decoder_counts() {
-    let mut registry = CodecRegistry::new();
-    rustmpeg_codecs_video::allcodecs::register_video_codecs(&mut registry);
-    // Every ported decoder/encoder id resolves through the core registry.
+fn new_decoder_new_encoder_roundtrip_counts() {
+    // Every ported decoder/encoder id resolves through the factory layer
+    // (the Rust analogue of avcodec_find_* + avcodec_alloc_context3).
     let mut dec = 0usize;
     let mut enc = 0usize;
     for c in CODEC_LIST {
-        let is_enc = c.kind == rustmpeg_codec_core::avcodec::AVCodecKind::Encoder;
-        if is_enc {
+        if is_encoder(c) {
             assert!(
-                rustmpeg_codec_core::avcodec::avcodec_find_encoder(&registry, c.id).is_some(),
-                "encoder {} missing from registry",
+                new_encoder(c.id).is_some(),
+                "encoder {} missing from factory",
                 c.name
             );
             enc += 1;
         } else {
             assert!(
-                rustmpeg_codec_core::avcodec::avcodec_find_decoder(&registry, c.id).is_some(),
-                "decoder {} missing from registry",
+                new_decoder(c.id).is_some(),
+                "decoder {} missing from factory",
                 c.name
             );
             dec += 1;
@@ -563,4 +555,7 @@ fn registry_roundtrip_encoder_and_decoder_counts() {
     }
     assert_eq!(dec, 221);
     assert_eq!(enc, 34);
+    // unknown ids -> None
+    assert!(new_decoder(AV_CODEC_ID_NONE).is_none());
+    assert!(new_encoder(AV_CODEC_ID_NONE).is_none());
 }

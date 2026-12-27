@@ -44,9 +44,6 @@ use std::path::Path;
 use std::process::Command;
 
 use rustmpeg_bitstream::reader::GetBitContext;
-use rustmpeg_codecs_video::hq_common::{
-    FF_HQ_CBP_VLC, HQ_CBP_VLC_BITS, VLCElem,
-};
 
 /// FNV-1a 64 of the 128 table bytes (`ff_hq_cbp_vlc`), printed by the
 /// gcc-compiled release/9.1 `hq_common.c` dumper.
@@ -98,7 +95,7 @@ fn fnv1a64(data: &[u8]) -> u64 {
 
 /// The Rust table serialized exactly as the C compiler lays it out:
 /// little-endian `int16 sym` then `int16 len` per entry.
-fn vlcelem_bytes(t: &[VLCElem]) -> Vec<u8> {
+fn vlcelem_bytes(t: &[rustmpeg_codecs_video::hq_common::VLCElem]) -> Vec<u8> {
     let mut v = Vec::with_capacity(t.len() * 4);
     for e in t {
         v.extend_from_slice(&e.sym.to_le_bytes());
@@ -150,6 +147,8 @@ fn pack_codewords() -> Vec<u8> {
 
 #[test]
 fn tables_match_c_source_hex() {
+    use rustmpeg_codecs_video::hq_common::{FF_HQ_CBP_VLC, HQ_CBP_VLC_BITS, VLCElem};
+
     // Type / layout must match the C VLCElem union member exactly.
     assert_eq!(core::mem::size_of::<VLCElem>(), 4);
     assert_eq!(core::mem::align_of::<VLCElem>(), 2);
@@ -168,20 +167,20 @@ fn tables_match_c_source_hex() {
 
 #[test]
 fn fnv1a64_checksum_matches_c_dump() {
-    let bytes = vlcelem_bytes(&FF_HQ_CBP_VLC);
+    let bytes = vlcelem_bytes(&rustmpeg_codecs_video::hq_common::FF_HQ_CBP_VLC);
     assert_eq!(bytes.len(), C_DUMP_LEN);
     assert_eq!(fnv1a64(&bytes), C_DUMP_FNV1A64);
 }
 
 #[test]
 fn table_properties() {
-    let t = &FF_HQ_CBP_VLC;
+    let t = &rustmpeg_codecs_video::hq_common::FF_HQ_CBP_VLC;
 
     // Every entry: sym is the duplicated nibble s << 4 | s (s in 0..=15),
     // len is 2, 4 or 5.
     for (i, e) in t.iter().enumerate() {
         let s = i32::from(e.sym);
-        assert!(s >= 0 && s <= 0xFF, "entry {i} sym out of range");
+        assert!((0..=0xFF).contains(&s), "entry {i} sym out of range");
         assert_eq!(s % 17, 0, "entry {i} sym {s} is not s<<4|s");
         let n = s / 17;
         assert!(n < 16, "entry {i} nibble {n} out of range");
@@ -191,13 +190,12 @@ fn table_properties() {
 
     // Prefix-consistency: entry i covers every 5-bit pattern whose top
     // len_i bits equal i's; all of them must map to the same (sym, len).
-    for i in 0..t.len() {
-        let e = t[i];
+    for (i, &e) in t.iter().enumerate() {
         let shift = 5u32 - e.len as u32;
         let code = (i as u32) >> shift;
-        for j in 0..t.len() {
+        for (j, &ej) in t.iter().enumerate() {
             if ((j as u32) >> shift) == code {
-                assert_eq!(t[j], e, "prefix inconsistency: {i} vs {j}");
+                assert_eq!(ej, e, "prefix inconsistency: {i} vs {j}");
             }
         }
     }
@@ -229,6 +227,8 @@ fn table_properties() {
 
 #[test]
 fn decode_roundtrip_via_getbitcontext() {
+    use rustmpeg_codecs_video::hq_common::{FF_HQ_CBP_VLC, HQ_CBP_VLC_BITS};
+
     // Mirror the HQ/HQA consumer (hq_hqa.c get_cbp): peek 5 bits, index the
     // table, return sym, skip len. Decode the concatenated codewords and
     // check the symbol stream and the exact bit consumption.
@@ -256,7 +256,7 @@ fn decode_roundtrip_via_getbitcontext() {
         let code = idx >> shift;
         let matched = CODES
             .iter()
-            .any(|&(c, l, sym)| l == e.len && c == code && (sym << 4 | sym) == e.sym);
+            .any(|&(c, l, sym)| l == i32::from(e.len) && c == code && (sym << 4 | sym) == e.sym);
         assert!(
             matched,
             "peek {idx:05b} -> (0x{:02x}, {}) is not a real codeword",
@@ -371,7 +371,7 @@ fn real_ffmpeg_91_binary_contains_tables() {
     };
     eprintln!("binary oracle: {} ({})", bin.display(), version);
 
-    let needle = vlcelem_bytes(&FF_HQ_CBP_VLC);
+    let needle = vlcelem_bytes(&rustmpeg_codecs_video::hq_common::FF_HQ_CBP_VLC);
     assert_eq!(needle, hex_bytes(FF_HQ_CBP_VLC_HEX));
 
     let needles: [&[u8]; 1] = [&needle];

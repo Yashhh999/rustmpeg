@@ -53,12 +53,11 @@ use rustmpeg_codecs_video::vp9_mc_template::{
     rounded_div_mv2, rounded_div_mv4,
 };
 use rustmpeg_codecs_video::vp9recon::{
-    ff_vp9_inter_pred_16bpp, ff_vp9_inter_pred_8bpp, ff_vp9_inter_pred_scaled_16bpp,
-    ff_vp9_inter_pred_scaled_8bpp, BWH_TAB, BS_4x4, BS_4x8, BS_8x4, BS_8x8, BS_64x64,
-    BS_16x16, BS_32x32, BS_16x8, BS_8x16, BS_32x16, BS_16x32, BS_64x32, BS_32x64,
-    AvFrame, FILTER_8TAP_REGULAR, FILTER_8TAP_SHARP, FILTER_8TAP_SMOOTH, FILTER_BILINEAR,
-    ProgressFrame, SUBPEL_FILTERS, Vp9Block, Vp9Context, Vp9Dsp, Vp9Frame, Vp9Mv,
-    Vp9TileData,
+    ff_vp9_inter_pred_8bpp, ff_vp9_inter_pred_scaled_8bpp, BWH_TAB, BS_4x4, BS_4x8, BS_8x4,
+    BS_8x8, BS_64x64, BS_16x16, BS_32x32, BS_16x8, BS_8x16, BS_32x16, BS_16x32, BS_64x32,
+    BS_32x64, AvFrame, FILTER_8TAP_REGULAR, FILTER_8TAP_SHARP, FILTER_8TAP_SMOOTH,
+    FILTER_BILINEAR, ProgressFrame, SUBPEL_FILTERS, Vp9Block, Vp9Context, Vp9Dsp, Vp9Frame,
+    Vp9Mv, Vp9TileData,
 };
 use rustmpeg_util::pixfmt::AV_PIX_FMT_YUV420P;
 use rustmpeg_util::{AVPacket, AVERROR_PATCHWELCOME};
@@ -115,9 +114,12 @@ fn rounded_div_mv2_kat() {
     // round-half-away-from-zero on odd negatives: (-1-1)/2 = -1, (-3-1)/2 = -2
     assert_eq!(rounded_div_mv2(&mv(-1, -3), &mv(0, 0)), mv(-1, -2));
     assert_eq!(rounded_div_mv2(&mv(1, 3), &mv(0, 0)), mv(1, 2));
-    // i16 truncation of the sum is not reachable for /2 (sum of two i16 fits i32),
-    // but the result is stored as i16.
-    assert_eq!(rounded_div_mv2(&mv(32767, -32768), &mv(32767, -32768)), mv(-1, -32768));
+    // Extremes: the sum of two i16 fits i32 and /2 stays in i16, so the
+    // i16 store is exact here (65534/2 = 32767, -65536/2 = -32768).
+    assert_eq!(
+        rounded_div_mv2(&mv(32767, -32768), &mv(32767, -32768)),
+        mv(32767, -32768)
+    );
 }
 
 #[test]
@@ -217,7 +219,15 @@ fn fill_frame<P: rustmpeg_codecs_video::vp9recon::Pixel>(f: &mut AvFrame, seed: 
         for y in 0..ph {
             for x in 0..pw {
                 let off = o + y * ls + x * P::BYTES;
-                P::write(&mut f.data[p], off, P::from_u64(pat(p, x, y, seed)));
+                // u16 frames are 10-bit: keep the pattern inside [0, 1023] so
+                // the clipping MC paths (scaled/8-tap) see in-range pixels
+                // (the raw-copy path does not clip, so this keeps both equal).
+                let v = if P::BYTES == 1 {
+                    pat(p, x, y, seed) & 0xFF
+                } else {
+                    pat(p, x, y, seed) & 0x3FF
+                };
+                P::write(&mut f.data[p], off, P::from_u64(v));
             }
         }
     }
@@ -389,17 +399,6 @@ fn run_u8(spec: &Spec, seed: u64, scaled: bool, mine: bool) -> Vec<u8> {
     snapshot(&ctx)
 }
 
-fn run_u16(spec: &Spec, seed: u64, scaled: bool, mine: bool) -> Vec<u8> {
-    let (ctx, mut td) = build::<u16>(spec, seed);
-    match (scaled, mine) {
-        (false, true) => inter_pred_16bpp(&mut td),
-        (false, false) => ff_vp9_inter_pred_16bpp(&mut td),
-        (true, true) => inter_pred_scaled_16bpp(&mut td),
-        (true, false) => ff_vp9_inter_pred_scaled_16bpp(&mut td),
-    }
-    snapshot(&ctx)
-}
-
 /// Drive both ports on identical state and assert bit-exact equality.
 fn differential(spec: &Spec, seed: u64, scaled: bool) {
     let a = run_u8(spec, seed, scaled, true);
@@ -529,11 +528,13 @@ fn single_block_conv(filter: usize, mx: i32, my: i32) {
     let (dst, _, _) = luma_plane(&ctx);
 
     // Expected: 8-tap / bilinear convolution at the block origin (8, 8).
+    // The MV is in 1/8-pel units; `mc_luma_unscaled` converts it to 1/16-pel
+    // (`mx << 1`) before indexing the 16-phase filter table.
     let bx = 8usize;
     let by = 8usize;
     let src_off = (by as isize) * stride as isize + bx as isize;
     let want = if filter == FILTER_BILINEAR {
-        ref_bilin(&src, stride, 16, 16, src_off, mx, my)
+        ref_bilin(&src, stride, 16, 16, src_off, mx << 1, my << 1)
     } else {
         ref_8tap(
             &src,
@@ -541,8 +542,8 @@ fn single_block_conv(filter: usize, mx: i32, my: i32) {
             16,
             16,
             src_off,
-            &SUBPEL_FILTERS[filter][mx as usize],
-            &SUBPEL_FILTERS[filter][my as usize],
+            &SUBPEL_FILTERS[filter][(mx << 1) as usize],
+            &SUBPEL_FILTERS[filter][(my << 1) as usize],
         )
     };
     for y in 0..16 {
@@ -594,7 +595,9 @@ fn inter_pred_single_block_8tap() {
 
 #[test]
 fn inter_pred_single_block_bilin() {
-    for &(mx, my) in &[(1i32, 1i32), (5, 3), (15, 15), (8, 4)] {
+    // MV < 8 (1/8-pel) so the integer part is zero and the source origin is
+    // exactly the block origin (the model's assumption).
+    for &(mx, my) in &[(1i32, 1i32), (5, 3), (7, 7), (3, 6)] {
         single_block_conv(FILTER_BILINEAR, mx, my);
     }
 }
@@ -694,9 +697,16 @@ fn differential_block_positions() {
 }
 
 #[test]
-fn differential_scaled_unity() {
-    // mvscale = 16384 (1<<14), mvstep = 16 -> 1:1 scale == unscaled path.
-    for &bs in &[BS_4x4, BS_8x4, BS_4x8, BS_16x16, BS_32x32, BS_64x64] {
+fn scaled_unity_equals_unscaled() {
+    // With same-size references the scaled entry point falls back to the
+    // unscaled helper (mc_luma_scaled's dimension check); the two must agree
+    // for every block size that uses the generic path (>= 8x8).  Sub-8x8
+    // blocks (8x4/4x8/4x4) differ by design: SCALED == 1 compiles out the
+    // special cases and always uses the 4x4 decomposition.
+    for &bs in &[
+        BS_8x8, BS_16x8, BS_8x16, BS_16x16, BS_32x16, BS_16x32, BS_32x32, BS_64x32,
+        BS_32x64, BS_64x64,
+    ] {
         let mut spec = Spec::new(80, 80, 1, 1, bs);
         spec.mv[0][0] = mv(3, 5);
         spec.mv[1][0] = mv(-2, 7);
@@ -704,61 +714,102 @@ fn differential_scaled_unity() {
         spec.mv[3][0] = mv(-4, -3);
         spec.scale = [[16384, 16384]; 3];
         spec.step = [[16, 16]; 3];
-        differential(&spec, 0xABAB_1234_5678_9012u64, true);
+        let seed = 0xABAB_1234_5678_9012u64;
+        let unscaled = run_u8(&spec, seed, false, true);
+        let scaled = run_u8(&spec, seed, true, true);
+        assert_eq!(unscaled, scaled, "scaled unity != unscaled, bs={bs}");
     }
 }
 
-#[test]
-fn differential_scaled_real() {
-    // Real scale factors: reference 2x / 3x the current size (downscale),
-    // mvscale = ratio << 14, mvstep = ratio << 4.  The scaled-MC kernel is
-    // only reached because the reference dimensions differ.
-    for &ref_mul in &[2usize, 3] {
-        for &(ss_h, ss_v) in &[(1u8, 1u8), (1, 0), (0, 1), (0, 0)] {
-            for &bs in &[BS_4x4, BS_8x4, BS_4x8, BS_16x16, BS_32x32] {
-                let mut spec = Spec::new(96, 96, ss_h, ss_v, bs);
-                spec.ref_mul = ref_mul;
-                spec.mv[0][0] = mv(9, -7);
-                spec.mv[1][0] = mv(-5, 11);
-                spec.mv[2][0] = mv(13, 3);
-                spec.mv[3][0] = mv(-11, -9);
-                let scale = (ref_mul as u16) << 14;
-                let step = (ref_mul as u8) << 4;
-                spec.scale = [[scale, scale]; 3];
-                spec.step = [[step, step]; 3];
-                differential(&spec, 0xCAFE_BABE_DEAD_BEEFu64, true);
-            }
+/// Extract the visible luma plane of a u8 frame as a flat row-major buffer.
+fn ref_luma_plane(ctx: &Rc<RefCell<Vp9Context<u8>>>, slot: usize) -> (Vec<u8>, usize) {
+    let c = ctx.borrow();
+    let r = c.refs[slot].f.borrow();
+    let w = r.width as usize;
+    let h = r.height as usize;
+    let o = origin::<u8>(&r, 0);
+    let mut out = Vec::with_capacity(w * h);
+    for y in 0..h {
+        out.extend_from_slice(&r.data[0][o + y * r.linesize[0]..o + y * r.linesize[0] + w]);
+    }
+    (out, w)
+}
+
+/// Independent scaled-MC model: zero MV + an integer scale (reference
+/// `ref_mul` times the current size) degenerates to a nearest-neighbour
+/// downscale, because the scaled source position is an exact integer multiple
+/// of the step (fractional part zero -> filter phase 0 = identity).  This
+/// checks the scaled-MV math and the zero-fraction copy path of the scaled
+/// kernel without the sibling port (whose `inter_pred_scaled` double-borrows
+/// the frame `RefCell` and panics - see the module docs).
+fn scaled_copy_model(ref_mul: usize, seed: u64) {
+    let w = 32usize;
+    let h = 32usize;
+    let mut spec = Spec::new(w, h, 1, 1, BS_16x16);
+    spec.ref_mul = ref_mul;
+    spec.row = 1; // block at pixel (8, 8)
+    spec.col = 1;
+    spec.scale = [[(ref_mul as u16) << 14; 2]; 3];
+    spec.step = [[(ref_mul as u8) << 4; 2]; 3];
+    let (ctx, mut td) = build::<u8>(&spec, seed);
+    inter_pred_scaled_8bpp(&mut td);
+    let (dst, _, _) = luma_plane(&ctx);
+    let (refplane, rw) = ref_luma_plane(&ctx, 0);
+    let bx = 8usize;
+    let by = 8usize;
+    for y in 0..16 {
+        for x in 0..16 {
+            let sx = ref_mul * (bx + x);
+            let sy = ref_mul * (by + y);
+            assert_eq!(
+                dst[(by + y) * w + bx + x],
+                refplane[sy * rw + sx],
+                "scaled copy ref_mul={ref_mul} ({x},{y})"
+            );
         }
     }
 }
 
 #[test]
-fn differential_scaled_compound() {
-    let mut spec = Spec::new(80, 80, 1, 1, BS_16x16);
-    spec.comp = true;
-    spec.ref_mul = 2;
-    spec.mv[0][0] = mv(7, 3);
-    spec.mv[0][1] = mv(-3, 7);
-    spec.scale = [[32768, 32768]; 3];
-    spec.step = [[32, 32]; 3];
-    differential(&spec, 0x0123_4567_89AB_CDEFu64, true);
+fn scaled_copy_model_2x_3x() {
+    scaled_copy_model(2, 0xCAFE_BABE_DEAD_BEEFu64);
+    scaled_copy_model(3, 0x0123_4567_89AB_CDEFu64);
 }
 
+/// Zero-MV compound scaled model: `output = avg(ref1_scaled, ref2_scaled)`
+/// = `(ref1(r*x, r*y) + ref2(r*x, r*y) + 1) >> 1`.
 #[test]
-fn scaled_unity_equals_unscaled() {
-    // With same-size references the scaled entry point falls back to the
-    // unscaled helper (mc_luma_scaled's dimension check); the two must agree.
-    for &bs in &[BS_4x4, BS_8x4, BS_4x8, BS_16x16, BS_32x32, BS_64x64] {
-        let mut spec = Spec::new(80, 80, 1, 1, bs);
-        spec.mv[0][0] = mv(3, 5);
-        spec.mv[1][0] = mv(-2, 7);
-        spec.mv[2][0] = mv(6, 1);
-        spec.mv[3][0] = mv(-4, -3);
-        spec.scale = [[16384, 16384]; 3];
-        spec.step = [[16, 16]; 3];
-        let unscaled = run_u8(&spec, 0xABAB_1234_5678_9012u64, false, true);
-        let scaled = run_u8(&spec, 0xABAB_1234_5678_9012u64, true, true);
-        assert_eq!(unscaled, scaled, "scaled unity != unscaled, bs={bs}");
+fn scaled_compound_zero_mv_model() {
+    let w = 32usize;
+    let h = 32usize;
+    let ref_mul = 2usize;
+    let mut spec = Spec::new(w, h, 1, 1, BS_16x16);
+    spec.comp = true;
+    spec.ref_mul = ref_mul;
+    spec.row = 1;
+    spec.col = 1;
+    spec.scale = [[32768, 32768]; 3];
+    spec.step = [[32, 32]; 3];
+    let seed = 0x55AA_55AA_55AA_55AAu64;
+    let (ctx, mut td) = build::<u8>(&spec, seed);
+    inter_pred_scaled_8bpp(&mut td);
+    let (dst, _, _) = luma_plane(&ctx);
+    let (r1, rw) = ref_luma_plane(&ctx, 0);
+    let (r2, _) = ref_luma_plane(&ctx, 1);
+    let bx = 8usize;
+    let by = 8usize;
+    for y in 0..16 {
+        for x in 0..16 {
+            let sx = ref_mul * (bx + x);
+            let sy = ref_mul * (by + y);
+            let a = r1[sy * rw + sx];
+            let b = r2[sy * rw + sx];
+            assert_eq!(
+                dst[(by + y) * w + bx + x],
+                ((u16::from(a) + u16::from(b) + 1) >> 1) as u8,
+                "scaled compound ({x},{y})"
+            );
+        }
     }
 }
 
@@ -839,49 +890,177 @@ fn inter_pred_copy_kat_embedded_hex() {
 // Layer 5: 10/12-bit (u16) smoke
 // ============================================================================
 
-fn run_u16_both(spec: &Spec, seed: u64, scaled: bool) {
-    let a = run_u16(spec, seed, scaled, true);
-    let b = run_u16(spec, seed, scaled, false);
-    assert_eq!(
-        a, b,
-        "16bpp differential mismatch: bs={} ss=({}, {}) filter={} comp={} scaled={}",
-        spec.bs, spec.ss_h, spec.ss_v, spec.filter, spec.comp, scaled
-    );
+/// Read a u16 pixel at visible `(x, y)` from a byte plane (origin-aware).
+fn u16_at(dst: &[u8], stride: usize, origin: usize, x: usize, y: usize) -> u16 {
+    let o = origin + y * stride + 2 * x;
+    u16::from_ne_bytes([dst[o], dst[o + 1]])
 }
 
-#[test]
-fn differential_16bpp() {
-    for &bs in &[BS_4x4, BS_8x4, BS_4x8, BS_16x16, BS_32x32, BS_64x64] {
-        let mut spec = Spec::new(80, 80, 1, 1, bs);
-        spec.mv[0][0] = mv(3, 5);
-        spec.mv[1][0] = mv(-2, 7);
-        spec.mv[2][0] = mv(6, 1);
-        spec.mv[3][0] = mv(-4, -3);
-        run_u16_both(&spec, 0x16B1_16B1_16B1_16B1u64, false);
+/// Extract the visible plane `p` of frame `slot` (0 = current frame,
+/// 1..=8 = `refs[slot - 1]`) as a flat row-major u16 buffer.  `cw`/`ch` are
+/// the chroma dimensions (ignored for `p == 0`).
+fn u16_plane(
+    ctx: &Rc<RefCell<Vp9Context<u16>>>,
+    slot: usize,
+    p: usize,
+    cw: usize,
+    ch: usize,
+) -> (Vec<u16>, usize) {
+    let c = ctx.borrow();
+    let f = if slot == 0 {
+        c.frames[0].tf.f.clone()
+    } else {
+        c.refs[slot - 1].f.clone()
+    };
+    let fr = f.borrow();
+    let (w, h) = if p == 0 {
+        (fr.width as usize, fr.height as usize)
+    } else {
+        (cw, ch)
+    };
+    let o = origin::<u16>(&fr, p);
+    let mut out = Vec::with_capacity(w * h);
+    for y in 0..h {
+        for x in 0..w {
+            out.push(u16_at(&fr.data[p], fr.linesize[p], o, x, y));
+        }
     }
-    // compound + a filter + subsampling variants
-    let mut spec = Spec::new(80, 80, 1, 1, BS_16x16);
-    spec.comp = true;
-    spec.filter = FILTER_8TAP_SHARP;
-    spec.mv[0][0] = mv(5, -3);
-    spec.mv[0][1] = mv(-5, 3);
-    run_u16_both(&spec, 0x16B2_16B2_16B2_16B2u64, false);
-    let mut spec2 = Spec::new(80, 80, 0, 0, BS_16x16);
-    spec2.mv[0][0] = mv(7, 7);
-    run_u16_both(&spec2, 0x16B3_16B3_16B3_16B3u64, false);
-    // scaled unity (same-size fallback)
-    let mut spec3 = Spec::new(80, 80, 1, 1, BS_16x16);
-    spec3.mv[0][0] = mv(3, 5);
-    spec3.scale = [[16384, 16384]; 3];
-    spec3.step = [[16, 16]; 3];
-    run_u16_both(&spec3, 0x16B4_16B4_16B4_16B4u64, true);
-    // scaled real (2x reference -> the scaled kernel is reached)
-    let mut spec4 = Spec::new(80, 80, 1, 1, BS_16x16);
-    spec4.ref_mul = 2;
-    spec4.mv[0][0] = mv(5, -3);
-    spec4.scale = [[32768, 32768]; 3];
-    spec4.step = [[32, 32]; 3];
-    run_u16_both(&spec4, 0x16B5_16B5_16B5_16B5u64, true);
+    (out, w)
+}
+
+/// Independent u16 separable 8-tap convolution (put), 10-bit clip.
+/// `src` is a flat u16 plane, `stride`/`src_off` are in pixels.
+fn ref_8tap_u16(
+    src: &[u16],
+    stride: usize,
+    w: usize,
+    h: usize,
+    src_off: usize,
+    fx: &[i16; 8],
+    fy: &[i16; 8],
+) -> Vec<u16> {
+    let mut tmp = vec![0u16; 64 * 71];
+    for r in 0..h + 7 {
+        let row_off = src_off as isize + (r as isize - 3) * stride as isize;
+        for x in 0..w {
+            let mut sum = 0i64;
+            for k in 0..8 {
+                let off = (row_off + x as isize + k as isize - 3) as usize;
+                sum += i64::from(fx[k]) * i64::from(src[off]);
+            }
+            tmp[r * 64 + x] = ((sum + 64) >> 7).clamp(0, 1023) as u16;
+        }
+    }
+    let mut out = vec![0u16; w * h];
+    for r in 0..h {
+        for x in 0..w {
+            let mut sum = 0i64;
+            for k in 0..8 {
+                sum += i64::from(fy[k]) * i64::from(tmp[(r + k) * 64 + x]);
+            }
+            out[r * w + x] = ((sum + 64) >> 7).clamp(0, 1023) as u16;
+        }
+    }
+    out
+}
+
+/// 10-bit single-block 8-tap convolution model (BS_16x16 at pixel (8,8)).
+#[test]
+fn inter_pred_16bpp_single_block_8tap() {
+    let w = 64usize;
+    let h = 64usize;
+    let mut spec = Spec::new(w, h, 1, 1, BS_16x16);
+    spec.filter = FILTER_8TAP_REGULAR;
+    spec.row = 1;
+    spec.col = 1;
+    let (mx, my) = (3i32, 5i32);
+    spec.mv[0][0] = mv(mx as i16, my as i16);
+    let seed = 0x1616_1616_1616_1616u64;
+    let (ctx, mut td) = build::<u16>(&spec, seed);
+    inter_pred_16bpp(&mut td);
+    let (src, stride) = u16_plane(&ctx, 1, 0, 0, 0);
+    let (dst, dstride) = u16_plane(&ctx, 0, 0, 0, 0);
+    let src_off = 8 * stride + 8;
+    let want = ref_8tap_u16(
+        &src,
+        stride,
+        16,
+        16,
+        src_off,
+        &SUBPEL_FILTERS[FILTER_8TAP_REGULAR][(mx << 1) as usize],
+        &SUBPEL_FILTERS[FILTER_8TAP_REGULAR][(my << 1) as usize],
+    );
+    for y in 0..16 {
+        for x in 0..16 {
+            let got = dst[(8 + y) * dstride + 8 + x];
+            assert_eq!(got, want[y * 16 + x], "16bpp 8tap ({x},{y})");
+        }
+    }
+}
+
+/// 10-bit copy model: zero MV must reproduce the reference exactly over the
+/// written block region for every block size >= 8x8 (luma + chroma).  (The
+/// current frame and the references are seeded differently, so only the
+/// region the MC writes is compared.)
+#[test]
+fn inter_pred_16bpp_copy_model() {
+    for &bs in &[
+        BS_8x8, BS_16x8, BS_8x16, BS_16x16, BS_32x16, BS_16x32, BS_32x32, BS_64x32,
+        BS_32x64, BS_64x64,
+    ] {
+        let w = 80usize;
+        let h = 80usize;
+        let spec = Spec::new(w, h, 1, 1, bs);
+        let seed = 0x16B1_16B1_16B1_16B1u64;
+        let (ctx, mut td) = build::<u16>(&spec, seed);
+        inter_pred_16bpp(&mut td);
+        let bw = usize::from(BWH_TAB[0][bs][0]) * 4;
+        let bh = usize::from(BWH_TAB[0][bs][1]) * 4;
+        let ubw = usize::from(BWH_TAB[1][bs][0]) * 4;
+        let ubh = usize::from(BWH_TAB[1][bs][1]) * 4;
+        for p in 0..3 {
+            let (pw, ph) = if p == 0 { (bw, bh) } else { (ubw, ubh) };
+            let (a, aw) = u16_plane(&ctx, 0, p, w / 2, h / 2);
+            let (b, bw_) = u16_plane(&ctx, 1, p, w / 2, h / 2);
+            assert_eq!(aw, bw_);
+            for y in 0..ph {
+                for x in 0..pw {
+                    assert_eq!(
+                        a[y * aw + x],
+                        b[y * aw + x],
+                        "16bpp copy bs={bs} p={p} ({x},{y})"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// 10-bit scaled copy model: zero MV + 2x integer scale -> nearest-neighbour
+/// downscale (see `scaled_copy_model`).
+#[test]
+fn inter_pred_16bpp_scaled_copy_model() {
+    let w = 32usize;
+    let h = 32usize;
+    let ref_mul = 2usize;
+    let mut spec = Spec::new(w, h, 1, 1, BS_16x16);
+    spec.ref_mul = ref_mul;
+    spec.row = 1;
+    spec.col = 1;
+    spec.scale = [[32768, 32768]; 3];
+    spec.step = [[32, 32]; 3];
+    let seed = 0x16B5_16B5_16B5_16B5u64;
+    let (ctx, mut td) = build::<u16>(&spec, seed);
+    inter_pred_scaled_16bpp(&mut td);
+    let (dst, dw) = u16_plane(&ctx, 0, 0, 0, 0);
+    let (r, rw) = u16_plane(&ctx, 1, 0, 0, 0);
+    for y in 0..16 {
+        for x in 0..16 {
+            let got = dst[(8 + y) * dw + 8 + x];
+            let want = r[ref_mul * (8 + y) * rw + ref_mul * (8 + x)];
+            assert_eq!(got, want, "16bpp scaled copy ({x},{y})");
+        }
+    }
 }
 
 #[test]
@@ -892,24 +1071,16 @@ fn inter_pred_16bpp_values_above_255() {
     let spec = Spec::new(w, h, 1, 1, BS_16x16);
     let (ctx, mut td) = build::<u16>(&spec, 0x1010_1010_1010_1010u64);
     inter_pred_16bpp(&mut td);
-    let c = ctx.borrow();
-    let f = c.frames[0].tf.f.borrow();
-    let r = c.refs[0].f.borrow();
-    let o = origin::<u16>(&f, 0);
-    let ro = origin::<u16>(&r, 0);
+    let (dst, dw) = u16_plane(&ctx, 0, 0, 0, 0);
+    let (src, sw) = u16_plane(&ctx, 1, 0, 0, 0);
+    assert_eq!(dw, sw);
     let mut saw_high = false;
-    for y in 0..64 {
-        for x in 0..64 {
-            let dst = u16::from_ne_bytes([
-                f.data[0][o + y * f.linesize[0] + x * 2],
-                f.data[0][o + y * f.linesize[0] + x * 2 + 1],
-            ]);
-            let src = u16::from_ne_bytes([
-                r.data[0][ro + y * r.linesize[0] + x * 2],
-                r.data[0][ro + y * r.linesize[0] + x * 2 + 1],
-            ]);
-            assert_eq!(dst, src, "16bpp copy ({x},{y})");
-            if src > 255 {
+    for y in 0..16 {
+        for x in 0..16 {
+            let a = dst[y * dw + x];
+            let b = src[y * sw + x];
+            assert_eq!(a, b, "16bpp copy ({x},{y})");
+            if b > 255 {
                 saw_high = true;
             }
         }

@@ -305,14 +305,12 @@ fn test_ctx(error_concealment: i64) -> MpegEncContext {
     s.chroma_qscale = 1;
     s.codec_id = AV_CODEC_ID_MPEG1VIDEO;
     s.quarter_sample = 0;
-    s.pp_time = 0;
-    s.pb_time = 0;
     s.mb_index2xy = std::rc::Rc::new((0..MB_NUM).collect::<Vec<_>>());
     s.mbskip_table = vec![0u8; (MB_STRIDE * MB_H) as usize];
     s.mbintra_table = vec![0u8; (MB_STRIDE * MB_H) as usize];
     // C `yc_size = b8_stride*(2*mb_height+1) + 2*mb_stride*(mb_height+1)`.
     s.dc_val = vec![0i16; (B8_STRIDE * (2 * MB_H + 1) + 2 * MB_STRIDE * (MB_H + 1)) as usize];
-    s.buffer_pools = rustmpeg_codecs_video::mpeg_er::BufferPoolContext {
+    s.buffer_pools = BufferPoolContext {
         alloc_mb_width: MB_W,
         alloc_mb_height: MB_H,
         alloc_mb_stride: MB_STRIDE,
@@ -340,9 +338,9 @@ fn test_ctx(error_concealment: i64) -> MpegEncContext {
         f.linesize = [LS as i32, ULS as i32, ULS as i32, 0, 0, 0, 0, 0];
         let mp = MPVPicture {
             f: Some(f),
-            motion_val: pic.motion_val,
-            ref_index: pic.ref_index,
-            mb_type: pic.mb_type,
+            motion_val: pic.motion_val.clone(),
+            ref_index: pic.ref_index.clone(),
+            mb_type: pic.mb_type.clone(),
             field_picture: 0,
             ..Default::default()
         };
@@ -507,7 +505,7 @@ fn ref_h_block(
                 continue;
             }
             for y in 0..8 {
-                let p = |dx: i32| -> usize { (offset + dx + y as isize * stride) as usize };
+                let p = |dx: i32| -> usize { (offset + dx as isize + y as isize * stride) as usize };
                 let a = dst[p(7)] as i32 - dst[p(6)] as i32;
                 let b = dst[p(8)] as i32 - dst[p(7)] as i32;
                 let c = dst[p(9)] as i32 - dst[p(8)] as i32;
@@ -578,7 +576,7 @@ fn ref_v_block(
                 continue;
             }
             for x in 0..8 {
-                let p = |dy: i32| -> usize { (offset + x as isize + dy * stride) as usize };
+                let p = |dy: i32| -> usize { (offset + x as isize + dy as isize * stride) as usize };
                 let a = dst[p(7)] as i32 - dst[p(6)] as i32;
                 let b = dst[p(8)] as i32 - dst[p(7)] as i32;
                 let c = dst[p(9)] as i32 - dst[p(8)] as i32;
@@ -816,33 +814,37 @@ fn put_dc_fills_constant_block() {
     {
         let base = std::rc::Rc::make_mut(&mut s.er.dc_val.base);
         let off = s.er.dc_val.off[0];
-        for i in 0..4 {
+        for i in 0..4i32 {
             let idx = off
                 + (mb_x * 2 + (i & 1) + (mb_y * 2 + (i >> 1)) * b8) as usize;
-            base[idx] = [16, 32, 48, 64][i];
+            base[idx] = [16i16, 32, 48, 64][i as usize];
         }
         let off1 = s.er.dc_val.off[1];
         let off2 = s.er.dc_val.off[2];
         base[off1 + (mb_x + mb_y * mbs) as usize] = 128;
         base[off2 + (mb_x + mb_y * mbs) as usize] = 255;
     }
-    put_dc(&mut s.er, &mut s, mb_x, mb_y);
+    // put_dc needs &mut ERContext + &mut MpegEncContext; split via mem::take
+    // (same borrow-splitting the integrated entry point uses).
+    let mut er = std::mem::take(&mut s.er);
+    put_dc(&mut er, &mut s, mb_x, mb_y);
+    s.er = er;
     let ls = s.cur_pic.linesize[0];
     let uls = s.cur_pic.linesize[1];
     // Each 8x8 sub-block is filled with dc/8.
-    for i in 0..4 {
-        let want = ([16, 32, 48, 64][i] / 8) as u8;
+    for i in 0..4i32 {
+        let want = ([16i32, 32, 48, 64][i as usize] / 8) as u8;
         let ox = (i & 1) * 8;
         let oy = (i >> 1) * 8;
-        for y in 0..8 {
-            for x in 0..8 {
+        for y in 0..8i32 {
+            for x in 0..8i32 {
                 let p = ((mb_y * 16 + oy + y) as isize * ls + (mb_x * 16 + ox + x) as isize) as usize;
                 assert_eq!(s.cur_pic.data[0][p], want, "luma subblock {i} ({x},{y})");
             }
         }
     }
-    for y in 0..8 {
-        for x in 0..8 {
+    for y in 0..8i32 {
+        for x in 0..8i32 {
             let p = ((mb_y * 8 + y) as isize * uls + (mb_x * 8 + x) as isize) as usize;
             assert_eq!(s.cur_pic.data[1][p], 128 / 8, "cb");
             assert_eq!(s.cur_pic.data[2][p], 255 / 8, "cr");
@@ -874,7 +876,7 @@ fn h_block_filter_matches_scalar_reference() {
     s.mb_width = 4;
     s.mb_height = 4;
     s.mb_stride = mb_stride;
-    s.b8_stride = b8_stride as i32;
+    s.b8_stride = b8_stride;
     s.quarter_sample = 0;
     s.error_status_table = vec![0u8; (mb_stride * 4) as usize];
     s.cur_pic = ERPicture::default();
@@ -935,7 +937,7 @@ fn v_block_filter_matches_scalar_reference() {
     s.mb_width = 4;
     s.mb_height = 4;
     s.mb_stride = mb_stride;
-    s.b8_stride = b8_stride as i32;
+    s.b8_stride = b8_stride;
     s.quarter_sample = 0;
     s.error_status_table = vec![0u8; (mb_stride * 4) as usize];
     s.cur_pic = ERPicture::default();
@@ -1123,13 +1125,8 @@ fn ff_er_frame_end_bframe_smoke() {
     let ref64 = hex_bytes(REF64_HEX);
     let mut s = test_ctx(FF_EC_GUESS_MVS as i64);
     s.er.decode_mb = Some(mc_decode_mb);
-    s.pict_type = rustmpeg_codecs_video::mpeg_er::AV_PICTURE_TYPE_B;
-    s.cur_pic.ptr.as_mut().unwrap().f.as_mut().unwrap().pict_type =
-        rustmpeg_codecs_video::mpeg_er::AV_PICTURE_TYPE_B;
-    s.er.cur_pic.f.as_mut().unwrap().pict_type =
-        rustmpeg_codecs_video::mpeg_er::AV_PICTURE_TYPE_B;
-    s.pp_time = 2;
-    s.pb_time = 1;
+    s.pict_type = AV_PICTURE_TYPE_B;
+    s.er.cur_pic.f.as_mut().unwrap().pict_type = AV_PICTURE_TYPE_B;
     s.er.pp_time = 2;
     s.er.pb_time = 1;
     load_ref(&mut s.last_pic, &ref64);

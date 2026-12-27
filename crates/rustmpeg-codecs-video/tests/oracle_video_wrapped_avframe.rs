@@ -33,22 +33,33 @@
 //! * C's `av_mallocz`/`av_buffer_create` OOM paths abort in Rust (allocation
 //!   failure); only the `av_frame_clone` OOM path is representable.
 
+#![allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_sign_loss,
+    clippy::doc_markdown,
+    clippy::needless_range_loop,
+    clippy::similar_names
+)]
+
 use std::path::PathBuf;
 use std::process::Command;
 
 use rustmpeg_codecs_video::wrapped_avframe::{
-    av_frame_clone, av_frame_ref, FF_WRAPPED_AVFRAME_DECODER, FF_WRAPPED_AVFRAME_ENCODER,
-    SIZEOF_AVFRAME, WrappedAvframeDecoder, WrappedAvframeEncoder, wrapped_avframe_decode,
-    wrapped_avframe_encode, WRAPPED_AVFRAME_ENCODER_CAPS,
+    FF_WRAPPED_AVFRAME_DECODER, FF_WRAPPED_AVFRAME_ENCODER, SIZEOF_AVFRAME, WrappedAvframeDecoder,
+    WrappedAvframeEncoder, wrapped_avframe_decode, wrapped_avframe_encode,
+    WRAPPED_AVFRAME_ENCODER_CAPS,
 };
 use rustmpeg_codec_core::avcodec::{avcodec_alloc_context3, avcodec_open2, AVCodecHandle, AVCodecInstance};
 use rustmpeg_codec_core::codec_id::{AVMEDIA_TYPE_VIDEO, AV_CODEC_ID_WRAPPED_AVFRAME};
 use rustmpeg_codec_core::codec_par::AVCodecParameters;
-use rustmpeg_codec_core::decode::av_packet_alloc;
+use rustmpeg_codec_core::decode::{
+    av_packet_alloc, avcodec_receive_frame, avcodec_send_packet,
+};
 use rustmpeg_codec_core::traits::{AVERROR_EAGAIN, Decoder, Encoder};
 use rustmpeg_util::frame::{AVBuffer, AVFrame, AV_NUM_DATA_POINTERS, pkt_flag};
 use rustmpeg_util::pixfmt::AV_PIX_FMT_YUV420P;
-use rustmpeg_util::{AVRational, AV_INPUT_BUFFER_PADDING_SIZE, AV_NOPTS_VALUE};
+use rustmpeg_util::{av_frame_clone, av_frame_ref, AVRational, AV_INPUT_BUFFER_PADDING_SIZE, AV_NOPTS_VALUE};
 
 /// Captured transcript of the gcc C harness (verbatim release/9.1 bodies).
 const C_ORACLE_TRANSCRIPT: &str = "\
@@ -122,11 +133,20 @@ fn c_line(prefix: &str) -> &'static str {
 }
 
 /// A `key=value` token from a C oracle transcript line.
-fn c_kv(line: &str, key: &str) -> &str {
+fn c_kv<'a>(line: &'a str, key: &str) -> &'a str {
     let pat = format!("{key}=");
     line.split_whitespace()
         .find_map(|t| t.strip_prefix(&pat))
         .unwrap_or_else(|| panic!("C oracle line {line:?} missing {key}"))
+}
+
+/// The rest of a C oracle transcript line after `prefix` (for values that
+/// contain spaces, e.g. the long names).
+fn c_rest(prefix: &str) -> &'static str {
+    c_line(prefix)
+        .strip_prefix(prefix)
+        .unwrap()
+        .trim()
 }
 
 /// Walk `PATH` for `ffmpeg`/`ffprobe`, skipping binaries whose `-version`
@@ -261,6 +281,24 @@ fn decode_packet(pkt: &rustmpeg_util::AVPacket) -> (AVFrame, i32, i32) {
     (out, ret, got)
 }
 
+/// Decode `pkt` through the public send/receive framework, so
+/// `avctx->internal->last_pkt_props` is populated exactly like C's
+/// `avcodec_send_packet()` before the decoder callback runs.
+fn decode_via_framework(pkt: &rustmpeg_util::AVPacket) -> (AVFrame, Result<(), i32>) {
+    let mut ctx = avcodec_alloc_context3(Some(&FF_WRAPPED_AVFRAME_DECODER));
+    let handle = AVCodecHandle {
+        codec: FF_WRAPPED_AVFRAME_DECODER,
+        instance: AVCodecInstance::Decoder(Box::new(WrappedAvframeDecoder::new())),
+    };
+    avcodec_open2(&mut ctx, Some(handle), None).unwrap();
+    let mut trusted = pkt.clone();
+    trusted.flags |= pkt_flag::TRUSTED;
+    avcodec_send_packet(&mut ctx, Some(&trusted)).unwrap();
+    let mut out = AVFrame::new();
+    let ret = avcodec_receive_frame(&mut ctx, &mut out);
+    (out, ret)
+}
+
 // ---------------------------------------------------------------------------
 // C oracle (gcc harness transcript)
 // ---------------------------------------------------------------------------
@@ -296,11 +334,11 @@ fn c_oracle_sizes_caps_and_names() {
     assert_eq!(FF_WRAPPED_AVFRAME_DECODER.capabilities, 0);
 
     assert_eq!(
-        c_kv(c_line("encoder_long_name="), "encoder_long_name"),
+        c_rest("encoder_long_name="),
         FF_WRAPPED_AVFRAME_ENCODER.long_name
     );
     assert_eq!(
-        c_kv(c_line("decoder_long_name="), "decoder_long_name"),
+        c_rest("decoder_long_name="),
         FF_WRAPPED_AVFRAME_DECODER.long_name
     );
     assert_eq!(FF_WRAPPED_AVFRAME_ENCODER.name, "wrapped_avframe");
@@ -352,8 +390,8 @@ fn c_oracle_encode_decode_transcript() {
     // decode_untrusted: ret=-1 got_frame=0
     let untrusted = c_line("decode_untrusted:");
     let mut dec_avctx = open_decoder_ctx();
-    let mut out = AVFrame::new();
     let mut got = 0;
+    let mut out = AVFrame::new();
     let ret = wrapped_avframe_decode(&mut dec_avctx, &mut out, &mut got, &pkt);
     assert_eq!(ret, c_kv(untrusted, "ret").parse::<i32>().unwrap());
     assert_eq!(got, c_kv(untrusted, "got_frame").parse::<i32>().unwrap());
@@ -365,34 +403,43 @@ fn c_oracle_encode_decode_transcript() {
     short_pkt.buf = Some(AVBuffer::from_bytes(&pkt.data()[..SIZEOF_AVFRAME - 1]));
     short_pkt.offset = 0;
     let mut got = 0;
+    let mut out = AVFrame::new();
     let ret = wrapped_avframe_decode(&mut dec_avctx, &mut out, &mut got, &short_pkt);
     assert_eq!(ret, c_kv(short, "ret").parse::<i32>().unwrap());
     assert_eq!(got, c_kv(short, "got_frame").parse::<i32>().unwrap());
 
-    // decode_ok: ret=0 got_frame=1 (trusted, exact size)
+    // decode_ok: ret=0 got_frame=1 (trusted, exact size).  Driven through the
+    // public framework so last_pkt_props is populated like C.  The encoder
+    // leaves pts/dts/duration untouched (C's encode_set_packet_props fills
+    // them from the frame); set them like the framework would.
     let ok = c_line("decode_ok: ret=");
     let mut trusted = pkt.clone();
     trusted.flags |= pkt_flag::TRUSTED;
-    let mut got = 0;
-    let ret = wrapped_avframe_decode(&mut dec_avctx, &mut out, &mut got, &trusted);
-    assert_eq!(ret, c_kv(ok, "ret").parse::<i32>().unwrap());
-    assert_eq!(got, c_kv(ok, "got_frame").parse::<i32>().unwrap());
+    trusted.pts = f.pts;
+    trusted.dts = f.pkt_dts;
+    trusted.duration = f.duration;
+    let (out, ret) = decode_via_framework(&trusted);
+    assert_eq!(ret, Ok(()));
+    assert_eq!(c_kv(ok, "ret").parse::<i32>().unwrap(), 0);
+    assert_eq!(c_kv(ok, "got_frame").parse::<i32>().unwrap(), 1);
     // ff_decode_frame_props() overwrites pts/duration with the packet's.
     assert_eq!(out.pts, trusted.pts);
     assert_eq!(out.duration, trusted.duration);
+    assert_eq!(format_frame_line("decoded", &out), c_line("decoded:"));
 
     // decode_big: ret=0 got_frame=1 (trusted, oversized)
     let big = c_line("decode_big:");
     let mut big_pkt = pkt.clone();
     big_pkt.flags |= pkt_flag::TRUSTED;
     big_pkt.buf = Some(AVBuffer::from_bytes(
-        &[pkt.data(), &vec![0u8; 100]].concat(),
+        &[pkt.data(), &[0u8; 100]].concat(),
     ));
     big_pkt.offset = 0;
-    let mut got = 0;
-    let ret = wrapped_avframe_decode(&mut dec_avctx, &mut out, &mut got, &big_pkt);
-    assert_eq!(ret, c_kv(big, "ret").parse::<i32>().unwrap());
-    assert_eq!(got, c_kv(big, "got_frame").parse::<i32>().unwrap());
+    let (out, ret) = decode_via_framework(&big_pkt);
+    assert_eq!(ret, Ok(()));
+    assert_eq!(c_kv(big, "ret").parse::<i32>().unwrap(), 0);
+    assert_eq!(c_kv(big, "got_frame").parse::<i32>().unwrap(), 1);
+    assert_eq!(out.width, 64);
 
     // encode_clone_oom: ret=-12 got_packet=0
     let oom = c_line("encode_clone_oom:");
@@ -407,17 +454,18 @@ fn c_oracle_encode_decode_transcript() {
 #[test]
 fn c_oracle_wrapped_frame_fields() {
     // The C harness's "wrapped:" line equals the "input:" line: the stored
-    // AVFrame keeps every field.  Decode with a packet whose pts/duration
-    // match the frame so ff_decode_frame_props() is a no-op.
+    // AVFrame keeps every field.  Decode through the public framework with a
+    // packet whose pts/duration match the frame so ff_decode_frame_props()
+    // is a no-op.
     let f = oracle_frame();
     let pkt = encode_packet(&f);
     let mut trusted = pkt.clone();
     trusted.flags |= pkt_flag::TRUSTED;
     trusted.pts = f.pts;
+    trusted.dts = f.pkt_dts;
     trusted.duration = f.duration;
-    let (out, ret, got) = decode_packet(&trusted);
-    assert_eq!(ret, 0);
-    assert_eq!(got, 1);
+    let (out, ret) = decode_via_framework(&trusted);
+    assert_eq!(ret, Ok(()));
     assert_eq!(format_frame_line("wrapped", &out), c_line("wrapped:"));
     for i in 0..AV_NUM_DATA_POINTERS {
         assert_eq!(out.plane(i), f.plane(i), "plane {i}");

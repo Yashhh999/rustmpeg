@@ -280,7 +280,7 @@ fn unit_ambient_viewing_environment_errors() {
     assert_eq!(sei.ambient_viewing_environment.present, 0);
 
     // illuminance == 0.
-    let (ret, sei) = decode_message(
+    let (ret, _) = decode_message(
         SEI_TYPE_AMBIENT_VIEWING_ENVIRONMENT,
         &[0x00, 0x00, 0x00, 0x00, 0x3d, 0x13, 0x40, 0x42],
         AV_CODEC_ID_H264,
@@ -288,7 +288,7 @@ fn unit_ambient_viewing_environment_errors() {
     assert_eq!(ret, rustmpeg_util::error::AVERROR_INVALIDDATA);
 
     // ambient_light_x > 50000 (0xC350).
-    let (ret, sei) = decode_message(
+    let (ret, _) = decode_message(
         SEI_TYPE_AMBIENT_VIEWING_ENVIRONMENT,
         &[0x00, 0x00, 0x27, 0x10, 0xC3, 0x51, 0x40, 0x42],
         AV_CODEC_ID_H264,
@@ -296,7 +296,7 @@ fn unit_ambient_viewing_environment_errors() {
     assert_eq!(ret, rustmpeg_util::error::AVERROR_INVALIDDATA);
 
     // ambient_light_y > 50000.
-    let (ret, sei) = decode_message(
+    let (ret, _) = decode_message(
         SEI_TYPE_AMBIENT_VIEWING_ENVIRONMENT,
         &[0x00, 0x00, 0x27, 0x10, 0x3D, 0x13, 0xC3, 0x51],
         AV_CODEC_ID_H264,
@@ -441,10 +441,10 @@ fn unit_frame_packing_temporal() {
 
 #[test]
 fn unit_frame_packing_cancel() {
-    // arrangement_id ue(0)=1, cancel_flag=1 -> present=0.
+    // arrangement_id ue(0)="1", cancel_flag=1 -> present=0. Bits "11" = 0xC0.
     let (ret, sei) = decode_message(
         SEI_TYPE_FRAME_PACKING_ARRANGEMENT,
-        &[0x80],
+        &[0xC0],
         AV_CODEC_ID_H264,
     );
     assert_eq!(ret, FF_H2645_SEI_MESSAGE_HANDLED);
@@ -479,14 +479,19 @@ fn unit_film_grain() {
 
 #[test]
 fn unit_film_grain_cancel() {
-    // cancel_flag = 1 -> present = 0, no refstruct allocated.
+    // cancel_flag = 1 -> present = 0. The refstruct is still allocated (the C
+    // allocz runs before the decode, unconditionally).
     let (ret, sei) = decode_message(
         SEI_TYPE_FILM_GRAIN_CHARACTERISTICS,
         &[0x80],
         AV_CODEC_ID_H264,
     );
     assert_eq!(ret, FF_H2645_SEI_MESSAGE_HANDLED);
-    assert!(sei.film_grain_characteristics.is_none());
+    let fgc = sei
+        .film_grain_characteristics
+        .as_ref()
+        .expect("refstruct allocated even on cancel");
+    assert_eq!(fgc.data().present, 0);
 }
 
 #[test]
@@ -494,12 +499,6 @@ fn unit_film_grain_too_many_model_values() {
     // cancel=0, model_id=0, separate_colour=0, blending=0, log2_scale=0,
     // comp_model_present_flag=[1,0,0], num_intensity_intervals=1 (wire 0),
     // num_model_values=7 (wire 6) -> AVERROR_INVALIDDATA.
-    let bits: [u8; 4] = [
-        0b0000_0000, // cancel(0) model(00) sep(0) blend(00) log2(0000)
-        0b1000_0000, // comp[0]=1 comp[1]=0 comp[2]=0 nii=0(8bit) ...
-        0b0000_0000, // ... nii low bits, nmv=6(3bit)=110
-        0x00,
-    ];
     // Build explicitly: cancel(1)=0, model(2)=0, sep(1)=0, blend(2)=0,
     // log2(4)=0 -> first 10 bits = 0. comp[0..3] = 1,0,0 (bits 10..13).
     // nii(8)=0 (bits 13..21). nmv(3)=6 (bits 21..24).
@@ -629,9 +628,11 @@ fn unit_unregistered_too_short() {
 fn unit_unregistered_accumulates() {
     let payload = hex_bytes(PAYLOAD_UDUNREG);
     let mut sei = H2645SEI::default();
-    let mut gb = GetBitContext::init_get_bits(&payload);
-    let mut gbyte = GetByteContext::init(&payload);
     for _ in 0..2 {
+        // Each message is decoded from a fresh cursor (the first decode
+        // consumes the whole payload).
+        let mut gb = GetBitContext::init_get_bits(&payload);
+        let mut gbyte = GetByteContext::init(&payload);
         let ret = ff_h2645_sei_message_decode(
             &mut sei,
             SEI_TYPE_USER_DATA_UNREGISTERED,
@@ -670,10 +671,14 @@ fn unit_registered_a53_cc() {
 #[test]
 fn unit_registered_afd() {
     // ATSC 'DTG1' active format description: country 0xB5, provider 0x0031,
-    // 'DTG1', then the AFD byte with bit 0x40 set (active_format_flag).
+    // 'DTG1', then the active_format_flag byte (bit 0x40 set) followed by the
+    // AFD value byte. NOTE: ff_itut_t35_parse_buffer() consumes the
+    // active_format_flag byte; ff_itut_t35_parse_payload_to_struct() then
+    // stores `payload[0] & 0xf`, i.e. the byte AFTER the flag.
     let mut t35 = vec![0xB5, 0x00, 0x31];
     t35.extend_from_slice(b"DTG1");
-    t35.push(0x40 | 0x0A); // active_format_flag + AFD value 10
+    t35.push(0x40); // active_format_flag (bit 0x40 set)
+    t35.push(0x0A); // AFD value byte -> stored as 0x0A & 0xf
     let (ret, sei) = decode_message(
         SEI_TYPE_USER_DATA_REGISTERED_ITU_T_T35,
         &t35,
@@ -682,7 +687,7 @@ fn unit_registered_afd() {
     assert_eq!(ret, FF_H2645_SEI_MESSAGE_HANDLED);
     let afd = sei.itut_t35.afd.as_ref().expect("afd");
     assert_eq!(afd.size(), 1);
-    assert_eq!(afd.data(), &[0x0A]); // payload & 0xf
+    assert_eq!(afd.data(), &[0x0A]); // payload[0] & 0xf
 }
 
 #[test]
@@ -691,6 +696,7 @@ fn unit_registered_afd_inactive() {
     let mut t35 = vec![0xB5, 0x00, 0x31];
     t35.extend_from_slice(b"DTG1");
     t35.push(0x0A); // bit 0x40 clear
+    t35.push(0x00); // second byte (required by the parser's length check)
     let (ret, _) = decode_message(
         SEI_TYPE_USER_DATA_REGISTERED_ITU_T_T35,
         &t35,
@@ -788,8 +794,12 @@ fn unit_ctx_replace() {
 
     assert_eq!(dst.unregistered.nb_buf_ref, 1);
     assert_eq!(dst.unregistered.buf_ref[0].as_ref().unwrap().data(), &payload[..]);
-    assert_eq!(dst.frame_packing.arrangement_type, 3);
-    assert_eq!(dst.display_orientation.anticlockwise_rotation, 16384);
+    // NOTE: ff_h2645_sei_ctx_replace does NOT copy frame_packing or
+    // display_orientation (upstream only copies alternative_transfer,
+    // ambient_viewing_environment, mastering_display, content_light and the
+    // refcounted buffers); the stale destination values are left untouched.
+    assert_eq!(dst.frame_packing.arrangement_type, 4);
+    assert_eq!(dst.display_orientation.anticlockwise_rotation, 0);
     assert_eq!(dst.alternative_transfer.preferred_transfer_characteristics, 16);
     assert_eq!(dst.ambient_viewing_environment.ambient_illuminance, 10000);
     assert_eq!(dst.mastering_display.max_luminance, 10000000);
@@ -813,6 +823,11 @@ fn unit_sei_reset() {
         &mut gbyte,
         None,
     );
+    // Fresh cursor for the ambient message (the unregistered decode consumed
+    // the previous payload).
+    let ambient = hex_bytes(PAYLOAD_AMBIENT);
+    let mut gb = GetBitContext::init_get_bits(&ambient);
+    let mut gbyte = GetByteContext::init(&ambient);
     let _ = ff_h2645_sei_message_decode(
         &mut sei,
         SEI_TYPE_AMBIENT_VIEWING_ENVIRONMENT,

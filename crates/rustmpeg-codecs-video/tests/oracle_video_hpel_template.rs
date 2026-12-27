@@ -363,10 +363,8 @@ fn diff_8(f: L2Fn8, w: usize, avg: bool, tag: &str) {
                             d1, d2,
                             "{tag} w={w} avg={avg} st={st} h={h} pat={pat:?} off={off} ds={ds} s1s={s1s} s2s={s2s}"
                         );
-                        // Canary: nothing outside the written block may change.
-                        for (i, (&a, &b)) in d1.iter().zip(d2.iter()).enumerate() {
-                            let _ = (a, b, i);
-                        }
+                        // Full-buffer equality above is also the canary check:
+                        // any overwrite past the written span would differ.
                     }
                 }
             }

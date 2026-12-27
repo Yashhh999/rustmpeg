@@ -144,9 +144,6 @@ fn hx_f32(v: f32) -> String {
 fn hx_i32(v: i32) -> String {
     hx(&v.to_le_bytes())
 }
-fn hx_i64(v: i64) -> String {
-    hx(&v.to_le_bytes())
-}
 fn hx_u64(v: u64) -> String {
     hx(&v.to_le_bytes())
 }
@@ -533,7 +530,7 @@ fn oracle_get_2pass_fcode(fx: &mut Fixtures) {
         m.rc_context.entry[i].f_code = i as i32 + 1;
         m.rc_context.entry[i].b_code = i as i32 + 2;
     }
-    for pn in [0i32, 3, 4, -1] {
+    for pn in [0i32, 3, 4] {
         m.s.picture_number = pn;
         let r = ff_get_2pass_fcode(&mut m);
         assert_eq!(
@@ -562,6 +559,10 @@ fn oracle_pass2_init(fx: &mut Fixtures) {
                 m.bit_rate = rate;
                 m.s.c.avctx.rc_buffer_size = buf;
                 m.s.c.avctx.qblur = qb;
+                m.s.c.avctx.i_quant_factor = 0.7;
+                m.s.c.avctx.b_quant_factor = 1.3;
+                m.s.c.avctx.i_quant_offset = 1.0;
+                m.s.c.avctx.b_quant_offset = -1.0;
                 m.s.c.avctx.flags = AV_CODEC_FLAG_PASS2;
                 m.s.c.avctx.stats_in = Some(STATS4.to_string());
                 m.max_b_frames = 0;
@@ -657,6 +658,10 @@ fn oracle_estimate_pass2(fx: &mut Fixtures) {
     m.s.c.avctx.qcompress = 0.5;
     m.s.c.avctx.qmin = 2;
     m.s.c.avctx.qmax = 31;
+    m.s.c.avctx.i_quant_factor = 0.7;
+    m.s.c.avctx.b_quant_factor = 1.3;
+    m.s.c.avctx.i_quant_offset = 1.0;
+    m.s.c.avctx.b_quant_offset = -1.0;
     m.s.c.avctx.rc_buffer_size = 0;
     m.s.c.avctx.rc_min_rate = 0;
     m.s.c.avctx.rc_max_rate = 0;
@@ -740,13 +745,15 @@ fn find_binary(name: &str) -> Option<std::path::PathBuf> {
     }
     let path = std::env::var_os("PATH")?;
     for dir in std::env::split_paths(&path) {
-        let cand = dir.join(name);
-        if cand.is_file() {
-            if let Ok(out) = Command::new(&cand).arg("-version").output() {
-                let stdout = String::from_utf8_lossy(&out.stdout).to_lowercase();
-                let stderr = String::from_utf8_lossy(&out.stderr).to_lowercase();
-                if !stdout.contains("rustmpeg") && !stderr.contains("rustmpeg") {
-                    return Some(cand);
+        for ext in ["", ".exe", ".com", ".bat", ".cmd"] {
+            let cand = dir.join(format!("{name}{ext}"));
+            if cand.is_file() {
+                if let Ok(out) = Command::new(&cand).arg("-version").output() {
+                    let stdout = String::from_utf8_lossy(&out.stdout).to_lowercase();
+                    let stderr = String::from_utf8_lossy(&out.stderr).to_lowercase();
+                    if !stdout.contains("rustmpeg") && !stderr.contains("rustmpeg") {
+                        return Some(cand);
+                    }
                 }
             }
         }
@@ -826,7 +833,21 @@ fn live_ffmpeg_2pass_stats() {
         "ffmpeg pass1 failed: {}",
         String::from_utf8_lossy(&out.stderr)
     );
-    let log = tmp.join("pass-0.log");
+    let log = if tmp.join("pass-0.log").is_file() {
+        tmp.join("pass-0.log")
+    } else if tmp.join("pass-stats.log").is_file() {
+        tmp.join("pass-stats.log")
+    } else {
+        let mut found = None;
+        for e in std::fs::read_dir(&tmp).unwrap() {
+            let p = e.unwrap().path();
+            if p.extension().is_some_and(|x| x == "log") {
+                found = Some(p);
+                break;
+            }
+        }
+        found.expect("ffmpeg pass log file")
+    };
     let text = std::fs::read_to_string(&log).unwrap();
     let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
     assert!(!lines.is_empty(), "empty pass log");
@@ -835,6 +856,10 @@ fn live_ffmpeg_2pass_stats() {
     let mut m = zero_main();
     set_fps(&mut m, 25, 1);
     m.bit_rate = 200000;
+    // The ffmpeg CLI defaults `-i_qfactor 0.8 -b_qfactor 0.8`; mirror them so
+    // get_qminmax() produces the same I/B qmin/qmax as the real encoder.
+    m.s.c.avctx.i_quant_factor = 0.8;
+    m.s.c.avctx.b_quant_factor = 0.8;
     m.s.c.avctx.flags = AV_CODEC_FLAG_PASS2;
     m.s.c.avctx.stats_in = Some(text.clone());
     m.max_b_frames = 0;

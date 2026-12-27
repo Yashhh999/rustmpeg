@@ -2,7 +2,7 @@
 //!
 //! # Oracles
 //!
-//! The 120 functions (24 per `BIT_DEPTH` 8/9/10/12/14) are `static` in C
+//! The 140 functions (28 per `BIT_DEPTH` 8/9/10/12/14) are `static` in C
 //! and reachable only through the H.264 decoder; the `ffmpeg` / `ffprobe`
 //! CLI exposes no surface that calls them directly.  The differential
 //! oracle is therefore a gcc-compiled C harness that `#include`s the
@@ -61,10 +61,15 @@
     clippy::cast_possible_truncation,
     clippy::cast_possible_wrap,
     clippy::cast_sign_loss,
+    clippy::collapsible_if,
     clippy::doc_markdown,
     clippy::explicit_iter_loop,
     clippy::many_single_char_names,
+    clippy::manual_is_multiple_of,
+    clippy::match_same_arms,
+    clippy::needless_range_loop,
     clippy::needless_raw_string_hashes,
+    clippy::similar_names,
     clippy::too_many_arguments,
     clippy::too_many_lines,
     clippy::type_complexity
@@ -74,7 +79,6 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use rustmpeg_codecs_video::h264dsp_template;
 
 /// Filter plane size (64x64 elements), matches `PLANE`.
 const PLANE: usize = 64;
@@ -619,41 +623,41 @@ fn run_all_cases() -> String {
         &mut case_no,
         &DepthFns::<u8> {
             w: [
-                h264dsp_template::weight_h264_pixels16_8_c,
-                h264dsp_template::weight_h264_pixels8_8_c,
-                h264dsp_template::weight_h264_pixels4_8_c,
-                h264dsp_template::weight_h264_pixels2_8_c,
+                rustmpeg_codecs_video::h264dsp_template::weight_h264_pixels16_8_c,
+                rustmpeg_codecs_video::h264dsp_template::weight_h264_pixels8_8_c,
+                rustmpeg_codecs_video::h264dsp_template::weight_h264_pixels4_8_c,
+                rustmpeg_codecs_video::h264dsp_template::weight_h264_pixels2_8_c,
             ],
             bw: [
-                h264dsp_template::biweight_h264_pixels16_8_c,
-                h264dsp_template::biweight_h264_pixels8_8_c,
-                h264dsp_template::biweight_h264_pixels4_8_c,
-                h264dsp_template::biweight_h264_pixels2_8_c,
+                rustmpeg_codecs_video::h264dsp_template::biweight_h264_pixels16_8_c,
+                rustmpeg_codecs_video::h264dsp_template::biweight_h264_pixels8_8_c,
+                rustmpeg_codecs_video::h264dsp_template::biweight_h264_pixels4_8_c,
+                rustmpeg_codecs_video::h264dsp_template::biweight_h264_pixels2_8_c,
             ],
             lf_tc0: [
-                h264dsp_template::h264_v_loop_filter_luma_8_c,
-                h264dsp_template::h264_h_loop_filter_luma_8_c,
-                h264dsp_template::h264_h_loop_filter_luma_mbaff_8_c,
-                h264dsp_template::h264_v_loop_filter_chroma_8_c,
-                h264dsp_template::h264_h_loop_filter_chroma_8_c,
-                h264dsp_template::h264_h_loop_filter_chroma_mbaff_8_c,
-                h264dsp_template::h264_h_loop_filter_chroma422_8_c,
-                h264dsp_template::h264_h_loop_filter_chroma422_mbaff_8_c,
+                rustmpeg_codecs_video::h264dsp_template::h264_v_loop_filter_luma_8_c,
+                rustmpeg_codecs_video::h264dsp_template::h264_h_loop_filter_luma_8_c,
+                rustmpeg_codecs_video::h264dsp_template::h264_h_loop_filter_luma_mbaff_8_c,
+                rustmpeg_codecs_video::h264dsp_template::h264_v_loop_filter_chroma_8_c,
+                rustmpeg_codecs_video::h264dsp_template::h264_h_loop_filter_chroma_8_c,
+                rustmpeg_codecs_video::h264dsp_template::h264_h_loop_filter_chroma_mbaff_8_c,
+                rustmpeg_codecs_video::h264dsp_template::h264_h_loop_filter_chroma422_8_c,
+                rustmpeg_codecs_video::h264dsp_template::h264_h_loop_filter_chroma422_mbaff_8_c,
             ],
             lf_intra: [
-                h264dsp_template::h264_v_loop_filter_luma_intra_8_c,
-                h264dsp_template::h264_h_loop_filter_luma_intra_8_c,
-                h264dsp_template::h264_h_loop_filter_luma_mbaff_intra_8_c,
-                h264dsp_template::h264_v_loop_filter_chroma_intra_8_c,
-                h264dsp_template::h264_h_loop_filter_chroma_intra_8_c,
-                h264dsp_template::h264_h_loop_filter_chroma_mbaff_intra_8_c,
-                h264dsp_template::h264_h_loop_filter_chroma422_intra_8_c,
-                h264dsp_template::h264_h_loop_filter_chroma422_mbaff_intra_8_c,
+                rustmpeg_codecs_video::h264dsp_template::h264_v_loop_filter_luma_intra_8_c,
+                rustmpeg_codecs_video::h264dsp_template::h264_h_loop_filter_luma_intra_8_c,
+                rustmpeg_codecs_video::h264dsp_template::h264_h_loop_filter_luma_mbaff_intra_8_c,
+                rustmpeg_codecs_video::h264dsp_template::h264_v_loop_filter_chroma_intra_8_c,
+                rustmpeg_codecs_video::h264dsp_template::h264_h_loop_filter_chroma_intra_8_c,
+                rustmpeg_codecs_video::h264dsp_template::h264_h_loop_filter_chroma_mbaff_intra_8_c,
+                rustmpeg_codecs_video::h264dsp_template::h264_h_loop_filter_chroma422_intra_8_c,
+                rustmpeg_codecs_video::h264dsp_template::h264_h_loop_filter_chroma422_mbaff_intra_8_c,
             ],
-            lu: h264dsp_template::h264_loop_filter_luma_8_c,
-            cu: h264dsp_template::h264_loop_filter_chroma_8_c,
-            lu_i: h264dsp_template::h264_loop_filter_luma_intra_8_c,
-            cu_i: h264dsp_template::h264_loop_filter_chroma_intra_8_c,
+            lu: rustmpeg_codecs_video::h264dsp_template::h264_loop_filter_luma_8_c,
+            cu: rustmpeg_codecs_video::h264dsp_template::h264_loop_filter_chroma_8_c,
+            lu_i: rustmpeg_codecs_video::h264dsp_template::h264_loop_filter_luma_intra_8_c,
+            cu_i: rustmpeg_codecs_video::h264dsp_template::h264_loop_filter_chroma_intra_8_c,
         },
         255,
     );
@@ -662,41 +666,41 @@ fn run_all_cases() -> String {
         &mut case_no,
         &DepthFns::<u16> {
             w: [
-                h264dsp_template::weight_h264_pixels16_9_c,
-                h264dsp_template::weight_h264_pixels8_9_c,
-                h264dsp_template::weight_h264_pixels4_9_c,
-                h264dsp_template::weight_h264_pixels2_9_c,
+                rustmpeg_codecs_video::h264dsp_template::weight_h264_pixels16_9_c,
+                rustmpeg_codecs_video::h264dsp_template::weight_h264_pixels8_9_c,
+                rustmpeg_codecs_video::h264dsp_template::weight_h264_pixels4_9_c,
+                rustmpeg_codecs_video::h264dsp_template::weight_h264_pixels2_9_c,
             ],
             bw: [
-                h264dsp_template::biweight_h264_pixels16_9_c,
-                h264dsp_template::biweight_h264_pixels8_9_c,
-                h264dsp_template::biweight_h264_pixels4_9_c,
-                h264dsp_template::biweight_h264_pixels2_9_c,
+                rustmpeg_codecs_video::h264dsp_template::biweight_h264_pixels16_9_c,
+                rustmpeg_codecs_video::h264dsp_template::biweight_h264_pixels8_9_c,
+                rustmpeg_codecs_video::h264dsp_template::biweight_h264_pixels4_9_c,
+                rustmpeg_codecs_video::h264dsp_template::biweight_h264_pixels2_9_c,
             ],
             lf_tc0: [
-                h264dsp_template::h264_v_loop_filter_luma_9_c,
-                h264dsp_template::h264_h_loop_filter_luma_9_c,
-                h264dsp_template::h264_h_loop_filter_luma_mbaff_9_c,
-                h264dsp_template::h264_v_loop_filter_chroma_9_c,
-                h264dsp_template::h264_h_loop_filter_chroma_9_c,
-                h264dsp_template::h264_h_loop_filter_chroma_mbaff_9_c,
-                h264dsp_template::h264_h_loop_filter_chroma422_9_c,
-                h264dsp_template::h264_h_loop_filter_chroma422_mbaff_9_c,
+                rustmpeg_codecs_video::h264dsp_template::h264_v_loop_filter_luma_9_c,
+                rustmpeg_codecs_video::h264dsp_template::h264_h_loop_filter_luma_9_c,
+                rustmpeg_codecs_video::h264dsp_template::h264_h_loop_filter_luma_mbaff_9_c,
+                rustmpeg_codecs_video::h264dsp_template::h264_v_loop_filter_chroma_9_c,
+                rustmpeg_codecs_video::h264dsp_template::h264_h_loop_filter_chroma_9_c,
+                rustmpeg_codecs_video::h264dsp_template::h264_h_loop_filter_chroma_mbaff_9_c,
+                rustmpeg_codecs_video::h264dsp_template::h264_h_loop_filter_chroma422_9_c,
+                rustmpeg_codecs_video::h264dsp_template::h264_h_loop_filter_chroma422_mbaff_9_c,
             ],
             lf_intra: [
-                h264dsp_template::h264_v_loop_filter_luma_intra_9_c,
-                h264dsp_template::h264_h_loop_filter_luma_intra_9_c,
-                h264dsp_template::h264_h_loop_filter_luma_mbaff_intra_9_c,
-                h264dsp_template::h264_v_loop_filter_chroma_intra_9_c,
-                h264dsp_template::h264_h_loop_filter_chroma_intra_9_c,
-                h264dsp_template::h264_h_loop_filter_chroma_mbaff_intra_9_c,
-                h264dsp_template::h264_h_loop_filter_chroma422_intra_9_c,
-                h264dsp_template::h264_h_loop_filter_chroma422_mbaff_intra_9_c,
+                rustmpeg_codecs_video::h264dsp_template::h264_v_loop_filter_luma_intra_9_c,
+                rustmpeg_codecs_video::h264dsp_template::h264_h_loop_filter_luma_intra_9_c,
+                rustmpeg_codecs_video::h264dsp_template::h264_h_loop_filter_luma_mbaff_intra_9_c,
+                rustmpeg_codecs_video::h264dsp_template::h264_v_loop_filter_chroma_intra_9_c,
+                rustmpeg_codecs_video::h264dsp_template::h264_h_loop_filter_chroma_intra_9_c,
+                rustmpeg_codecs_video::h264dsp_template::h264_h_loop_filter_chroma_mbaff_intra_9_c,
+                rustmpeg_codecs_video::h264dsp_template::h264_h_loop_filter_chroma422_intra_9_c,
+                rustmpeg_codecs_video::h264dsp_template::h264_h_loop_filter_chroma422_mbaff_intra_9_c,
             ],
-            lu: h264dsp_template::h264_loop_filter_luma_9_c,
-            cu: h264dsp_template::h264_loop_filter_chroma_9_c,
-            lu_i: h264dsp_template::h264_loop_filter_luma_intra_9_c,
-            cu_i: h264dsp_template::h264_loop_filter_chroma_intra_9_c,
+            lu: rustmpeg_codecs_video::h264dsp_template::h264_loop_filter_luma_9_c,
+            cu: rustmpeg_codecs_video::h264dsp_template::h264_loop_filter_chroma_9_c,
+            lu_i: rustmpeg_codecs_video::h264dsp_template::h264_loop_filter_luma_intra_9_c,
+            cu_i: rustmpeg_codecs_video::h264dsp_template::h264_loop_filter_chroma_intra_9_c,
         },
         511,
     );
@@ -705,41 +709,41 @@ fn run_all_cases() -> String {
         &mut case_no,
         &DepthFns::<u16> {
             w: [
-                h264dsp_template::weight_h264_pixels16_10_c,
-                h264dsp_template::weight_h264_pixels8_10_c,
-                h264dsp_template::weight_h264_pixels4_10_c,
-                h264dsp_template::weight_h264_pixels2_10_c,
+                rustmpeg_codecs_video::h264dsp_template::weight_h264_pixels16_10_c,
+                rustmpeg_codecs_video::h264dsp_template::weight_h264_pixels8_10_c,
+                rustmpeg_codecs_video::h264dsp_template::weight_h264_pixels4_10_c,
+                rustmpeg_codecs_video::h264dsp_template::weight_h264_pixels2_10_c,
             ],
             bw: [
-                h264dsp_template::biweight_h264_pixels16_10_c,
-                h264dsp_template::biweight_h264_pixels8_10_c,
-                h264dsp_template::biweight_h264_pixels4_10_c,
-                h264dsp_template::biweight_h264_pixels2_10_c,
+                rustmpeg_codecs_video::h264dsp_template::biweight_h264_pixels16_10_c,
+                rustmpeg_codecs_video::h264dsp_template::biweight_h264_pixels8_10_c,
+                rustmpeg_codecs_video::h264dsp_template::biweight_h264_pixels4_10_c,
+                rustmpeg_codecs_video::h264dsp_template::biweight_h264_pixels2_10_c,
             ],
             lf_tc0: [
-                h264dsp_template::h264_v_loop_filter_luma_10_c,
-                h264dsp_template::h264_h_loop_filter_luma_10_c,
-                h264dsp_template::h264_h_loop_filter_luma_mbaff_10_c,
-                h264dsp_template::h264_v_loop_filter_chroma_10_c,
-                h264dsp_template::h264_h_loop_filter_chroma_10_c,
-                h264dsp_template::h264_h_loop_filter_chroma_mbaff_10_c,
-                h264dsp_template::h264_h_loop_filter_chroma422_10_c,
-                h264dsp_template::h264_h_loop_filter_chroma422_mbaff_10_c,
+                rustmpeg_codecs_video::h264dsp_template::h264_v_loop_filter_luma_10_c,
+                rustmpeg_codecs_video::h264dsp_template::h264_h_loop_filter_luma_10_c,
+                rustmpeg_codecs_video::h264dsp_template::h264_h_loop_filter_luma_mbaff_10_c,
+                rustmpeg_codecs_video::h264dsp_template::h264_v_loop_filter_chroma_10_c,
+                rustmpeg_codecs_video::h264dsp_template::h264_h_loop_filter_chroma_10_c,
+                rustmpeg_codecs_video::h264dsp_template::h264_h_loop_filter_chroma_mbaff_10_c,
+                rustmpeg_codecs_video::h264dsp_template::h264_h_loop_filter_chroma422_10_c,
+                rustmpeg_codecs_video::h264dsp_template::h264_h_loop_filter_chroma422_mbaff_10_c,
             ],
             lf_intra: [
-                h264dsp_template::h264_v_loop_filter_luma_intra_10_c,
-                h264dsp_template::h264_h_loop_filter_luma_intra_10_c,
-                h264dsp_template::h264_h_loop_filter_luma_mbaff_intra_10_c,
-                h264dsp_template::h264_v_loop_filter_chroma_intra_10_c,
-                h264dsp_template::h264_h_loop_filter_chroma_intra_10_c,
-                h264dsp_template::h264_h_loop_filter_chroma_mbaff_intra_10_c,
-                h264dsp_template::h264_h_loop_filter_chroma422_intra_10_c,
-                h264dsp_template::h264_h_loop_filter_chroma422_mbaff_intra_10_c,
+                rustmpeg_codecs_video::h264dsp_template::h264_v_loop_filter_luma_intra_10_c,
+                rustmpeg_codecs_video::h264dsp_template::h264_h_loop_filter_luma_intra_10_c,
+                rustmpeg_codecs_video::h264dsp_template::h264_h_loop_filter_luma_mbaff_intra_10_c,
+                rustmpeg_codecs_video::h264dsp_template::h264_v_loop_filter_chroma_intra_10_c,
+                rustmpeg_codecs_video::h264dsp_template::h264_h_loop_filter_chroma_intra_10_c,
+                rustmpeg_codecs_video::h264dsp_template::h264_h_loop_filter_chroma_mbaff_intra_10_c,
+                rustmpeg_codecs_video::h264dsp_template::h264_h_loop_filter_chroma422_intra_10_c,
+                rustmpeg_codecs_video::h264dsp_template::h264_h_loop_filter_chroma422_mbaff_intra_10_c,
             ],
-            lu: h264dsp_template::h264_loop_filter_luma_10_c,
-            cu: h264dsp_template::h264_loop_filter_chroma_10_c,
-            lu_i: h264dsp_template::h264_loop_filter_luma_intra_10_c,
-            cu_i: h264dsp_template::h264_loop_filter_chroma_intra_10_c,
+            lu: rustmpeg_codecs_video::h264dsp_template::h264_loop_filter_luma_10_c,
+            cu: rustmpeg_codecs_video::h264dsp_template::h264_loop_filter_chroma_10_c,
+            lu_i: rustmpeg_codecs_video::h264dsp_template::h264_loop_filter_luma_intra_10_c,
+            cu_i: rustmpeg_codecs_video::h264dsp_template::h264_loop_filter_chroma_intra_10_c,
         },
         1023,
     );
@@ -748,41 +752,41 @@ fn run_all_cases() -> String {
         &mut case_no,
         &DepthFns::<u16> {
             w: [
-                h264dsp_template::weight_h264_pixels16_12_c,
-                h264dsp_template::weight_h264_pixels8_12_c,
-                h264dsp_template::weight_h264_pixels4_12_c,
-                h264dsp_template::weight_h264_pixels2_12_c,
+                rustmpeg_codecs_video::h264dsp_template::weight_h264_pixels16_12_c,
+                rustmpeg_codecs_video::h264dsp_template::weight_h264_pixels8_12_c,
+                rustmpeg_codecs_video::h264dsp_template::weight_h264_pixels4_12_c,
+                rustmpeg_codecs_video::h264dsp_template::weight_h264_pixels2_12_c,
             ],
             bw: [
-                h264dsp_template::biweight_h264_pixels16_12_c,
-                h264dsp_template::biweight_h264_pixels8_12_c,
-                h264dsp_template::biweight_h264_pixels4_12_c,
-                h264dsp_template::biweight_h264_pixels2_12_c,
+                rustmpeg_codecs_video::h264dsp_template::biweight_h264_pixels16_12_c,
+                rustmpeg_codecs_video::h264dsp_template::biweight_h264_pixels8_12_c,
+                rustmpeg_codecs_video::h264dsp_template::biweight_h264_pixels4_12_c,
+                rustmpeg_codecs_video::h264dsp_template::biweight_h264_pixels2_12_c,
             ],
             lf_tc0: [
-                h264dsp_template::h264_v_loop_filter_luma_12_c,
-                h264dsp_template::h264_h_loop_filter_luma_12_c,
-                h264dsp_template::h264_h_loop_filter_luma_mbaff_12_c,
-                h264dsp_template::h264_v_loop_filter_chroma_12_c,
-                h264dsp_template::h264_h_loop_filter_chroma_12_c,
-                h264dsp_template::h264_h_loop_filter_chroma_mbaff_12_c,
-                h264dsp_template::h264_h_loop_filter_chroma422_12_c,
-                h264dsp_template::h264_h_loop_filter_chroma422_mbaff_12_c,
+                rustmpeg_codecs_video::h264dsp_template::h264_v_loop_filter_luma_12_c,
+                rustmpeg_codecs_video::h264dsp_template::h264_h_loop_filter_luma_12_c,
+                rustmpeg_codecs_video::h264dsp_template::h264_h_loop_filter_luma_mbaff_12_c,
+                rustmpeg_codecs_video::h264dsp_template::h264_v_loop_filter_chroma_12_c,
+                rustmpeg_codecs_video::h264dsp_template::h264_h_loop_filter_chroma_12_c,
+                rustmpeg_codecs_video::h264dsp_template::h264_h_loop_filter_chroma_mbaff_12_c,
+                rustmpeg_codecs_video::h264dsp_template::h264_h_loop_filter_chroma422_12_c,
+                rustmpeg_codecs_video::h264dsp_template::h264_h_loop_filter_chroma422_mbaff_12_c,
             ],
             lf_intra: [
-                h264dsp_template::h264_v_loop_filter_luma_intra_12_c,
-                h264dsp_template::h264_h_loop_filter_luma_intra_12_c,
-                h264dsp_template::h264_h_loop_filter_luma_mbaff_intra_12_c,
-                h264dsp_template::h264_v_loop_filter_chroma_intra_12_c,
-                h264dsp_template::h264_h_loop_filter_chroma_intra_12_c,
-                h264dsp_template::h264_h_loop_filter_chroma_mbaff_intra_12_c,
-                h264dsp_template::h264_h_loop_filter_chroma422_intra_12_c,
-                h264dsp_template::h264_h_loop_filter_chroma422_mbaff_intra_12_c,
+                rustmpeg_codecs_video::h264dsp_template::h264_v_loop_filter_luma_intra_12_c,
+                rustmpeg_codecs_video::h264dsp_template::h264_h_loop_filter_luma_intra_12_c,
+                rustmpeg_codecs_video::h264dsp_template::h264_h_loop_filter_luma_mbaff_intra_12_c,
+                rustmpeg_codecs_video::h264dsp_template::h264_v_loop_filter_chroma_intra_12_c,
+                rustmpeg_codecs_video::h264dsp_template::h264_h_loop_filter_chroma_intra_12_c,
+                rustmpeg_codecs_video::h264dsp_template::h264_h_loop_filter_chroma_mbaff_intra_12_c,
+                rustmpeg_codecs_video::h264dsp_template::h264_h_loop_filter_chroma422_intra_12_c,
+                rustmpeg_codecs_video::h264dsp_template::h264_h_loop_filter_chroma422_mbaff_intra_12_c,
             ],
-            lu: h264dsp_template::h264_loop_filter_luma_12_c,
-            cu: h264dsp_template::h264_loop_filter_chroma_12_c,
-            lu_i: h264dsp_template::h264_loop_filter_luma_intra_12_c,
-            cu_i: h264dsp_template::h264_loop_filter_chroma_intra_12_c,
+            lu: rustmpeg_codecs_video::h264dsp_template::h264_loop_filter_luma_12_c,
+            cu: rustmpeg_codecs_video::h264dsp_template::h264_loop_filter_chroma_12_c,
+            lu_i: rustmpeg_codecs_video::h264dsp_template::h264_loop_filter_luma_intra_12_c,
+            cu_i: rustmpeg_codecs_video::h264dsp_template::h264_loop_filter_chroma_intra_12_c,
         },
         4095,
     );
@@ -791,41 +795,41 @@ fn run_all_cases() -> String {
         &mut case_no,
         &DepthFns::<u16> {
             w: [
-                h264dsp_template::weight_h264_pixels16_14_c,
-                h264dsp_template::weight_h264_pixels8_14_c,
-                h264dsp_template::weight_h264_pixels4_14_c,
-                h264dsp_template::weight_h264_pixels2_14_c,
+                rustmpeg_codecs_video::h264dsp_template::weight_h264_pixels16_14_c,
+                rustmpeg_codecs_video::h264dsp_template::weight_h264_pixels8_14_c,
+                rustmpeg_codecs_video::h264dsp_template::weight_h264_pixels4_14_c,
+                rustmpeg_codecs_video::h264dsp_template::weight_h264_pixels2_14_c,
             ],
             bw: [
-                h264dsp_template::biweight_h264_pixels16_14_c,
-                h264dsp_template::biweight_h264_pixels8_14_c,
-                h264dsp_template::biweight_h264_pixels4_14_c,
-                h264dsp_template::biweight_h264_pixels2_14_c,
+                rustmpeg_codecs_video::h264dsp_template::biweight_h264_pixels16_14_c,
+                rustmpeg_codecs_video::h264dsp_template::biweight_h264_pixels8_14_c,
+                rustmpeg_codecs_video::h264dsp_template::biweight_h264_pixels4_14_c,
+                rustmpeg_codecs_video::h264dsp_template::biweight_h264_pixels2_14_c,
             ],
             lf_tc0: [
-                h264dsp_template::h264_v_loop_filter_luma_14_c,
-                h264dsp_template::h264_h_loop_filter_luma_14_c,
-                h264dsp_template::h264_h_loop_filter_luma_mbaff_14_c,
-                h264dsp_template::h264_v_loop_filter_chroma_14_c,
-                h264dsp_template::h264_h_loop_filter_chroma_14_c,
-                h264dsp_template::h264_h_loop_filter_chroma_mbaff_14_c,
-                h264dsp_template::h264_h_loop_filter_chroma422_14_c,
-                h264dsp_template::h264_h_loop_filter_chroma422_mbaff_14_c,
+                rustmpeg_codecs_video::h264dsp_template::h264_v_loop_filter_luma_14_c,
+                rustmpeg_codecs_video::h264dsp_template::h264_h_loop_filter_luma_14_c,
+                rustmpeg_codecs_video::h264dsp_template::h264_h_loop_filter_luma_mbaff_14_c,
+                rustmpeg_codecs_video::h264dsp_template::h264_v_loop_filter_chroma_14_c,
+                rustmpeg_codecs_video::h264dsp_template::h264_h_loop_filter_chroma_14_c,
+                rustmpeg_codecs_video::h264dsp_template::h264_h_loop_filter_chroma_mbaff_14_c,
+                rustmpeg_codecs_video::h264dsp_template::h264_h_loop_filter_chroma422_14_c,
+                rustmpeg_codecs_video::h264dsp_template::h264_h_loop_filter_chroma422_mbaff_14_c,
             ],
             lf_intra: [
-                h264dsp_template::h264_v_loop_filter_luma_intra_14_c,
-                h264dsp_template::h264_h_loop_filter_luma_intra_14_c,
-                h264dsp_template::h264_h_loop_filter_luma_mbaff_intra_14_c,
-                h264dsp_template::h264_v_loop_filter_chroma_intra_14_c,
-                h264dsp_template::h264_h_loop_filter_chroma_intra_14_c,
-                h264dsp_template::h264_h_loop_filter_chroma_mbaff_intra_14_c,
-                h264dsp_template::h264_h_loop_filter_chroma422_intra_14_c,
-                h264dsp_template::h264_h_loop_filter_chroma422_mbaff_intra_14_c,
+                rustmpeg_codecs_video::h264dsp_template::h264_v_loop_filter_luma_intra_14_c,
+                rustmpeg_codecs_video::h264dsp_template::h264_h_loop_filter_luma_intra_14_c,
+                rustmpeg_codecs_video::h264dsp_template::h264_h_loop_filter_luma_mbaff_intra_14_c,
+                rustmpeg_codecs_video::h264dsp_template::h264_v_loop_filter_chroma_intra_14_c,
+                rustmpeg_codecs_video::h264dsp_template::h264_h_loop_filter_chroma_intra_14_c,
+                rustmpeg_codecs_video::h264dsp_template::h264_h_loop_filter_chroma_mbaff_intra_14_c,
+                rustmpeg_codecs_video::h264dsp_template::h264_h_loop_filter_chroma422_intra_14_c,
+                rustmpeg_codecs_video::h264dsp_template::h264_h_loop_filter_chroma422_mbaff_intra_14_c,
             ],
-            lu: h264dsp_template::h264_loop_filter_luma_14_c,
-            cu: h264dsp_template::h264_loop_filter_chroma_14_c,
-            lu_i: h264dsp_template::h264_loop_filter_luma_intra_14_c,
-            cu_i: h264dsp_template::h264_loop_filter_chroma_intra_14_c,
+            lu: rustmpeg_codecs_video::h264dsp_template::h264_loop_filter_luma_14_c,
+            cu: rustmpeg_codecs_video::h264dsp_template::h264_loop_filter_chroma_14_c,
+            lu_i: rustmpeg_codecs_video::h264dsp_template::h264_loop_filter_luma_intra_14_c,
+            cu_i: rustmpeg_codecs_video::h264dsp_template::h264_loop_filter_chroma_intra_14_c,
         },
         16383,
     );
@@ -845,48 +849,48 @@ fn run_raw_cases() -> String {
 
     fill_u8(&mut rwplane8, 0x1234);
     fill_u8(&mut rwsrc8, 0x5678);
-    h264dsp_template::weight_h264_pixels16_8_c(&mut rwplane8, RWCOLS as isize, 16, 3, 16, 0);
+    rustmpeg_codecs_video::h264dsp_template::weight_h264_pixels16_8_c(&mut rwplane8, RWCOLS as isize, 16, 3, 16, 0);
     emit_raw(&mut out, &mut case_no, "w", "D=8 W=16 ld=3 w=16 off=0 h=16 s=32", &rwplane8);
 
     fill_u16(&mut rwplane16, 0x1234);
     fill_u16(&mut rwsrc16, 0x5678);
-    h264dsp_template::weight_h264_pixels16_10_c(&mut rwplane16, (RWCOLS * 2) as isize, 16, 3, 16, 0);
+    rustmpeg_codecs_video::h264dsp_template::weight_h264_pixels16_10_c(&mut rwplane16, (RWCOLS * 2) as isize, 16, 3, 16, 0);
     emit_raw(&mut out, &mut case_no, "w", "D=10 W=16 ld=3 w=16 off=0 h=16 s=32", &rwplane16);
 
     fill_u8(&mut rwplane8, 0x1234);
     fill_u8(&mut rwsrc8, 0x5678);
-    h264dsp_template::biweight_h264_pixels16_8_c(&mut rwplane8, &rwsrc8, RWCOLS as isize, 16, 3, 16, 16, 0);
+    rustmpeg_codecs_video::h264dsp_template::biweight_h264_pixels16_8_c(&mut rwplane8, &rwsrc8, RWCOLS as isize, 16, 3, 16, 16, 0);
     emit_raw(&mut out, &mut case_no, "bw", "D=8 W=16 ld=3 wd=16 ws=16 off=0 h=16 s=32", &rwplane8);
 
     fill_u16(&mut rwplane16, 0x1234);
     fill_u16(&mut rwsrc16, 0x5678);
-    h264dsp_template::biweight_h264_pixels16_14_c(&mut rwplane16, &rwsrc16, (RWCOLS * 2) as isize, 16, 3, 16, 16, 0);
+    rustmpeg_codecs_video::h264dsp_template::biweight_h264_pixels16_14_c(&mut rwplane16, &rwsrc16, (RWCOLS * 2) as isize, 16, 3, 16, 16, 0);
     emit_raw(&mut out, &mut case_no, "bw", "D=14 W=16 ld=3 wd=16 ws=16 off=0 h=16 s=32", &rwplane16);
 
     let tc0 = [4i8, 4, 4, 4];
     pat_u8(&mut rplane8, PAT_RANDOM, 0x9E37, 255);
-    h264dsp_template::h264_v_loop_filter_luma_8_c(&mut rplane8, RPIX_OFF, RPLANE as isize, 10, 5, &tc0);
+    rustmpeg_codecs_video::h264dsp_template::h264_v_loop_filter_luma_8_c(&mut rplane8, RPIX_OFF, RPLANE as isize, 10, 5, &tc0);
     emit_raw(&mut out, &mut case_no, "lf", "D=8 v_luma pat=3 a=10 b=5 tc=4,4,4,4", &rplane8);
 
     pat_u8(&mut rplane8, PAT_RANDOM, 0x9E37, 255);
-    h264dsp_template::h264_h_loop_filter_luma_intra_8_c(&mut rplane8, RPIX_OFF, RPLANE as isize, 10, 5);
+    rustmpeg_codecs_video::h264dsp_template::h264_h_loop_filter_luma_intra_8_c(&mut rplane8, RPIX_OFF, RPLANE as isize, 10, 5);
     emit_raw(&mut out, &mut case_no, "lfi", "D=8 h_luma_intra pat=3 a=10 b=5", &rplane8);
 
     let tc0 = [1i8, 2, 3, 4];
     pat_u8(&mut rplane8, PAT_RANDOM, 0x9E37, 255);
-    h264dsp_template::h264_v_loop_filter_chroma_8_c(&mut rplane8, RPIX_OFF, RPLANE as isize, 10, 5, &tc0);
+    rustmpeg_codecs_video::h264dsp_template::h264_v_loop_filter_chroma_8_c(&mut rplane8, RPIX_OFF, RPLANE as isize, 10, 5, &tc0);
     emit_raw(&mut out, &mut case_no, "lf", "D=8 v_chroma pat=3 a=10 b=5 tc=1,2,3,4", &rplane8);
 
     pat_u16(&mut rplane16, PAT_RANDOM, 0x9E37, 1023);
-    h264dsp_template::h264_h_loop_filter_chroma422_10_c(&mut rplane16, RPIX_OFF, (RPLANE * 2) as isize, 10, 5, &tc0);
+    rustmpeg_codecs_video::h264dsp_template::h264_h_loop_filter_chroma422_10_c(&mut rplane16, RPIX_OFF, (RPLANE * 2) as isize, 10, 5, &tc0);
     emit_raw(&mut out, &mut case_no, "lf", "D=10 h_chroma422 pat=3 a=10 b=5 tc=1,2,3,4", &rplane16);
 
     pat_u16(&mut rplane16, PAT_RANDOM, 0x1234, 4095);
-    h264dsp_template::h264_loop_filter_luma_12_c(&mut rplane16, RPIX_OFF, 2, (RPLANE * 2) as isize, 3, 10, 5, &tc0);
+    rustmpeg_codecs_video::h264dsp_template::h264_loop_filter_luma_12_c(&mut rplane16, RPIX_OFF, 2, (RPLANE * 2) as isize, 3, 10, 5, &tc0);
     emit_raw(&mut out, &mut case_no, "lh", "D=12 luma_helper ii=3 pat=3 a=10 b=5 tc=1,2,3,4", &rplane16);
 
     pat_u16(&mut rplane16, PAT_RANDOM, 0x1234, 511);
-    h264dsp_template::h264_loop_filter_chroma_intra_9_c(&mut rplane16, RPIX_OFF, 2, (RPLANE * 2) as isize, 5, 10, 5);
+    rustmpeg_codecs_video::h264dsp_template::h264_loop_filter_chroma_intra_9_c(&mut rplane16, RPIX_OFF, 2, (RPLANE * 2) as isize, 5, 10, 5);
     emit_raw(&mut out, &mut case_no, "lhi", "D=9 chroma_intra_helper ii=5 pat=3 a=10 b=5", &rplane16);
 
     out
@@ -4987,63 +4991,62 @@ fn system_ffmpeg_91_oracle() {
 /// panic behaviour that replaces C's undefined behaviour.
 #[test]
 fn h264dsp_template_edge_cases() {
-    use rustmpeg_codecs_video::h264dsp_template as h;
 
     // height <= 0: no writes at all (the C loops do not execute).
     let mut block = [0x80u8; 64];
     let before = block;
-    h::weight_h264_pixels16_8_c(&mut block, 16, 0, 3, 16, 0);
+    rustmpeg_codecs_video::h264dsp_template::weight_h264_pixels16_8_c(&mut block, 16, 0, 3, 16, 0);
     assert_eq!(block, before, "weight h=0 wrote");
-    h::weight_h264_pixels16_8_c(&mut block, 16, -5, 3, 16, 0);
+    rustmpeg_codecs_video::h264dsp_template::weight_h264_pixels16_8_c(&mut block, 16, -5, 3, 16, 0);
     assert_eq!(block, before, "weight h<0 wrote");
     let mut block16 = [0x0808u16; 64];
     let before = block16;
-    h::weight_h264_pixels16_10_c(&mut block16, 32, -1, 3, 16, 0);
+    rustmpeg_codecs_video::h264dsp_template::weight_h264_pixels16_10_c(&mut block16, 32, -1, 3, 16, 0);
     assert_eq!(block16, before, "weight10 h<0 wrote");
 
     // tc0 all negative: the luma filter skips every column (tc_orig < 0).
     let mut plane = [0x80u8; 4096];
     let before = plane;
     let tc0 = [-1i8, -1, -1, -1];
-    h::h264_v_loop_filter_luma_8_c(&mut plane, 1040, 64, 10, 5, &tc0);
+    rustmpeg_codecs_video::h264dsp_template::h264_v_loop_filter_luma_8_c(&mut plane, 1040, 64, 10, 5, &tc0);
     assert_eq!(plane, before, "luma tc0<0 wrote");
     // tc0 all zero: tc_orig == 0, the p1'/q1' stores are skipped but i_delta
     // is still computed (tc increments inside the |p2-p0|<beta branches).
     let mut plane = [0x80u8; 4096];
     let tc0 = [0i8, 0, 0, 0];
-    h::h264_v_loop_filter_luma_8_c(&mut plane, 1040, 64, 10, 5, &tc0);
+    rustmpeg_codecs_video::h264dsp_template::h264_v_loop_filter_luma_8_c(&mut plane, 1040, 64, 10, 5, &tc0);
     assert_eq!(plane, before, "flat luma tc0=0 wrote");
     // chroma tc0 = 0 -> tc = 0 -> skip; tc0 = -1 -> tc = -1 -> skip.
     let mut plane = [0x80u8; 4096];
     let tc0 = [0i8, 0, 0, 0];
-    h::h264_v_loop_filter_chroma_8_c(&mut plane, 1040, 64, 10, 5, &tc0);
+    rustmpeg_codecs_video::h264dsp_template::h264_v_loop_filter_chroma_8_c(&mut plane, 1040, 64, 10, 5, &tc0);
     assert_eq!(plane, before, "chroma tc0=0 wrote");
     let tc0 = [-1i8, -1, -1, -1];
-    h::h264_v_loop_filter_chroma_8_c(&mut plane, 1040, 64, 10, 5, &tc0);
+    rustmpeg_codecs_video::h264dsp_template::h264_v_loop_filter_chroma_8_c(&mut plane, 1040, 64, 10, 5, &tc0);
     assert_eq!(plane, before, "chroma tc0=-1 wrote");
     // alpha = 0: the first condition |p0-q0| < 0 is false, no writes.
     let mut plane = [0x80u8; 4096];
     let tc0 = [4i8, 4, 4, 4];
-    h::h264_v_loop_filter_luma_8_c(&mut plane, 1040, 64, 0, 5, &tc0);
+    rustmpeg_codecs_video::h264dsp_template::h264_v_loop_filter_luma_8_c(&mut plane, 1040, 64, 0, 5, &tc0);
     assert_eq!(plane, before, "luma alpha=0 wrote");
-    h::h264_h_loop_filter_luma_intra_8_c(&mut plane, 1040, 64, 0, 5);
+    rustmpeg_codecs_video::h264dsp_template::h264_h_loop_filter_luma_intra_8_c(&mut plane, 1040, 64, 0, 5);
     assert_eq!(plane, before, "luma_intra alpha=0 wrote");
 
     // Known answer: weight 8-bit, block 128, log2_denom 3, weight 16.
     // offset = (0 << 3) + (1 << 2) = 4; v = (128*16 + 4) >> 3 = 256 -> 255.
     let mut block = [128u8; 64];
-    h::weight_h264_pixels16_8_c(&mut block, 16, 4, 3, 16, 0);
+    rustmpeg_codecs_video::h264dsp_template::weight_h264_pixels16_8_c(&mut block, 16, 4, 3, 16, 0);
     assert_eq!(block, [255u8; 64], "weight known answer");
     // Known answer: weight 10-bit, block 512, log2_denom 3, weight 16.
     // offset = 4; v = (512*16 + 4) >> 3 = 1024 -> clip 1023.
     let mut block16 = [512u16; 64];
-    h::weight_h264_pixels16_10_c(&mut block16, 32, 4, 3, 16, 0);
+    rustmpeg_codecs_video::h264dsp_template::weight_h264_pixels16_10_c(&mut block16, 32, 4, 3, 16, 0);
     assert_eq!(block16, [1023u16; 64], "weight10 known answer");
     // Known answer: biweight 8-bit, dst 128, src 64, log2_denom 3.
     // offset = ((0 + 1) | 1) << 3 = 8; v = (64*16 + 128*16 + 8) >> 4 = 192.
     let mut dst = [128u8; 64];
     let src = [64u8; 64];
-    h::biweight_h264_pixels16_8_c(&mut dst, &src, 16, 4, 3, 16, 16, 0);
+    rustmpeg_codecs_video::h264dsp_template::biweight_h264_pixels16_8_c(&mut dst, &src, 16, 4, 3, 16, 16, 0);
     assert_eq!(dst, [192u8; 64], "biweight known answer");
 
     // Known answer: luma v filter on a flat 100 plane, alpha 10, beta 5,
@@ -5053,30 +5056,30 @@ fn h264dsp_template_edge_cases() {
     // p0' = q0' = 100; p1' = q1' = 100 (tc_orig != 0, delta 0).
     let mut plane = [100u8; 4096];
     let tc0 = [4i8, 4, 4, 4];
-    h::h264_v_loop_filter_luma_8_c(&mut plane, 1040, 64, 10, 5, &tc0);
+    rustmpeg_codecs_video::h264dsp_template::h264_v_loop_filter_luma_8_c(&mut plane, 1040, 64, 10, 5, &tc0);
     assert_eq!(plane, [100u8; 4096], "flat luma filter");
 
     // Known answer: luma intra on a flat 100 plane.  The strong branch
     // (|p0-q0| = 0 < (10>>2)+2 = 4) fires: p0' = (100*8+4)>>3 = 100.
     let mut plane = [100u8; 4096];
-    h::h264_v_loop_filter_luma_intra_8_c(&mut plane, 1040, 64, 10, 5);
+    rustmpeg_codecs_video::h264dsp_template::h264_v_loop_filter_luma_intra_8_c(&mut plane, 1040, 64, 10, 5);
     assert_eq!(plane, [100u8; 4096], "flat luma intra");
 
     // Negative stride / short buffers must panic (C would be UB).
     let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let mut b = [0u8; 64];
-        h::weight_h264_pixels16_8_c(&mut b, -16, 1, 3, 16, 0);
+        rustmpeg_codecs_video::h264dsp_template::weight_h264_pixels16_8_c(&mut b, -16, 1, 3, 16, 0);
     }));
     assert!(r.is_err(), "negative weight stride must panic");
     let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let mut p = [0u8; 4096];
         let tc0 = [1i8; 4];
-        h::h264_v_loop_filter_luma_8_c(&mut p, 4090, 64, 10, 5, &tc0);
+        rustmpeg_codecs_video::h264dsp_template::h264_v_loop_filter_luma_8_c(&mut p, 4090, 64, 10, 5, &tc0);
     }));
     assert!(r.is_err(), "pix_off too close to the end must panic");
     let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let mut b = [0u8; 4];
-        h::weight_h264_pixels16_8_c(&mut b, 16, 4, 3, 16, 0);
+        rustmpeg_codecs_video::h264dsp_template::weight_h264_pixels16_8_c(&mut b, 16, 4, 3, 16, 0);
     }));
     assert!(r.is_err(), "short weight block must panic");
 }

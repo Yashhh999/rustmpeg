@@ -111,6 +111,7 @@
     clippy::many_single_char_names,
     clippy::missing_panics_doc,
     clippy::needless_pass_by_value,
+    clippy::needless_raw_string_hashes,
     clippy::similar_names,
     clippy::too_many_lines,
     clippy::type_complexity,
@@ -2249,6 +2250,7 @@ fn hex_i32(s: &str) -> i32 {
     hex_u32(s) as i32
 }
 
+#[allow(clippy::manual_is_multiple_of)] // MSRV 1.85: u64::is_multiple_of is 1.87+
 fn hex_bytes(s: &str) -> Vec<u8> {
     let b = s.as_bytes();
     assert!(b.len() % 2 == 0, "odd hex length: {s}");
@@ -2275,15 +2277,6 @@ fn fmt_u32(v: u32) -> String {
 
 fn fmt_u64(v: u64) -> String {
     format!("{v:016x}")
-}
-
-fn fmt_bytes(b: &[u8]) -> String {
-    let mut s = String::with_capacity(b.len() * 2);
-    for &x in b {
-        use std::fmt::Write as _;
-        write!(&mut s, "{x:02x}").unwrap();
-    }
-    s
 }
 
 /// `RAW <kind> <k>=<hex> ...` → (kind, kv).
@@ -2314,22 +2307,21 @@ fn check_size(label: &str, want: usize) {
         "dctcoef8" => std::mem::size_of::<rustmpeg_codecs_video::bit_depth_template::b8::DctCoef>(),
         "idctin8" => std::mem::size_of::<rustmpeg_codecs_video::bit_depth_template::b8::IdctIn>(),
         "PIXELSIZE8" => rustmpeg_codecs_video::bit_depth_template::b8::PIXELSIZE,
-        "pixel10" => std::mem::size_of::<rustmpeg_codecs_video::bit_depth_template::b16::Pixel>(),
+        "pixel10" | "pixel10_idct32" => {
+            std::mem::size_of::<rustmpeg_codecs_video::bit_depth_template::b16::Pixel>()
+        }
         "pixel2_10" => std::mem::size_of::<rustmpeg_codecs_video::bit_depth_template::b16::Pixel2>(),
         "pixel4_10" => std::mem::size_of::<rustmpeg_codecs_video::bit_depth_template::b16::Pixel4>(),
-        "dctcoef10" => std::mem::size_of::<rustmpeg_codecs_video::bit_depth_template::b16::DctCoef>(),
+        "dctcoef10" | "dctcoef10_idct32" => {
+            std::mem::size_of::<rustmpeg_codecs_video::bit_depth_template::b16::DctCoef>()
+        }
         "idctin10" => std::mem::size_of::<rustmpeg_codecs_video::bit_depth_template::b16::IdctIn>(),
-        "PIXELSIZE10" => rustmpeg_codecs_video::bit_depth_template::b16::PIXELSIZE,
         "idctin10_idct32" => {
             std::mem::size_of::<rustmpeg_codecs_video::bit_depth_template::b16::IdctIn32>()
         }
-        "dctcoef10_idct32" => {
-            std::mem::size_of::<rustmpeg_codecs_video::bit_depth_template::b16::DctCoef>()
+        "PIXELSIZE10" | "PIXELSIZE10_idct32" => {
+            rustmpeg_codecs_video::bit_depth_template::b16::PIXELSIZE
         }
-        "pixel10_idct32" => {
-            std::mem::size_of::<rustmpeg_codecs_video::bit_depth_template::b16::Pixel>()
-        }
-        "PIXELSIZE10_idct32" => rustmpeg_codecs_video::bit_depth_template::b16::PIXELSIZE,
         _ => panic!("unknown SIZE label {label}"),
     };
     assert_eq!(got, want, "SIZE {label}");
@@ -2518,7 +2510,7 @@ fn check_raw(kind: &str, m: &BTreeMap<String, String>) {
             let v = u16::from_str_radix(kv(kind, m, "v"), 16).unwrap();
             let want = hex_bytes(kv(kind, m, "buf"));
             let mut buf = [0xAAu8; 16];
-            rustmpeg_codecs_video::bit_depth_template::b16::av_wn2p(&mut buf, v);
+            rustmpeg_codecs_video::bit_depth_template::b16::av_wn2p(&mut buf, u32::from(v));
             check_write(kind, &want, &buf, 4);
         }
         "wn4p8" => {
@@ -2828,10 +2820,10 @@ fn system_oracle(name: &str) -> Option<(PathBuf, String)> {
         if cand.components().any(|c| c.as_os_str() == "target") || !cand.is_file() {
             continue;
         }
-        if let Some(v) = version_output(&cand) {
-            if !is_rustmpeg(&v) {
-                return Some((cand, v));
-            }
+        if let Some(v) = version_output(&cand)
+            && !is_rustmpeg(&v)
+        {
+            return Some((cand, v));
         }
     }
     None
@@ -2956,6 +2948,25 @@ fn system_ffmpeg_91_oracle() {
     fs::remove_dir_all(&dir).ok();
 }
 
+/// MSB-first bit reader for the bitpacked 10-bit code stream.
+struct BitReader<'a> {
+    data: &'a [u8],
+    pos: usize,
+}
+
+impl BitReader<'_> {
+    fn read(&mut self, n: usize) -> u32 {
+        let mut val = 0u32;
+        for _ in 0..n {
+            let byte = self.data[self.pos / 8];
+            let bit = (byte >> (7 - self.pos % 8)) & 1;
+            val = (val << 1) | u32::from(bit);
+            self.pos += 1;
+        }
+        val
+    }
+}
+
 /// `bitpacked` encoder differential: `encode_yuv422p10` calls
 /// `av_clip_uintp2(*u++, 10)` on every input sample, so the unpacked 10-bit
 /// codes must equal the Rust [`av_clip_uintp2`] applied to the same samples.
@@ -2969,6 +2980,21 @@ fn real_ffmpeg_clip_uintp2_differential() {
         version.contains("9.1"),
         "expected FFmpeg 9.1, got: {version}"
     );
+
+    // The bitpacked encoder is a niche codec; skip gracefully when the
+    // oracle build lacks it (the fixtures remain the primary oracle).
+    let encoders = Command::new(&ffmpeg)
+        .args(["-hide_banner", "-encoders"])
+        .output()
+        .expect("ffmpeg -encoders");
+    let encoders = String::from_utf8_lossy(&encoders.stdout);
+    if !encoders
+        .lines()
+        .any(|l| l.split_whitespace().nth(1) == Some("bitpacked"))
+    {
+        eprintln!("oracle ffmpeg has no bitpacked encoder; skipping differential");
+        return;
+    }
 
     let dir = scratch_dir("clip");
     let (w, h): (usize, usize) = (16, 8);
@@ -3028,23 +3054,6 @@ fn real_ffmpeg_clip_uintp2_differential() {
     let packed = fs::read(&out).unwrap();
     assert_eq!(packed.len(), w * h * 20 / 8, "bitpacked byte count");
 
-    struct BitReader<'a> {
-        data: &'a [u8],
-        pos: usize,
-    }
-    impl<'a> BitReader<'a> {
-        fn read(&mut self, n: usize) -> u32 {
-            let mut val = 0u32;
-            for _ in 0..n {
-                let byte = self.data[self.pos / 8];
-                let bit = (byte >> (7 - self.pos % 8)) & 1;
-                val = (val << 1) | u32::from(bit);
-                self.pos += 1;
-            }
-            val
-        }
-    }
-
     let mut br = BitReader {
         data: &packed,
         pos: 0,
@@ -3057,10 +3066,10 @@ fn real_ffmpeg_clip_uintp2_differential() {
             let vv = br.read(10);
             let y1 = br.read(10);
             let exp = [
-                rustmpeg_codecs_video::bit_depth_template::av_clip_uintp2(u[i * (w / 2) + j] as i32, 10),
-                rustmpeg_codecs_video::bit_depth_template::av_clip_uintp2(y[i * w + 2 * j] as i32, 10),
-                rustmpeg_codecs_video::bit_depth_template::av_clip_uintp2(v[i * (w / 2) + j] as i32, 10),
-                rustmpeg_codecs_video::bit_depth_template::av_clip_uintp2(y[i * w + 2 * j + 1] as i32, 10),
+                rustmpeg_codecs_video::bit_depth_template::av_clip_uintp2(i32::from(u[i * (w / 2) + j]), 10),
+                rustmpeg_codecs_video::bit_depth_template::av_clip_uintp2(i32::from(y[i * w + 2 * j]), 10),
+                rustmpeg_codecs_video::bit_depth_template::av_clip_uintp2(i32::from(v[i * (w / 2) + j]), 10),
+                rustmpeg_codecs_video::bit_depth_template::av_clip_uintp2(i32::from(y[i * w + 2 * j + 1]), 10),
             ];
             assert_eq!([uu, y0, vv, y1], exp, "row {i} pair {j}");
             checked += 4;
@@ -3078,10 +3087,10 @@ fn real_ffmpeg_clip_uintp2_differential() {
 
 fn find_gcc() -> Option<PathBuf> {
     for name in ["gcc", "clang", "cc"] {
-        if let Ok(out) = Command::new(name).arg("--version").output() {
-            if out.status.success() {
-                return Some(PathBuf::from(name));
-            }
+        if let Ok(out) = Command::new(name).arg("--version").output()
+            && out.status.success()
+        {
+            return Some(PathBuf::from(name));
         }
     }
     None

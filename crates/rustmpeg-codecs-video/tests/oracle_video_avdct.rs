@@ -158,7 +158,7 @@ impl<'a> Cursor<'a> {
 
 fn hex_decode(hex: &str) -> Vec<u8> {
     let hex = hex.trim();
-    assert!(hex.len() % 2 == 0, "odd hex length");
+    assert_eq!(hex.len() % 2, 0, "odd hex length");
     (0..hex.len())
         .step_by(2)
         .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
@@ -247,7 +247,7 @@ fn option_table_matches_c_oracle() {
         assert_eq!(rust.name, c.name, "option name mismatch");
         assert_eq!(rust.help, c.help, "option {} help", c.name);
         assert_eq!(rust.offset as u32, c.offset, "option {} offset", c.name);
-        assert_eq!(rust.type_.0, c.typ, "option {} type", c.name);
+        assert_eq!(rust.type_.0 as u32, c.typ, "option {} type", c.name);
         assert_eq!(rust.default_val.as_i64(), c.default, "option {} default", c.name);
         assert_eq!(rust.min.to_bits(), c.min.to_bits(), "option {} min", c.name);
         assert_eq!(rust.max.to_bits(), c.max.to_bits(), "option {} max", c.name);
@@ -258,9 +258,9 @@ fn option_table_matches_c_oracle() {
     let dct = &class.option[0];
     let idct = &class.option[7];
     let bps = &class.option[22];
-    assert_eq!(dct.offset, core::mem::offset_of!(avdct::AVDCT, dct_algo) as u32);
-    assert_eq!(idct.offset, core::mem::offset_of!(avdct::AVDCT, idct_algo) as u32);
-    assert_eq!(bps.offset, core::mem::offset_of!(avdct::AVDCT, bits_per_sample) as u32);
+    assert_eq!(dct.offset, core::mem::offset_of!(avdct::AVDCT, dct_algo));
+    assert_eq!(idct.offset, core::mem::offset_of!(avdct::AVDCT, idct_algo));
+    assert_eq!(bps.offset, core::mem::offset_of!(avdct::AVDCT, bits_per_sample));
 }
 
 #[test]
@@ -430,7 +430,7 @@ fn split_first_token(s: &str) -> (&str, &str) {
 fn parse_help_flags(s: &str) -> u32 {
     let b = s.as_bytes();
     let mut f = 0;
-    if b.get(0) == Some(&b'E') {
+    if b.first() == Some(&b'E') {
         f |= rustmpeg_util::opt::AV_OPT_FLAG_ENCODING_PARAM as u32;
     }
     if b.get(1) == Some(&b'D') {
@@ -454,7 +454,7 @@ fn parse_avdct_help(text: &str) -> (Vec<CliOption>, Vec<CliConst>) {
     let Some(idx) = text.find(header) else {
         panic!("ffmpeg -h full has no `{header}` section");
     };
-    let section = &text[idx + header.len()..];
+    let section = text[idx + header.len()..].trim_start();
     let mut options = Vec::new();
     let mut consts = Vec::new();
     let mut current: Option<String> = None;

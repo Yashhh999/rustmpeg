@@ -55,9 +55,9 @@ fn hex_bytes(s: &str) -> Vec<u8> {
         .collect()
 }
 
-/// Capture `av_log` messages per test thread. The callback is installed once
-/// globally; `thread_local` storage attributes each message to the test
-/// thread that produced it, so parallel tests cannot interfere.
+// Capture `av_log` messages per test thread. The callback is installed once
+// globally; `thread_local` storage attributes each message to the test
+// thread that produced it, so parallel tests cannot interfere.
 thread_local! {
     static LOG_BUF: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
 }
@@ -901,7 +901,7 @@ fn palette_battery() {
     let p_zeros: [i8; 4] = [0, 0, 0, 0];
     let p_dup: [i8; 2] = [-12, -12];
 
-    let mut pal = |vals: &[i8], n: usize, budget: u32, expected: &[i32]| {
+    let pal = |vals: &[i8], n: usize, budget: u32, expected: &[i32]| {
         let mut seg = [0i32; 64];
         let count = ff_qpfile_palette(vals, n, &mut seg, budget);
         assert_eq!(count as usize, expected.len(), "palette count");
@@ -936,7 +936,7 @@ fn lut_battery() {
     let s6: [i32; 3] = [-5, 5, 7];
     let s7: [i32; 3] = [-12, -12, -12];
 
-    let mut lut = |segs: &[i32], n_seg: u32, expected: &[u8]| {
+    let lut = |segs: &[i32], n_seg: u32, expected: &[u8]| {
         let mut l = [0u8; QPFILE_LUT_SIZE];
         ff_qpfile_segment_lut(&mut l, segs, n_seg);
         assert_eq!(&l[..], expected, "lut values");
@@ -1019,6 +1019,41 @@ fn error_codes_exact() {
     assert_eq!(ff_qpfile_load(None, path_str, &mut qf), -22);
     assert_eq!(qf.frame_count, 0);
     assert!(qf.frames.is_empty());
+}
+
+/// File-open error paths: the C `AVERROR(errno ? errno : ENOENT)` values,
+/// verified against the C oracle (UCRT on Windows, glibc on Linux).
+#[test]
+fn file_open_error_paths() {
+    install_log_capture();
+    let dir = fixture_dir();
+    let mut qf = FFQpFile::default();
+
+    // Missing file: ENOENT (2) on every platform.
+    let missing = dir.join("does-not-exist.qp");
+    assert_eq!(
+        ff_qpfile_load(None, missing.to_str().unwrap(), &mut qf),
+        -2
+    );
+
+    // Missing parent directory: MSVC maps ERROR_PATH_NOT_FOUND to ENOENT,
+    // glibc reports ENOENT directly — both -2.
+    let missing_parent = dir.join("no-such-dir").join("x.qp");
+    assert_eq!(
+        ff_qpfile_load(None, missing_parent.to_str().unwrap(), &mut qf),
+        -2
+    );
+
+    // A directory: on Windows _wfopen fails with EACCES (13); on Linux
+    // fopen succeeds and the first read fails with EISDIR, which the C
+    // ferror path reports as EIO (5).
+    let sub = dir.join("subdir");
+    std::fs::create_dir_all(&sub).unwrap();
+    let expected = if cfg!(windows) { -13 } else { -5 };
+    assert_eq!(
+        ff_qpfile_load(None, sub.to_str().unwrap(), &mut qf),
+        expected
+    );
 }
 
 #[test]

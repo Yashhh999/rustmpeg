@@ -54,12 +54,24 @@
 //! `ORACLE_FFPROBE` override), the fixture is regenerated and compared
 //! against the binaries; otherwise the embedded fixture is used.
 
-#![allow(clippy::cast_possible_truncation)]
-#![allow(clippy::cast_sign_loss)]
-#![allow(clippy::cast_possible_wrap)]
-#![allow(clippy::similar_names)]
-#![allow(clippy::doc_markdown)]
-#![allow(clippy::too_many_lines)]
+#![allow(
+    clippy::cast_lossless,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::cast_possible_wrap,
+    clippy::decimal_bitwise_operands,
+    clippy::doc_markdown,
+    clippy::field_reassign_with_default,
+    clippy::needless_range_loop,
+    clippy::similar_names,
+    clippy::too_many_lines,
+    clippy::uninlined_format_args,
+    clippy::unnecessary_cast,
+    clippy::unreadable_literal,
+    clippy::verbose_bit_mask
+)]
+#![allow(unused_assignments)]
+#![allow(unused_variables)]
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -399,9 +411,7 @@ fn parse_live() -> Vec<LiveStream> {
     let mut out = Vec::new();
     let mut cur: Option<LiveStream> = None;
     for line in LIVE.lines() {
-        if line.starts_with('#') || line.trim().is_empty() {
-            continue;
-        }
+        // The stream header starts with '#' but is not a comment.
         if let Some(name) = line.strip_prefix("# stream ") {
             if let Some(s) = cur.take() {
                 out.push(s);
@@ -414,6 +424,9 @@ fn parse_live() -> Vec<LiveStream> {
                 pps: BTreeMap::new(),
                 probe: BTreeMap::new(),
             });
+            continue;
+        }
+        if line.starts_with('#') || line.trim().is_empty() {
             continue;
         }
         let s = cur.as_mut().expect("fixture line before stream header");
@@ -437,11 +450,13 @@ fn parse_live() -> Vec<LiveStream> {
     out
 }
 
-/// `ffprobe` profile string → `AV_PROFILE_H264_*` value.
+/// `ffprobe` profile string → `AV_PROFILE_H264_*` value.  The fixture
+/// encodes spaces as `_` (the kv format is space-separated).
 fn profile_from_name(name: &str) -> i32 {
     const CONSTR: i32 = 1 << 9;
     const INTRA: i32 = 1 << 11;
-    match name {
+    let name = name.replace('_', " ");
+    match name.as_str() {
         "Constrained Baseline" => 66 | CONSTR,
         "Baseline" => 66,
         "Main" => 77,
@@ -499,7 +514,11 @@ fn check_sps_fields(sps: &Sps, want: &BTreeMap<String, String>, ctx: &str) {
     assert_eq!(sps.time_scale as i64, get("timing_den"), "{ctx} timing_den");
     assert_eq!(sps.bit_depth_luma as i64, get("bit_depth_luma"), "{ctx} bit_depth_luma");
     assert_eq!(sps.bitstream_restriction_flag as i64, get("bitstream_restriction"), "{ctx} bitstream_restriction");
-    assert_eq!(sps.num_reorder_frames as i64, get("num_reorder_frames"), "{ctx} num_reorder_frames");
+    // The C dump prints `reo:` = -1 when bitstream_restriction_flag == 0, so
+    // the derived num_reorder_frames is not observable there.
+    if get("bitstream_restriction") != 0 {
+        assert_eq!(sps.num_reorder_frames as i64, get("num_reorder_frames"), "{ctx} num_reorder_frames");
+    }
 }
 
 fn check_pps_fields(pps: &Pps, want: &BTreeMap<String, String>, ctx: &str) {
@@ -644,7 +663,7 @@ fn live_cli_fixture_matches_embedded() {
         eprintln!("skipping: no system ffmpeg on PATH");
         return;
     };
-    let Some(ffprobe) = system_bin("ffprobe", "ORACLE_FFPROBE") else {
+    let Some(_ffprobe) = system_bin("ffprobe", "ORACLE_FFPROBE") else {
         eprintln!("skipping: no system ffprobe on PATH");
         return;
     };
@@ -691,9 +710,14 @@ fn live_cli_fixture_matches_embedded() {
                 assert_eq!(v, &w.parse::<i64>().unwrap(), "{}: field {k}", s.name);
             }
         }
-        // And our SPS must agree with the dump too.
+        // And our SPS must agree with the dump too.  `num_reorder_frames`
+        // is not observable when bitstream_restriction_flag == 0 (the C
+        // dump prints reo: -1).
         let ours = sps_dump_from_sps(sps);
         for (k, v) in &dump {
+            if k == "num_reorder_frames" && dump.get("bitstream_restriction") == Some(&0) {
+                continue;
+            }
             if let Some(o) = ours.get(k) {
                 assert_eq!(o, v, "{}: our field {k}", s.name);
             }
@@ -735,11 +759,10 @@ fn parse_sps_dump(line: &str) -> BTreeMap<String, i64> {
     m.insert("crop_top".into(), crop.next().unwrap().parse().unwrap());
     m.insert("crop_bottom".into(), crop.next().unwrap().parse().unwrap());
     let mut vui = it.next().unwrap();
-    let mut csp = "420";
     if vui == "VUI" {
         vui = it.next().unwrap();
     }
-    csp = vui;
+    let csp = vui;
     m.insert("chroma_format_idc".into(), match csp {
         "Gray" => 0, "420" => 1, "422" => 2, "444" => 3, _ => panic!("csp {csp}"),
     });
