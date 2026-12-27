@@ -9269,7 +9269,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-338 (Ling): mpeg4videodsp.rs (gmc1_c/ff_gmc_c, Mpeg4VideoDSPContext). oracle_video_mpeg4videodsp 5 tests + 4 unit tests + gcc C oracle 483 cases; crate exit 0."
   },
   {
    "c_file": "libavcodec/mpeg4videoenc.c",
