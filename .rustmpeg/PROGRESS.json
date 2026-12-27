@@ -27843,9 +27843,9 @@
    "library": "libavutil",
    "target_crate": "rustmpeg-util",
    "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": " wave-338 (Ling): hwcontext_cuda.rs (20 functions, CudaFunctions trait). oracle_util_hwcontext_cuda 52 tests + 6 unit tests; crate exit 0."
   },
   {
    "c_file": "libavutil/hwcontext_d3d11va.c",
@@ -27861,9 +27861,9 @@
    "library": "libavutil",
    "target_crate": "rustmpeg-util",
    "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": " wave-338 (Ling): hwcontext_d3d12va.rs (22 functions, COM traits + software device). oracle_util_hwcontext_d3d12va 31 tests + 32 unit tests; crate exit 0."
   },
   {
    "c_file": "libavutil/hwcontext_drm.c",
@@ -27879,9 +27879,9 @@
    "library": "libavutil",
    "target_crate": "rustmpeg-util",
    "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": " wave-338 (Ling): hwcontext_dxva2.rs (17 functions, D3D9/DXVA2 COM). oracle_util_hwcontext_dxva2 62 tests + 11 unit tests; crate exit 0."
   },
   {
    "c_file": "libavutil/hwcontext_mediacodec.c",
@@ -27906,9 +27906,9 @@
    "library": "libavutil",
    "target_crate": "rustmpeg-util",
    "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": " wave-338 (Ling): hwcontext_opencl.rs (5391 lines, Opencl driver trait). oracle_util_hwcontext_opencl 20 tests + 13 unit tests; crate exit 0."
   },
   {
    "c_file": "libavutil/hwcontext_qsv.c",
@@ -27933,9 +27933,9 @@
    "library": "libavutil",
    "target_crate": "rustmpeg-util",
    "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": " wave-338 (Ling): hwcontext_vaapi.rs (35 functions, VaApi trait). oracle_util_hwcontext_vaapi 63 tests + 5 unit tests; crate exit 0."
   },
   {
    "c_file": "libavutil/hwcontext_vdpau.c",
