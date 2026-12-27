@@ -4617,3 +4617,19 @@
 ## wave-338 - Scaffold batches (2026-12-27)
 - [SCAFFOLD] 32 video modules declared + empty stubs: error_resilience, motion_est, h264_parse/parser/ps/refs/sei/direct/picture, h2645_parse/sei/vui, wrapped_avframe, tak, takdsp, vc1_loopfilter, h264data/dsp/pred/qpel, rv34/40/30, rv34dsp/40dsp/34_parser, snow_dwt/dec/enc, vorbisdsp, wmv2data/dsp.
 - Registry reconciliation: marked 33 wave-338 modules DONE (1746/4008 = 43.6%).
+
+## wave-338 - cbs_h264 + avisynth/HEAD fixes + tak cleanup (2026-12-27)
+- [DONE] libavcodec/cbs_h264.c -> cbs_h264.rs (4176 lines, self-contained: raw structs, CbsRw trait, NAL split, SEI, fragment API). oracle_video_cbs_h264 28 tests + 8 unit tests + 15 fixtures; crate exit 0.
+- [FIX] avisynth.rs cfg(test): cs::RGBAP14 -> GENERIC_RGBAP|SAMPLE_BITS_14; color::TRC_SMPTE170M/240M -> local consts; planes_for_planar all 6 array literals -> &[..]; load_library().err().
+- [FIX] Removed tak/takdsp from video crate (TAK is audio; already ported in rustmpeg-codecs-audio tak.rs + oracle_tak.rs). Marked audio tak.c/takdsp.c DONE.
+- Traps: cbs_h264 arrays >32 no Default; #[derive(Default)] on non-unit enum fails; C range args u32/i32 casts; start-code zero_byte convention; CBS trims trailing zeros.
+
+## wave-338 - mpegvideo + mpegpicture + apv_parser (2026-12-27)
+- [DONE] libavcodec/mpegvideo.c -> mpegvideo.rs (all 17 functions, full MpegEncContext). oracle_video_mpegvideo 14 tests + 22 unit tests + gcc C oracle 856 lines; crate exit 0.
+- [DONE] libavcodec/mpegpicture.c -> mpegpicture.rs (ff_mpv_alloc_pic_pool, framesize_alloc, pic_check_linesize, alloc_pic_accessories + threadprogress). oracle_video_mpegpicture 8 tests + 6 unit tests + gcc C oracle byte-exact; crate exit 0.
+- [DONE] libavcodec/apv_parser.c -> apv_parser.rs (find_frame_end, ApvParser, inlined CBS APV read path). oracle_video_apv_parser 9 tests + 6 unit tests + 72 fixtures; crate exit 0.
+- Traps: mpegvideo p_field_mv_table_base under-allocation quirk; negative dest offsets mb_x==0; AV_WN32A two-i16 stores. mpegpicture ZERO_EVERY_TIME -> zeroing reset_cb; per-pool LIFO recycling swaps [0]<->[1]; av_image_check_size2 logging. apv_parser format-table index quirk (chroma, bit_depth-4>>2); pc->state u32::MAX.
+
+## wave-338 - scaffold batches 5-8 (2026-12-27)
+- [SCAFFOLD] 65 more video modules declared + empty stubs: allcodecs, avdct, bitstream_filters, bitstreamfilter, bsfgraph, cbs_h266/lcevc/mpeg2/sei, executor, fflcms2, file_open, float_scalarproduct, frame_thread_encoder, get_buffer, h261_parser + h264_mb_template, h264_mc_template, h264pred_template, h264qpel_template, h264dsp_template, h264chroma_template, h264addpx_template, vp9_mc_template, vp9dsp_template, pel_template, hpel_template, qpel_template, bit_depth_template, motion_est_template, vp9dsp_{8,10,12}bpp.
+- Registry: 1752/4008 DONE (43.7%).
