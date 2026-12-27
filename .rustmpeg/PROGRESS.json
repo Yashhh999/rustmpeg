@@ -9278,7 +9278,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-338 (Ling): mpeg4videoenc.rs (full MPEG-4 encoder layer: VOL/VOP headers, AC/DC coding, partitions, init_uni_mpeg4_rl_tab). oracle_video_mpeg4videoenc 5 tests + 21 unit tests + gcc C table oracle; crate exit 0."
   },
   {
    "c_file": "libavcodec/mpeg_er.c",
@@ -9494,7 +9494,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-338 (Ling): mpegvideo_motion.rs (all 13 functions: hpel/mpeg/qpel/obmc/8x8/4mv motion). oracle_video_mpegvideo_motion 4 tests + 2 unit tests + 6504-case gcc C transcript; crate exit 0."
   },
   {
    "c_file": "libavcodec/mpegvideo_parser.c",
@@ -10970,7 +10970,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-338 (Ling): proresenc_kostya.rs (ProresKostyaEncoder, all 22 functions + proresenc_kostya_common.c). oracle_video_proresenc_kostya 16 tests + 7 unit tests, byte-identical to ffmpeg 9.1; crate exit 0."
   },
   {
    "c_file": "libavcodec/proresenc_kostya_common.c",
@@ -14021,7 +14021,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-338 (Ling): vp9block.rs (all 12 functions: decode_coeffs/mode, ff_vp9_decode_block, VPX range coder). oracle_video_vp9block 5 tests + 6 unit tests + gcc C differential; crate exit 0."
   },
   {
    "c_file": "libavcodec/vp9data.c",
@@ -22553,7 +22553,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-338 (Ling): crypto.rs (crypto/crypto+ URL protocol: AES-128-CBC + PKCS#7). oracle_raw_crypto 16 tests + 17 unit tests + live ffmpeg differential; crate exit 0."
   },
   {
    "c_file": "libavformat/dash.c",
