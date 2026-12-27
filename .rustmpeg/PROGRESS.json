@@ -12561,9 +12561,9 @@
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
    "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": " wave-338: already ported in rustmpeg-codecs-audio tak.rs (TakDecoder) + oracle_tak.rs; marked DONE."
   },
   {
    "c_file": "libavcodec/tak_parser.c",
@@ -12588,9 +12588,9 @@
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
    "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": " wave-337 SIMD batch 9 (iceman): g722dsp (apply_qmf 24-tap QMF, SSE2 pmaddwd), ttadsp (filter_process hybrid filter, SSE4.1+SSSE3 pmulld/psignd/palignr), takdsp (decorrelate ls/sr/sm/sf, SSE2/SSE4.1/AVX2) -> rustmpeg-simd; oracle_simd13 3 exhaustive differential tests; crate exit 0 (174 tests). TTA encoder variant not ported (separate symbol)."
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": " wave-337 SIMD batch 9 (iceman): g722dsp (apply_qmf 24-tap QMF, SSE2 pmaddwd), ttadsp (filter_process hybrid filter, SSE4.1+SSSE3 pmulld/psignd/palignr), takdsp (decorrelate ls/sr/sm/sf, SSE2/SSE4.1/AVX2) -> rustmpeg-simd; oracle_simd13 3 exhaustive differential tests; crate exit 0 (174 tests). TTA encoder variant not ported (separate symbol). wave-338: already ported in rustmpeg-codecs-audio tak.rs (TakDecoder) + oracle_tak.rs; marked DONE."
   },
   {
    "c_file": "libavcodec/targa.c",
