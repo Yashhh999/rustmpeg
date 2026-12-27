@@ -6083,7 +6083,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-338 (Ling): h264qpel.rs (29 SSE2/SSSE3/AVX2 kernels, 96 named wrappers, scalar C oracle). oracle_simd_h264qpel 12 tests + 184 lib tests; crate exit 0."
   },
   {
    "c_file": "libavcodec/h265_profile_level.c",
@@ -14975,7 +14975,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-338 (Ling): h264qpel.rs (29 SSE2/SSSE3/AVX2 kernels, 96 named wrappers, scalar C oracle). oracle_simd_h264qpel 12 tests + 184 lib tests; crate exit 0."
   },
   {
    "c_file": "libavcodec/x86/h264chroma_init.c",
@@ -22184,7 +22184,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-338 (Ling): avc.rs (ff_isom_write_avcc/ff_avc_write_annexb_extradata/ff_avc_decode_sps/AVC_SAMPLE_ASPECT_RATIO). oracle_raw_avc 26 tests + 7 unit tests; crate exit 0."
   },
   {
    "c_file": "libavformat/avformat.c",
