@@ -22526,7 +22526,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-338 (Ling): concat.rs (concat/concatf protocols, ConcatContext). oracle_raw_concat 3 tests + 44 lib tests; crate exit 0."
   },
   {
    "c_file": "libavformat/concatdec.c",
