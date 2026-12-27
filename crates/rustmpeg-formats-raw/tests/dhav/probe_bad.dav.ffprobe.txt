@@ -1,0 +1,3 @@
+[stderr]
+probe_bad.dav: End of file
+[rc=1]

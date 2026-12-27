@@ -1,0 +1,4 @@
+[stderr]
+[ea @ 000001859e6d3840] chunk size too small
+ea_bad_size.ea: Invalid data found when processing input
+[rc=1]

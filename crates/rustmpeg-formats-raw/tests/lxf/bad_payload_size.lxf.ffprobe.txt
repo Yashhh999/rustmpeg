@@ -1,0 +1,4 @@
+[stderr]
+[lxf @ 000001a7805233c0] expected 120 B size header, got 100
+bad_payload_size.lxf: Invalid data found when processing input
+[rc=1]

@@ -1,0 +1,3 @@
+[stderr]
+small_framelen.dav: Invalid data found when processing input
+[rc=1]

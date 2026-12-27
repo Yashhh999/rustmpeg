@@ -1,0 +1,3 @@
+[stderr]
+ident_only.lxf: End of file
+[rc=1]

@@ -1,0 +1,3 @@
+[stderr]
+wrong_ident.lxf: End of file
+[rc=1]

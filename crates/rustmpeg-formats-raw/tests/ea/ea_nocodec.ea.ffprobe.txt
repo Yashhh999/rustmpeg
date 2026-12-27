@@ -1,0 +1,3 @@
+[stderr]
+ea_nocodec.ea: Invalid data found when processing input
+[rc=1]

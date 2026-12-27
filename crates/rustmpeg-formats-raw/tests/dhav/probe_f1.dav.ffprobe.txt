@@ -1,0 +1,3 @@
+[stderr]
+probe_f1.dav: End of file
+[rc=1]

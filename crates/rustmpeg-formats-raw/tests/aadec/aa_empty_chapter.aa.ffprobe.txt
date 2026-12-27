@@ -1,0 +1,23 @@
+[STREAM]
+codec_name=sipr
+codec_type=audio
+sample_rate=16000
+channels=1
+channel_layout=mono
+time_base=1/2000000
+start_pts=0
+start_time=0.000000
+duration_ts=8000
+bit_rate=16000
+nb_read_packets=N/A
+[/STREAM]
+[FORMAT]
+format_name=aa
+format_long_name=Audible AA format files
+start_time=0.000000
+duration=0.004000
+size=191
+probe_score=0
+[/FORMAT]
+[md5=MD5=d41d8cd98f00b204e9800998ecf8427e]
+[rc=0]

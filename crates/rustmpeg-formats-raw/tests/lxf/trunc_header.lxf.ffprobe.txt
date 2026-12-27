@@ -1,0 +1,3 @@
+[stderr]
+trunc_header.lxf: End of file
+[rc=1]

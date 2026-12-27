@@ -1,0 +1,4 @@
+[stderr]
+[lxf @ 000001aec07836c0] Invalid header size 0x38
+small_headersize.lxf: Invalid data found when processing input
+[rc=1]

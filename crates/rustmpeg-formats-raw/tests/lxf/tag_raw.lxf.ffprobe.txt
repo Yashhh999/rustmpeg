@@ -1,0 +1,17 @@
+[stderr]
+[rawvideo @ 0000014eae229200] Invalid pixel format.
+[lxf @ 0000014eae183340] Failed to open codec in avformat_find_stream_info
+[rawvideo @ 0000014eae229200] Invalid pixel format.
+    Last message repeated 1 times
+[lxf @ 0000014eae183340] Failed to open codec in avformat_find_stream_info
+[lxf @ 0000014eae183340] Could not find codec parameters for stream 0 (Video: rawvideo ([7][0][0][0] / 0x0007), none, 10000 kb/s): unspecified size
+Consider increasing the value for the 'analyzeduration' (0) and 'probesize' (5000000) options
+[lxf @ 0000014eae183340] Could not find codec parameters for stream 1 (Audio: none, 48000 Hz, 2 channels): unknown codec
+Consider increasing the value for the 'analyzeduration' (0) and 'probesize' (5000000) options
+Input #0, lxf, from 'tag_raw.lxf':
+  Duration: N/A, start: 0.000000, bitrate: N/A
+  Stream #0:0: Video: rawvideo ([7][0][0][0] / 0x0007), none, 10000 kb/s, 90k tbr, 90k tbn
+  Stream #0:1: Audio: none, 48000 Hz, 2 channels
+[rawvideo @ 0000014eae236740] Invalid pixel format.
+Could not open codec for input stream 0
+[rc=1]
