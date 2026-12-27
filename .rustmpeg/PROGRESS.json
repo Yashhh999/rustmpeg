@@ -14111,7 +14111,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-338 (Ling): vp9recon.rs (4710 lines: check_intra_mode, intra_recon, mc_luma/chroma unscaled+scaled, inter_pred/recon + vp9_mc_template + scalar DSP kernels). oracle_video_vp9recon 32 tests + 4 unit tests, pixel-exact vs ffmpeg 9.1; crate exit 0."
   },
   {
    "c_file": "libavcodec/vpx_rac.c",
@@ -27854,7 +27854,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-338 (Ling): hwcontext_d3d11va.rs (3644 lines, all 20 functions, COM traits + software reference device). oracle_util_hwcontext_d3d11va 12 tests + 29 unit tests + live ffmpeg WARP differential; crate exit 0."
   },
   {
    "c_file": "libavutil/hwcontext_d3d12va.c",
