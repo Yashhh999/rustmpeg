@@ -2085,7 +2085,7 @@ pub fn av_amf_extract_hdr_metadata(
         if let Some(meta) = AVMasteringDisplayMetadata::from_bytes(sidedata.data()) {
             // C: if (av_amf_display_mastering_meta_to_hdrmeta(mastering_display, hdrmeta) != 0)
             // C:     mastering_display = NULL;
-            if av_amf_display_mastering_meta_to_hdrmeta(Some(&meta), hdrmeta) == 0 {
+            if av_amf_display_mastering_meta_to_hdrmeta(Some(&meta), Some(&mut *hdrmeta)) == 0 {
                 mastering_display = true;
             }
         }
@@ -2094,7 +2094,7 @@ pub fn av_amf_extract_hdr_metadata(
     // C: sidedata = av_frame_get_side_data(frame, AV_FRAME_DATA_CONTENT_LIGHT_LEVEL);
     if let Some(sidedata) = av_frame_get_side_data(frame, frame_side_data::CONTENT_LIGHT_LEVEL) {
         if let Some(meta) = AVContentLightMetadata::from_bytes(sidedata.data()) {
-            if av_amf_light_metadata_to_hdrmeta(Some(&meta), hdrmeta) == 0 {
+            if av_amf_light_metadata_to_hdrmeta(Some(&meta), Some(&mut *hdrmeta)) == 0 {
                 content_light = true;
             }
         }

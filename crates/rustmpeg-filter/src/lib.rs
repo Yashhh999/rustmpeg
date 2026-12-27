@@ -156,3 +156,43 @@ mod tests {
         assert_eq!(g.nodes.len(), 2);
     }
 }
+
+pub mod avfilter;
+pub mod buffersrc;
+pub mod buffersink;
+pub mod framesync;
+pub mod framequeue;
+pub mod framepool;
+pub mod bbox;
+pub mod bwdifdsp;
+pub mod colorspace;
+pub mod colorspacedsp;
+pub mod drawutils;
+pub mod edge_common;
+pub mod ebur128;
+pub mod psnr;
+pub mod transform;
+pub mod motion_estimation;
+pub mod video;
+pub mod audio;
+pub mod formats;
+pub mod version;
+pub mod textutils;
+pub mod palette;
+pub mod perlin;
+pub mod wavelet97;
+pub mod yadif_common;
+pub mod scene_sad;
+pub mod qp_table;
+pub mod generate_wave_table;
+pub mod graphdump;
+pub mod lswsutils;
+pub mod scale_eval;
+pub mod scale_filters;
+pub mod stack_internal;
+pub mod ccfifo;
+pub mod f_segment;
+pub mod f_sendcmd;
+pub mod f_streamselect;
+pub mod vsrc_testsrc;
+pub mod vsrc_testsrc_vulkan;
