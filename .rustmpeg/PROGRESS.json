@@ -12023,7 +12023,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337 (Ling): rv40dsp.rs (qpel lowpass/MC 12 positions, mc33/xy2, chroma, weight, loop filters; SSE2+AVX2). oracle_simd_rv40 23 tests; crate exit 0."
   },
   {
    "c_file": "libavcodec/rv60dec.c",
@@ -22535,7 +22535,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337 (Ling): concatdec.rs (ffconcat script parser, 14 directives, sub-file registry, seek). oracle_raw_concatdec 4 tests + 22 unit tests + 11 fixtures; crate exit 0."
   },
   {
    "c_file": "libavformat/crcenc.c",
@@ -34343,7 +34343,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": "assembly kernel -> std::arch intrinsics"
+   "notes": "assembly kernel -> std::arch intrinsics wave-337 (Ling): rv40dsp.rs (qpel lowpass/MC 12 positions, mc33/xy2, chroma, weight, loop filters; SSE2+AVX2). oracle_simd_rv40 23 tests; crate exit 0."
   },
   {
    "c_file": "libavcodec/x86/sbcdsp.asm",
