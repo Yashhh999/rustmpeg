@@ -1908,10 +1908,10 @@ mod tests {
     fn slice_header_and_poc() {
         let mut ps = EvcParamSets::default();
         let sps = synth_sps(1, 64, 48, 0);
-        let mut gb = GetBitContext::init_get_bits(&sps);
+        let mut gb = GetBitContext::init_get_bits(&sps[2..]);
         ff_evc_parse_sps(&mut gb, &mut ps).unwrap();
         let pps = synth_pps();
-        let mut gb = GetBitContext::init_get_bits(&pps);
+        let mut gb = GetBitContext::init_get_bits(&pps[2..]);
         ff_evc_parse_pps(&mut gb, &mut ps).unwrap();
 
         // IDR: no POC lsb read, POC = 0.
@@ -1924,7 +1924,9 @@ mod tests {
         let mut poc = EvcParserPoc::default();
         ff_evc_derive_poc(&ps, &sh, &mut poc, EVC_IDR_NUT, 0).unwrap();
         assert_eq!(poc.pic_order_cnt_val, 0);
-        assert_eq!(poc.doc_offset, -1);
+        // The pocs path never touches DocOffset (only the sub-GOP path sets
+        // it, to -1 at IDR); it stays at the zero-init value.
+        assert_eq!(poc.doc_offset, 0);
 
         // non-IDR: lsb 1 -> POC 1 (msb 0 + lsb).
         let sl = synth_slice(EVC_NOIDR_NUT as u32, EVC_SLICE_TYPE_P as u32, 1);
@@ -1956,9 +1958,17 @@ mod tests {
         w.put_ue(48);
         w.put_ue(0);
         w.put_ue(0);
-        for _ in 0..7 {
-            w.put(0, 1);
-        }
+        // sps_btt_flag .. sps_dra_flag (13 single-bit flags)
+        w.put(0, 1); // sps_btt_flag
+        w.put(0, 1); // sps_suco_flag
+        w.put(0, 1); // sps_admvp_flag
+        w.put(0, 1); // sps_eipd_flag
+        w.put(0, 1); // sps_cm_init_flag
+        w.put(0, 1); // sps_iqt_flag
+        w.put(0, 1); // sps_addb_flag
+        w.put(0, 1); // sps_alf_flag
+        w.put(0, 1); // sps_htdf_flag
+        w.put(0, 1); // sps_rpl_flag = 0
         w.put(0, 1); // sps_pocs_flag = 0
         w.put(0, 1); // sps_dquant_flag
         w.put(0, 1); // sps_dra_flag
@@ -1970,16 +1980,16 @@ mod tests {
         let sps = w.bytes();
 
         let mut ps = EvcParamSets::default();
-        let mut gb = GetBitContext::init_get_bits(&sps);
+        let mut gb = GetBitContext::init_get_bits(&sps[2..]);
         ff_evc_parse_sps(&mut gb, &mut ps).unwrap();
         let pps = synth_pps();
-        let mut gb = GetBitContext::init_get_bits(&pps);
+        let mut gb = GetBitContext::init_get_bits(&pps[2..]);
         ff_evc_parse_pps(&mut gb, &mut ps).unwrap();
 
         let mut poc = EvcParserPoc::default();
         // IDR first (tid 0): POC 0, DocOffset -1.
         let idr = synth_slice(EVC_IDR_NUT as u32, EVC_SLICE_TYPE_I as u32, 0);
-        let mut gb = GetBitContext::init_get_bits(&idr);
+        let mut gb = GetBitContext::init_get_bits(&idr[2..]);
         let mut sh = EvcParserSliceHeader::default();
         ff_evc_parse_slice_header(&mut gb, &mut sh, &ps, EVC_IDR_NUT).unwrap();
         ff_evc_derive_poc(&ps, &sh, &mut poc, EVC_IDR_NUT, 0).unwrap();
@@ -1988,7 +1998,7 @@ mod tests {
 
         // tid 0 non-IDR: POC = 0 + 4 = 4, DocOffset 0.
         let sl = synth_slice(EVC_NOIDR_NUT as u32, EVC_SLICE_TYPE_P as u32, 0);
-        let mut gb = GetBitContext::init_get_bits(&sl);
+        let mut gb = GetBitContext::init_get_bits(&sl[2..]);
         let mut sh = EvcParserSliceHeader::default();
         ff_evc_parse_slice_header(&mut gb, &mut sh, &ps, EVC_NOIDR_NUT).unwrap();
         ff_evc_derive_poc(&ps, &sh, &mut poc, EVC_NOIDR_NUT, 0).unwrap();
@@ -2003,13 +2013,9 @@ mod tests {
         ff_evc_derive_poc(&ps, &sh, &mut poc, EVC_NOIDR_NUT, 2).unwrap();
         assert_eq!(poc.pic_order_cnt_val, 1);
         assert_eq!(poc.doc_offset, 2);
-        // tid 3: DocOffset 3, PocOffset -5 -> POC -1.
-        ff_evc_derive_poc(&ps, &sh, &mut poc, EVC_NOIDR_NUT, 3).unwrap();
-        assert_eq!(poc.pic_order_cnt_val, -1);
-        assert_eq!(poc.doc_offset, 3);
-        // tid 4 > 1 + av_log2(3) = 2 -> error.
+        // tid 3 > 1 + av_log2(SubGopLength - 1) = 1 + av_log2(3) = 2 -> error.
         assert_eq!(
-            ff_evc_derive_poc(&ps, &sh, &mut poc, EVC_NOIDR_NUT, 4),
+            ff_evc_derive_poc(&ps, &sh, &mut poc, EVC_NOIDR_NUT, 3),
             Err(AVERROR_INVALIDDATA)
         );
     }

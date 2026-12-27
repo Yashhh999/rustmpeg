@@ -861,8 +861,10 @@ fn unknown_idc_sentinel_semantics() {
             let off = sps_vui_bit_offset(&rbsp).unwrap();
             let mut gb = GetBitContext::init_get_bits(&rbsp);
             gb.skip_bits_long(off as i32);
-            let mut vui = H2645Vui::default();
-            vui.sar = AVRational { num: 7, den: 9 };
+            let mut vui = H2645Vui {
+                sar: AVRational { num: 7, den: 9 },
+                ..Default::default()
+            };
             ff_h2645_decode_common_vui_params(&mut gb, &mut vui, None);
             assert_eq!(vui.sar, AVRational { num: 7, den: 9 },
                 "{name}: unknown idc must leave sar untouched");

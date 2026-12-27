@@ -34,6 +34,14 @@
 //! mapped to the POSIX errno table used across this port, so codes stay
 //! platform independent.
 //!
+//! # Platform-dependent C behavior
+//!
+//! `open(O_RDONLY|O_TRUNC)` differs between C runtimes: MSVCRT rejects the
+//! flag combination with `EINVAL`, while Linux truncates (or returns `ENOENT`
+//! for a missing file). This port follows `OpenOptions`' native `EINVAL`,
+//! matching MSVCRT and `rustmpeg-util`'s parallel port (verified against a
+//! gcc-compiled C oracle, see the oracle test).
+//!
 //! # C source (release/9.1, `libavutil/file_open.c`)
 //!
 //! ```c
@@ -126,7 +134,7 @@ pub fn file_log_ctx(class_name: &'static str, log_offset: i32) -> OptObject {
 /// # Errors
 /// Returns `AVERROR(EINVAL)` (`errno = EINVAL` in C) when the mode string is
 /// not `r`/`w`/`a` followed by only `+`/`b` characters.
-#[must_use]
+#[must_use = "the access bitmask is the result"]
 pub fn fopen_access(mode: &str) -> Result<i32, i32> {
     let mut chars = mode.chars();
     let mut access = match chars.next() {
@@ -162,7 +170,7 @@ pub fn fopen_access(mode: &str) -> Result<i32, i32> {
 /// # Errors
 /// Returns `AVERROR(errno)` when the OS open fails, or `AVERROR(EINVAL)` when
 /// the access mode (`flags & O_ACCMODE`) is 3.
-#[must_use]
+#[must_use = "C marks avpriv_open av_warn_unused_result"]
 pub fn avpriv_open(filename: &str, flags: i32, mode: u32) -> Result<File, i32> {
     // va_arg(ap, unsigned int): only evaluated when O_CREAT is set.
     let mode = if flags & O_CREAT != 0 { mode } else { 0 };
@@ -256,7 +264,7 @@ pub fn avpriv_open(filename: &str, flags: i32, mode: u32) -> Result<File, i32> {
 /// # Errors
 /// Returns `AVERROR(EINVAL)` for a bad mode string, or the `AVERROR(errno)`
 /// from [`avpriv_open`].
-#[must_use]
+#[must_use = "the File must be kept open or explicitly dropped"]
 pub fn avpriv_fopen_utf8(path: &str, mode: &str) -> Result<File, i32> {
     let access = fopen_access(mode)?;
     avpriv_open(path, access, 0o666)
@@ -295,6 +303,9 @@ fn random_suffix() -> String {
 /// * C uses the literal `"/tmp/"` prefix (and retries `"./"` on Windows,
 ///   Android and DJGPP); the port uses [`std::env::temp_dir`] (which honours
 ///   `TMPDIR`/`TMP`/`TEMP`) and then `"./"` on every platform.
+/// * The port always uses the `HAVE_MKSTEMP` path; the `HAVE_TEMPNAM` and
+///   `AVERROR(ENOSYS)` fallbacks are unreachable (Rust can always create a
+///   unique file).
 /// * `mkstemp`'s random name is a 6-character `[a-zA-Z0-9]` token; the exact
 ///   characters are not reproducible (C's are random too).
 /// * The C `void *log_ctx` parent-log-context pointer is dropped (see
@@ -304,7 +315,7 @@ fn random_suffix() -> String {
 /// Returns `AVERROR(ENOMEM)` when the name cannot be allocated (not reachable:
 /// Rust `String` allocation aborts), or `AVERROR(errno)` from the last failed
 /// `open`, after logging `ff_tempfile: Cannot open temporary file %s`.
-#[must_use]
+#[must_use = "the File and name must be kept or explicitly dropped"]
 pub fn avpriv_tempfile(prefix: &str, log_offset: i32) -> Result<(File, PathBuf), i32> {
     let ctx = file_log_ctx(FILE_LOG_CTX_CLASS_NAME, log_offset);
     let mut last_name = PathBuf::new();
@@ -380,7 +391,7 @@ mod tests {
             .collect();
         assert_eq!(nibbles.len() % 2, 0, "odd hex length");
         nibbles
-            .chunks_exact(2)
+            .chunks(2)
             .map(|p| (p[0] << 4) | p[1])
             .collect()
     }
@@ -392,8 +403,8 @@ mod tests {
     01720000000001027262000000000102722b020000000103722b6202000000010372622b020000000103722b2b020000
     000104722b622b020000000103726262000000000101774102000001027762410200000102772b42020000010377622b
     420200000103772b62420200000101614104000001026162410400000102612b42040000010361622b42040000010361
-    2b6242040000010000000000000178000000000002727a00000000000272770000000000027272000000000002777700
-    00000000012b00000000000152000000000002722000000000000372c3a90000000000037200780000000001
+    2b62420400000100ffffffff000178ffffffff0002727affffffff00027277ffffffff00027272ffffffff00027777ff
+    ffffff00012bffffffff000152ffffffff00027220ffffffff000372c3a9ffffffff00037200780000000001
     ";
 
     #[test]
@@ -432,8 +443,9 @@ mod tests {
     const FLAG_TABLE_HEX: &str = "
     00000000feffffff01000000feffffff02000000feffffff03000000eaffffff40000000000000004202000000000000
     c10000000000000002040000feffffff01040000feffffff00040000feffffffc2020000000000004000000000000000
-    00020000feffffff80000000feffffffffffff7feaffffffffffffffeaffffff01000000feffffff02000000feffffff
+    00020000eaffffff80000000feffffffffffff7feaffffffffffffffeaffffff01000000feffffff02000000feffffff
     c200000000000000c0000000000000004100000000000000420000000000000041020000000000004002000000000000
+    00020000eaffffff400200000000000080020000eaffffffc002000000000000
     ";
 
     #[test]
@@ -456,7 +468,7 @@ mod tests {
                 .unwrap_or_else(|e| e);
             assert_eq!(got, expected, "flags {flags:#x}");
         }
-        assert_eq!(cases, 24, "fixture case count");
+        assert_eq!(cases, 28, "fixture case count");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

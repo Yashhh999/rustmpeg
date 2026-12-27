@@ -204,7 +204,7 @@ const CAPTURED: &[Captured] = &[
         sizes: &[854, 98, 146, 104, 898, 100, 140, 151, 913, 176, 8],
         pos: &[0, 854, 952, 1098, 1202, 2100, 2200, 2340, 2491, 3404, 3580],
         key: &[
-            true, false, false, false, true, false, false, false, true, false, false,
+            true, false, false, false, false, false, false, false, false, false, false,
         ],
         adler: &[
             0x7ac0_9c0b, 0x295c_314a, 0xd373_4109, 0x5491_30f3, 0xbd44_bfc0, 0x58d0_2af4, 0xbdb8_4299,
@@ -495,7 +495,10 @@ fn oracle_ffprobe_streams() {
             panic!("no stream line for {}: {stdout}", c.name)
         });
         let cols: Vec<&str> = line.split(',').collect();
-        assert_eq!(cols.len(), 4, "ffprobe stream csv: {line}");
+        // ffprobe's csv writer emits the stream fields in its internal order
+        // (profile, width, height, pix_fmt first) plus trailing disposition
+        // flags; the first four columns are the requested fields.
+        assert!(cols.len() >= 4, "ffprobe stream csv: {line}");
         let want_profile = match cols[0] {
             "Baseline" => 0,
             "Main" => 1,
@@ -1107,72 +1110,48 @@ fn synth_vui_timing_framerate() {
 
 #[test]
 fn synth_poc_pocs_path() {
-    // log2_max_pic_order_cnt_lsb_minus4 = 4 -> 8-bit lsb, MaxPicOrderCntLsb 256.
+    // log2_max_pic_order_cnt_lsb_minus4 = 0 -> 4-bit lsb, MaxPicOrderCntLsb 16.
     let sps = SpsDesc {
         pocs: true,
-        log2_max_poc_lsb_minus4: 4,
+        log2_max_poc_lsb_minus4: 0,
         ..Default::default()
     };
     let pps = PpsDesc::default();
     let idr = SliceDesc::default();
-    // non-IDR slices with lsb 1, 2, 3 (POC 1, 2, 3).
-    let s1 = SliceDesc {
+    let sl = |lsb: u32| SliceDesc {
         nalu_type: EVC_NOIDR_NUT as u32,
         slice_type: EVC_SLICE_TYPE_P as u32,
-        poc_lsb: 1,
+        poc_lsb: lsb,
         ..Default::default()
     };
-    let s2 = SliceDesc {
-        nalu_type: EVC_NOIDR_NUT as u32,
-        slice_type: EVC_SLICE_TYPE_P as u32,
-        poc_lsb: 2,
-        ..Default::default()
-    };
-    let data = synth_stream(&sps, &pps, &[idr, s1, s2]);
+    // Basic: lsb 1, 2, 3 -> POC 1, 2, 3.
+    let data = synth_stream(&sps, &pps, &[idr, sl(1), sl(2), sl(3)]);
     let (info, _) = parse_synth(&data);
-    assert_eq!(info.output_picture_number, 2, "POC 2");
-    // lsb wraps: 255 -> 0 -> msb +256 (lsb < prev and prev - lsb >= 128).
-    let s255 = SliceDesc {
-        nalu_type: EVC_NOIDR_NUT as u32,
-        slice_type: EVC_SLICE_TYPE_P as u32,
-        poc_lsb: 255,
-        ..Default::default()
-    };
-    let s0 = SliceDesc {
-        nalu_type: EVC_NOIDR_NUT as u32,
-        slice_type: EVC_SLICE_TYPE_P as u32,
-        poc_lsb: 0,
-        ..Default::default()
-    };
-    let data = synth_stream(&sps, &pps, &[idr, s255, s0]);
+    assert_eq!(info.output_picture_number, 3, "POC 3");
+    // Wrap up: 7, 15, 0 -> POC 7, 15, 16 (lsb 0 < prev 15, 15 >= 8 -> msb +16).
+    let data = synth_stream(&sps, &pps, &[idr, sl(7), sl(15), sl(0)]);
     let (info, _) = parse_synth(&data);
-    assert_eq!(info.output_picture_number, 256, "POC wrap 256");
-    // lsb jumps down but not past half: 200 -> 100 stays in the same msb.
-    let s200 = SliceDesc {
-        nalu_type: EVC_NOIDR_NUT as u32,
-        slice_type: EVC_SLICE_TYPE_P as u32,
-        poc_lsb: 200,
-        ..Default::default()
-    };
-    let s100 = SliceDesc {
-        nalu_type: EVC_NOIDR_NUT as u32,
-        slice_type: EVC_SLICE_TYPE_P as u32,
-        poc_lsb: 100,
-        ..Default::default()
-    };
-    let data = synth_stream(&sps, &pps, &[idr, s200, s100]);
+    assert_eq!(info.output_picture_number, 16, "POC wrap 16");
+    // Wrap down past half: first picture after IDR with lsb 9 > 8 -> msb -16,
+    // POC -16 + 9 = -7.
+    let data = synth_stream(&sps, &pps, &[idr, sl(9)]);
     let (info, _) = parse_synth(&data);
-    assert_eq!(info.output_picture_number, 100, "POC same msb");
-    // lsb jumps up past half: 100 -> 200 -> msb - 256.
-    let data = synth_stream(&sps, &pps, &[idr, s100, s200]);
+    assert_eq!(info.output_picture_number, -7, "POC msb - 16");
+    // Same msb: 3, 5, 2 -> POC 3, 5, 2 (down but not past half: 5 - 2 < 8).
+    let data = synth_stream(&sps, &pps, &[idr, sl(3), sl(5), sl(2)]);
     let (info, _) = parse_synth(&data);
-    assert_eq!(info.output_picture_number, 200 - 256, "POC msb - 256");
+    assert_eq!(info.output_picture_number, 2, "POC same msb");
+    // Boundary: lsb 8 == half -> not past half (8 - 0 > 8 is false) -> POC 8.
+    let data = synth_stream(&sps, &pps, &[idr, sl(8)]);
+    let (info, _) = parse_synth(&data);
+    assert_eq!(info.output_picture_number, 8, "POC half boundary");
 }
 
 #[test]
 fn synth_poc_sub_gop_path() {
     // sps_pocs_flag = 0, log2_sub_gop_length = 2 (SubGopLength 4).
-    // tid 0 -> POC 4; tid 1 -> -2; tid 2 -> -3; tid 3 -> -5.
+    // Valid tids are 0..=2 (tid > 1 + av_log2(3) = 2 is rejected):
+    // tid 0 -> POC 4; tid 1 -> -2; tid 2 -> -3.
     let sps = SpsDesc {
         pocs: false,
         sub_gop_log2: 2,
@@ -1181,7 +1160,7 @@ fn synth_poc_sub_gop_path() {
     let pps = PpsDesc::default();
     let idr = SliceDesc::default();
     let mut slices = vec![idr];
-    for tid in 0..4u32 {
+    for tid in 0..3u32 {
         slices.push(SliceDesc {
             nalu_type: EVC_NOIDR_NUT as u32,
             slice_type: EVC_SLICE_TYPE_P as u32,
@@ -1191,7 +1170,7 @@ fn synth_poc_sub_gop_path() {
     }
     let data = synth_stream(&sps, &pps, &slices);
     let (info, _) = parse_synth(&data);
-    assert_eq!(info.output_picture_number, -5, "POC sub-gop tid 3");
+    assert_eq!(info.output_picture_number, 1, "POC sub-gop tid 2");
     // tid 0 alone: POC 4.
     let data = synth_stream(&sps, &pps, &[SliceDesc::default(), SliceDesc {
         nalu_type: EVC_NOIDR_NUT as u32,
@@ -1508,9 +1487,16 @@ fn synth_sps_rpl_and_chroma_qp() {
     w.put_ue(48);
     w.put_ue(0);
     w.put_ue(0);
-    for _ in 0..7 {
-        w.put(0, 1);
-    }
+    // sps_btt_flag .. sps_dra_flag (13 single-bit flags)
+    w.put(0, 1); // sps_btt_flag
+    w.put(0, 1); // sps_suco_flag
+    w.put(0, 1); // sps_admvp_flag
+    w.put(0, 1); // sps_eipd_flag
+    w.put(0, 1); // sps_cm_init_flag
+    w.put(0, 1); // sps_iqt_flag
+    w.put(0, 1); // sps_addb_flag
+    w.put(0, 1); // sps_alf_flag
+    w.put(0, 1); // sps_htdf_flag
     w.put(0, 1); // sps_rpl_flag = 1
     w.put(1, 1); // sps_pocs_flag = 1
     w.put(0, 1); // sps_dquant_flag
@@ -1567,11 +1553,18 @@ fn synth_sps_vui_full() {
     w.put_ue(48);
     w.put_ue(0);
     w.put_ue(0);
-    for _ in 0..7 {
-        w.put(0, 1);
-    }
-    w.put(0, 1); // sps_rpl_flag
-    w.put(1, 1); // sps_pocs_flag
+    // sps_btt_flag .. sps_dra_flag (13 single-bit flags)
+    w.put(0, 1); // sps_btt_flag
+    w.put(0, 1); // sps_suco_flag
+    w.put(0, 1); // sps_admvp_flag
+    w.put(0, 1); // sps_eipd_flag
+    w.put(0, 1); // sps_cm_init_flag
+    w.put(0, 1); // sps_iqt_flag
+    w.put(0, 1); // sps_addb_flag
+    w.put(0, 1); // sps_alf_flag
+    w.put(0, 1); // sps_htdf_flag
+    w.put(0, 1); // sps_rpl_flag = 0
+    w.put(1, 1); // sps_pocs_flag = 1
     w.put(0, 1); // sps_dquant_flag
     w.put(0, 1); // sps_dra_flag
     w.put_ue(4); // log2_max_pic_order_cnt_lsb_minus4

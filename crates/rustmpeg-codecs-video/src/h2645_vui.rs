@@ -68,7 +68,8 @@
     clippy::doc_markdown,
     clippy::missing_panics_doc,
     clippy::similar_names,
-    clippy::unreadable_literal
+    clippy::unreadable_literal,
+    clippy::verbose_bit_mask
 )]
 
 use rustmpeg_bitstream::{get_ue_golomb_31, GetBitContext};

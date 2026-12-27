@@ -145,9 +145,9 @@ use rustmpeg_codec_core::mpegutils::{
 use rustmpeg_util::char::av_clip;
 
 use crate::mpeg_er::{
-    DcVal, ERContext, ERPicture, MpegEncContext, MPV_MAX_PLANES, MV_DIR_BACKWARD,
-    MV_DIR_FORWARD, MV_TYPE_16X16, MV_TYPE_8X8, AV_PICTURE_TYPE_B, AV_PICTURE_TYPE_I, ER_AC_END,
-    ER_AC_ERROR, ER_DC_END, ER_DC_ERROR, ER_MB_END, ER_MB_ERROR, ER_MV_END, ER_MV_ERROR, VP_START,
+    ERContext, ERPicture, MpegEncContext, MPV_MAX_PLANES, MV_DIR_BACKWARD, MV_DIR_FORWARD,
+    MV_TYPE_16X16, MV_TYPE_8X8, AV_PICTURE_TYPE_B, AV_PICTURE_TYPE_I, ER_AC_END, ER_AC_ERROR,
+    ER_DC_END, ER_DC_ERROR, ER_MB_END, ER_MB_ERROR, ER_MV_END, ER_MV_ERROR, VP_START,
 };
 
 // Re-export the two entry points that live in `mpeg_er.rs` so this module is a
@@ -408,7 +408,7 @@ pub fn guess_dc(
             let mb_index_j = (b_x >> is_luma) + (b_y >> is_luma) * mb_stride as i32;
             let error_j = error_status_table[mb_index_j as usize];
             let intra_j = is_intra(mb_type[mb_index_j as usize]);
-            if intra_j == false || (error_j & ER_DC_ERROR) == 0 {
+            if intra_j == false || ((error_j as u32) & ER_DC_ERROR) == 0 {
                 color = dc[(b_x as isize + b_y as isize * stride) as usize] as i32;
                 distance = b_x;
             }
@@ -426,7 +426,7 @@ pub fn guess_dc(
             let mb_index_j = (b_x >> is_luma) + (b_y >> is_luma) * mb_stride as i32;
             let error_j = error_status_table[mb_index_j as usize];
             let intra_j = is_intra(mb_type[mb_index_j as usize]);
-            if intra_j == false || (error_j & ER_DC_ERROR) == 0 {
+            if intra_j == false || ((error_j as u32) & ER_DC_ERROR) == 0 {
                 color = dc[(b_x as isize + b_y as isize * stride) as usize] as i32;
                 distance = b_x;
             }
@@ -446,7 +446,7 @@ pub fn guess_dc(
             let mb_index_j = (b_x >> is_luma) + (b_y >> is_luma) * mb_stride as i32;
             let error_j = error_status_table[mb_index_j as usize];
             let intra_j = is_intra(mb_type[mb_index_j as usize]);
-            if intra_j == false || (error_j & ER_DC_ERROR) == 0 {
+            if intra_j == false || ((error_j as u32) & ER_DC_ERROR) == 0 {
                 color = dc[(b_x as isize + b_y as isize * stride) as usize] as i32;
                 distance = b_y;
             }
@@ -464,7 +464,7 @@ pub fn guess_dc(
             let mb_index_j = (b_x >> is_luma) + (b_y >> is_luma) * mb_stride as i32;
             let error_j = error_status_table[mb_index_j as usize];
             let intra_j = is_intra(mb_type[mb_index_j as usize]);
-            if intra_j == false || (error_j & ER_DC_ERROR) == 0 {
+            if intra_j == false || ((error_j as u32) & ER_DC_ERROR) == 0 {
                 color = dc[(b_x as isize + b_y as isize * stride) as usize] as i32;
                 distance = b_y;
             }
@@ -486,7 +486,7 @@ pub fn guess_dc(
             if is_inter(mb_type[mb_index as usize]) {
                 continue; // inter
             }
-            if (error & ER_DC_ERROR) == 0 {
+            if (error as u32) & ER_DC_ERROR == 0 {
                 continue; // dc-ok
             }
 
@@ -521,8 +521,8 @@ pub fn h_block_filter(
     stride: isize,
     is_luma: i32,
 ) {
-    let mut mvx_stride: isize;
-    let mut mvy_stride: isize;
+    let mut mvx_stride: isize = 0;
+    let mut mvy_stride: isize = 0;
     set_mv_strides(s, &mut mvx_stride, &mut mvy_stride);
     mvx_stride >>= is_luma;
     mvy_stride *= mvx_stride;
@@ -622,8 +622,8 @@ pub fn v_block_filter(
     stride: isize,
     is_luma: i32,
 ) {
-    let mut mvx_stride: isize;
-    let mut mvy_stride: isize;
+    let mut mvx_stride: isize = 0;
+    let mut mvy_stride: isize = 0;
     set_mv_strides(s, &mut mvx_stride, &mut mvy_stride);
     mvx_stride >>= is_luma;
     mvy_stride *= mvx_stride;
@@ -757,8 +757,8 @@ pub fn guess_mv(s: &mut ERContext, mpv: &mut MpegEncContext) {
     let mut next_blocklist = vec![[0i32; 2]; mb_array_size];
     let mut fixed = vec![0u8; mb_array_size];
 
-    let mut mot_step: isize;
-    let mut mot_stride: isize;
+    let mut mot_step: isize = 0;
+    let mut mot_stride: isize = 0;
     set_mv_strides(s, &mut mot_step, &mut mot_stride);
 
     let decode_mb = s.decode_mb;
@@ -868,7 +868,7 @@ pub fn guess_mv(s: &mut ERContext, mpv: &mut MpegEncContext) {
                 let mut mv_predictor = [[0i32; 2]; 8];
                 let mut ref_ = [0i32; 8];
                 let mut pred_count: usize;
-                let j: usize;
+                let mut j: usize;
                 let mut best_score: i32;
                 let mut best_pred: usize;
                 let mot_index: isize;
@@ -912,29 +912,29 @@ pub fn guess_mv(s: &mut ERContext, mpv: &mut MpegEncContext) {
 
                 if mb_x > 0 && fixed[(mb_xy as isize - 1) as usize] > 1 {
                     let mv = s.cur_pic.motion_val[0][(mot_index - mot_step) as usize];
-                    mv_predictor[pred_count][0] = mv[0];
-                    mv_predictor[pred_count][1] = mv[1];
+                    mv_predictor[pred_count][0] = mv[0] as i32;
+                    mv_predictor[pred_count][1] = mv[1] as i32;
                     ref_[pred_count] = s.cur_pic.ref_index[0][4 * (mb_xy as isize - 1) as usize] as i32;
                     pred_count += 1;
                 }
                 if mb_x + 1 < mb_width && fixed[(mb_xy as isize + 1) as usize] > 1 {
                     let mv = s.cur_pic.motion_val[0][(mot_index + mot_step) as usize];
-                    mv_predictor[pred_count][0] = mv[0];
-                    mv_predictor[pred_count][1] = mv[1];
+                    mv_predictor[pred_count][0] = mv[0] as i32;
+                    mv_predictor[pred_count][1] = mv[1] as i32;
                     ref_[pred_count] = s.cur_pic.ref_index[0][4 * (mb_xy as isize + 1) as usize] as i32;
                     pred_count += 1;
                 }
                 if mb_y > 0 && fixed[(mb_xy as isize - mb_stride) as usize] > 1 {
                     let mv = s.cur_pic.motion_val[0][(mot_index - mot_stride * mot_step) as usize];
-                    mv_predictor[pred_count][0] = mv[0];
-                    mv_predictor[pred_count][1] = mv[1];
+                    mv_predictor[pred_count][0] = mv[0] as i32;
+                    mv_predictor[pred_count][1] = mv[1] as i32;
                     ref_[pred_count] = s.cur_pic.ref_index[0][4 * (mb_xy as isize - s.mb_stride) as usize] as i32;
                     pred_count += 1;
                 }
                 if mb_y + 1 < mb_height && fixed[(mb_xy as isize + mb_stride) as usize] > 1 {
                     let mv = s.cur_pic.motion_val[0][(mot_index + mot_stride * mot_step) as usize];
-                    mv_predictor[pred_count][0] = mv[0];
-                    mv_predictor[pred_count][1] = mv[1];
+                    mv_predictor[pred_count][0] = mv[0] as i32;
+                    mv_predictor[pred_count][1] = mv[1] as i32;
                     ref_[pred_count] = s.cur_pic.ref_index[0][4 * (mb_xy as isize + s.mb_stride) as usize] as i32;
                     pred_count += 1;
                 }
@@ -1038,8 +1038,8 @@ pub fn guess_mv(s: &mut ERContext, mpv: &mut MpegEncContext) {
 
                     {
                         let mv = std::rc::Rc::make_mut(&mut s.cur_pic.motion_val[0]);
-                        mv[mot_index as usize][0] = mv_predictor[j][0];
-                        mv[mot_index as usize][1] = mv_predictor[j][1];
+                        mv[mot_index as usize][0] = mv_predictor[j][0] as i16;
+                        mv[mot_index as usize][1] = mv_predictor[j][1] as i16;
                     }
                     s.mv[0][0][0] = mv_predictor[j][0];
                     s.mv[0][0][1] = mv_predictor[j][1];
@@ -1098,8 +1098,8 @@ pub fn guess_mv(s: &mut ERContext, mpv: &mut MpegEncContext) {
                     for j in 0..mot_step {
                         let idx = (mot_index + i + j * mot_stride) as usize;
                         let mv = std::rc::Rc::make_mut(&mut s.cur_pic.motion_val[0]);
-                        mv[idx][0] = s.mv[0][0][0];
-                        mv[idx][1] = s.mv[0][0][1];
+                        mv[idx][0] = s.mv[0][0][0] as i16;
+                        mv[idx][1] = s.mv[0][0][1] as i16;
                     }
                 }
 
@@ -1231,7 +1231,7 @@ pub fn is_intra_more_likely(s: &mut ERContext, mpv: &mut MpegEncContext) -> i32 
             }
         }
     }
-    is_intra_likely > 0
+    (is_intra_likely > 0) as i32
 }
 
 // ============================================================================
@@ -1362,21 +1362,18 @@ pub fn ff_er_frame_end_ctx(
     mpv: &mut MpegEncContext,
     decode_error_flags: Option<&mut i32>,
 ) {
-    let mut linesize: [isize; MPV_MAX_PLANES] = [0; MPV_MAX_PLANES];
+    let linesize: [isize; MPV_MAX_PLANES];
     let mut i: i32;
-    let mut mb_x: i32;
-    let mut mb_y: i32;
     let mut error: u32;
-    let mut error_type: i32;
     let mut dc_error: i32;
     let mut mv_error: i32;
     let mut ac_error: i32;
     let mut distance: i32;
-    let mut threshold_part = [100i32, 100, 100, 0];
+    let threshold_part = [100i32, 100, 100, 0];
     let threshold: i32 = 50;
     let is_intra_likely: i32;
     let size: usize;
-    let mut guessed_mb_type: u32;
+    let guessed_mb_type: u32;
 
     /* We do not support ER of field pictures yet,
      * though it should not crash if enabled. */

@@ -17,13 +17,14 @@
 //!
 //! # Oracles
 //!
-//! 1. **C source semantics (hex fixtures).** `MODE_TABLE_HEX` encodes the
-//!    `r`/`w`/`a` + `+`/`b` mode-string switch (29 cases, including the
-//!    NUL-terminated and UTF-8 rejections); `FLAG_TABLE_HEX` encodes 24
-//!    `open()` flag combinations with the exact `AVERROR(errno)` result;
-//!    `FILE_CONTENT_HEX` is a 512-byte deterministic blob for a byte-exact
-//!    write/read round-trip. All three are generated reproducibly from the C
-//!    control flow (no randomness, no time).
+//! 1. **Compiled-C oracle (hex fixtures).** A C harness (`oracle.c`, gcc
+//!    MSYS2 ucrt64) compiles the real C control flow: `avpriv_fopen_utf8`'s
+//!    mode switch verbatim, and `open()` with the POSIX-style flag bits
+//!    (`O_CREAT=0100`, `O_EXCL=0200`, `O_TRUNC=01000`, `O_APPEND=02000`)
+//!    mapped onto the host's native flags. Its stdout is parsed into
+//!    `MODE_TABLE_HEX` (29 cases), `FLAG_TABLE_HEX` (28 cases) and
+//!    `FILE_CONTENT_HEX` (512 deterministic bytes). The Rust port must
+//!    reproduce the C compiler's output exactly.
 //! 2. **Differential vs the parallel port.** `rustmpeg_util::file_open` is the
 //!    libavutil-side port of the same C text; a scripted sequence of opens is
 //!    run through both and the observable logs must be identical.
@@ -34,6 +35,10 @@
 //!
 //! # Documented limits
 //!
+//! * `open(O_RDONLY|O_TRUNC)` is platform-dependent in C: MSVCRT rejects the
+//!   flag combination with `EINVAL`, while Linux truncates (or returns
+//!   `ENOENT` for a missing file). The port follows `OpenOptions`' native
+//!   `EINVAL`, matching MSVCRT and `rustmpeg-util`'s parallel port.
 //! * `avpriv_tempfile`'s random `XXXXXX` suffix is not reproducible (C's is
 //!   random too); the differential test normalizes it to length + charset.
 //! * The C `void *log_ctx` parent-log-context pointer is dropped (no opaque
@@ -55,37 +60,38 @@ use rustmpeg_util::file_open as util_file_open;
 /// `access` is the `O_*` bitmask the C switch computes; `ok = 1` means the C
 /// function proceeds to `open()`, `ok = 0` means `NULL` + `EINVAL`.
 const MODE_TABLE_HEX: &str = "
-    01720000000001027262000000000102722b020000000103722b6202000000010372622b020000000103722b2b020000
-    000104722b622b020000000103726262000000000101774102000001027762410200000102772b42020000010377622b
-    420200000103772b62420200000101614104000001026162410400000102612b42040000010361622b42040000010361
-    2b6242040000010000000000000178000000000002727a00000000000272770000000000027272000000000002777700
-    00000000012b00000000000152000000000002722000000000000372c3a90000000000037200780000000001
-    ";
+01720000000001027262000000000102722b020000000103722b6202000000010372622b020000000103722b2b020000
+000104722b622b020000000103726262000000000101774102000001027762410200000102772b42020000010377622b
+420200000103772b62420200000101614104000001026162410400000102612b42040000010361622b42040000010361
+2b62420400000100ffffffff000178ffffffff0002727affffffff00027277ffffffff00027272ffffffff00027777ff
+ffffff00012bffffffff000152ffffffff00027220ffffffff000372c3a9ffffffff00037200780000000001
+";
 
 /// Hex fixture: repeated `[i32 flags LE][i32 expected_err LE]`.
 /// `expected_err == 0` means `avpriv_open` succeeds; otherwise it is the
 /// `AVERROR(errno)`. The file is removed before every case.
 const FLAG_TABLE_HEX: &str = "
-    00000000feffffff01000000feffffff02000000feffffff03000000eaffffff40000000000000004202000000000000
-    c10000000000000002040000feffffff01040000feffffff00040000feffffffc2020000000000004000000000000000
-    00020000feffffff80000000feffffffffffff7feaffffffffffffffeaffffff01000000feffffff02000000feffffff
-    c200000000000000c0000000000000004100000000000000420000000000000041020000000000004002000000000000
-    ";
+00000000feffffff01000000feffffff02000000feffffff03000000eaffffff40000000000000004202000000000000
+c10000000000000002040000feffffff01040000feffffff00040000feffffffc2020000000000004000000000000000
+00020000eaffffff80000000feffffffffffff7feaffffffffffffffeaffffff01000000feffffff02000000feffffff
+c200000000000000c0000000000000004100000000000000420000000000000041020000000000004002000000000000
+00020000eaffffff400200000000000080020000eaffffffc002000000000000
+";
 
 /// Hex fixture: 512 deterministic bytes (LCG, no randomness).
 const FILE_CONTENT_HEX: &str = "
-    71471d94ec8993c744bcd8cfcb3cc5a66819a8e6caa4e23b69bd418941da1edc4ed83613c682494c19e2740ea94a4f39
-    4920c6ae776db8be592551547a3428e1414d180a3571de14f241770bea0537b5dd78a93a16592a906bb244a8f2e6cb5a
-    837eba11f2b0cb3609b3d85e48c5f4325cf848225fc0afc9d53e111e624a80604d4314c0b59687cb950f8f9e79e2ffc8
-    fd789cfd0afbc080d0a0b14e83b7be0bd5741fae367b8aebce2d956336b5cf8efad19c64cf60d4ce95b01bd00b85fe73
-    54e9d2732db74dadebe5e1473794dc9d8ad941ef664964cb5a47473bb30db7af027b26a952a2472b26106ce035d99f0c
-    e46a8235870de78f583b2e2833a562d8170112e65d95f17ab6842dc7e6dc8ff5425b57cfea04d531c766c72f43a77606
-    cb538fc306e7c2b5d21b1c9403f3256eda84b9554787a7cadf9f0be79b6a6b50564994d804f033f2b3ac32de4477d88f
-    e6be9f5e56ecd471d7bef1e9f346bacff0bc1abc1108bb4a9210673e61c121729cdf0283ce8dd540e99c72cd0393db9a
-    d1821808e487d2d5a51db14b1128772d35c1d95c69c1214c4c0f852b83aa44cb3075865334c6f1aa25ad0b9f0e0452d8
-    e93b1d81dde031b038f1229a2be27078476c5d37bb1b8fe24a966ad00fad2b8df125c589e4437c82e41942b3b292d4ba
-    4d3f944a2fe025954db2c976cb7c7a628357c90d34407adb8a5fdd0dd214eaa8
-    ";
+71471d94ec8993c744bcd8cfcb3cc5a66819a8e6caa4e23b69bd418941da1edc4ed83613c682494c19e2740ea94a4f39
+4920c6ae776db8be592551547a3428e1414d180a3571de14f241770bea0537b5dd78a93a16592a906bb244a8f2e6cb5a
+837eba11f2b0cb3609b3d85e48c5f4325cf848225fc0afc9d53e111e624a80604d4314c0b59687cb950f8f9e79e2ffc8
+fd789cfd0afbc080d0a0b14e83b7be0bd5741fae367b8aebce2d956336b5cf8efad19c64cf60d4ce95b01bd00b85fe73
+54e9d2732db74dadebe5e1473794dc9d8ad941ef664964cb5a47473bb30db7af027b26a952a2472b26106ce035d99f0c
+e46a8235870de78f583b2e2833a562d8170112e65d95f17ab6842dc7e6dc8ff5425b57cfea04d531c766c72f43a77606
+cb538fc306e7c2b5d21b1c9403f3256eda84b9554787a7cadf9f0be79b6a6b50564994d804f033f2b3ac32de4477d88f
+e6be9f5e56ecd471d7bef1e9f346bacff0bc1abc1108bb4a9210673e61c121729cdf0283ce8dd540e99c72cd0393db9a
+d1821808e487d2d5a51db14b1128772d35c1d95c69c1214c4c0f852b83aa44cb3075865334c6f1aa25ad0b9f0e0452d8
+e93b1d81dde031b038f1229a2be27078476c5d37bb1b8fe24a966ad00fad2b8df125c589e4437c82e41942b3b292d4ba
+4d3f944a2fe025954db2c976cb7c7a628357c90d34407adb8a5fdd0dd214eaa8
+";
 
 // ---------------------------------------------------------------------------
 // helpers
@@ -105,7 +111,7 @@ fn hex_bytes(s: &str) -> Vec<u8> {
         .collect();
     assert_eq!(nibbles.len() % 2, 0, "odd hex length");
     nibbles
-        .chunks_exact(2)
+        .chunks(2)
         .map(|p| (p[0] << 4) | p[1])
         .collect()
 }
@@ -220,7 +226,7 @@ fn file_open_flag_table_from_hex() {
             .unwrap_or_else(|e| e);
         assert_eq!(got, expected, "flags {flags:#x}");
     }
-    assert_eq!(cases, 24, "fixture case count");
+    assert_eq!(cases, 28, "fixture case count");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

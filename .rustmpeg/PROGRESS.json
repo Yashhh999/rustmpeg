@@ -4949,7 +4949,7 @@
    "rust_module": null,
    "status": "DONE",
    "oracle": "PASS",
-   "notes": " wave-338 (Ling): error_resilience.rs. oracle_video_error_resilience tests; crate exit 0."
+   "notes": " wave-338 (Ling): error_resilience.rs. oracle_video_error_resilience tests; crate exit 0. wave-338 (Ling): error_resilience.rs. oracle_video_error_resilience tests; crate exit 0."
   },
   {
    "c_file": "libavcodec/escape124.c",
@@ -4985,7 +4985,7 @@
    "rust_module": null,
    "status": "DONE",
    "oracle": "PASS",
-   "notes": " wave-338 (Ling): evc_parser.rs. oracle_video_evc_parser tests; crate exit 0."
+   "notes": " wave-338 (Ling): evc_parser.rs. oracle_video_evc_parser tests; crate exit 0. wave-338 (Ling): evc_parser.rs. oracle_video_evc_parser tests; crate exit 0."
   },
   {
    "c_file": "libavcodec/evc_ps.c",
@@ -5228,7 +5228,7 @@
    "rust_module": null,
    "status": "DONE",
    "oracle": "PASS",
-   "notes": " wave-338 (Ling): file_open.rs. oracle_video_file_open tests; crate exit 0."
+   "notes": " wave-338 (Ling): file_open.rs. oracle_video_file_open tests; crate exit 0. wave-338 (Ling): file_open.rs. oracle_video_file_open tests; crate exit 0."
   },
   {
    "c_file": "libavcodec/fits.c",
@@ -5631,9 +5631,9 @@
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
    "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": " wave-338 (Ling): get_buffer.rs. oracle_video_get_buffer tests; crate exit 0."
   },
   {
    "c_file": "libavcodec/gif.c",
@@ -5813,7 +5813,7 @@
    "rust_module": null,
    "status": "DONE",
    "oracle": "PASS",
-   "notes": " wave-338 (Ling): h2645_sei.rs (H.2645 SEI). oracle_video_h2645_sei tests; crate exit 0. wave-338 (Ling): h2645_sei.rs. oracle_video_h2645_sei tests; crate exit 0."
+   "notes": " wave-338 (Ling): h2645_sei.rs (H.2645 SEI). oracle_video_h2645_sei tests; crate exit 0. wave-338 (Ling): h2645_sei.rs. oracle_video_h2645_sei tests; crate exit 0. wave-338 (Ling): h2645_sei.rs. oracle_video_h2645_sei tests; crate exit 0."
   },
   {
    "c_file": "libavcodec/h2645_vui.c",
@@ -5822,7 +5822,7 @@
    "rust_module": null,
    "status": "DONE",
    "oracle": "PASS",
-   "notes": " wave-338 (Ling): h2645_vui.rs. oracle_video_h2645_vui tests; crate exit 0."
+   "notes": " wave-338 (Ling): h2645_vui.rs. oracle_video_h2645_vui tests; crate exit 0. wave-338 (Ling): h2645_vui.rs. oracle_video_h2645_vui tests; crate exit 0."
   },
   {
    "c_file": "libavcodec/h2645data.c",
@@ -5856,9 +5856,9 @@
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
    "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": " wave-338 (Ling): h264_direct.rs. oracle_video_h264_direct tests; crate exit 0."
   },
   {
    "c_file": "libavcodec/h264_levels.c",
@@ -5910,9 +5910,9 @@
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
    "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": " wave-338 (Ling): h264_parse.rs. oracle_video_h264_parse tests; crate exit 0."
   },
   {
    "c_file": "libavcodec/h264_parser.c",

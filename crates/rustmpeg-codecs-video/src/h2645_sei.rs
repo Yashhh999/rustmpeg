@@ -142,9 +142,7 @@ use rustmpeg_codec_core::itut35::{
     ITU_T_T35_PROVIDER_CODE_SAMSUNG, ITU_T_T35_PROVIDER_CODE_SMPTE,
     ITU_T_T35_PROVIDER_CODE_VNOVA, FFITUTT35,
 };
-use rustmpeg_util::ambient_viewing_environment::{
-    av_ambient_viewing_environment_alloc, AVAmbientViewingEnvironment,
-};
+use rustmpeg_util::ambient_viewing_environment::av_ambient_viewing_environment_alloc;
 use rustmpeg_util::buffer::{
     av_buffer_alloc, av_buffer_create, av_buffer_ref, av_buffer_replace, av_buffer_unref,
     AVBufferRef,
@@ -252,7 +250,11 @@ fn is_h264(codec_id: i32) -> bool {
     codec_id == AV_CODEC_ID_H264
 }
 /// `IS_HEVC(codec_id)` with all SEI components enabled.
+///
+/// Defined for fidelity with the C macro (which is likewise unused inside
+/// `h2645_sei.c`); kept so the three `IS_*` predicates are all present.
 #[inline]
+#[allow(dead_code)]
 fn is_hevc(codec_id: i32) -> bool {
     codec_id == AV_CODEC_ID_HEVC
 }
@@ -654,6 +656,9 @@ fn decode_registered_user_data(
     codec_id: i32,
     logctx: Option<&OptObject>,
 ) -> i32 {
+    // The C parameter `codec_id` is unused here (the T.35 dispatch does not
+    // depend on the codec); keep it for signature fidelity.
+    let _ = codec_id;
     let mut itut_t35 = FFITUTT35::default();
     let aux = FFITUTT35Aux { dovi: None };
 
@@ -1226,11 +1231,14 @@ fn ff_decode_mastering_display_new_ext(
 ) -> Result<&mut AVFrameSideData, i32> {
     side_data_pref(sd, frame_side_data::MASTERING_DISPLAY_METADATA);
 
-    let Some(mut metadata) = av_mastering_display_metadata_alloc() else {
+    let Some(metadata) = av_mastering_display_metadata_alloc() else {
         return Err(AVERROR_ENOMEM);
     };
-    let buf = av_buffer_create(metadata.to_bytes(), None, None, 0).ok_or(AVERROR_ENOMEM)?;
-    let mut buf_opt = Some(buf);
+    let buf = match av_buffer_create(metadata.to_bytes(), None, None, 0) {
+        Some(b) => b,
+        None => return Err(AVERROR_ENOMEM),
+    };
+    let mut buf_opt = Some(AVBuffer::from_bytes(buf.data()));
     if av_frame_side_data_add(
         sd,
         frame_side_data::MASTERING_DISPLAY_METADATA,
@@ -1250,11 +1258,14 @@ fn ff_decode_content_light_new_ext(
 ) -> Result<&mut AVFrameSideData, i32> {
     side_data_pref(sd, frame_side_data::CONTENT_LIGHT_LEVEL);
 
-    let Some(mut metadata) = av_content_light_metadata_alloc(None) else {
+    let Some(metadata) = av_content_light_metadata_alloc(None) else {
         return Err(AVERROR_ENOMEM);
     };
-    let buf = av_buffer_create(metadata.to_bytes(), None, None, 0).ok_or(AVERROR_ENOMEM)?;
-    let mut buf_opt = Some(buf);
+    let buf = match av_buffer_create(metadata.to_bytes(), None, None, 0) {
+        Some(b) => b,
+        None => return Err(AVERROR_ENOMEM),
+    };
+    let mut buf_opt = Some(AVBuffer::from_bytes(buf.data()));
     if av_frame_side_data_add(
         sd,
         frame_side_data::CONTENT_LIGHT_LEVEL,
@@ -1281,7 +1292,7 @@ fn h2645_sei_to_side_data(
             //                          &unreg->buf_ref[i], 0) transfers ownership.
             // The frame side-data buffer type differs from AVBufferRef, so the
             // bytes are copied (documented limit).
-            let mut fb = AVBuffer::from_bytes(buf.data());
+            let fb = AVBuffer::from_bytes(buf.data());
             let _entry = av_frame_side_data_add(
                 sd,
                 frame_side_data::SEI_UNREGISTERED,
@@ -1575,6 +1586,7 @@ pub fn ff_h2645_sei_to_frame(
 
     if let Some(fgc_ref) = &sei.film_grain_characteristics {
         if fgc_ref.data().present != 0 {
+            let (frame_width, frame_height) = (frame.width, frame.height);
             let fgp_sd = alloc_or_enomem!(av_film_grain_params_create_side_data(frame));
             let mut fgp = alloc_or_enomem!(AVFilmGrainParams::from_bytes(fgp_sd.data()));
             let fgc = fgc_ref.data();
@@ -1583,8 +1595,8 @@ pub fn ff_h2645_sei_to_frame(
             let mut h274 = AVFilmGrainH274Params::default();
 
             fgp.seed = seed as u64;
-            fgp.width = frame.width;
-            fgp.height = frame.height;
+            fgp.width = frame_width;
+            fgp.height = frame_height;
 
             /* H.274 mandates film grain be applied to 4:4:4 frames */
             fgp.subsampling_x = 0;
@@ -1630,7 +1642,6 @@ pub fn ff_h2645_sei_to_frame(
             } else {
                 fgc.persistence_flag
             };
-            drop(fgc_ref);
             if let Some(fgc) = &mut sei.film_grain_characteristics {
                 if let Some(d) = fgc.data_mut() {
                     d.present = new_present;
@@ -1638,8 +1649,7 @@ pub fn ff_h2645_sei_to_frame(
                     let mut copy = fgc.data().clone();
                     copy.present = new_present;
                     let mut fresh =
-                        av_refstruct_allocz::<H2645SEIFilmGrainCharacteristics>()
-                            .ok_or(AVERROR_ENOMEM)?;
+                        alloc_or_enomem!(av_refstruct_allocz::<H2645SEIFilmGrainCharacteristics>());
                     if let Some(d) = fresh.data_mut() {
                         *d = copy;
                     }
