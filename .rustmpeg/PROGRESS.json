@@ -27926,7 +27926,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-338 (Ling): hwcontext_stub.rs (av_vkfmt_from_pixfmt/av_vk_frame_alloc null returns). oracle_util_hwcontext_stub 7 tests + 2 unit tests; crate exit 0."
   },
   {
    "c_file": "libavutil/hwcontext_vaapi.c",
