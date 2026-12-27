@@ -5876,7 +5876,7 @@
    "rust_module": "rustmpeg-codecs-video/src/h264.rs",
    "status": "DONE",
    "oracle": "PASS",
-   "notes": "wave-60: H.264 deblocking now pixel-exact for inter macroblocks too (TC0_TABLE first column was 1, must be -1 for all 156 rows - only bS==0 edges read it). oracle_h264 10/10 exact incl. multi-ref and odd 62x46 P-frame deblock fixtures. Field/MBAFF pictures not exercised."
+   "notes": "wave-60: H.264 deblocking now pixel-exact for inter macroblocks too (TC0_TABLE first column was 1, must be -1 for all 156 rows - only bS==0 edges read it). oracle_h264 10/10 exact incl. multi-ref and odd 62x46 P-frame deblock fixtures. Field/MBAFF pictures not exercised. wave-337 (Ling): h264deblock.rs (18 kernels: deblock v/h luma/chroma/mbaff/intra + loop_filter_strength, SSE2/AVX2, scalar C oracle). oracle_simd_h264deblock 46 tests; crate exit 0."
   },
   {
    "c_file": "libavcodec/h264_mb.c",
@@ -6029,7 +6029,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": " wave-337 (Ling): h264weight.rs (weight/biweight 16/8/4/2 AVX2/SSE2/scalar; 32-bit lanes to match C full domain). oracle_simd_h264weight 14 tests + gcc C oracle 718k cases SHA256 identical; crate exit 0."
+   "notes": " wave-337 (Ling): h264weight.rs (weight/biweight 16/8/4/2 AVX2/SSE2/scalar; 32-bit lanes to match C full domain). oracle_simd_h264weight 14 tests + gcc C oracle 718k cases SHA256 identical; crate exit 0. wave-337 (Ling): h264deblock.rs (18 kernels: deblock v/h luma/chroma/mbaff/intra + loop_filter_strength, SSE2/AVX2, scalar C oracle). oracle_simd_h264deblock 46 tests; crate exit 0."
   },
   {
    "c_file": "libavcodec/h264idct.c",
@@ -33965,7 +33965,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": "assembly kernel -> std::arch intrinsics"
+   "notes": "assembly kernel -> std::arch intrinsics wave-337 (Ling): h264deblock.rs (18 kernels: deblock v/h luma/chroma/mbaff/intra + loop_filter_strength, SSE2/AVX2, scalar C oracle). oracle_simd_h264deblock 46 tests; crate exit 0."
   },
   {
    "c_file": "libavcodec/x86/h264_deblock_10bit.asm",
