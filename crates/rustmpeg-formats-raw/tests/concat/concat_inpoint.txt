@@ -1,0 +1,4 @@
+ffconcat version 1.0
+file seg0.y4m
+inpoint 0.04
+duration 1

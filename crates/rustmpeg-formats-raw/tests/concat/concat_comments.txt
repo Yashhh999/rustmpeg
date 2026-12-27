@@ -1,0 +1,5 @@
+ffconcat version 1.0
+# a comment
+
+file seg0.y4m
+duration 1

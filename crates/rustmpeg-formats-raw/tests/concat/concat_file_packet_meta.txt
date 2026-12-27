@@ -1,0 +1,5 @@
+ffconcat version 1.0
+file seg0.y4m
+file_packet_meta key1 value1
+file_packet_meta key2 value2
+duration 1

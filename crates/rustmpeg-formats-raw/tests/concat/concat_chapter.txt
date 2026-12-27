@@ -1,0 +1,5 @@
+ffconcat version 1.0
+chapter 0 0 1
+chapter 1 1 2
+file seg0.y4m
+duration 2

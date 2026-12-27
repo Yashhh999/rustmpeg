@@ -1,0 +1,6 @@
+ffconcat version 1.0
+file seg0.y4m
+inpoint 0
+outpoint 0.04
+file seg1.y4m
+duration 1

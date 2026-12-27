@@ -1,0 +1,5 @@
+ffconcat version 1.0
+file seg0.y4m
+duration 1
+file seg1.y4m
+duration 2

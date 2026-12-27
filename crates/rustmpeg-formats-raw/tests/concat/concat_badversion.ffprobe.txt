@@ -1,0 +1,3 @@
+[stderr]
+concat_badversion/concat.txt: Invalid data found when processing input
+[rc=1]
