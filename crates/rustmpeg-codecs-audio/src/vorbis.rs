@@ -2033,7 +2033,10 @@ fn vector_fmul_window(
 // Xiph header splitting (libavcodec/xiph.c)
 // ---------------------------------------------------------------------------
 
-fn split_xiph_headers(extradata: &[u8]) -> Result<[&[u8]; 3], i32> {
+/// `avpriv_split_xiph_headers()` (`libavcodec/xiph.c`) with
+/// `first_header_size = 30` (the Vorbis identification header size), as used
+/// by the Vorbis decoder and the Vorbis parser (`vorbis_parser.c`).
+pub(crate) fn split_xiph_headers(extradata: &[u8]) -> Result<[&[u8]; 3], i32> {
     let size = extradata.len();
     if size >= 6 && u16::from_be_bytes([extradata[0], extradata[1]]) == 30 {
         let mut overall_len = 6usize;
