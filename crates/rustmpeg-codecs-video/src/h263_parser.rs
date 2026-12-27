@@ -36,6 +36,14 @@
 //!
 //! * `pc->state` is `uint32_t`; `state = (state << 8) | buf[i]` discards
 //!   the high byte (Rust `u32 << 8` wraps identically).
+//! * The initial `state` is 0, so the three virtual bytes before the
+//!   buffer start are zeros: a stream that *begins* with `0x80` (or any
+//!   `0x80..=0x83` byte) triggers a PSC at `i = 1` (the leading `00 00`
+//!   come from the zeroed state, not from explicit bytes). A brute-force
+//!   scanner that requires two explicit `00` bytes is therefore NOT
+//!   equivalent — it must zero-pad the buffer start. After a frame end
+//!   (`state = u32::MAX`) the opposite holds: the `0xFF` prefix prevents
+//!   any match until four fresh bytes have been shifted in.
 //! * `state >> (32 - 22) == 0x20` is a *logical* shift (u32); the C
 //!   comparison promotes the shifted value to `int` but the value range
 //!   (0..=0x3FFFFF) makes that moot.

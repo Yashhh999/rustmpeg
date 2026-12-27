@@ -82,7 +82,16 @@
     clippy::doc_markdown,
     clippy::many_single_char_names,
     clippy::unreadable_literal,
-    clippy::missing_panics_doc
+    clippy::missing_panics_doc,
+    clippy::type_complexity, // the C function-pointer fields
+    clippy::too_many_lines,  // rv30_loop_filter is a literal port of a long C fn
+    clippy::explicit_counter_loop, // C `for(mb_x=...; mb_x++; mb_pos++)`
+    clippy::needless_late_init,    // C declarations at the top of the block
+    clippy::if_not_else,           // C `if (pict_type != B) ... else ...`
+    clippy::must_use_candidate,    // C functions have no must_use
+    clippy::assigning_clones,      // C `dst = src` assignment
+    clippy::borrow_as_ptr,         // std::ptr::eq on slice vs array
+    non_upper_case_globals // RV34_MB_* mirror the C enum spelling
 )]
 
 use crate::mathtables::FF_CROP_TAB;
@@ -99,7 +108,7 @@ use rustmpeg_util::char::{av_clip, av_log2};
 use rustmpeg_util::error::{averror, AVERROR_INVALIDDATA};
 use rustmpeg_util::frame::picture_type;
 use rustmpeg_util::log::{av_log, AV_LOG_ERROR, AV_LOG_WARNING};
-use rustmpeg_util::{AVERROR_EOF, AVBuffer, AVFrame, AVMEDIA_TYPE_VIDEO};
+use rustmpeg_util::{AVERROR_EOF, AVFrame, AVMEDIA_TYPE_VIDEO};
 use rustmpeg_util::AVPacket;
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -401,7 +410,8 @@ pub fn ff_rv34_get_start_offset(gb: &mut GetBitContext, mb_size: i32) -> i32 {
 //
 // `w`/`h` start at `s.width`/`s.height` exactly like the C locals; both
 // are always overwritten below (the initialiser is dead upstream too).
-#[allow(unused_assignments)]
+// `mb_size`/`rpr` are late-bound like the C declarations.
+#[allow(unused_assignments, clippy::needless_late_init)]
 pub fn rv30_parse_slice_header(
     r: &mut RV34DecContext,
     gb: &mut GetBitContext,
@@ -597,6 +607,10 @@ pub fn rv30_weak_loop_filter(buf: &mut [u8], pos: usize, step: isize, stride: is
 /// Reproduces the upstream quirks exactly, including the horizontal-chroma
 /// pass testing the **full** `cbp_chroma[mb_pos]` byte (not the nibble)
 /// for the first branch.
+//
+// `mb_pos` is a manual loop counter exactly like the C
+// `for(mb_x = 0; mb_x < s->mb_width; mb_x++, mb_pos++)`.
+#[allow(clippy::explicit_counter_loop)]
 pub fn rv30_loop_filter(r: &mut RV34DecContext, row: i32) {
     let mb_stride = r.s.mb_stride;
     let mb_width = r.s.mb_width;
@@ -947,7 +961,7 @@ impl Decoder for Rv30Decoder {
         avctx.codec_id = AV_CODEC_ID_RV30;
         avctx.coded_width = par.width;
         avctx.coded_height = par.height;
-        avctx.extradata = par.extradata.clone();
+        avctx.extradata.clone_from(&par.extradata);
         avctx.extradata_size = par.extradata.len() as i32;
         let avctx_rc = Rc::new(RefCell::new(avctx));
         let s = MpegEncContext::new(avctx_rc);
@@ -1016,6 +1030,7 @@ impl Decoder for Rv30Decoder {
 mod tests {
     use super::*;
     use rustmpeg_codec_core::avcodec::avcodec_alloc_context3;
+    use rustmpeg_util::AVBuffer;
 
     /// Build a minimal AVCodecContext with the given extradata.
     fn avctx_with(extradata: &[u8], w: i32, h: i32) -> AVCodecContext {
@@ -1477,6 +1492,7 @@ mod tests {
     }
 
     /// Build a 1-row picture with the given plane bytes and per-MB tables.
+    #[allow(clippy::too_many_arguments, clippy::field_reassign_with_default)]
     fn loop_filter_ctx(
         mb_w: i32,
         mb_h: i32,

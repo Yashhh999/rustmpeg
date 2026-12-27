@@ -113,6 +113,14 @@
 //! * **`pred4x4_horizontal_up` upstream typo.** `(l2 + 2*l3 + l3 + 2) >> 2`
 //!   (the second `l3` should be `l4`).  Reproduced bit-for-bit (==
 //!   `(l2 + 3*l3 + 2) >> 2`).
+//! * **`pred8x16_vertical_add` / `pred8x16_horizontal_add` index the second
+//!   half of the sub-blocks with `block_offset[i + 4]`** (i = 4..8), i.e.
+//!   they read byte-offsets **8..11**, NOT 4..7.  (`pred8x8_add` /
+//!   `pred16x16_add` use `block_offset[i]`.)  The port matches the C exactly;
+//!   the caller must supply a `block_offset` of at least 12 entries for the
+//!   8x16 forms.  This differs from `rustmpeg-simd::h264intrapred`'s 8-bit
+//!   scalar reference, which simplified it to `block_offset[i]` — the C is
+//!   authoritative here.
 //! * **`pred8x8l_*` double filtering.** The boundary pixels are first
 //!   low-pass filtered (`PREDICT_8x8_LOAD_TOP` / `_LEFT`, including the
 //!   `has_topleft` / `has_topright` edge replication) and *then* the
@@ -746,6 +754,8 @@ macro_rules! impl_depth_module {
         ) {
             let stride = _stride >> $shift;
             let base = src as isize;
+            // src0/src1/src2 are *absolute* pixel indices (C `const pixel *`),
+            // so they are read with `rd(buf, 0, 1, idx, 0)` == `buf[idx]`.
             let src0 = base + 7 - stride;
             let mut src1 = base + 8 * stride - 1;
             let mut src2 = src1 - 2 * stride;

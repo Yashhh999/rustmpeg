@@ -2127,7 +2127,7 @@ pub fn ff_mpv_frame_start(s: &mut MpegEncContext, avctx: Rc<RefCell<AVCodecConte
             AV_LOG_ERROR,
             "Attempt to start a frame outside SETUP state\n",
         );
-        return rustmpeg_util::AVERROR_BUG;
+        return AVERROR_BUG;
     }
 
     ff_mpv_unref_picture(&mut s.cur_pic);
@@ -5817,7 +5817,7 @@ mod tests {
     use super::*;
     use rustmpeg_codec_core::avcodec::{avcodec_alloc_context3, avcodec_open2, AVCodecHandle};
     use rustmpeg_codec_core::codec_id::{
-        AV_CODEC_ID_H263, AV_CODEC_ID_MPEG1VIDEO, AV_CODEC_ID_MPEG2VIDEO, AVMEDIA_TYPE_VIDEO,
+        AV_CODEC_ID_H263, AV_CODEC_ID_MPEG1VIDEO, AV_CODEC_ID_MPEG2VIDEO,
     };
     use rustmpeg_codec_core::codec_par::AVCodecParameters;
     use rustmpeg_codec_core::mpegutils::{

@@ -94,8 +94,8 @@
 //! * `ff_h264_pred_init` asserts `bit_depth <= 8` for the 8-bit entry point and
 //!   `bit_depth in {9,10,12,14}` for the high-bit-depth one, matching the C
 //!   `av_assert0(bit_depth<=8)` / `switch (bit_depth)`.
-//! * The `pred8x8l_*` kernels require `topright.len() >= 4` pixels only for
-//!   the `pred4x4` modes that read it; the rest ignore the slice.
+//! * Only the `pred4x4` kernels that read `topright` require
+//!   `topright.len() >= 4` pixels; every other kernel ignores the slice.
 
 #![allow(
     clippy::cast_possible_truncation,

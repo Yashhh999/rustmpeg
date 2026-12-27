@@ -39,14 +39,28 @@
 //! * AVOption setters (`drc_scale`, `heavy_compr`, `target_level`,
 //!   `cons_noisegen`, `downmix`, `dmix_mode`, `ltrt_*`, `loro_*`) are plain
 //!   public fields on the decoder.
-//! * x86/SIMD DSP and tx codelet overrides are not ported; the C reference
-//!   kernels are bit-exact with them for all inputs.
+//! * x86/SIMD DSP and tx codelet overrides are not ported. **The ffmpeg 9.1
+//!   x86 SIMD float MDCT is NOT bit-exact with the C reference path** (ULP-level
+//!   differences; verified by building release/9.1 with `--disable-asm` and
+//!   diffing against the CLI). The oracle fixtures therefore use
+//!   `ffmpeg -cpuflags 0` to force the C path this port targets.
 //! * `ff_side_data_update_matrix_encoding` is reproduced by adding an
 //!   `AV_FRAME_SIDE_DATA_MATRIXENCODING` entry (the util crate has no helper);
 //!   `av_downmix_info_update_side_data` is reused.
 //!
 //! # Traps
 //!
+//! * `ac3_bit_alloc_calc_bap`: the C `(FFMAX(x,0) & 0x1FE0) + floor` must be
+//!   parenthesized — Rust `+` binds tighter than `&`, so
+//!   `.max(0) & 0x1fe0 + floor` silently means `.max(0) & (0x1fe0 + floor)`.
+//! * `EAC3_VQ_OFFSETS` is indexed by hebap and must hold the *start* row of
+//!   each VQ codebook (`[0,0,4,12,28,60,188,444]`), not the cumulative ends.
+//! * `ff_eac3_apply_spectral_extension`: C initializes
+//!   `uint8_t wrapflag[SPX_MAX_BANDS]={1,0,}` — band 0 always gets the notch
+//!   filter.
+//! * `eac3_parse_header_bsi` additional-bitstream-info: C does an extra `i++`
+//!   inside the loop body when `eac3_extension_type_a` is set (skips one 8-bit
+//!   chunk).
 //! * `decode_exponents` rejects `expacc >= 125` and `prevexp > 24U`
 //!   (unsigned compare: negative `prevexp` also errors) with
 //!   `AVERROR_INVALIDDATA`.

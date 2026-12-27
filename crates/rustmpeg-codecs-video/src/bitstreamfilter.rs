@@ -124,6 +124,19 @@
 //!   (`AV_CLASS_STATE_INITIALIZED`) and rejects a pad pair with no common
 //!   codec id; the link's `current_pts` is zero at creation (C `av_mallocz`)
 //!   and only becomes `AV_NOPTS_VALUE` in `ff_bsf_config_links`.
+//! * `ff_bsf_inlink_acknowledge_status` returns the *status value* when
+//!   `status_out` is already set (C `return *rstatus = li->status_out;`),
+//!   not 0 — only the "newly acknowledged" path returns 1.
+//! * `bsf_opt_parse`'s `av_opt_next` shorthand iteration returns the NULL
+//!   terminator once before wrapping to the first option; the wrap is
+//!   modelled with an explicit `o_state: Option<usize>`.
+//! * `ff_bsf_graph_update_heap` must bind `li.borrow().age_index` to a local
+//!   before calling the bubble passes: a `li.borrow()` used as a call
+//!   argument keeps the shared borrow alive across the call and the callee's
+//!   `borrow_mut()` panics.
+//! * `ff_bsf_inlink_request_packet` asserts `status_in == 0 && status_out == 0`
+//!   (C `av_assert1`); calling it on a link whose EOF already propagated is a
+//!   programming error, not a no-op.
 
 #![allow(
     clippy::cast_possible_truncation,

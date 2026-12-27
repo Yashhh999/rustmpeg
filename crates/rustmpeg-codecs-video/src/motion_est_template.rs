@@ -128,7 +128,7 @@ fn ffmin(a: i32, b: i32) -> i32 {
 
 #[inline]
 fn ffabs(a: i32) -> i32 {
-    a.abs()
+    a.wrapping_abs()
 }
 
 /// `COPY3_IF_LT(a, b, c, d, e, f)`: if `a > b` then `a=b, c=d, e=f`.
@@ -1865,17 +1865,11 @@ fn sab_check_mv(
         let mut d = cmp(s, ax, ay, 0, 0, size, h, ref_index, src_index, cmpf, chroma_cmpf, flags);
         ds.map[index] = key;
         ds.score_map[index] = d;
-        if std::env::var_os("ME_DEBUG").is_some() {
-            eprintln!("  SAB_CHECK_MV ax={ax} ay={ay} idx={index} sad={d}");
-        }
         d = d.wrapping_add(
             (ds.pen(ax.wrapping_shl(ds.shift as u32) - ds.pred_x)
                 + ds.pen(ay.wrapping_shl(ds.shift as u32) - ds.pred_y))
                 * penalty_factor,
         );
-        if std::env::var_os("ME_DEBUG").is_some() {
-            eprintln!("  SAB_CHECK_MV ax={ax} ay={ay} idx={index} d={d} worst={}", minima[minima_count - 1].height);
-        }
         if d < minima[minima_count - 1].height {
             let mut j = 0;
             while d >= minima[j].height {
@@ -2430,4 +2424,148 @@ pub fn epzs_motion_search2(
     *mx_ptr = best[0];
     *my_ptr = best[1];
     dmin
+}
+
+// ---------------------------------------------------------------------------
+// Unit tests for the pure helpers (no MPVEncContext needed).
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ffmax_ffmin_ffabs() {
+        assert_eq!(ffmax(3, 5), 5);
+        assert_eq!(ffmax(-3, -5), -3);
+        assert_eq!(ffmin(3, 5), 3);
+        assert_eq!(ffmin(-3, -5), -5);
+        assert_eq!(ffabs(-7), 7);
+        assert_eq!(ffabs(0), 0);
+        // C FFABS(INT_MIN) is UB; wrapping_abs mirrors the two's-complement result.
+        assert_eq!(ffabs(i32::MIN), i32::MIN);
+    }
+
+    #[test]
+    fn copy3_if_lt_semantics() {
+        // if dmin > d then dmin=d, best=(x,y)
+        let mut dmin = 10;
+        let mut best = [0, 0];
+        copy3_if_lt(&mut dmin, 5, &mut best, 3, 4);
+        assert_eq!(dmin, 5);
+        assert_eq!(best, [3, 4]);
+        // not less: unchanged
+        copy3_if_lt(&mut dmin, 7, &mut best, 9, 9);
+        assert_eq!(dmin, 5);
+        assert_eq!(best, [3, 4]);
+        // equal: unchanged (strict <)
+        copy3_if_lt(&mut dmin, 5, &mut best, 1, 1);
+        assert_eq!(dmin, 5);
+        assert_eq!(best, [3, 4]);
+    }
+
+    #[test]
+    fn update_map_generation_wraps() {
+        let mut c = MotionEstContext::default();
+        c.map = vec![0; ME_MAP_SIZE];
+        c.map_generation = 0;
+        let g = update_map_generation(&mut c);
+        assert_eq!(g, 1u32 << (ME_MAP_MV_BITS * 2));
+        assert_eq!(c.map_generation, g);
+        // force wrap: map_generation + (1<<22) == 0 (mod 2^32) -> reset
+        c.map_generation = 0xFFC0_0000;
+        c.map[0] = 0xDEAD_BEEF;
+        let g2 = update_map_generation(&mut c);
+        assert_eq!(g2, 1u32 << (ME_MAP_MV_BITS * 2));
+        assert_eq!(c.map[0], 0, "map must be cleared on wrap");
+    }
+
+    #[test]
+    fn minima_sort_is_stable() {
+        let mut v = vec![
+            Minima { height: 5, x: 0, y: 0, checked: false },
+            Minima { height: 3, x: 1, y: 1, checked: false },
+            Minima { height: 5, x: 2, y: 2, checked: false },
+            Minima { height: 1, x: 3, y: 3, checked: false },
+        ];
+        v.sort_by(minima_cmp);
+        assert_eq!(v[0].height, 1);
+        assert_eq!(v[1].height, 3);
+        assert_eq!(v[2].height, 5);
+        assert_eq!(v[3].height, 5);
+        // stable: the two height-5 entries keep their input order
+        assert_eq!(v[2].x, 0);
+        assert_eq!(v[3].x, 2);
+    }
+
+    #[test]
+    fn compact_block_rows() {
+        let src: Vec<u8> = (0..64u8).collect();
+        let mut dst = [0u8; 16];
+        // 2 rows x 4 wide, stride 8, offset 4
+        compact_block(&mut dst, &src, 4, 8, 4, 2);
+        assert_eq!(&dst[0..4], &src[4..8]);
+        assert_eq!(&dst[4..8], &src[12..16]);
+        assert_eq!(&dst[8..16], &[0u8; 8]);
+    }
+
+    #[test]
+    fn compact_block_oob_zero_fills() {
+        let src = vec![1u8; 8];
+        let mut dst = [0u8; 8];
+        // offset past the end -> zero fill
+        compact_block(&mut dst, &src, 100, 4, 4, 2);
+        assert_eq!(dst, [0u8; 8]);
+        // negative offset: row 0 (o=-4) zero-fills, row 1 (o=0) copies
+        compact_block(&mut dst, &src, -4, 4, 4, 2);
+        assert_eq!(dst, [0, 0, 0, 0, 1, 1, 1, 1]);
+    }
+
+    #[test]
+    fn ensure_temp_and_maps() {
+        let mut c = MotionEstContext::default();
+        c.stride = 192;
+        c.uvstride = 96;
+        ensure_temp(&mut c);
+        assert!(c.temp.len() >= 32 * 192 + 32 * 96 + 512);
+        ensure_maps(&mut c);
+        assert_eq!(c.map.len(), ME_MAP_SIZE);
+        assert_eq!(c.score_map.len(), ME_MAP_SIZE);
+        // idempotent
+        let tl = c.temp.len();
+        ensure_temp(&mut c);
+        assert_eq!(c.temp.len(), tl);
+    }
+
+    #[test]
+    fn dia_state_pen_bias() {
+        // pen(idx) == mv_penalty[MAX_DMV + idx]
+        let mut c = MotionEstContext::default();
+        c.current_mv_penalty = (0..(2 * MAX_DMV + 1) as i32).collect();
+        let ds = DiaState::new(&mut c);
+        assert_eq!(ds.pen(0), MAX_DMV);
+        assert_eq!(ds.pen(5), MAX_DMV + 5);
+        assert_eq!(ds.pen(-5), MAX_DMV - 5);
+        assert_eq!(ds.shift, 1);
+    }
+
+    #[test]
+    fn constants_match_c() {
+        assert_eq!(ME_MAP_SIZE, 64);
+        assert_eq!(ME_MAP_SHIFT, 3);
+        assert_eq!(ME_MAP_MV_BITS, 11);
+        assert_eq!(MAX_MV, 4096);
+        assert_eq!(MAX_DMV, 8192);
+        assert_eq!(FLAG_QPEL, 1);
+        assert_eq!(FLAG_CHROMA, 2);
+        assert_eq!(FLAG_DIRECT, 4);
+        assert_eq!(AV_PICTURE_TYPE_B, 3);
+        assert_eq!(MV_TYPE_8X8, 1);
+        assert_eq!(FF_MPV_FLAG_MV0, 0x20);
+        assert_eq!(P_LEFT, 1);
+        assert_eq!(P_TOP, 2);
+        assert_eq!(P_TOPRIGHT, 3);
+        assert_eq!(P_MEDIAN, 4);
+        assert_eq!(P_MV1, 9);
+    }
 }

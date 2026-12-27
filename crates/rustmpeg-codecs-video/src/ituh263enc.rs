@@ -1160,6 +1160,12 @@ pub fn h263_encode_mb(
             pred_x = 0;
             pred_y = 0;
             ff_h263_pred_motion(&mut s.c, 0, 0, &mut pred_x, &mut pred_y);
+            if std::env::var_os("ITUH263_DEBUG").is_some() {
+                eprintln!(
+                    "DBG mb16 mv=({},{}) pred=({},{}) mvtype={} dq={} alt={} intra={}",
+                    motion_x, motion_y, pred_x, pred_y, s.c.mv_type, s.dquant, s.alt_inter_vlc, s.c.mb_intra
+                );
+            }
 
             if s.umvplus == 0 {
                 ff_h263_encode_motion_vector(s, motion_x - pred_x, motion_y - pred_y, 1);

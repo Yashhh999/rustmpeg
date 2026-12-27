@@ -137,6 +137,11 @@
     clippy::too_many_arguments,
     clippy::similar_names
 )]
+// Literal port: every C struct field / constant is kept for fidelity even
+// when the parser never reads it (e.g. the SEI metadata buffers, the
+// H264PredWeightTable weights, the HRD fields). They are part of the ported
+// surface, not dead code.
+#![allow(dead_code)]
 
 use std::sync::Arc;
 
@@ -152,7 +157,6 @@ use rustmpeg_codec_core::parser::{
     av_parser_init, ff_combine_frame, AVCodecParser, AVCodecParserContext, END_NOT_FOUND,
     PARSER_FLAG_COMPLETE_FRAMES, PARSER_FLAG_ONCE, ParseContext, ParserImpl, ParserRegistry,
 };
-use rustmpeg_util::char::av_log2;
 pub use rustmpeg_util::pixfmt::{
     AV_PIX_FMT_NONE, AV_PIX_FMT_YUV420P, AV_PIX_FMT_YUV422P, AV_PIX_FMT_YUV444P,
 };
@@ -2827,7 +2831,7 @@ fn decode_extradata_ps_mp4(
     err_recognition: i32,
     avctx: &AVCodecContext,
 ) -> i32 {
-    let mut ret = decode_extradata_ps(buf, buf_size, ps, 1, avctx);
+    let ret = decode_extradata_ps(buf, buf_size, ps, 1, avctx);
     if ret < 0 && (err_recognition as i64) & AV_EF_EXPLODE != 0 {
         return ret;
     }
@@ -3729,7 +3733,7 @@ fn parse_nal_units(
     let mut got_reset: i32 = 0;
     let q264 = buf_size >= 4 && buf[..4] == *b"Q264";
     let mut field_poc: [i32; 2] = [0; 2];
-    let mut ret: i32;
+    let ret: i32;
 
     // set some sane default values
     s.pict_type = AV_PICTURE_TYPE_I;

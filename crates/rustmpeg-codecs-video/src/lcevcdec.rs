@@ -902,7 +902,7 @@ fn plane_first_sample(frame: &AVFrame, i: usize) -> *mut u8 {
 }
 
 /// `alloc_base_frame()` (lcevcdec.c).
-fn alloc_base_frame(
+pub fn alloc_base_frame(
     lcevc: &mut FFLCEVCContext,
     frame: &AVFrame,
     desc: &mut LCEVC_PictureDesc,
@@ -963,7 +963,7 @@ fn alloc_base_frame(
 }
 
 /// `alloc_enhanced_frame()` (lcevcdec.c).
-fn alloc_enhanced_frame(
+pub fn alloc_enhanced_frame(
     lcevc: &mut FFLCEVCContext,
     frame_ctx: &FFLCEVCFrame,
     picture: &mut LCEVC_PictureHandle,
@@ -1008,7 +1008,7 @@ fn alloc_enhanced_frame(
 // ---------------------------------------------------------------------------
 
 /// `lcevc_flush_pictures()` (lcevcdec.c).
-fn lcevc_flush_pictures(lcevc: &mut FFLCEVCContext) -> i32 {
+pub fn lcevc_flush_pictures(lcevc: &mut FFLCEVCContext) -> i32 {
     loop {
         let picture = {
             let decoder = lcevc.decoder.as_mut().expect("decoder");
@@ -1067,7 +1067,7 @@ pub fn ff_lcevc_flush(lcevc: &mut FFLCEVCContext) {
 ///
 /// Returns 1 for the passthrough / no-side-data / unknown-format cases, 0 on
 /// success, negative on error.
-fn lcevc_send_frame(
+pub fn lcevc_send_frame(
     lcevc: &mut FFLCEVCContext,
     frame_ctx: &FFLCEVCFrame,
     input: &AVFrame,
@@ -1169,7 +1169,7 @@ fn lcevc_send_frame(
 }
 
 /// `generate_output()` (lcevcdec.c).
-fn generate_output(
+pub fn generate_output(
     lcevc: &mut FFLCEVCContext,
     frame_ctx: &mut FFLCEVCFrame,
     out: &mut AVFrame,
@@ -1259,7 +1259,7 @@ fn generate_output(
 }
 
 /// `lcevc_receive_frame()` (lcevcdec.c).
-fn lcevc_receive_frame(
+pub fn lcevc_receive_frame(
     lcevc: &mut FFLCEVCContext,
     frame_ctx: &mut FFLCEVCFrame,
     out: &mut AVFrame,
@@ -1439,7 +1439,7 @@ pub fn get_log_level(level: i32) -> i32 {
 }
 
 /// `lcevc_init()` (lcevcdec.c).
-fn lcevc_init(lcevc: &mut FFLCEVCContext) -> i32 {
+pub fn lcevc_init(lcevc: &mut FFLCEVCContext) -> i32 {
     let event: i32 = LCEVC_Log;
 
     lcevc.initialized = FF_LCEVCDEC_FAIL;
@@ -1671,14 +1671,15 @@ pub fn ff_lcevc_parse_frame(
 /// The C keeps the units array (only `nb_units` is reset); the Rust
 /// `cbs_lcevc` read path iterates the whole `units` Vec, so the Vec is
 /// cleared to keep `units.len() == nb_units` (the stale entries would
-/// otherwise be re-decomposed).
+/// otherwise be re-decomposed on the next read).
 fn ff_cbs_fragment_reset_lcevc(frag: &mut CodedBitstreamFragment) {
-    for unit in frag.units.iter_mut().take(frag.nb_units.max(0) as usize) {
+    for unit in frag.units.iter_mut() {
         unit.content = None;
         unit.data.clear();
         unit.data_size = 0;
         unit.data_bit_padding = 0;
     }
+    frag.units.clear();
     frag.nb_units = 0;
     frag.data.clear();
     frag.data_size = 0;

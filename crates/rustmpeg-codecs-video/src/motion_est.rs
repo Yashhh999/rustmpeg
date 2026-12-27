@@ -454,7 +454,7 @@ pub fn cmp_direct_inline(
     subx: i32,
     suby: i32,
     _size: i32,
-    h: i32,
+    _h: i32,
     ref_index: i32,
     src_index: i32,
     cmp_func: MeCmpFunc,
@@ -1122,8 +1122,8 @@ pub fn h263_mv4_search(s: &mut MPVEncContext, mx: i32, my: i32, shift: i32) -> i
     for block in 0..4 {
         let mut mx4 = 0i32;
         let mut my4 = 0i32;
-        let mut pred_x4 = 0i32;
-        let mut pred_y4 = 0i32;
+        let pred_x4;
+        let pred_y4;
         let mut dmin4;
         const OFF: [i32; 4] = [2, 1, 1, -1];
         let mot_stride = s.c.b8_stride;
@@ -1194,7 +1194,8 @@ pub fn h263_mv4_search(s: &mut MPVEncContext, mx: i32, my: i32, shift: i32) -> i
             }
         }
 
-        dmin4 = epzs_motion_search2(s, &mut mx4, &mut my4, &mut p, block, block, &s.p_mv_table, (1 << 16) >> shift, 1);
+        let pmv = s.p_mv_table.clone();
+        dmin4 = epzs_motion_search2(s, &mut mx4, &mut my4, &mut p, block, block, &pmv, (1 << 16) >> shift, 1);
 
         let sub = s.me.sub_motion_search.unwrap();
         dmin4 = sub(s, &mut mx4, &mut my4, dmin4, block, block, size, h);
@@ -1261,8 +1262,9 @@ pub fn h263_mv4_search(s: &mut MPVEncContext, mx: i32, my: i32, shift: i32) -> i
         let n1 = s.new_pic.plane(1)[(s.c.mb_x * 8 + s.c.mb_y * 8 * s.c.uvlinesize as i32) as usize..].to_vec();
         let n2 = s.new_pic.plane(2)[(s.c.mb_x * 8 + s.c.mb_y * 8 * s.c.uvlinesize as i32) as usize..].to_vec();
         let cmp1 = s.me.mb_cmp[1].unwrap();
-        dmin_sum += cmp1(Some(s), &n1, &scratchpad, s.c.uvlinesize, 8);
-        dmin_sum += cmp1(Some(s), &n2, &scratchpad[8..], s.c.uvlinesize, 8);
+        let uvl = s.c.uvlinesize;
+        dmin_sum += cmp1(Some(s), &n1, &scratchpad, uvl, 8);
+        dmin_sum += cmp1(Some(s), &n2, &scratchpad[8..], uvl, 8);
     }
 
     s.me.pred_x = mx;
@@ -1483,8 +1485,8 @@ pub fn ff_estimate_p_frame_motion(s: &mut MPVEncContext, mb_x: i32, mb_y: i32) {
     if s.me.motion_est != FF_ME_ZERO {
         let mot_stride = s.c.b8_stride;
         let mot_xy = s.c.block_index[0];
-        let mut p_left = cur_mv(s, mot_xy as isize - 1);
-        let mut p_left = [p_left[0] as i32, p_left[1] as i32];
+        let p_left_raw = cur_mv(s, mot_xy as isize - 1);
+        let mut p_left = [p_left_raw[0] as i32, p_left_raw[1] as i32];
         if p_left[0] > s.me.xmax << shift {
             p_left[0] = s.me.xmax << shift;
         }
@@ -1654,7 +1656,7 @@ pub fn ff_pre_estimate_p_frame_motion(s: &mut MPVEncContext, mb_x: i32, mb_y: i3
     let mut mx = 0i32;
     let mut my = 0i32;
     let mut p = [[0i32; 2]; 10];
-    let mut dmin;
+    let dmin;
 
     init_ref(&mut s.me, [0; 3], [0; 3], [0; 3], 16 * mb_x, 16 * mb_y, 0);
 
@@ -1664,7 +1666,7 @@ pub fn ff_pre_estimate_p_frame_motion(s: &mut MPVEncContext, mb_x: i32, mb_y: i3
     get_limits(s, 16 * mb_x, 16 * mb_y, false);
     s.me.skip = 0;
 
-    let mut p_left = [
+    let p_left = [
         ffmax(s.p_mv_table[(xy + 1) as usize][0] as i32, s.me.xmin * (1 << shift)),
         s.p_mv_table[(xy + 1) as usize][1] as i32,
     ];
@@ -1915,7 +1917,7 @@ pub fn bidir_refine(s: &mut MPVEncContext, mb_x: i32, mb_y: i32) -> i32 {
     map[(hashidx & 255) as usize] = 1;
 
     let mut fbmin = check_bidir_mv(s, motion_fx, motion_fy, motion_bx, motion_by, pred_fx, pred_fy, pred_bx, pred_by, 0, 16);
-    let mut end = true;
+    let mut end;
 
     if s.me.avctx_bidir_refine != 0 {
         let limit = LIMITTAB[s.me.avctx_bidir_refine as usize];
@@ -2152,13 +2154,13 @@ pub fn direct_search(s: &mut MPVEncContext, mb_x: i32, mb_y: i32) -> i32 {
 
 /// `ff_estimate_b_frame_motion` (motion_est.c).
 pub fn ff_estimate_b_frame_motion(s: &mut MPVEncContext, mb_x: i32, mb_y: i32) {
-    let mut fmin;
-    let mut bmin;
-    let mut dmin;
-    let mut fbmin;
-    let mut bimin;
-    let mut fimin;
-    let mut typ = 0u32;
+    let fmin;
+    let bmin;
+    let dmin;
+    let fbmin;
+    let bimin;
+    let fimin;
+    let mut typ;
     let xy = mb_y * s.c.mb_stride + mb_x;
 
     init_ref(&mut s.me, [0; 3], [0; 3], [0; 3], 16 * mb_x, 16 * mb_y, 2);
@@ -2796,7 +2798,7 @@ pub fn qpel_motion_search(
                     let t2 = nx as i64 * nx as i64 * (tr + tl - 2 * t) as i64 + 4 * nx as i64 * (tr - tl) as i64 + 32 * t as i64;
                     let c2 = nx as i64 * nx as i64 * (r + l - 2 * cc) as i64 + 4 * nx as i64 * (r - l) as i64 + 32 * cc as i64;
                     let b2 = nx as i64 * nx as i64 * (br + bl - 2 * b) as i64 + 4 * nx as i64 * (br - bl) as i64 + 32 * b as i64;
-                    let mut score = (((ny as i64 * ny as i64 * (b2 + t2 - 2 * c2) + 4 * ny as i64 * (b2 - t2) + 32 * c2 + 512) >> 10) as i32);
+                    let mut score = ((ny as i64 * ny as i64 * (b2 + t2 - 2 * c2) + 4 * ny as i64 * (b2 - t2) + 32 * c2 + 512) >> 10) as i32;
                     if (nx & 3) == 0 && (ny & 3) == 0 {
                         continue;
                     }
