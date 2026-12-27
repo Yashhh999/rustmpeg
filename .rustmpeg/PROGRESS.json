@@ -9251,7 +9251,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-338 (Ling): mpeg4video_parser.rs (mpeg4_find_frame_end/decode_header/parse, full VOL/VOP header state machine). oracle_video_mpeg4video_parser 14 tests + 10 unit tests + 8 fixtures; crate exit 0."
   },
   {
    "c_file": "libavcodec/mpeg4videodec.c",
@@ -27944,7 +27944,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-338 (Ling): hwcontext_vdpau.rs (VDPAU API, 12 functions, mock backend). oracle_util_hwcontext_vdpau 55 tests + 3 unit tests; crate exit 0."
   },
   {
    "c_file": "libavutil/hwcontext_videotoolbox.c",
