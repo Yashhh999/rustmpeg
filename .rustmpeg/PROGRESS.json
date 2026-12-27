@@ -1385,7 +1385,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-338 (Ling): ac3dec_data.rs (8 compile-time + 4 runtime tables, symmetric_dequant, ff_ac3_init_static). oracle_video_ac3dec_data 7 tests + 3 unit tests + gcc KAT; crate exit 0."
   },
   {
    "c_file": "libavcodec/ac3dec_fixed.c",
