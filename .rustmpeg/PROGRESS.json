@@ -4148,7 +4148,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": " wave-337 (Ling): dca_lbr.rs/dca_xll.rs/dca_ext_tables.rs (DTS Express + DTS-HD MA, integrated into DcaDecoder). oracle_audio27 13 tests + 845 crate tests; crate exit 0."
+   "notes": " wave-337 (Ling): dca_lbr.rs/dca_xll.rs/dca_ext_tables.rs (DTS Express + DTS-HD MA, integrated into DcaDecoder). oracle_audio27 13 tests + 845 crate tests; crate exit 0. wave-338 (Ling): dca_xll.rs (DTS-HD MA XLL decoder, 2693 lines, self-contained DCA tables/DSP). oracle_video_dca_xll 7 tests + 11 unit tests + FATE xll_51_24_48_768 sample-exact; crate exit 0."
   },
   {
    "c_file": "libavcodec/dcaadpcm.c",
@@ -9512,7 +9512,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-338 (Ling): mpegvideo_unquantize.rs (ff_init_scantable, 6 dequantizers, ff_mpv_unquantize_init). oracle_video_mpegvideo_unquantize 10 tests + 420 C-oracle cases + 3 real bitstreams; crate exit 0."
   },
   {
    "c_file": "libavcodec/mpegvideodata.c",
