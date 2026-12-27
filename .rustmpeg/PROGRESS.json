@@ -14093,7 +14093,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-338 (Ling): vp9mvs.rs (find_ref_mvs/read_mv_component/ff_vp9_fill_mv, MV_REF_BLK_OFF, MV trees, VpxRac trait). oracle_video_vp9mvs 4 tests + 4 unit tests + 360-case gcc C oracle; crate exit 0."
   },
   {
    "c_file": "libavcodec/vp9prob.c",
@@ -22265,7 +22265,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-338 (Ling): avs.rs (AvsDemuxer + inlined ff_voc_get_packet). oracle_raw_avs 2 tests + 22 unit tests + 22 fixtures; crate exit 0."
   },
   {
    "c_file": "libavformat/avs2dec.c",
