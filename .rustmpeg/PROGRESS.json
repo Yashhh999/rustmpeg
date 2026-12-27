@@ -1401,9 +1401,9 @@
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
    "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": " wave-338 (Ling): ac3dec_float.rs (AC-3 float decoder, 215KB). oracle_video_ac3dec_float tests + lib unit tests; crate exit 0."
   },
   {
    "c_file": "libavcodec/ac3dsp.c",
