@@ -64,6 +64,27 @@
 //!   picture origin.  Callers must therefore pass a slice whose index 0 is
 //!   the C table origin and ensure `ref_mv_xy >= 1` on the pre-pass path
 //!   (or supply the border), matching upstream's allocation.
+//! * `MpegEncContext::{pp_time,pb_time}` are `u16` in this crate (C `uint16_t`
+//!   promoted to `int`); they are cast to `i32` before the direct-mode
+//!   `(time_pb - time_pp) / time_pp` arithmetic.
+//! * The C diamond searches share `c->map` / `c->score_map` through pointers
+//!   across the nested `epzs -> diamond_search` and `umh -> hex_search`
+//!   calls.  The port's `DiaState` owns clones, so the outer search stores
+//!   its clone back into `s.me` *before* the nested call and lets the inner
+//!   search's store-back be final (otherwise the inner updates are lost).
+//! * `full_search` returns the *last evaluated* clipped-check score, not the
+//!   minimum: the C `CHECK_MV` macro reassigns the local `d = cmp(...)` on
+//!   every call.  The port mirrors this with the score-returning
+//!   [`DiaState::check_clipped_mv_score`].
+//! * `sab_diamond_search`'s `SAB_CHECK_MV` restarts the `i` loop from 0 on
+//!   every insertion - including the *fourth* neighbour `(x, y+1)`, whose
+//!   return value must not be dropped.
+//! * `ensure_temp` / `ensure_maps` lazily size the scratch `Vec`s (C uses
+//!   fixed arrays / a pre-allocated scratchpad); they are idempotent.
+//! * The block comparators are handed *compacted* blocks (stride = width)
+//!   rather than the real stride: every `me_cmp_func` only reads pixel
+//!   values through the stride, so compacting is value-preserving, and it
+//!   is what lets the comparator be called with `Some(s)` in safe Rust.
 
 use crate::mpegvideo_enc::{MeCmpFunc, MotionEstContext, MPVEncContext};
 
