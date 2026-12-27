@@ -190,14 +190,16 @@ fn ffio_read_size(io: &mut dyn AvioRead, buf: &mut [u8]) -> Result<(), i32> {
     }
 }
 
-/// `avpriv_set_pts_info` (avformat.c): keep the old time base when the
-/// reduction is invalid. The bits field is applied by the caller.
-fn set_pts_info(current: AVRational, num: i64, den: i64) -> AVRational {
+/// `avpriv_set_pts_info` (avformat.c): reduce the time base and apply it
+/// together with `pts_wrap_bits` only when the result is valid. 9.1 logs
+/// (but ignores) av_reduce's exactness flag and returns early without
+/// touching the stream when the reduced rational is non-positive.
+fn set_pts_info(num: i64, den: i64) -> Option<AVRational> {
     let (n, d, _exact) = av_reduce(num, den, i64::from(i32::MAX));
     if n > 0 && d > 0 {
-        AVRational::new(n, d)
+        Some(AVRational::new(n, d))
     } else {
-        current
+        None
     }
 }
 
@@ -229,15 +231,29 @@ impl ArgoCvgDemuxer {
     }
 
     /// `argo_cvg_read_checksum`: read the trailing checksum and rewind to the
-    /// payload start. A failing seek is the non-seekable case (checksum 0).
+    /// payload start.
+    ///
+    /// C checks `AVIO_SEEKABLE_NORMAL` first; the local `AvioRead` has no
+    /// seekable flag, so a failing seek is treated as the non-seekable case
+    /// (checksum 0). `avio_size()` is used to reproduce `avio_seek()`'s
+    /// forward-seek emulation, which the direct-seek `MemoryIo` does not
+    /// perform: a seek past EOF reads ahead and fails with `AVERROR_EOF`
+    /// while the target is within the short-seek window (buffered data +
+    /// `SHORT_SEEK_THRESHOLD`); beyond the window the protocol seek succeeds
+    /// (seeking past EOF is legal) and `ffio_read_size` reports
+    /// `AVERROR_INVALIDDATA`. The local IO starts empty, so the first fill
+    /// buffers `min(size, 32768)` bytes. With a real AVIOContext the probe
+    /// pass may have cached more of the file, widening the window; that
+    /// state is not modelled here.
     fn read_checksum(io: &mut dyn AvioRead, header: &ArgoCvgHeader) -> Result<u32, i32> {
-        // avio_seek() emulates a forward seek past the buffer by reading
-        // ahead; at end of file that fails with AVERROR_EOF. The local
-        // MemoryIo seeks directly, so reproduce the outcome here.
         let target = i64::from(header.size) + 4;
         let size = io.avio_size();
         if size >= 0 && target > size {
-            return Err(AVERROR_EOF);
+            let window = size.min(32768) + 32768;
+            if target <= window {
+                return Err(AVERROR_EOF);
+            }
+            return Err(AVERROR_INVALIDDATA);
         }
         if io.avio_seek(target, 0).is_err() {
             // Non-seekable source: checksum stays 0 (upstream checks
@@ -319,9 +335,12 @@ impl InputFormat for ArgoCvgDemuxer {
 
         self.num_blocks = (self.header.size - 8) / ARGO_CVG_BLOCK_ALIGN as u32;
 
-        let tb = set_pts_info(st.time_base, 1, i64::from(sample_rate));
-        st.time_base = tb;
-        st.pts_wrap_bits = 64;
+        // avpriv_set_pts_info(st, 64, 1, par->sample_rate): the time base
+        // and pts_wrap_bits are applied only when the reduction is valid.
+        if let Some(tb) = set_pts_info(1, i64::from(sample_rate)) {
+            st.time_base = tb;
+            st.pts_wrap_bits = 64;
+        }
 
         st.start_time = 0;
         // uint32_t multiplication in C: (num_blocks * 28) wraps before the
@@ -635,5 +654,112 @@ mod tests {
             u32::from_le_bytes(bytes[28..32].try_into().unwrap()),
             muxer.checksum() + 24
         );
+    }
+
+    /// Craft a file with an explicit (possibly bogus) size field; the
+    /// trailing checksum is a placeholder (never reached when read_checksum
+    /// fails).
+    fn craft_with_size(payload: &[u8], size: u32) -> Vec<u8> {
+        let mut out = Vec::new();
+        out.extend_from_slice(&size.to_le_bytes());
+        out.extend_from_slice(&0u32.to_le_bytes()); // loop
+        out.extend_from_slice(&1u32.to_le_bytes()); // reverb
+        out.extend_from_slice(payload);
+        out.extend_from_slice(&0u32.to_le_bytes());
+        out
+    }
+
+    /// `argo_cvg_read_checksum` through `read_header`: the normal read, the
+    /// `avio_seek` short-seek window (AVERROR_EOF) and the beyond-window
+    /// protocol seek (AVERROR_INVALIDDATA from ffio_read_size).
+    #[test]
+    fn read_checksum_short_seek_window() {
+        use rustmpeg_format_core::avio::MemoryIo;
+        use rustmpeg_format_core::context::AVFormatContext;
+
+        // 32 payload bytes = exactly 2 blocks, so the normal case reads the
+        // whole payload in one packet.
+        let payload: Vec<u8> = (0..32u16).map(|i| (i.wrapping_mul(3)) as u8).collect();
+        // craft_with_size builds header(12) + payload + checksum(4). The
+        // local IO starts empty, so the first fill buffers min(len, 32768)
+        // bytes and the short-seek window is that + SHORT_SEEK_THRESHOLD.
+        let file_len = 12 + payload.len() + 4;
+        let window = file_len.min(32768) + 32768;
+
+        // Past-EOF target inside the window -> AVERROR_EOF (read-ahead).
+        // size field 72 -> target 76 > file_len, well within the window.
+        let file = craft_with_size(&payload, 72);
+        let mut demux = ArgoCvgDemuxer::new();
+        let mut ctx = AVFormatContext::new("trunc.cvg");
+        let mut io = MemoryIo::from_slice(&file);
+        assert_eq!(
+            demux.read_header(&mut ctx, &mut io),
+            Err(AVERROR_EOF),
+            "past-EOF target inside the short-seek window"
+        );
+
+        // Boundary: target == window still reads ahead -> EOF.
+        // target = size + 4 == window -> size = window - 4.
+        let file = craft_with_size(&payload, (window - 4) as u32);
+        let mut demux = ArgoCvgDemuxer::new();
+        let mut ctx = AVFormatContext::new("bound.cvg");
+        let mut io = MemoryIo::from_slice(&file);
+        assert_eq!(
+            demux.read_header(&mut ctx, &mut io),
+            Err(AVERROR_EOF),
+            "window boundary"
+        );
+
+        // One past the window: the protocol seek succeeds (past EOF is
+        // legal) and the short ffio_read_size reports AVERROR_INVALIDDATA.
+        // target = window + 1 -> size = window - 3.
+        let file = craft_with_size(&payload, (window - 3) as u32);
+        let mut demux = ArgoCvgDemuxer::new();
+        let mut ctx = AVFormatContext::new("far.cvg");
+        let mut io = MemoryIo::from_slice(&file);
+        assert_eq!(
+            demux.read_header(&mut ctx, &mut io),
+            Err(AVERROR_INVALIDDATA),
+            "past-EOF target beyond the short-seek window"
+        );
+
+        // Normal file: checksum read, cursor rewound to the payload start.
+        let file = craft(&payload, 0, 1);
+        let mut demux = ArgoCvgDemuxer::new();
+        let mut ctx = AVFormatContext::new("ok.cvg");
+        let mut io = MemoryIo::from_slice(&file);
+        demux.read_header(&mut ctx, &mut io).unwrap();
+        assert_eq!(
+            AvioRead::avio_tell(&mut io),
+            ARGO_CVG_HEADER_SIZE as i64
+        );
+        let pkt = demux.read_packet(&mut ctx, &mut io).unwrap();
+        assert_eq!(pkt.data(), &payload[..]);
+    }
+
+    /// `avpriv_set_pts_info` applies the time base and pts_wrap_bits only
+    /// for a valid reduced rational.
+    #[test]
+    fn set_pts_info_validity() {
+        assert_eq!(set_pts_info(1, 22050), Some(AVRational::new(1, 22050)));
+        assert_eq!(set_pts_info(1, 88200), Some(AVRational::new(1, 88200)));
+        // 2/4 reduces to 1/2 (exact flag set, but avpriv ignores it).
+        assert_eq!(set_pts_info(2, 4), Some(AVRational::new(1, 2)));
+        assert_eq!(set_pts_info(0, 1), None);
+        assert_eq!(set_pts_info(1, 0), None);
+    }
+
+    /// `av_match_ext` edge cases (last dot wins, case-insensitive, empty
+    /// extension never matches).
+    #[test]
+    fn match_cvg_ext_edges() {
+        assert!(match_cvg_ext("a.cvg"));
+        assert!(match_cvg_ext("dir.d/a.cvg"));
+        assert!(match_cvg_ext("a.CvG"));
+        assert!(match_cvg_ext(".cvg"));
+        assert!(!match_cvg_ext("a.cvg.bak"));
+        assert!(!match_cvg_ext("a."));
+        assert!(!match_cvg_ext("a"));
+        assert!(!match_cvg_ext("cvg"));
     }
 }
