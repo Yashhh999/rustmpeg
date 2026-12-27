@@ -630,3 +630,15 @@ pub mod on2avcdata;
 pub mod psymodel;
 pub mod rv10enc;
 pub mod rv20enc;
+
+pub mod me_cmp;
+pub mod pcm_blurayenc;
+pub mod pcm_dvdenc;
+pub mod rv30dsp;
+pub mod rv60dec;
+pub mod rv60dsp;
+pub mod scpr3;
+pub mod sheervideo;
+pub mod ttmlenc;
+pub mod vc1_parser;
+pub mod wmv2enc;
