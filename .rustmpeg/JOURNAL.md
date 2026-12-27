@@ -4633,3 +4633,10 @@
 ## wave-338 - scaffold batches 5-8 (2026-12-27)
 - [SCAFFOLD] 65 more video modules declared + empty stubs: allcodecs, avdct, bitstream_filters, bitstreamfilter, bsfgraph, cbs_h266/lcevc/mpeg2/sei, executor, fflcms2, file_open, float_scalarproduct, frame_thread_encoder, get_buffer, h261_parser + h264_mb_template, h264_mc_template, h264pred_template, h264qpel_template, h264dsp_template, h264chroma_template, h264addpx_template, vp9_mc_template, vp9dsp_template, pel_template, hpel_template, qpel_template, bit_depth_template, motion_est_template, vp9dsp_{8,10,12}bpp.
 - Registry: 1752/4008 DONE (43.7%).
+
+## wave-338 - raw batch (19 modules) + video batch (15 modules) + ac3dec_float/opus (2026-12-27)
+- [DONE] raw: bluray, apngdec, async, demux_utils, aadec, dtsdec, dashenc, dashdec, allformats, amvenc, apvenc, ac4dec, ac4enc, cache, argo_brp, cbs, cbs_av1, cbs_apv, dash (19 modules, 33K insertions). All oracle tests green.
+- [DONE] video: dfpwmenc, h2645_sei, parsers, cbs_h265, mpegvideo_dec, h2645_parse, vorbisdsp, wmv2data, rv34dsp, h264data, msmpeg4data, timecode_internal, threadprogress, h261_parser, mpegvideodata (15 modules). All oracle tests green.
+- [DONE] video: ac3dec_float, opus_enc, opus_enc_psy. Lib + oracle tests green.
+- Traps: allformats C has no adjacent string-literal concatenation (use concat!); ffprobe -demuxers includes libavdevice devices; matroska_audio shares name. cbs_h265 ff_h2645_extract_rbsp goto nsc -> labeled block; !u8 is bitwise-not; AVDISCARD_NONREF>=NONKEY. vorbisdsp signed-zero trap (ang[i]=magi copy vs add); NaN payload canonicalization; float SIMD != C. h264data QP_MAX_NUM=87; chroma_qp rows zero-padded.
+- Registry: 1752+/4008 DONE (~43.7%+).
