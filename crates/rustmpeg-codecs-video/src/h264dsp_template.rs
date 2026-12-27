@@ -4,12 +4,12 @@
 //! # Coverage
 //!
 //! The C file is a preprocessor template: `libavcodec/h264dsp.c` `#include`s
-//! it five times (`BIT_DEPTH` 8/9/10/12/14), instantiating 24 functions per
-//! depth - 120 functions total, named exactly like the C symbols
+//! it five times (`BIT_DEPTH` 8/9/10/12/14), instantiating 28 functions per
+//! depth - 140 functions total, named exactly like the C symbols
 //! (`FUNCC(a) = a ## _ ## BIT_DEPTH ## _c`):
 //!
-//! * Weighted prediction (`H264_WEIGHT(W)`, `W` = 16/8/4/2):
-//!   [`weight_h264_pixels16_8_c`] ... [`weight_h264_pixels2_14_c`] and
+//! * Weighted prediction (`H264_WEIGHT(W)`, `W` = 16/8/4/2): 4
+//!   [`weight_h264_pixels16_8_c`] ... [`weight_h264_pixels2_14_c`] + 4
 //!   [`biweight_h264_pixels16_8_c`] ... [`biweight_h264_pixels2_14_c`].
 //! * Luma loop filter: the `static av_always_inline` helper
 //!   [`h264_loop_filter_luma_8_c`] ... [`h264_loop_filter_luma_14_c`] and its

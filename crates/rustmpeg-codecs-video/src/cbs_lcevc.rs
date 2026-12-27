@@ -3881,15 +3881,22 @@ mod tests {
 
     #[test]
     fn multi_byte_read_errors() {
-        // 10 continuation bytes then end: the loop cap is reached with the
-        // high bit still set; the accumulated value overflows u32.
-        let mut gb = GetBitContext::init_get_bits(&[0x80u8; 10]);
+        // 10 continuation bytes with nonzero low bits: the loop cap is
+        // reached with the high bit still set and the accumulated value
+        // overflows u32 (127 * (128^10 - 1) / 127 = 2^70 - 1 mod 2^64).
+        let mut gb = GetBitContext::init_get_bits(&[0xffu8; 10]);
         let mut out = 0u32;
         assert_eq!(cbs_read_multi_byte(&mut gb, &mut out), AVERROR_INVALIDDATA);
         // Bitstream ended mid-sequence.
         let mut gb = GetBitContext::init_get_bits(&[0x80]);
         let mut out = 0u32;
         assert_eq!(cbs_read_multi_byte(&mut gb, &mut out), AVERROR_INVALIDDATA);
+        // 10 continuation bytes of 0x80 accumulate to 0 (all low 7 bits zero)
+        // and are accepted (the C loop cap is not an error by itself).
+        let mut gb = GetBitContext::init_get_bits(&[0x80u8; 10]);
+        let mut out = 0u32;
+        assert_eq!(cbs_read_multi_byte(&mut gb, &mut out), 0);
+        assert_eq!(out, 0);
     }
 
     // --- nal_unit_header ---
@@ -3976,9 +3983,9 @@ mod tests {
         // overwriting the 4-bit fields.  The write side cannot produce the
         // trap (a 4-bit profile_idc of 15 fails the 3-bit range check), so
         // hand-craft the bitstream:
-        //   1111 1111 00 0 00000 | 111 1111 0 | pad
+        //   1111 1111 00 0 00000 | 111 1111 0 | (24 bits, no pad)
         //   profile=15 level=15 sub=0 conf=0 rsv=0 | prof=7 lev=15 rsv1=0
-        let bytes = hex_bytes("ffc078");
+        let bytes = hex_bytes("ff00fe");
         let mut gb = GetBitContext::init_get_bits(&bytes);
         let mut out = LCEVCRawSequenceConfig::default();
         let mut st = LCEVCProcessBlockState::default();
@@ -4054,7 +4061,12 @@ mod tests {
     #[test]
     fn global_config_roundtrip_minimal() {
         let mut lcevc = CodedBitstreamLCEVCContext::new();
-        let mut gc = LCEVCRawGlobalConfig::default();
+        // chroma_step_width_flag == 0 infers chroma_step_width_multiplier = 64
+        // on both read and write (the write-side infer range-checks it).
+        let mut gc = LCEVCRawGlobalConfig {
+            chroma_step_width_multiplier: 64,
+            ..Default::default()
+        };
         let bytes = write_bytes(|pb| {
             let mut st = LCEVCProcessBlockState::default();
             cbs_lcevc_write_global_config(&mut lcevc, pb, &mut gc, &mut st, LCEVC_IDR_NUT)
@@ -4155,6 +4167,9 @@ mod tests {
             dithering_type: 1,
             reserverd_zero: 0,
             dithering_strength: 0x15,
+            // infer(temporal_signalling_present_flag,
+            //        temporal_enabled_flag && !temporal_refresh_bit_flag) = 1
+            temporal_signalling_present_flag: 1,
             ..Default::default()
         };
         let bytes = write_bytes(|pb| {
@@ -4189,6 +4204,9 @@ mod tests {
             picture_type_bit_flag: 0,
             temporal_refresh_bit_flag: 1,
             temporal_signalling_present_flag: 1,
+            // infer(dithering_control_flag, nal_unit_type == IDR ? 0
+            // : lcevc.dithering_control_flag) = 1 (NON_IDR)
+            dithering_control_flag: 1,
             ..Default::default()
         };
         let bytes = write_bytes(|pb| {
@@ -4262,11 +4280,18 @@ mod tests {
     #[test]
     fn vui_sar_height_truncation() {
         // Trap: sar_height is uint8_t in C; ub(16) truncates on read.
+        // The flags are all 0, so the write side infers video_format = 5,
+        // colour_primaries / transfer_characteristics / matrix_coefficients
+        // = 2 (the struct must carry those inferred values).
         let mut vui = LCEVCRawVUI {
             aspect_ratio_info_present_flag: 1,
             aspect_ratio_idc: 255,
             sar_width: 0x1234,
             sar_height: 0x56,
+            video_format: 5,
+            colour_primaries: 2,
+            transfer_characteristics: 2,
+            matrix_coefficients: 2,
             ..Default::default()
         };
         let bytes = write_bytes(|pb| {
@@ -4300,6 +4325,7 @@ mod tests {
             vui: LCEVCRawVUI {
                 video_signal_type_present_flag: 1,
                 video_format: 5,
+                colour_description_present_flag: 1,
                 colour_primaries: 9,
                 ..Default::default()
             },
@@ -4411,6 +4437,10 @@ mod tests {
         let mut msg = SEIRawMessage {
             payload_type: SEI_TYPE_CONTENT_LIGHT_LEVEL_INFO,
             payload_size: 4,
+            payload: SeiPayload::ContentLightLevelInfo(SEIRawContentLightLevelInfo {
+                max_content_light_level: 0x1234,
+                max_pic_average_light_level: 0x5678,
+            }),
             ..Default::default()
         };
         let bytes = write_bytes(|pb| {
@@ -4439,6 +4469,16 @@ mod tests {
         let mut msg = SEIRawMessage {
             payload_type: SEI_TYPE_MASTERING_DISPLAY_COLOUR_VOLUME,
             payload_size: 24,
+            payload: SeiPayload::MasteringDisplayColourVolume(
+                SEIRawMasteringDisplayColourVolume {
+                    display_primaries_x: [1, 2, 3],
+                    display_primaries_y: [4, 5, 6],
+                    white_point_x: 7,
+                    white_point_y: 8,
+                    max_display_mastering_luminance: 0x1234_5678,
+                    min_display_mastering_luminance: 0x9abc_def0,
+                },
+            ),
             ..Default::default()
         };
         let bytes = write_bytes(|pb| {
@@ -4454,8 +4494,12 @@ mod tests {
         ff_cbs_sei_read_message(&mut gb, &mut out).unwrap();
         match &out.payload {
             SeiPayload::MasteringDisplayColourVolume(mdcv) => {
-                assert_eq!(mdcv.display_primaries_x, [0; 3]);
-                assert_eq!(mdcv.white_point_x, 0);
+                assert_eq!(mdcv.display_primaries_x, [1, 2, 3]);
+                assert_eq!(mdcv.display_primaries_y, [4, 5, 6]);
+                assert_eq!(mdcv.white_point_x, 7);
+                assert_eq!(mdcv.white_point_y, 8);
+                assert_eq!(mdcv.max_display_mastering_luminance, 0x1234_5678);
+                assert_eq!(mdcv.min_display_mastering_luminance, 0x9abc_def0);
             }
             _ => panic!("payload"),
         }
@@ -4466,6 +4510,12 @@ mod tests {
         let mut msg = SEIRawMessage {
             payload_type: SEI_TYPE_USER_DATA_REGISTERED_ITU_T_T35,
             payload_size: 5,
+            payload: SeiPayload::UserDataRegistered(SEIRawUserDataRegistered {
+                itu_t_t35_country_code: 0,
+                data: vec![1, 2, 3, 4],
+                data_length: 4,
+                ..Default::default()
+            }),
             ..Default::default()
         };
         let bytes = write_bytes(|pb| {
@@ -4484,7 +4534,44 @@ mod tests {
             SeiPayload::UserDataRegistered(udr) => {
                 assert_eq!(udr.itu_t_t35_country_code, 0);
                 assert_eq!(udr.data_length, 4);
-                assert_eq!(udr.data, vec![0, 0, 0, 0]);
+                assert_eq!(udr.data, vec![1, 2, 3, 4]);
+            }
+            _ => panic!("payload"),
+        }
+    }
+
+    #[test]
+    fn sei_user_data_registered_ff_country() {
+        // country code 0xff adds the extension byte (i = 2).
+        let mut msg = SEIRawMessage {
+            payload_type: SEI_TYPE_USER_DATA_REGISTERED_ITU_T_T35,
+            payload_size: 4,
+            payload: SeiPayload::UserDataRegistered(SEIRawUserDataRegistered {
+                itu_t_t35_country_code: 0xff,
+                itu_t_t35_country_code_extension_byte: 0x42,
+                data: vec![0xde, 0xad],
+                data_length: 2,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let bytes = write_bytes(|pb| {
+            ff_cbs_sei_write_message(pb, &mut msg).unwrap();
+        });
+        assert_eq!(hex_str(&bytes), "ff42dead");
+        let mut gb = GetBitContext::init_get_bits(&bytes);
+        let mut out = SEIRawMessage {
+            payload_type: SEI_TYPE_USER_DATA_REGISTERED_ITU_T_T35,
+            payload_size: 4,
+            ..Default::default()
+        };
+        ff_cbs_sei_read_message(&mut gb, &mut out).unwrap();
+        match &out.payload {
+            SeiPayload::UserDataRegistered(udr) => {
+                assert_eq!(udr.itu_t_t35_country_code, 0xff);
+                assert_eq!(udr.itu_t_t35_country_code_extension_byte, 0x42);
+                assert_eq!(udr.data_length, 2);
+                assert_eq!(udr.data, vec![0xde, 0xad]);
             }
             _ => panic!("payload"),
         }
@@ -4495,6 +4582,12 @@ mod tests {
         let mut msg = SEIRawMessage {
             payload_type: SEI_TYPE_USER_DATA_UNREGISTERED,
             payload_size: 20,
+            payload: SeiPayload::UserDataUnregistered(SEIRawUserDataUnregistered {
+                uuid_iso_iec_11578: [0xaa; 16],
+                data: vec![1, 2, 3, 4],
+                data_length: 4,
+                ..Default::default()
+            }),
             ..Default::default()
         };
         let bytes = write_bytes(|pb| {
@@ -4510,8 +4603,9 @@ mod tests {
         ff_cbs_sei_read_message(&mut gb, &mut out).unwrap();
         match &out.payload {
             SeiPayload::UserDataUnregistered(udu) => {
-                assert_eq!(udu.uuid_iso_iec_11578, [0u8; 16]);
+                assert_eq!(udu.uuid_iso_iec_11578, [0xaa; 16]);
                 assert_eq!(udu.data_length, 4);
+                assert_eq!(udu.data, vec![1, 2, 3, 4]);
             }
             _ => panic!("payload"),
         }
@@ -4664,9 +4758,10 @@ mod tests {
         list.blocks[0].payload_type = LCEVC_PAYLOAD_TYPE_PICTURE_CONFIG;
         list.blocks[0].payload_size = natural_bytes + 1;
         list.blocks[0].payload = LcevcPayload::PictureConfig(pc.clone());
-        // extension_bit_length = 8 (one full byte of extension data).
-        list.blocks[0].extension_bit_length = 8;
-        list.blocks[0].extension_data = Some(vec![0xa5]);
+        // 7 extension bits + the payload_bit_equal_to_one stop bit fill the
+        // extra byte (8 + 7 + 1 = 16 bits = 2 bytes).
+        list.blocks[0].extension_bit_length = 7;
+        list.blocks[0].extension_data = Some(vec![0x25]);
 
         let mut priv_w = CodedBitstreamLCEVCContext::new();
         priv_w.gc = Some(Box::new(LCEVCRawGlobalConfig::default()));
@@ -4683,8 +4778,8 @@ mod tests {
             .unwrap();
         assert_eq!(out.nb_blocks, 1);
         assert_eq!(out.blocks[0].payload_size, natural_bytes + 1);
-        assert_eq!(out.blocks[0].extension_bit_length, 8);
-        assert_eq!(out.blocks[0].extension_data, Some(vec![0xa5]));
+        assert_eq!(out.blocks[0].extension_bit_length, 7);
+        assert_eq!(out.blocks[0].extension_data, Some(vec![0x25]));
     }
 
     #[test]
@@ -4797,13 +4892,14 @@ mod tests {
 
     #[test]
     fn assemble_emulation_prevention() {
-        // A NAL whose payload contains 00 00 00 / 00 00 01 / 00 00 03 must
-        // gain emulation_prevention_three_byte on reassembly.
+        // A NAL whose payload contains four consecutive zero bytes must gain
+        // one emulation_prevention_three_byte on reassembly:
+        //   7A 00 00 00 00 80  ->  7A 00 00 03 00 00 80
         let data = hex_bytes("000000017a0000000080");
         let mut lcevc = CodedBitstreamLCEVCContext::new();
         let mut frag = CodedBitstreamFragment::default();
-        // The NAL is 7A 00 00 00 00 80 — invalid syntax, but split only
-        // parses the header; use a raw unit instead.
+        // The NAL is invalid syntax, but split only parses the header; use a
+        // raw unit instead.
         let _ = lcevc.read(&mut frag, &data, false);
         let mut frag2 = CodedBitstreamFragment::default();
         frag2.units.push(CodedBitstreamUnit {
@@ -4815,10 +4911,10 @@ mod tests {
         });
         frag2.nb_units = 1;
         ff_cbs_h2645_assemble_fragment(&mut frag2).unwrap();
-        // 00 00 00 01 | 7A 00 00 03 00 00 03 80
+        // 00 00 00 01 | 7A 00 00 03 00 00 80
         assert_eq!(
             frag2.data,
-            hex_bytes("000000017a00000300000380")
+            hex_bytes("000000017a000003000080")
         );
     }
 
@@ -4877,13 +4973,17 @@ mod tests {
 
     #[test]
     fn h2645_packet_split_golden() {
-        // Two NALs, 4-byte start codes.
+        // Two NALs, 4-byte start codes.  The RBSP extractor keeps the byte
+        // before the next start code (the first NAL's trailing zero); the
+        // trailing-zero strip happens in ff_cbs_h2645_fragment_add_nals.
         let data = hex_bytes("000000017a004011008000000001780040110080");
         let nals = h2645_packet_split(&data, 0, false, true).unwrap();
         assert_eq!(nals.len(), 2);
         assert_eq!(nals[0].type_, LCEVC_IDR_NUT as u8);
-        assert_eq!(nals[0].data, hex_bytes("7a0040110080"));
+        assert_eq!(nals[0].data, hex_bytes("7a004011008000"));
+        assert_eq!(nals[0].size, 7);
         assert_eq!(nals[1].type_, LCEVC_NON_IDR_NUT as u8);
+        assert_eq!(nals[1].data, hex_bytes("780040110080"));
         // Length-prefixed (NALFF), 2-byte sizes.
         let mut lp = Vec::new();
         for nal in &nals {
@@ -4917,11 +5017,11 @@ mod tests {
         let bytes = pb.finish();
         assert_eq!(bytes, vec![0x11, 0x22, 0x80]);
         // Unaligned start (data_bit_start = 3): copy the remaining 5 bits of
-        // the first byte, then the rest.
+        // the first byte (0xf8 & 0x1f = 0x18 = 11000), then 0x00, then the
+        // stop bit of 0x80 (1 bit) + 2 pad bits -> 11000 00000000 1 00.
         let mut pb = PutBitContext::new();
         ff_cbs_h2645_write_slice_data(&mut pb, &[0xf8, 0x00, 0x80], 3, 3).unwrap();
         let bytes = pb.finish();
-        // 0xf8 >> 3 = 0x1f (5 bits), then 0x00 0x80 -> 1f 00 80
-        assert_eq!(bytes, vec![0x1f, 0x00, 0x80]);
+        assert_eq!(bytes, vec![0xc0, 0x04]);
     }
 }

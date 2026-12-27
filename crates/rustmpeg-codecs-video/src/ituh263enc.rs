@@ -287,17 +287,6 @@ fn sign_extend(val: i32, bits: u32) -> i32 {
     (((val as u32) << shift) as i32) >> shift
 }
 
-/// `av_zero_extend(v, bits)` (common.h) — the `put_sbits` helper.
-#[inline]
-fn av_zero_extend(v: i32, bits: i32) -> u32 {
-    let bits = bits as u32;
-    if bits == 0 {
-        0
-    } else {
-        (v as u32) & ((1u32 << bits) - 1)
-    }
-}
-
 /// `av_assert2` is compiled out in release FFmpeg; a no-op here.
 #[inline]
 fn av_assert2(_cond: bool) {}
@@ -366,19 +355,20 @@ fn uni_h263_enc_index(last: i32, run: i32, level: i32) -> i32 {
 
 /// The C file-static globals, owned by one `OnceLock` (the
 /// `ff_thread_once(init_static_once, h263_encode_init_static)` equivalent).
-struct H263Statics {
+#[derive(Debug)]
+pub struct H263Statics {
     /// `mv_penalty[MAX_FCODE+1][MAX_DMV*2+1]` (u8 upstream).
-    mv_penalty: [[u8; (2 * MAX_DMV + 1) as usize]; (MAX_FCODE + 1) as usize],
+    pub mv_penalty: [[u8; (2 * MAX_DMV + 1) as usize]; (MAX_FCODE + 1) as usize],
     /// `umv_fcode_tab[MAX_MV*2+1]`.
-    umv_fcode_tab: [u8; (2 * MAX_MV + 1) as usize],
+    pub umv_fcode_tab: [u8; (2 * MAX_MV + 1) as usize],
     /// `uni_h263_intra_aic_rl_len[64*64*2*2]`.
-    uni_h263_intra_aic_rl_len: [u8; 64 * 64 * 2 * 2],
+    pub uni_h263_intra_aic_rl_len: [u8; 64 * 64 * 2 * 2],
     /// `uni_h263_inter_rl_len[64*64*2*2]`.
-    uni_h263_inter_rl_len: [u8; 64 * 64 * 2 * 2],
+    pub uni_h263_inter_rl_len: [u8; 64 * 64 * 2 * 2],
     /// `ff_rl_intra_aic` (h263data.c), `ff_rl_init`-initialised.
-    rl_intra_aic: RLTable<'static>,
+    pub rl_intra_aic: RLTable<'static>,
     /// `ff_h263_rl_inter` (h263data.c), `ff_rl_init`-initialised.
-    rl_inter: RLTable<'static>,
+    pub rl_inter: RLTable<'static>,
 }
 
 /// `h263_encode_init_static()` (ituh263enc.c) — builds every static table.
@@ -420,7 +410,7 @@ fn h263_encode_init_static() -> H263Statics {
 }
 
 /// `h263_encode_init_static()` result (lazily initialised once).
-fn h263_statics() -> &'static H263Statics {
+pub fn h263_statics() -> &'static H263Statics {
     static ST: OnceLock<H263Statics> = OnceLock::new();
     ST.get_or_init(h263_encode_init_static)
 }
@@ -481,6 +471,7 @@ fn init_uni_h263_rl_tab(rl: &RLTable<'_>, len_tab: &mut [u8]) {
         len_tab[idx(last, run, -level)] = (len + 1) as u8;
     }
     for run in 0..MAX_RUN {
+        let run = run as i32;
         len_tab[idx(0, run, 0)] = 0; // is this necessary?
         len_tab[idx(1, run, 0)] = 0;
     }
@@ -553,8 +544,6 @@ pub fn ff_h263_aspect_to_info(aspect: AVRational) -> i32 {
 pub fn h263_encode_picture_header(m: &mut MPVMainEncContext) -> i32 {
     let s = &mut m.s;
     let format;
-    let coded_frame_rate;
-    let coded_frame_rate_base;
     let temp_ref;
     let mut best_clock_code = 1;
     let mut best_divisor = 60;
@@ -564,10 +553,10 @@ pub fn h263_encode_picture_header(m: &mut MPVMainEncContext) -> i32 {
     s.pb.assume_flushed();
 
     if s.c.codec_id == AV_CODEC_ID_H263P {
-        for i in 0..2 {
+        for i in 0..2i32 {
             let div = (s.c.avctx.time_base.num as i64 * 1800000
                 + 500 * s.c.avctx.time_base.den as i64)
-                / ((1000 + i) * s.c.avctx.time_base.den as i64);
+                / ((1000 + i) as i64 * s.c.avctx.time_base.den as i64);
             let div = av_clip(div as i32, 1, 127);
             let error = (s.c.avctx.time_base.num as i64 * 1800000
                 - (1000 + i) as i64 * s.c.avctx.time_base.den as i64 * div as i64)
@@ -581,14 +570,14 @@ pub fn h263_encode_picture_header(m: &mut MPVMainEncContext) -> i32 {
         }
     }
     custom_pcf = i32::from(best_clock_code != 1 || best_divisor != 60);
-    coded_frame_rate = 1800000;
-    coded_frame_rate_base = (1000 + best_clock_code) * best_divisor;
+    let coded_frame_rate: i32 = 1800000;
+    let coded_frame_rate_base: i32 = (1000 + best_clock_code) * best_divisor;
 
     s.pb.put_bits(22, 0x20); /* PSC */
     temp_ref = av_rescale_rnd(
         s.picture_number as i64,
-        coded_frame_rate * s.c.avctx.time_base.num as i64, // FIXME use timestamp
-        coded_frame_rate_base * s.c.avctx.time_base.den as i64,
+        coded_frame_rate as i64 * s.c.avctx.time_base.num as i64, // FIXME use timestamp
+        coded_frame_rate_base as i64 * s.c.avctx.time_base.den as i64,
         AvRounding::Zero,
     ) as i32;
     s.pb.put_sbits(8, temp_ref); /* TemporalReference */
@@ -782,19 +771,19 @@ pub fn ff_clean_h263_qscales(s: &mut MPVEncContext) {
         for i in 1..mb_num {
             let xy = mb_index2xy[i as usize];
             let prev = mb_index2xy[(i - 1) as usize];
-            let prev_q = i32::from(qst[(off + prev as usize)]);
-            let xy_q = i32::from(qst[(off + xy as usize)]);
+            let prev_q = i32::from(qst[off + prev as usize]);
+            let xy_q = i32::from(qst[off + xy as usize]);
             if xy_q - prev_q > 2 {
-                qst[(off + xy as usize)] = (prev_q + 2) as i8;
+                qst[off + xy as usize] = (prev_q + 2) as i8;
             }
         }
         for i in (0..mb_num - 2).rev() {
             let xy = mb_index2xy[i as usize];
             let next = mb_index2xy[(i + 1) as usize];
-            let next_q = i32::from(qst[(off + next as usize)]);
-            let xy_q = i32::from(qst[(off + xy as usize)]);
+            let next_q = i32::from(qst[off + next as usize]);
+            let xy_q = i32::from(qst[off + xy as usize]);
             if xy_q - next_q > 2 {
-                qst[(off + xy as usize)] = (next_q + 2) as i8;
+                qst[off + xy as usize] = (next_q + 2) as i8;
             }
         }
     }
@@ -807,8 +796,8 @@ pub fn ff_clean_h263_qscales(s: &mut MPVEncContext) {
                 let b = pic.borrow();
                 let off = b.qscale_table_off;
                 (
-                    b.qscale_table_base[(off + mb_xy as usize)],
-                    b.qscale_table_base[(off + prev as usize)],
+                    b.qscale_table_base[off + mb_xy as usize],
+                    b.qscale_table_base[off + prev as usize],
                 )
             };
             if q != qp && s.mb_type[mb_xy as usize] & CANDIDATE_MB_TYPE_INTER4V != 0 {
@@ -887,7 +876,7 @@ pub fn h263_encode_block(s: &mut MPVEncContext, block: &mut [i16; 64], n: usize)
             let mut last_non_zero = i - 1;
             while i <= last_index {
                 let j = s.c.intra_scantable.permutated[i as usize];
-                let mut level = block[j as usize];
+                let level = block[j as usize];
                 if level != 0 {
                     let run = i - last_non_zero - 1;
                     let last = i == last_index;
@@ -1208,7 +1197,7 @@ pub fn h263_encode_mb(
                 let mv = {
                     let p = s.c.cur_pic.ptr.as_ref().unwrap().borrow();
                     let off = p.motion_val_base[0].off;
-                    let idx = (off as i32 + s.c.block_index[i]) as usize;
+                    let idx = (off as i32 + s.c.block_index[i as usize]) as usize;
                     p.motion_val_base[0].base[idx]
                 };
                 motion_x = i32::from(mv[0]);
@@ -1366,7 +1355,7 @@ pub fn ff_h263_update_mb(s: &mut MPVEncContext) {
         }
 
         let off = b.mb_type_off;
-        b.mb_type_base[(off + mb_xy as usize)] = if s.c.mv_type == MV_TYPE_8X8 {
+        b.mb_type_base[off + mb_xy as usize] = if s.c.mv_type == MV_TYPE_8X8 {
             MB_TYPE_FORWARD_MV | MB_TYPE_8X8
         } else if s.c.mb_intra != 0 {
             MB_TYPE_INTRA
@@ -1656,9 +1645,15 @@ mod tests {
     fn uni_h263_rl_len_escape_default() {
         let st = h263_statics();
         let esc = (H263_ESCAPE_CODE_LENGTH + 1 + 6 + 8) as u8;
-        // An unreachable (run, level) pair keeps the memset value.
-        assert_eq!(st.uni_h263_inter_rl_len[64], esc);
-        assert_eq!(st.uni_h263_intra_aic_rl_len[64], esc);
+        // An unreachable (run, level) pair keeps the memset value: run=63 is
+        // beyond every table entry (inter max run 40, AIC max run 23), and
+        // level=1 != 0 so the second loop's (run, 0) zeroing doesn't touch it.
+        // idx = 64 + 1*8192 + 63*128 + 1 = 16321.
+        assert_eq!(st.uni_h263_inter_rl_len[16321], esc);
+        assert_eq!(st.uni_h263_intra_aic_rl_len[16321], esc);
+        // The (last, run, 0) slots are explicitly zeroed by the second loop.
+        assert_eq!(st.uni_h263_inter_rl_len[64 + 63 * 128], 0);
+        assert_eq!(st.uni_h263_inter_rl_len[64 + 8192 + 63 * 128], 0);
     }
 
     #[test]

@@ -1489,7 +1489,10 @@ pub fn ff_h2645_sei_to_frame(
             SEI_FPA_TYPE_TOP_BOTTOM => stereo3d_type::AV_STEREO3D_TOPBOTTOM,
             SEI_FPA_TYPE_INTERLEAVE_TEMPORAL => stereo3d_type::AV_STEREO3D_FRAMESEQUENCE,
             SEI_FPA_H264_TYPE_2D => stereo3d_type::AV_STEREO3D_2D,
-            _ => stereo3d_type::AV_STEREO3D_UNSPEC,
+            // The C switch has no default: an out-of-range type (unreachable
+            // after is_frame_packing_type_valid) leaves the zeroed side data
+            // untouched, i.e. AV_STEREO3D_2D (0).
+            _ => stereo3d_type::AV_STEREO3D_2D,
         };
 
         if fp.content_interpretation_type == 2 {

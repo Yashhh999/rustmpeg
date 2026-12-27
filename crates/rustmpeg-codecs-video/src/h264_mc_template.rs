@@ -47,10 +47,13 @@
 //! The crate forbids `unsafe`, so the C pointer model is replaced by slices
 //! plus explicit byte offsets:
 //!
-//! * `uint8_t *dest_y / dest_cb / dest_cr` become a [`DstPlanes`] holding
-//!   three `&mut [u8]` planes and a `usize` byte offset into each.  The
-//!   offset is the C pointer value relative to the plane base; all C
-//!   `dest += ...` pointer arithmetic becomes `dst.y_off += ...`.
+//! * `uint8_t *dest_y / dest_cb / dest_cr` become a [`DstPlanes`].  For the
+//!   real frame it holds three `&mut [u8]` planes and a `usize` byte offset
+//!   into each (the C pointer value relative to the plane base); all C
+//!   `dest += ...` pointer arithmetic becomes `dst.add_off(p, ...)`.  For
+//!   the bi-pred scratchpad it holds the whole buffer plus three offsets,
+//!   because the C scratchpad *interleaves* `tmp_cb` / `tmp_cr` by row
+//!   (see [`DstPlanes`]).
 //! * `pic->data[p]` becomes `H264Ref::data[p]: &[u8]` (the whole reference
 //!   plane); `src_y = pic->data[0] + offset` becomes a signed `isize`
 //!   offset passed to the kernel.  Offsets are non-negative by the time a
@@ -143,6 +146,22 @@
 //! * `my += 2 * ((sl->mb_y & 1) - (pic->reference - 1))` runs *after* the
 //!   luma kernels and only for `chroma_idc == 1 && MB_FIELD(sl)`; it
 //!   changes the chroma source offset and can flip `emu`.
+//! * C passes `dest_y` / `dest_cb` / `dest_cr` to `mc_part` **by value**:
+//!   `mc_part_std` / `mc_part_weighted` advance their local copies, so every
+//!   `mc_part` call starts from the caller's base offset.  The Rust port
+//!   mutates the shared [`DstPlanes`] offsets, so [`mc_part`] saves and
+//!   restores them around the dispatch (without this, the 8x8 loop's four
+//!   sub-blocks would accumulate offsets).
+//! * After edge emulation the C code *reassigns* `src_y` / `src_cb` /
+//!   `src_cr` into `sl->edge_emu_buffer`; the kernels then read the emu
+//!   buffer, not the reference plane.  [`mc_dir_part`] models this with an
+//!   `if emu_flag { (&*emu, off) } else { (pic.data[p], off) }` source
+//!   selection.
+//! * The bi-pred scratchpad is one flat buffer with `tmp_cb` / `tmp_cr`
+//!   *interleaved by row* (the chroma kernels write 8 bytes per row, so
+//!   `tmp_cb` row `r` is `[r*mb_uvlinesize, +8)` and `tmp_cr` row `r` is
+//!   `[r*mb_uvlinesize+8, +16)`).  Safe Rust cannot hand out two `&mut`
+//!   views of one buffer, hence the [`DstPlanes::Scratch`] variant.
 
 // Literal port of C pointer arithmetic and C identifier spelling, so the
 // pedantic lints below are inherent here (same convention as g728_template.rs
@@ -740,7 +759,7 @@ impl<'a> DstPlanes<'a> {
     }
 
     /// Byte offset of plane `p` (0 = y, 1 = cb, 2 = cr).
-    fn off(&self, p: usize) -> usize {
+    pub fn off(&self, p: usize) -> usize {
         match self {
             Self::Planes {
                 y_off, cb_off, cr_off, ..
@@ -1272,18 +1291,25 @@ pub fn mc_dir_part(
         emu_flag = true;
     }
 
-    qpix_op[luma_xy](
-        dst.y,
-        dst.y_off,
-        pic.data[0],
-        src_y_off as usize,
+    // After edge emulation the C code reassigns `src_y` into the emu buffer.
+    let (luma_src, luma_src_off): (&[u8], usize) = if emu_flag {
+        (&*emu, src_y_off as usize)
+    } else {
+        (pic.data[0], src_y_off as usize)
+    };
+    dst.put_qpel(
+        qpix_op[luma_xy],
+        0,
+        luma_src,
+        luma_src_off,
         sl.mb_linesize,
     );
     if !square {
-        qpix_op[luma_xy](
-            dst.y,
-            (dst.y_off as isize + delta) as usize,
-            pic.data[0],
+        dst.put_qpel_at(
+            qpix_op[luma_xy],
+            0,
+            delta,
+            luma_src,
             (src_y_off + delta) as usize,
             sl.mb_linesize,
         );
@@ -1312,18 +1338,18 @@ pub fn mc_dir_part(
             );
             src_cb_off = (2isize << pixel_shift) + 2 * sl.mb_linesize;
         }
-        qpix_op[luma_xy](
-            dst.cb,
-            dst.cb_off,
-            pic.data[1],
-            src_cb_off as usize,
-            sl.mb_linesize,
-        );
+        let (cb_src, cb_src_off): (&[u8], usize) = if emu_flag {
+            (&*emu, src_cb_off as usize)
+        } else {
+            (pic.data[1], src_cb_off as usize)
+        };
+        dst.put_qpel(qpix_op[luma_xy], 1, cb_src, cb_src_off, sl.mb_linesize);
         if !square {
-            qpix_op[luma_xy](
-                dst.cb,
-                (dst.cb_off as isize + delta) as usize,
-                pic.data[1],
+            dst.put_qpel_at(
+                qpix_op[luma_xy],
+                1,
+                delta,
+                cb_src,
                 (src_cb_off + delta) as usize,
                 sl.mb_linesize,
             );
@@ -1347,18 +1373,18 @@ pub fn mc_dir_part(
             );
             src_cr_off = (2isize << pixel_shift) + 2 * sl.mb_linesize;
         }
-        qpix_op[luma_xy](
-            dst.cr,
-            dst.cr_off,
-            pic.data[2],
-            src_cr_off as usize,
-            sl.mb_linesize,
-        );
+        let (cr_src, cr_src_off): (&[u8], usize) = if emu_flag {
+            (&*emu, src_cr_off as usize)
+        } else {
+            (pic.data[2], src_cr_off as usize)
+        };
+        dst.put_qpel(qpix_op[luma_xy], 2, cr_src, cr_src_off, sl.mb_linesize);
         if !square {
-            qpix_op[luma_xy](
-                dst.cr,
-                (dst.cr_off as isize + delta) as usize,
-                pic.data[2],
+            dst.put_qpel_at(
+                qpix_op[luma_xy],
+                2,
+                delta,
+                cr_src,
                 (src_cr_off + delta) as usize,
                 sl.mb_linesize,
             );
@@ -1393,17 +1419,29 @@ pub fn mc_dir_part(
             pic_height >> i32::from(chroma_idc == 1 /* yuv420 */),
         );
     }
-    let cb_src_off = if emu_flag { 0 } else { src_cb_off as usize };
-    chroma_op(
-        dst.cb,
-        dst.cb_off,
-        pic.data[1],
-        cb_src_off,
-        sl.mb_uvlinesize,
-        height >> i32::from(chroma_idc == 1 /* yuv420 */),
-        mx & 7,
-        (((my as u32) << u32::from(chroma_idc == 2 /* yuv422 */)) & 7) as i32,
-    );
+    if emu_flag {
+        dst.put_chroma(
+            chroma_op,
+            1,
+            &*emu,
+            0,
+            sl.mb_uvlinesize,
+            height >> i32::from(chroma_idc == 1 /* yuv420 */),
+            mx & 7,
+            (((my as u32) << u32::from(chroma_idc == 2 /* yuv422 */)) & 7) as i32,
+        );
+    } else {
+        dst.put_chroma(
+            chroma_op,
+            1,
+            pic.data[1],
+            src_cb_off as usize,
+            sl.mb_uvlinesize,
+            height >> i32::from(chroma_idc == 1 /* yuv420 */),
+            mx & 7,
+            (((my as u32) << u32::from(chroma_idc == 2 /* yuv422 */)) & 7) as i32,
+        );
+    }
 
     if emu_flag {
         (h.emulated_edge_mc)(
@@ -1421,17 +1459,29 @@ pub fn mc_dir_part(
             pic_height >> i32::from(chroma_idc == 1 /* yuv420 */),
         );
     }
-    let cr_src_off = if emu_flag { 0 } else { src_cr_off as usize };
-    chroma_op(
-        dst.cr,
-        dst.cr_off,
-        pic.data[2],
-        cr_src_off,
-        sl.mb_uvlinesize,
-        height >> i32::from(chroma_idc == 1 /* yuv420 */),
-        mx & 7,
-        (((my as u32) << u32::from(chroma_idc == 2 /* yuv422 */)) & 7) as i32,
-    );
+    if emu_flag {
+        dst.put_chroma(
+            chroma_op,
+            2,
+            &*emu,
+            0,
+            sl.mb_uvlinesize,
+            height >> i32::from(chroma_idc == 1 /* yuv420 */),
+            mx & 7,
+            (((my as u32) << u32::from(chroma_idc == 2 /* yuv422 */)) & 7) as i32,
+        );
+    } else {
+        dst.put_chroma(
+            chroma_op,
+            2,
+            pic.data[2],
+            src_cr_off as usize,
+            sl.mb_uvlinesize,
+            height >> i32::from(chroma_idc == 1 /* yuv420 */),
+            mx & 7,
+            (((my as u32) << u32::from(chroma_idc == 2 /* yuv422 */)) & 7) as i32,
+        );
+    }
 }
 
 /// `mc_part_std` (h264_mb.c) - unweighted partition prediction.
@@ -1462,17 +1512,20 @@ pub fn mc_part_std(
     let x_off = x_offset as isize;
     let y_off = y_offset as isize;
     let ps = pixel_shift;
-    dst.y_off = (dst.y_off as isize + ((2 * x_off) << ps) + 2 * y_off * sl.mb_linesize) as usize;
+    let dy = ((2 * x_off) << ps) + 2 * y_off * sl.mb_linesize;
+    dst.add_off(0, dy);
     if chroma_idc == 3 /* yuv444 */ {
-        dst.cb_off = (dst.cb_off as isize + ((2 * x_off) << ps) + 2 * y_off * sl.mb_linesize) as usize;
-        dst.cr_off = (dst.cr_off as isize + ((2 * x_off) << ps) + 2 * y_off * sl.mb_linesize) as usize;
+        dst.add_off(1, dy);
+        dst.add_off(2, dy);
     } else if chroma_idc == 2 /* yuv422 */ {
-        dst.cb_off = (dst.cb_off as isize + (x_off << ps) + 2 * y_off * sl.mb_uvlinesize) as usize;
-        dst.cr_off = (dst.cr_off as isize + (x_off << ps) + 2 * y_off * sl.mb_uvlinesize) as usize;
+        let dc = (x_off << ps) + 2 * y_off * sl.mb_uvlinesize;
+        dst.add_off(1, dc);
+        dst.add_off(2, dc);
     } else {
         /* yuv420 */
-        dst.cb_off = (dst.cb_off as isize + (x_off << ps) + y_off * sl.mb_uvlinesize) as usize;
-        dst.cr_off = (dst.cr_off as isize + (x_off << ps) + y_off * sl.mb_uvlinesize) as usize;
+        let dc = (x_off << ps) + y_off * sl.mb_uvlinesize;
+        dst.add_off(1, dc);
+        dst.add_off(2, dc);
     }
     let x_offset = x_offset + 8 * sl.mb_x;
     let y_offset = y_offset + 8 * (sl.mb_y >> i32::from(sl.mb_field_decoding_flag));
@@ -1529,7 +1582,8 @@ pub fn mc_part_weighted(
     let x_off = x_offset as isize;
     let y_off = y_offset as isize;
     let ps = pixel_shift;
-    dst.y_off = (dst.y_off as isize + ((2 * x_off) << ps) + 2 * y_off * sl.mb_linesize) as usize;
+    let dy = ((2 * x_off) << ps) + 2 * y_off * sl.mb_linesize;
+    dst.add_off(0, dy);
     // The C parameters are assigned the luma functions in the 4:4:4 branch;
     // shadow them with mutable copies (the 4:2:0/4:2:2 branches keep the
     // caller-supplied chroma functions).
@@ -1539,17 +1593,19 @@ pub fn mc_part_weighted(
         chroma_height = height;
         chroma_weight_avg = luma_weight_avg;
         chroma_weight_op = luma_weight_op;
-        dst.cb_off = (dst.cb_off as isize + ((2 * x_off) << ps) + 2 * y_off * sl.mb_linesize) as usize;
-        dst.cr_off = (dst.cr_off as isize + ((2 * x_off) << ps) + 2 * y_off * sl.mb_linesize) as usize;
+        dst.add_off(1, dy);
+        dst.add_off(2, dy);
     } else if chroma_idc == 2 /* yuv422 */ {
         chroma_height = height;
-        dst.cb_off = (dst.cb_off as isize + (x_off << ps) + 2 * y_off * sl.mb_uvlinesize) as usize;
-        dst.cr_off = (dst.cr_off as isize + (x_off << ps) + 2 * y_off * sl.mb_uvlinesize) as usize;
+        let dc = (x_off << ps) + 2 * y_off * sl.mb_uvlinesize;
+        dst.add_off(1, dc);
+        dst.add_off(2, dc);
     } else {
         /* yuv420 */
         chroma_height = height >> 1;
-        dst.cb_off = (dst.cb_off as isize + (x_off << ps) + y_off * sl.mb_uvlinesize) as usize;
-        dst.cr_off = (dst.cr_off as isize + (x_off << ps) + y_off * sl.mb_uvlinesize) as usize;
+        let dc = (x_off << ps) + y_off * sl.mb_uvlinesize;
+        dst.add_off(1, dc);
+        dst.add_off(2, dc);
     }
     let x_offset = x_offset + 8 * sl.mb_x;
     let y_offset = y_offset + 8 * (sl.mb_y >> i32::from(sl.mb_field_decoding_flag));
@@ -1575,10 +1631,9 @@ pub fn mc_part_weighted(
             let weight0 = sl.pwt.implicit_weight[refn0 as usize][refn1 as usize]
                 [(sl.mb_y & 1) as usize];
             let weight1 = 64 - weight0;
-            luma_weight_avg(
-                &mut *dst.y,
-                dst.y_off,
-                &*scratch_dst.y,
+            dst.biweight(
+                luma_weight_avg,
+                &mut scratch_dst,
                 0,
                 sl.mb_linesize,
                 height,
@@ -1588,11 +1643,10 @@ pub fn mc_part_weighted(
                 0,
             );
             if !CONFIG_GRAY || h.flags & AV_CODEC_FLAG_GRAY == 0 {
-                chroma_weight_avg(
-                    &mut *dst.cb,
-                    dst.cb_off,
-                    &*scratch_dst.cb,
-                    0,
+                dst.biweight(
+                    chroma_weight_avg,
+                    &mut scratch_dst,
+                    1,
                     sl.mb_uvlinesize,
                     chroma_height,
                     5,
@@ -1600,11 +1654,10 @@ pub fn mc_part_weighted(
                     weight1,
                     0,
                 );
-                chroma_weight_avg(
-                    &mut *dst.cr,
-                    dst.cr_off,
-                    &*scratch_dst.cr,
-                    0,
+                dst.biweight(
+                    chroma_weight_avg,
+                    &mut scratch_dst,
+                    2,
                     sl.mb_uvlinesize,
                     chroma_height,
                     5,
@@ -1614,10 +1667,9 @@ pub fn mc_part_weighted(
                 );
             }
         } else {
-            luma_weight_avg(
-                &mut *dst.y,
-                dst.y_off,
-                &*scratch_dst.y,
+            dst.biweight(
+                luma_weight_avg,
+                &mut scratch_dst,
                 0,
                 sl.mb_linesize,
                 height,
@@ -1627,11 +1679,10 @@ pub fn mc_part_weighted(
                 sl.pwt.luma_weight[refn0 as usize][0][1] + sl.pwt.luma_weight[refn1 as usize][1][1],
             );
             if !CONFIG_GRAY || h.flags & AV_CODEC_FLAG_GRAY == 0 {
-                chroma_weight_avg(
-                    &mut *dst.cb,
-                    dst.cb_off,
-                    &*scratch_dst.cb,
-                    0,
+                dst.biweight(
+                    chroma_weight_avg,
+                    &mut scratch_dst,
+                    1,
                     sl.mb_uvlinesize,
                     chroma_height,
                     sl.pwt.chroma_log2_weight_denom,
@@ -1640,11 +1691,10 @@ pub fn mc_part_weighted(
                     sl.pwt.chroma_weight[refn0 as usize][0][0][1]
                         + sl.pwt.chroma_weight[refn1 as usize][1][0][1],
                 );
-                chroma_weight_avg(
-                    &mut *dst.cr,
-                    dst.cr_off,
-                    &*scratch_dst.cr,
-                    0,
+                dst.biweight(
+                    chroma_weight_avg,
+                    &mut scratch_dst,
+                    2,
                     sl.mb_uvlinesize,
                     chroma_height,
                     sl.pwt.chroma_log2_weight_denom,
@@ -1664,9 +1714,9 @@ pub fn mc_part_weighted(
             qpix_put, chroma_put, pixel_shift, chroma_idc,
         );
 
-        luma_weight_op(
-            &mut *dst.y,
-            dst.y_off,
+        dst.weight(
+            luma_weight_op,
+            0,
             sl.mb_linesize,
             height,
             sl.pwt.luma_log2_weight_denom,
@@ -1674,18 +1724,18 @@ pub fn mc_part_weighted(
             sl.pwt.luma_weight[refn as usize][list][1],
         );
         if (!CONFIG_GRAY || h.flags & AV_CODEC_FLAG_GRAY == 0) && sl.pwt.use_weight_chroma != 0 {
-            chroma_weight_op(
-                &mut *dst.cb,
-                dst.cb_off,
+            dst.weight(
+                chroma_weight_op,
+                1,
                 sl.mb_uvlinesize,
                 chroma_height,
                 sl.pwt.chroma_log2_weight_denom,
                 sl.pwt.chroma_weight[refn as usize][list][0][0],
                 sl.pwt.chroma_weight[refn as usize][list][0][1],
             );
-            chroma_weight_op(
-                &mut *dst.cr,
-                dst.cr_off,
+            dst.weight(
+                chroma_weight_op,
+                2,
                 sl.mb_uvlinesize,
                 chroma_height,
                 sl.pwt.chroma_log2_weight_denom,
@@ -1763,6 +1813,11 @@ pub fn mc_part(
             && list1
             && sl.pwt.implicit_weight[refn0 as usize][refn1 as usize][(sl.mb_y & 1) as usize]
                 != 32);
+    // C passes `dest_y` / `dest_cb` / `dest_cr` *by value*: mc_part_std /
+    // mc_part_weighted advance their local copies, so every mc_part call
+    // starts from the caller's base offset.  The Rust port mutates the
+    // shared DstPlanes offsets, so save and restore them here.
+    let save = [dst.off(0), dst.off(1), dst.off(2)];
     if weighted {
         mc_part_weighted(
             h, sl, emu, scratch, n, square, height, delta, dst, x_offset, y_offset,
@@ -1775,6 +1830,9 @@ pub fn mc_part(
             chroma_put, qpix_avg, chroma_avg, list0, list1, pixel_shift, chroma_idc,
         );
     }
+    dst.set_off(0, save[0]);
+    dst.set_off(1, save[1]);
+    dst.set_off(2, save[2]);
 }
 
 /// `hl_motion` (h264_mc_template.c) - whole-macroblock motion compensation.

@@ -3277,4 +3277,5 @@ pub fn new_encoder(id: i32) -> Option<Box<dyn Encoder>> {
     ENCODER_FACTORIES
         .iter()
         .find(|(codec, _)| codec.id == id)
-        .map(|(_, factory)
+        .map(|(_, factory)| factory())
+}

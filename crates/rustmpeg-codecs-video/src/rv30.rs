@@ -1075,7 +1075,7 @@ mod tests {
         assert_eq!(RV30_LUMA_DC_QUANT[31], 25);
         assert_eq!(RV30_ITYPE_CODE.len(), 162);
         assert_eq!(&RV30_ITYPE_CODE[..6], &[0, 0, 0, 1, 1, 0]);
-        assert_eq!(&RV30_ITYPE_CODE[156..], &[8, 8, 7, 7, 8, 8]);
+        assert_eq!(&RV30_ITYPE_CODE[156..], &[8, 7, 7, 8, 8, 8]);
         assert_eq!(RV30_ITYPE_FROM_CONTEXT.len(), 900);
         assert_eq!(&RV30_ITYPE_FROM_CONTEXT[..9], &[0, 9, 9, 9, 9, 9, 9, 9, 9]);
         assert_eq!(
@@ -1124,8 +1124,10 @@ mod tests {
             (1583, 11, 2047),
             (1584, 11, 2047),
             (1585, 13, 8191),
-            (6399, 13, 8191),
-            (6400, 13, 8191),
+            (6336, 13, 8191),
+            (6337, 14, 16383),
+            (6399, 14, 16383),
+            (6400, 14, 16383),
             (6401, 14, 16383),
             (9215, 14, 16383),
             (9216, 14, 16383),
@@ -1318,51 +1320,45 @@ mod tests {
 
     #[test]
     fn decode_mb_info_tables() {
-        // ue(0)="1" -> code 0 -> P: SKIP(6), B: SKIP(6)
+        // Interleaved-ue-golomb bit patterns (Dirac code, NOT standard ue;
+        // verified by simulating the C table machine):
+        //   code 0="1", 1="001", 2="011", 3="00001", 4="00011",
+        //   5="01001", 6="01011", 11="0100001", 12="0100011".
+        // P table: [SKIP,P_16x16,P_8x8,-1,INTRA,INTRA16x16]
+        // B table: [SKIP,B_DIRECT,B_FORWARD,B_BACKWARD,INTRA,INTRA16x16]
         let (mut r, _a) = ctx_with(&[], 16, 16);
+        let cases: &[(u8, i32, i32)] = &[
+            (0x80, RV34_MB_SKIP, RV34_MB_SKIP),           // code 0
+            (0x20, RV34_MB_P_16x16, RV34_MB_B_DIRECT),    // code 1
+            (0x60, RV34_MB_P_8x8, RV34_MB_B_FORWARD),     // code 2
+            (0x08, -1, RV34_MB_B_BACKWARD),               // code 3
+            (0x18, RV34_MB_TYPE_INTRA, RV34_MB_TYPE_INTRA), // code 4
+            (0x48, RV34_MB_TYPE_INTRA16x16, RV34_MB_TYPE_INTRA16x16), // code 5
+            (0x58, RV34_MB_SKIP, RV34_MB_SKIP),           // code 6 -> dquant -> 0
+            (0x42, RV34_MB_TYPE_INTRA16x16, RV34_MB_TYPE_INTRA16x16), // code 11 -> 5
+            (0x46, -1, -1),                               // code 12 -> error
+        ];
+        for &(byte, want_p, want_b) in cases {
+            let arr = [byte];
+            r.s.pict_type = picture_type::P;
+            let mut gb = bits(&arr);
+            assert_eq!(
+                rv30_decode_mb_info(&mut r, &mut gb),
+                want_p,
+                "byte={byte:02x} P"
+            );
+            r.s.pict_type = picture_type::B;
+            let mut gb = bits(&arr);
+            assert_eq!(
+                rv30_decode_mb_info(&mut r, &mut gb),
+                want_b,
+                "byte={byte:02x} B"
+            );
+        }
+        // I-frame (pict_type != B) uses the P table.
         r.s.pict_type = picture_type::I;
-        let mut gb = bits(&[0x80u8]);
-        assert_eq!(rv30_decode_mb_info(&mut r, &mut gb), RV34_MB_SKIP);
-        r.s.pict_type = picture_type::B;
-        let mut gb = bits(&[0x80u8]);
-        assert_eq!(rv30_decode_mb_info(&mut r, &mut gb), RV34_MB_SKIP);
-        // ue(1)="010" -> code 1 -> P: P_16x16(2), B: B_DIRECT(7)
-        r.s.pict_type = picture_type::P;
-        let mut gb = bits(&[0x40u8]);
+        let mut gb = bits(&[0x20u8]);
         assert_eq!(rv30_decode_mb_info(&mut r, &mut gb), RV34_MB_P_16x16);
-        r.s.pict_type = picture_type::B;
-        let mut gb = bits(&[0x40u8]);
-        assert_eq!(rv30_decode_mb_info(&mut r, &mut gb), RV34_MB_B_DIRECT);
-        // ue(2)="011" -> code 2 -> P: P_8x8(3), B: B_FORWARD(4)
-        r.s.pict_type = picture_type::P;
-        let mut gb = bits(&[0x60u8]);
-        assert_eq!(rv30_decode_mb_info(&mut r, &mut gb), RV34_MB_P_8x8);
-        r.s.pict_type = picture_type::B;
-        let mut gb = bits(&[0x60u8]);
-        assert_eq!(rv30_decode_mb_info(&mut r, &mut gb), RV34_MB_B_FORWARD);
-        // ue(3)="00100" -> code 3 -> P: -1, B: B_BACKWARD(5)
-        r.s.pict_type = picture_type::P;
-        let mut gb = bits(&[0x10u8]);
-        assert_eq!(rv30_decode_mb_info(&mut r, &mut gb), -1);
-        r.s.pict_type = picture_type::B;
-        let mut gb = bits(&[0x10u8]);
-        assert_eq!(rv30_decode_mb_info(&mut r, &mut gb), RV34_MB_B_BACKWARD);
-        // ue(4)="00101" -> code 4 -> INTRA(0)
-        r.s.pict_type = picture_type::P;
-        let mut gb = bits(&[0x14u8]);
-        assert_eq!(rv30_decode_mb_info(&mut r, &mut gb), RV34_MB_TYPE_INTRA);
-        // ue(5)="00110" -> code 5 -> INTRA16x16(1)
-        let mut gb = bits(&[0x18u8]);
-        assert_eq!(rv30_decode_mb_info(&mut r, &mut gb), RV34_MB_TYPE_INTRA16x16);
-        // ue(6)="00111" -> code 6 -> dquant -> code 0 -> SKIP(6)
-        let mut gb = bits(&[0x1Cu8]);
-        assert_eq!(rv30_decode_mb_info(&mut r, &mut gb), RV34_MB_SKIP);
-        // ue(11)="0001100" -> code 11 -> dquant -> code 5 -> INTRA16x16
-        let mut gb = bits(&[0x0Cu8]);
-        assert_eq!(rv30_decode_mb_info(&mut r, &mut gb), RV34_MB_TYPE_INTRA16x16);
-        // ue(12)="0001101" -> code 12 -> -1 (Incorrect MB type code)
-        let mut gb = bits(&[0x0Du8]);
-        assert_eq!(rv30_decode_mb_info(&mut r, &mut gb), -1);
     }
 
     #[test]
@@ -1387,20 +1383,25 @@ mod tests {
 
     #[test]
     fn decode_intra_types_context_driven() {
-        // stride=8, dst_pos=36. Preload the row above and the left column
-        // so A/B are non-zero.  ue(0) codes (8 x '1' bit).
-        // hist[36-8=28] (above first cell) = 1 -> A=2; hist[35] (left) = 2 -> B=3.
-        // code 0 -> itype_code[0]=0 -> idx = 2*90+3*9+0 = 207.
+        // stride=8, dst_pos=36. History all 0 except hist[28]=1 (above the
+        // first cell -> A=2) and hist[35]=1 (left of the first cell -> B=2).
+        // ue(0) codes (8 x '1' bit); code 0 -> itype_code[0]=0, so the first
+        // cell is rv30_itype_from_context[2*90 + 2*9 + 0] = 1.  The full
+        // 4x4 output is all 1s (verified against the C oracle, dit c=70).
         let (mut r, _a) = ctx_with(&[], 16, 16);
         r.intra_types_stride = 8;
-        let mut hist = vec![-1i8; 64];
+        let mut hist = vec![0i8; 64];
         hist[28] = 1;
-        hist[35] = 2;
+        hist[35] = 1;
         let mut gb = bits(&[0xFFu8, 0xFFu8, 0xFFu8, 0xFFu8]);
         let ret = rv30_decode_intra_types(&mut r, &mut gb, &mut hist, 36);
         assert_eq!(ret, 0);
-        let want = RV30_ITYPE_FROM_CONTEXT[2 * 90 + 3 * 9] as i8;
+        let want = RV30_ITYPE_FROM_CONTEXT[2 * 90 + 2 * 9] as i8;
         assert_eq!(hist[36], want);
+        let out: Vec<i8> = (0..16)
+            .map(|i| hist[36 + (i / 4) * 8 + (i % 4)])
+            .collect();
+        assert_eq!(out, vec![1i8; 16]);
     }
 
     #[test]
@@ -1528,20 +1529,19 @@ mod tests {
     fn loop_filter_intra_forces_full_deblock() {
         // 1x1 MB frame, intra MB type: deblock_coefs becomes 0xFFFF and
         // cbp_chroma 0xFF regardless of the input tables.
-        let r = loop_filter_ctx(
+        let mut r = loop_filter_ctx(
             1,
             1,
             16,
             8,
-            vec![1],       // MB_TYPE_INTRA4x4
-            vec![10],
-            vec![0x1234],
-            vec![0x00],
+            vec![1, 0],       // MB_TYPE_INTRA4x4 (mb_stride = 2)
+            vec![10, 0],
+            vec![0x1234, 0],
+            vec![0x00, 0],
             vec![0u8; 16 * 32],
             vec![0u8; 8 * 16],
             vec![0u8; 8 * 16],
         );
-        let mut r = r;
         rv30_loop_filter(&mut r, 0);
         assert_eq!(r.deblock_coefs[0], 0xFFFF);
         assert_eq!(r.cbp_chroma[0], 0xFF);
@@ -1585,67 +1585,44 @@ mod tests {
     #[test]
     fn loop_filter_horizontal_chroma_full_byte_quirk() {
         // Upstream's horizontal-chroma pass tests the FULL cbp_chroma byte
-        // for the first branch.  With k=1 (high nibble) and only the low
-        // nibble bit set, the filter still runs.
-        // 1x1 MB, qscale 12 (lim 1), row 0 -> horizontal chroma j starts at 4.
-        // cbp_chroma[0] = 0x01 (low nibble bit 0).  For k=1, cur_cbp = 0,
-        // but full_cbp & (1<<ij) with ij=2 (j=4,i=0) -> 0x01 & 0x04 = 0...
-        // use bit 2 (0x04) so the k=1 path fires: ij=2 -> 1<<2 = 4.
-        let mut u = vec![100u8; 16 * 16];
-        // vertical chroma plane offset for row 0, j=4, i=0: c = 0*8 + (0*8+4)*16 = 64
-        // the weak filter reads u[64-2*16], u[64-16], u[64], u[64+16]
-        u[64 - 32] = 90;
-        u[64 - 16] = 95;
-        u[64] = 100;
-        u[64 + 16] = 110;
+        // for the first branch (not the k-nibble).  With cbp_chroma = 0x04
+        // (bit 2, low nibble) the k=1 (V-plane) pass has cur_cbp == 0 yet
+        // still fires via full_cbp & (1<<2) -- the quirk.
+        //
+        // 1x1 MB, qscale 12 (lim 1), row 0.  Horizontal chroma for k=1,
+        // j=4, i=0 sits at c = mb_x*8 + (row*8+j)*uvlinesize (NO +4 term in
+        // the horizontal pass) = 0 + 4*16 = 64; the weak filter
+        // (step=16, stride=1) reads v[32], v[48], v[64], v[80] and writes
+        // v[48], v[64].
+        let mut v = vec![100u8; 16 * 16];
+        v[32] = 100;
+        v[48] = 100;
+        v[64] = 100;
+        v[80] = 120;
         let mut r = loop_filter_ctx(
             1,
             1,
             16,
             16,
-            vec![0],
-            vec![12],
-            vec![0],
-            vec![0x04],
+            vec![0, 0],
+            vec![12, 0],
+            vec![0, 0],
+            vec![0x04, 0],
             vec![0u8; 16 * 32],
-            u,
             vec![100u8; 16 * 16],
+            v,
         );
         rv30_loop_filter(&mut r, 0);
         let out = {
             let p = r.s.cur_pic.ptr.as_ref().unwrap().borrow();
-            p.f.buf[1].as_ref().unwrap().as_slice().to_vec()
+            p.f.buf[2].as_ref().unwrap().as_slice().to_vec()
         };
-        // diff = ((90-110) - (95-100)*4)>>3 = (-20 + 20)>>3 = 0 -> no change
-        assert_eq!(out[64 - 16], 95);
-        assert_eq!(out[64], 100);
-        // Now make the diff nonzero: u[64-16]=100, u[64]=100, u[64+16]=120
-        let mut u = vec![100u8; 16 * 16];
-        u[64 - 32] = 100;
-        u[64 - 16] = 100;
-        u[64] = 100;
-        u[64 + 16] = 120;
-        let mut r = loop_filter_ctx(
-            1,
-            1,
-            16,
-            16,
-            vec![0],
-            vec![12],
-            vec![0],
-            vec![0x04],
-            vec![0u8; 16 * 32],
-            u,
-            vec![100u8; 16 * 16],
-        );
-        rv30_loop_filter(&mut r, 0);
-        let out = {
-            let p = r.s.cur_pic.ptr.as_ref().unwrap().borrow();
-            p.f.buf[1].as_ref().unwrap().as_slice().to_vec()
-        };
-        // diff = ((100-120) - (100-100)*4)>>3 = -20>>3 = -3 -> clip -1
-        // u[64-16] = clip(100-1) = 99 ; u[64] = clip(100+1) = 101
-        assert_eq!(out[64 - 16], 99);
+        // iter0: diff = ((100-120) - (100-100)*4)>>3 = -20>>3 = -3 -> clip -1
+        //   v[48] = clip(100-1) = 99 ; v[64] = clip(100+1) = 101
+        // iters 1..3 read all-100 neighbourhoods -> diff 0, no change.
+        assert_eq!(out[48], 99);
         assert_eq!(out[64], 101);
+        assert_eq!(out[32], 100);
+        assert_eq!(out[80], 120);
     }
 }

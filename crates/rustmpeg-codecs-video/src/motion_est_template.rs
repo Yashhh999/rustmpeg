@@ -182,6 +182,18 @@ fn ensure_temp(c: &mut MotionEstContext) {
     }
 }
 
+/// The C code uses fixed `uint32_t map[ME_MAP_SIZE]` / `score_map[ME_MAP_SIZE]`
+/// arrays; the port's `Vec`s must be sized.  Lazily grow them (the caller
+/// `ff_me_init` normally does this).
+fn ensure_maps(c: &mut MotionEstContext) {
+    if c.map.len() < ME_MAP_SIZE {
+        c.map.resize(ME_MAP_SIZE, 0);
+    }
+    if c.score_map.len() < ME_MAP_SIZE {
+        c.score_map.resize(ME_MAP_SIZE, 0);
+    }
+}
+
 /// Copy a `h`-row x `width` block at `src[off + i*stride]` into the flat
 /// row-major scratch `dst` (stride `width`).  The comparators only read
 /// pixel values through the stride, so compacting is value-preserving.
@@ -796,7 +808,8 @@ struct DiaState {
 }
 
 impl DiaState {
-    fn new(c: &MotionEstContext) -> Self {
+    fn new(c: &mut MotionEstContext) -> Self {
+        ensure_maps(c);
         Self {
             score_map: c.score_map.clone(),
             map: c.map.clone(),
@@ -855,6 +868,75 @@ impl DiaState {
             );
             copy3_if_lt(dmin, d, best, x, y);
         }
+    }
+    /// `CHECK_MV` variant that returns the raw `d` (SAD + penalty) when the
+    /// position was evaluated.  `full_search` relies on the C macro's
+    /// `d = cmp(...)` *reassignment* (it returns the last evaluated score,
+    /// not the minimum), so it needs the score even when it is worse.
+    #[allow(clippy::too_many_arguments)]
+    fn check_mv_score(
+        &mut self,
+        s: &mut MPVEncContext,
+        x: i32,
+        y: i32,
+        size: i32,
+        h: i32,
+        ref_index: i32,
+        src_index: i32,
+        cmpf: MeCmpFunc,
+        chroma_cmpf: MeCmpFunc,
+        flags: i32,
+        penalty_factor: i32,
+        best: &mut [i32; 2],
+        dmin: &mut i32,
+    ) -> Option<i32> {
+        let key = ((y as u32) << ME_MAP_MV_BITS)
+            .wrapping_add(x as u32)
+            .wrapping_add(self.map_generation);
+        let index =
+            ((((y as u32) << ME_MAP_SHIFT).wrapping_add(x as u32)) as usize) & (ME_MAP_SIZE - 1);
+        if self.map[index] != key {
+            let mut d = cmp(s, x, y, 0, 0, size, h, ref_index, src_index, cmpf, chroma_cmpf, flags);
+            self.map[index] = key;
+            self.score_map[index] = d;
+            d = d.wrapping_add(
+                (self.pen(x.wrapping_shl(self.shift as u32) - self.pred_x)
+                    + self.pen(y.wrapping_shl(self.shift as u32) - self.pred_y))
+                    * penalty_factor,
+            );
+            copy3_if_lt(dmin, d, best, x, y);
+            Some(d)
+        } else {
+            None
+        }
+    }
+    /// `CHECK_CLIPPED_MV(ax, ay)` score-returning variant (see
+    /// [`Self::check_mv_score`]).
+    #[allow(clippy::too_many_arguments)]
+    fn check_clipped_mv_score(
+        &mut self,
+        s: &mut MPVEncContext,
+        ax: i32,
+        ay: i32,
+        size: i32,
+        h: i32,
+        ref_index: i32,
+        src_index: i32,
+        cmpf: MeCmpFunc,
+        chroma_cmpf: MeCmpFunc,
+        flags: i32,
+        penalty_factor: i32,
+        best: &mut [i32; 2],
+        dmin: &mut i32,
+    ) -> Option<i32> {
+        let lx = ax;
+        let ly = ay;
+        let lx2 = ffmax(self.xmin, ffmin(lx, self.xmax));
+        let ly2 = ffmax(self.ymin, ffmin(ly, self.ymax));
+        self.check_mv_score(
+            s, lx2, ly2, size, h, ref_index, src_index, cmpf, chroma_cmpf, flags, penalty_factor,
+            best, dmin,
+        )
     }
     /// `CHECK_CLIPPED_MV(ax, ay)`.
     #[allow(clippy::too_many_arguments)]
@@ -960,7 +1042,8 @@ struct SubCommon {
 }
 
 impl SubCommon {
-    fn new(c: &MotionEstContext) -> Self {
+    fn new(c: &mut MotionEstContext) -> Self {
+        ensure_maps(c);
         Self {
             score_map: c.score_map.clone(),
             xmin: c.xmin,
@@ -998,7 +1081,7 @@ pub fn hpel_motion_search(
     let penalty_factor = s.me.sub_penalty_factor;
     let mut bx = 2 * mx;
     let mut by = 2 * my;
-    let mut cm = SubCommon::new(&s.me);
+    let mut cm = SubCommon::new(&mut s.me);
     let flags = s.me.sub_flags;
     let cmp_sub = s.me.me_sub_cmp[size as usize].unwrap();
     let chroma_cmp_sub = s.me.me_sub_cmp[(size + 1) as usize].unwrap();
@@ -1175,7 +1258,7 @@ pub fn qpel_motion_search(
     let penalty_factor = s.me.sub_penalty_factor;
     let map_generation = s.me.map_generation;
     let subpel_quality = s.me.avctx_me_subpel_quality;
-    let mut cm = SubCommon::new(&s.me);
+    let mut cm = SubCommon::new(&mut s.me);
     let flags = s.me.sub_flags;
     let cmpf = s.me.me_cmp[size as usize].unwrap();
     let chroma_cmpf = s.me.me_cmp[(size + 1) as usize].unwrap();
@@ -1355,7 +1438,7 @@ pub fn small_diamond_search(
     h: i32,
     flags: i32,
 ) -> i32 {
-    let mut ds = DiaState::new(&s.me);
+    let mut ds = DiaState::new(&mut s.me);
     let cmpf = s.me.me_cmp[size as usize].unwrap();
     let chroma_cmpf = s.me.me_cmp[(size + 1) as usize].unwrap();
     let mut next_dir = -1;
@@ -1424,7 +1507,7 @@ pub fn funny_diamond_search(
     h: i32,
     flags: i32,
 ) -> i32 {
-    let mut ds = DiaState::new(&s.me);
+    let mut ds = DiaState::new(&mut s.me);
     let cmpf = s.me.me_cmp[size as usize].unwrap();
     let chroma_cmpf = s.me.me_cmp[(size + 1) as usize].unwrap();
     let mut dmin = dmin;
@@ -1487,7 +1570,7 @@ pub fn hex_search(
     flags: i32,
     dia_size: i32,
 ) -> i32 {
-    let mut ds = DiaState::new(&s.me);
+    let mut ds = DiaState::new(&mut s.me);
     let cmpf = s.me.me_cmp[size as usize].unwrap();
     let chroma_cmpf = s.me.me_cmp[(size + 1) as usize].unwrap();
     let mut dmin = dmin;
@@ -1545,7 +1628,7 @@ pub fn l2s_dia_search(
     h: i32,
     flags: i32,
 ) -> i32 {
-    let mut ds = DiaState::new(&s.me);
+    let mut ds = DiaState::new(&mut s.me);
     let cmpf = s.me.me_cmp[size as usize].unwrap();
     let chroma_cmpf = s.me.me_cmp[(size + 1) as usize].unwrap();
     let mut dmin = dmin;
@@ -1611,7 +1694,7 @@ pub fn umh_search(
     h: i32,
     flags: i32,
 ) -> i32 {
-    let mut ds = DiaState::new(&s.me);
+    let mut ds = DiaState::new(&mut s.me);
     let cmpf = s.me.me_cmp[size as usize].unwrap();
     let chroma_cmpf = s.me.me_cmp[(size + 1) as usize].unwrap();
     let mut dmin = dmin;
@@ -1693,7 +1776,7 @@ pub fn full_search(
     h: i32,
     flags: i32,
 ) -> i32 {
-    let mut ds = DiaState::new(&s.me);
+    let mut ds = DiaState::new(&mut s.me);
     let cmpf = s.me.me_cmp[size as usize].unwrap();
     let chroma_cmpf = s.me.me_cmp[(size + 1) as usize].unwrap();
     let mut dmin = dmin;
@@ -1713,26 +1796,41 @@ pub fn full_search(
     let x = best[0];
     let y = best[1];
     let mut d = dmin;
-    ds.check_clipped_mv(
+    // C: `d = dmin;` then each CHECK_CLIPPED_MV *reassigns* `d = cmp(...) +
+    // penalty` (the C returns the *last* evaluated score, not the minimum).
+    // The parameter `dmin` is updated too but discarded, and `best` is
+    // restored to the pre-check (x,y) below.
+    let mut cdmin = dmin;
+    if let Some(sd) = ds.check_clipped_mv_score(
         s, x, y, size, h, ref_index, src_index, cmpf, chroma_cmpf, flags, penalty_factor, best,
-        &mut d,
-    );
-    ds.check_clipped_mv(
+        &mut cdmin,
+    ) {
+        d = sd;
+    }
+    if let Some(sd) = ds.check_clipped_mv_score(
         s, x + 1, y, size, h, ref_index, src_index, cmpf, chroma_cmpf, flags, penalty_factor, best,
-        &mut d,
-    );
-    ds.check_clipped_mv(
+        &mut cdmin,
+    ) {
+        d = sd;
+    }
+    if let Some(sd) = ds.check_clipped_mv_score(
         s, x, y + 1, size, h, ref_index, src_index, cmpf, chroma_cmpf, flags, penalty_factor, best,
-        &mut d,
-    );
-    ds.check_clipped_mv(
+        &mut cdmin,
+    ) {
+        d = sd;
+    }
+    if let Some(sd) = ds.check_clipped_mv_score(
         s, x - 1, y, size, h, ref_index, src_index, cmpf, chroma_cmpf, flags, penalty_factor, best,
-        &mut d,
-    );
-    ds.check_clipped_mv(
+        &mut cdmin,
+    ) {
+        d = sd;
+    }
+    if let Some(sd) = ds.check_clipped_mv_score(
         s, x, y - 1, size, h, ref_index, src_index, cmpf, chroma_cmpf, flags, penalty_factor, best,
-        &mut d,
-    );
+        &mut cdmin,
+    ) {
+        d = sd;
+    }
     best[0] = x;
     best[1] = y;
     ds.store(&mut s.me);
@@ -1767,11 +1865,17 @@ fn sab_check_mv(
         let mut d = cmp(s, ax, ay, 0, 0, size, h, ref_index, src_index, cmpf, chroma_cmpf, flags);
         ds.map[index] = key;
         ds.score_map[index] = d;
+        if std::env::var_os("ME_DEBUG").is_some() {
+            eprintln!("  SAB_CHECK_MV ax={ax} ay={ay} idx={index} sad={d}");
+        }
         d = d.wrapping_add(
             (ds.pen(ax.wrapping_shl(ds.shift as u32) - ds.pred_x)
                 + ds.pen(ay.wrapping_shl(ds.shift as u32) - ds.pred_y))
                 * penalty_factor,
         );
+        if std::env::var_os("ME_DEBUG").is_some() {
+            eprintln!("  SAB_CHECK_MV ax={ax} ay={ay} idx={index} d={d} worst={}", minima[minima_count - 1].height);
+        }
         if d < minima[minima_count - 1].height {
             let mut j = 0;
             while d >= minima[j].height {
@@ -1800,7 +1904,7 @@ pub fn sab_diamond_search(
     h: i32,
     flags: i32,
 ) -> i32 {
-    let mut ds = DiaState::new(&s.me);
+    let mut ds = DiaState::new(&mut s.me);
     let mut minima = [Minima::default(); MAX_SAB_SIZE];
     let minima_count = ffabs(s.me.dia_size) as usize;
     let cmpf = s.me.me_cmp[size as usize].unwrap();
@@ -1884,10 +1988,13 @@ pub fn sab_diamond_search(
             i = 0;
             continue;
         }
-        sab_check_mv(
+        if sab_check_mv(
             &mut ds, s, x, y + 1, &mut minima, minima_count, size, h, ref_index, src_index, cmpf,
             chroma_cmpf, flags, penalty_factor,
-        );
+        ) {
+            i = 0;
+            continue;
+        }
         minima[i].checked = true;
         i += 1;
     }
@@ -1929,7 +2036,7 @@ pub fn var_diamond_search(
     h: i32,
     flags: i32,
 ) -> i32 {
-    let mut ds = DiaState::new(&s.me);
+    let mut ds = DiaState::new(&mut s.me);
     let cmpf = s.me.me_cmp[size as usize].unwrap();
     let chroma_cmpf = s.me.me_cmp[(size + 1) as usize].unwrap();
     let mut dmin = dmin;
@@ -2060,7 +2167,7 @@ fn epzs_motion_search_internal(
         chroma_cmpf = s.me.me_cmp[(size + 1) as usize].unwrap();
     }
     let map_generation = update_map_generation(&mut s.me);
-    let mut ds = DiaState::new(&s.me);
+    let mut ds = DiaState::new(&mut s.me);
     ds.map_generation = map_generation;
     let mut dmin = cmp(
         s, 0, 0, 0, 0, size, h, ref_index, src_index, cmpf, chroma_cmpf, flags,
@@ -2187,10 +2294,15 @@ fn epzs_motion_search_internal(
             }
         }
     }
+    // Store the EPZS map/score_map updates before the nested diamond search:
+    // the C code shares c->map/c->score_map through pointers, so the inner
+    // search sees (and keeps) the outer search's updates.  The port's
+    // DiaState owns clones, so the inner search must clone the *updated*
+    // arrays (storing first) and its own store-back is then final.
+    ds.store(&mut s.me);
     dmin = diamond_search(
         s, &mut best, dmin, src_index, ref_index, penalty_factor, size, h, flags,
     );
-    ds.store(&mut s.me);
     *mx_ptr = best[0];
     *my_ptr = best[1];
     dmin
@@ -2242,7 +2354,7 @@ pub fn epzs_motion_search2(
     let chroma_cmpf = s.me.me_cmp[(size + 1) as usize].unwrap();
     let map_generation = update_map_generation(&mut s.me);
     let flags = s.me.flags;
-    let mut ds = DiaState::new(&s.me);
+    let mut ds = DiaState::new(&mut s.me);
     ds.map_generation = map_generation;
     let mut dmin = 1_000_000;
     let last = |i: isize| -> i32 {
@@ -2306,10 +2418,15 @@ pub fn epzs_motion_search2(
             );
         }
     }
+    // Store the EPZS map/score_map updates before the nested diamond search:
+    // the C code shares c->map/c->score_map through pointers, so the inner
+    // search sees (and keeps) the outer search's updates.  The port's
+    // DiaState owns clones, so the inner search must clone the *updated*
+    // arrays (storing first) and its own store-back is then final.
+    ds.store(&mut s.me);
     dmin = diamond_search(
         s, &mut best, dmin, src_index, ref_index, penalty_factor, size, h, flags,
     );
-    ds.store(&mut s.me);
     *mx_ptr = best[0];
     *my_ptr = best[1];
     dmin

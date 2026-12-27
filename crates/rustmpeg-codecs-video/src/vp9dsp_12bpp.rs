@@ -1011,7 +1011,8 @@ fn itxfm_add_core<const SZ: usize, const BITS: u32, const HAS_DCONLY: bool>(
     for i in 0..SZ {
         ta(&block[i..], SZ, &mut tmp[i * SZ..], 0);
     }
-    block.fill(0);
+    // C: memset(block, 0, sz * sz * sizeof(*block)) — only the transform block.
+    block[..SZ * SZ].fill(0);
     for i in 0..SZ {
         tb(&tmp[i..], SZ, &mut out, 1);
         for j in 0..SZ {

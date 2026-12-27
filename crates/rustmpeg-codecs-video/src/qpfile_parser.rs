@@ -1,8 +1,15 @@
 #![allow(clippy::cast_possible_truncation)]
 #![allow(clippy::cast_possible_wrap)]
 #![allow(clippy::cast_sign_loss)]
-#![allow(clippy::unreadable_literal)]
+#![allow(clippy::cast_lossless)]
+#![allow(clippy::doc_markdown)]
+#![allow(clippy::manual_range_contains)]
 #![allow(clippy::missing_panics_doc)]
+#![allow(clippy::must_use_candidate)]
+#![allow(clippy::needless_range_loop)]
+#![allow(clippy::ptr_arg)]
+#![allow(clippy::unreadable_literal)]
+#![allow(clippy::uninlined_format_args)]
 //! Per-frame QP-offset file parser: literal port of
 //! `libavcodec/qpfile_parser.c` (FFmpeg master, commit `90b56f64`,
 //! "avcodec/libaomenc: add a qpfile option", 2026-11-08).
@@ -55,11 +62,12 @@
 //!   Rust references cannot be null. `ff_qpfile_load` documents the C
 //!   `memset(out, 0, ...)` as `*out = FFQpFile::default()` (which drops any
 //!   previous contents instead of leaking them).
-//! * `ff_qpfile_load` maps `File::open` errors to `AVERROR(raw_os_error)`
-//!   with an `ENOENT` fallback, where C uses `AVERROR(errno ? errno :
-//!   ENOENT)`. Win32 error codes and MSVC errno agree for the common cases
-//!   (2 = file not found, 5 = access denied); exotic Win32 codes that MSVC
-//!   remaps to a different errno can differ by value.
+//! * `ff_qpfile_load` maps `File::open` errors through [`os_error_to_errno`]
+//!   (the UCRT Win32-code → errno remapping, so `AVERROR(errno ? errno :
+//!   ENOENT)` is bit-exact on Windows; on non-Windows the raw OS error
+//!   already is the errno). Codes outside the UCRT table fall through
+//!   unchanged, and UCRT-internal filename validation (e.g. an empty path)
+//!   can still differ from `_wfopen`.
 //! * `qpfile_histogram` ignores values outside -12..12 instead of writing
 //!   out of bounds (C undefined behaviour; the public contract requires
 //!   in-range values, and the parser only produces in-range values).
@@ -70,17 +78,19 @@
 //! * `ff_qpfile_nearest_segment` uses wrapping arithmetic for the
 //!   `FFABS(v - seg_values[i])` difference (C signed overflow is UB; the
 //!   practical two's-complement result is reproduced).
-//! * `av_err2str` text comes from `rustmpeg-util`'s POSIX table; it matches
-//!   the C `strerror` on the reference (Linux/glibc) platform and on the
-//!   Windows UCRT for every errno this parser can produce.
+//! * `av_err2str` text comes from `rustmpeg-util`'s POSIX table, which
+//!   matches the C `strerror` on the Windows UCRT (the local oracle) for
+//!   every errno this parser can produce. On glibc the ERANGE string differs
+//!   ("Numerical result out of range" vs "Result too large"); this only
+//!   affects `av_log` text, never return codes or parsed data.
 
 use std::fs::File;
 use std::io::{BufReader, Read};
 
+use rustmpeg_util::av_clip64;
 use rustmpeg_util::error::{av_err2str, averror};
 use rustmpeg_util::log::{av_log, AV_LOG_ERROR};
 use rustmpeg_util::opt::OptObject;
-use rustmpeg_util::av_clip64;
 
 /// `QPFILE_MAX_FRAMES` (`1u << 20`): maximum number of frame records.
 const QPFILE_MAX_FRAMES: u32 = 1 << 20;
@@ -624,6 +634,49 @@ fn qpfile_read_frames(
     0
 }
 
+/// Map an OS error code to the errno value the C `avpriv_fopen_utf8` /
+/// `_wfopen` path would leave in `errno`, so `AVERROR(errno ? errno : ENOENT)`
+/// is bit-exact across platforms.
+///
+/// On non-Windows, `io::Error::raw_os_error()` already *is* the POSIX errno
+/// (identity). On Windows it is the raw Win32 error code, which the UCRT
+/// remaps to an errno; this reproduces that remapping (the common cases were
+/// verified against a C oracle built with the same UCRT). Codes not in the
+/// UCRT table fall through unchanged.
+fn os_error_to_errno(code: i32) -> i32 {
+    if cfg!(windows) {
+        match code {
+            // ENOENT (2)
+            1 | 2 | 3 | 15 => 2,
+            // EACCES (13)
+            5 | 16 | 32 | 33 => 13,
+            // EBADF (9)
+            6 => 9,
+            // ENOMEM (12)
+            8 => 12,
+            // EROFS (30)
+            19 => 30,
+            // ENODEV (19)
+            21 => 19,
+            // ESPIPE (29)
+            25 => 29,
+            // EIO (5)
+            29..=31 => 5,
+            // EINVAL (22)
+            87 | 123 => 22,
+            // ENAMETOOLONG (36)
+            111 | 206 => 36,
+            // ENOSPC (28)
+            112 => 28,
+            // ENOTDIR (20)
+            267 => 20,
+            _ => code,
+        }
+    } else {
+        code
+    }
+}
+
 /// Load and parse a QP-offset file from disk into out.
 ///
 /// C: `int ff_qpfile_load(void *log_ctx, const char *path, FFQpFile *out)`.
@@ -656,7 +709,7 @@ pub fn ff_qpfile_load(log_ctx: Option<&OptObject>, path: &str, out: &mut FFQpFil
         Ok(f) => f,
         Err(e) => {
             // C: AVERROR(errno ? errno : ENOENT).
-            let errno = e.raw_os_error().unwrap_or(0);
+            let errno = os_error_to_errno(e.raw_os_error().unwrap_or(0));
             let errno = if errno != 0 { errno } else { ENOENT };
             return averror(errno);
         }
@@ -893,5 +946,137 @@ pub fn ff_qpfile_nearest_segment(v: i32, seg_values: &[i32], n_seg: u32) -> u32 
 pub fn ff_qpfile_segment_lut(lut: &mut [u8], seg_values: &[i32], n_seg: u32) {
     for (i, v) in (QPFILE_DELTA_MIN..=QPFILE_DELTA_MAX).enumerate() {
         lut[i] = ff_qpfile_nearest_segment(v, seg_values, n_seg) as u8;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `parse_int64(s, 0, ...)` convenience wrapper: (ret, end, val).
+    fn parse(s: &[u8]) -> (i32, usize, i64) {
+        let mut end = 0usize;
+        let mut val = 0i64;
+        let ret = parse_int64(s, 0, &mut end, &mut val);
+        (ret, end, val)
+    }
+
+    #[test]
+    fn parse_int64_spot_checks() {
+        // Plain digits; end past the last digit.
+        assert_eq!(parse(b"123"), (0, 3, 123));
+        // Leading C-locale whitespace skipped.
+        assert_eq!(parse(b"  123"), (0, 5, 123));
+        assert_eq!(parse(b"\t\n\x0B\x0C\r123"), (0, 8, 123));
+        // Signs.
+        assert_eq!(parse(b"-5"), (0, 2, -5));
+        assert_eq!(parse(b"+5"), (0, 2, 5));
+        // Trailing junk: end stops at the first non-digit.
+        assert_eq!(parse(b"5abc"), (0, 1, 5));
+        // Base 10: no hex or octal interpretation.
+        assert_eq!(parse(b"0x10"), (0, 1, 0));
+        assert_eq!(parse(b"010"), (0, 3, 10));
+        // No conversion: end reset to the original start, EINVAL, val untouched.
+        assert_eq!(parse(b""), (-22, 0, 0));
+        assert_eq!(parse(b"   "), (-22, 0, 0));
+        assert_eq!(parse(b"  abc"), (-22, 0, 0));
+        assert_eq!(parse(b"-"), (-22, 0, 0));
+        assert_eq!(parse(b"+"), (-22, 0, 0));
+        assert_eq!(parse(b"  -  5"), (-22, 0, 0));
+        // i64 boundaries (the magnitude 2^63 is exact for the negative case).
+        assert_eq!(parse(b"9223372036854775807"), (0, 19, i64::MAX));
+        assert_eq!(parse(b"-9223372036854775808"), (0, 20, i64::MIN));
+        // Overflow: ERANGE, saturated value not written, end past all digits.
+        assert_eq!(parse(b"9223372036854775808"), (-34, 19, 0));
+        assert_eq!(parse(b"-9223372036854775809"), (-34, 20, 0));
+        assert_eq!(parse(b"99999999999999999999999999"), (-34, 26, 0));
+        assert_eq!(parse(b"-99999999999999999999999999"), (-34, 27, 0));
+    }
+
+    #[test]
+    fn count_tokens_spot_checks() {
+        assert_eq!(count_tokens(b""), 0);
+        assert_eq!(count_tokens(b"   \t\r\n"), 0);
+        assert_eq!(count_tokens(b"1 2 3\n"), 3);
+        assert_eq!(count_tokens(b"1\t2\r3\n"), 3);
+        // \v and \f are NOT token separators (only ' ', '\t', '\r', '\n').
+        assert_eq!(count_tokens(b"1\x0B2"), 1);
+        // Early return once n exceeds QPFILE_MAX_BLOCKS_PER_DIM.
+        let many = b"1 ".repeat(QPFILE_MAX_BLOCKS_PER_DIM as usize + 1);
+        assert_eq!(count_tokens(&many), QPFILE_MAX_BLOCKS_PER_DIM + 1);
+    }
+
+    #[test]
+    fn looks_like_header_spot_checks() {
+        assert!(looks_like_header(b"0 I 26"));
+        assert!(looks_like_header(b"  4294967295 p 63"));
+        assert!(looks_like_header(b"123\tb\t0"));
+        assert!(!looks_like_header(b"0 X 26"));
+        assert!(!looks_like_header(b"0 26"));
+        assert!(!looks_like_header(b"I 26"));
+        assert!(!looks_like_header(b""));
+        assert!(!looks_like_header(b"   "));
+        assert!(!looks_like_header(b"# comment"));
+        // A row of numbers is not a header (no frame type letter).
+        assert!(!looks_like_header(b"1 2"));
+    }
+
+    #[test]
+    fn only_space_skip_blank_byte_at() {
+        assert!(only_space(b"", 0));
+        assert!(only_space(b"   \t\r\n", 0));
+        assert!(!only_space(b"  x", 0));
+        assert!(only_space(b"1 2   ", 3));
+        assert_eq!(skip_blank(b"  \tabc", 0), 3);
+        assert_eq!(skip_blank(b"abc", 0), 0);
+        assert_eq!(skip_blank(b"", 0), 0);
+        assert_eq!(byte_at(b"abc", 0), b'a');
+        // Past the end models the C NUL terminator.
+        assert_eq!(byte_at(b"abc", 3), 0);
+        assert_eq!(byte_at(b"", 0), 0);
+    }
+
+    #[test]
+    fn clamp_offset_and_frame_type() {
+        assert_eq!(clamp_offset(-100), -12);
+        assert_eq!(clamp_offset(100), 12);
+        assert_eq!(clamp_offset(-12), -12);
+        assert_eq!(clamp_offset(12), 12);
+        assert_eq!(clamp_offset(0), 0);
+        assert_eq!(clamp_offset(i64::MIN), -12);
+        assert_eq!(clamp_offset(i64::MAX), 12);
+        for &c in b"IPBipb" {
+            assert!(is_frame_type(c));
+        }
+        for c in [0u8, b'X', b'1', b' ', 0x80] {
+            assert!(!is_frame_type(c));
+        }
+        assert!(av_isdigit(b'0'));
+        assert!(av_isdigit(b'9'));
+        assert!(!av_isdigit(b'/'));
+        assert!(!av_isdigit(b':'));
+        assert!(!av_isdigit(0x80));
+    }
+
+    #[test]
+    fn os_error_to_errno_mapping() {
+        if cfg!(windows) {
+            // UCRT Win32-code -> errno remapping (verified vs the C oracle).
+            assert_eq!(os_error_to_errno(2), 2); // FILE_NOT_FOUND -> ENOENT
+            assert_eq!(os_error_to_errno(3), 2); // PATH_NOT_FOUND -> ENOENT
+            assert_eq!(os_error_to_errno(15), 2); // INVALID_DRIVE -> ENOENT
+            assert_eq!(os_error_to_errno(5), 13); // ACCESS_DENIED -> EACCES
+            assert_eq!(os_error_to_errno(32), 13); // SHARING_VIOLATION -> EACCES
+            assert_eq!(os_error_to_errno(123), 22); // INVALID_NAME -> EINVAL
+            assert_eq!(os_error_to_errno(267), 20); // DIRECTORY -> ENOTDIR
+            assert_eq!(os_error_to_errno(29), 5); // WRITE_FAULT -> EIO
+            assert_eq!(os_error_to_errno(8), 12); // NOT_ENOUGH_MEMORY -> ENOMEM
+            assert_eq!(os_error_to_errno(9999), 9999); // fallthrough
+        } else {
+            // On non-Windows the raw OS error already is the errno.
+            for code in [0, 2, 3, 5, 13, 22, 34, 9999] {
+                assert_eq!(os_error_to_errno(code), code);
+            }
+        }
     }
 }

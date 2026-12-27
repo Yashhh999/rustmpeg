@@ -46,7 +46,7 @@
 //!   `encode_mb` / `encode_picture_header` callbacks unset; the generic core
 //!   returns `AVERROR_PATCHWELCOME` when a callback is missing.  The generic
 //!   machinery (context setup, motion estimation, rate control, DCT /
-//!  量化, macroblock decision, reconstruction, bit accounting, VBV) is fully
+//!  quantisation, macroblock decision, reconstruction, bit accounting, VBV) is fully
 //!   functional and tested.
 //! * Architecture-specific SIMD overrides are not ported (they belong to
 //!   `rustmpeg-simd`); the C reference DSP paths from `rustmpeg_codec_core`
@@ -12999,4 +12999,51 @@ fn store_context_after_encode(s: &mut MPVEncContext, b: &MBBackup, data_partitio
     s.c.interlaced_dct = b.c_interlaced_dct;
     s.c.qscale = b.c_qscale;
     s.esc3_level_length = b.esc3_level_length;
+}
+
+// ---------------------------------------------------------------------------
+// Unit smoke tests (the byte-exact oracle fixtures live in
+// `tests/oracle_video_mpegvideo_enc.rs`).
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mpeg1_intra_matrix_is_standard() {
+        // ISO/IEC 11172-2 Table B-7 default intra quantiser matrix.
+        assert_eq!(MPEG1_INTRA_MATRIX[0], 8);
+        assert_eq!(MPEG1_INTRA_MATRIX[1], 16);
+        assert_eq!(MPEG1_INTRA_MATRIX[63], 83);
+        assert!(MPEG1_NON_INTRA_MATRIX.iter().all(|&v| v == 16));
+    }
+
+    #[test]
+    fn zigzag_direct_is_permutation() {
+        let mut sorted = ZIGZAG_DIRECT.to_vec();
+        sorted.sort_unstable();
+        assert_eq!(sorted, (0..64u8).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn encode_init_end_smoke() {
+        let mut avctx = Avctx::default();
+        avctx.codec_id = AV_CODEC_ID_MPEG1VIDEO;
+        avctx.codec_type = 1;
+        avctx.width = 16;
+        avctx.height = 16;
+        avctx.coded_width = 16;
+        avctx.coded_height = 16;
+        avctx.pix_fmt = AV_PIX_FMT_YUV420P;
+        avctx.time_base = AVRational::new(1, 25);
+        avctx.framerate = AVRational::new(25, 1);
+        avctx.bit_rate = 200_000;
+        avctx.gop_size = 12;
+        let mut m = MPVMainEncContext::default();
+        assert_eq!(ff_mpv_encode_init(&mut avctx, &mut m), 0);
+        assert_eq!(m.s.c.mb_width, 1);
+        assert_eq!(m.s.c.mb_height, 1);
+        assert_eq!(ff_mpv_encode_end(&mut avctx, &mut m), 0);
+    }
 }

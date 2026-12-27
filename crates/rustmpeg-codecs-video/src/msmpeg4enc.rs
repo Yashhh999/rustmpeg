@@ -1246,7 +1246,12 @@ fn encode_mb(
                     let mut cb_idx = 0usize;
                     let pred = ff_msmpeg4_coded_block_pred(&s.c, i, &mut cb_idx);
                     let val = i32::from(s.c.block_last_index[i as usize] >= 1);
-                    s.c.coded_block[cb_idx] = val as u8;
+                    // `*coded_block = val` in C writes through the pointer into
+                    // the padded b8 array; corner (out-of-range) writes land in
+                    // the zero padding and are never read back by a real block.
+                    if let Some(slot) = s.c.coded_block.get_mut(cb_idx) {
+                        *slot = val as u8;
+                    }
                     let val = val ^ pred;
                     coded_cbp |= val << (5 - i);
                 }
@@ -1377,9 +1382,21 @@ pub fn ff_msmpeg4_coded_block_pred(s: &MpegEncContext, n: i32, coded_block_ptr: 
     /* B C
      * A X
      */
-    let a = i32::from(s.coded_block[(xy - 1) as usize]);
-    let b = i32::from(s.coded_block[(xy - 1 - wrap) as usize]);
-    let c = i32::from(s.coded_block[(xy - wrap) as usize]);
+    // The C code reads through `s->coded_block`, a pointer into the
+    // zero-initialised b8 array, so the neighbours above/left of the first
+    // macroblock row are the zero padding.  The local model keeps the slice
+    // that starts at that pointer, hence out-of-range indices are the zero
+    // padding (a real block never reads a corner write back).
+    let get = |idx: i32| -> i32 {
+        if idx >= 0 {
+            s.coded_block.get(idx as usize).copied().unwrap_or(0) as i32
+        } else {
+            0
+        }
+    };
+    let a = get(xy - 1);
+    let b = get(xy - 1 - wrap);
+    let c = get(xy - wrap);
 
     let pred = if b == c { a } else { c };
 

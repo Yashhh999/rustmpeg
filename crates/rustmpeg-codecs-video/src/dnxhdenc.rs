@@ -1512,6 +1512,10 @@ fn dnxhd_get_blocks(
     // Chroma block origin in *pixels* (the C pointer offset is in bytes and
     // is `mb_x << (bs + is_444)`; divide by the 1- or 2-byte sample).
     let uv_x = mb_x << (3 + is_444);
+    // The crate's emulated_edge_mc takes the *full plane* (src is the plane
+    // origin), while C passes the block origin plus the remaining w/h.
+    let uv_plane_w = if is_444 != 0 { width } else { (width + 1) / 2 };
+    let uv_plane_h = height;
 
     let mut edge = false;
     let y_slice: &[u8];
@@ -1522,10 +1526,6 @@ fn dnxhd_get_blocks(
         let emulated_edge_mc = vdsp.emulated_edge_mc;
         if bit_depth != 10 && ((mb_x << 4) + 16 > width || (mb_y << 4) + 16 > height) {
             edge = true;
-            let y_w = width - (mb_x << 4);
-            let y_h = height - (mb_y << 4);
-            let uv_w = (y_w + 1) / 2;
-            let uv_h = y_h;
             linesize = 16;
             uvlinesize = 8;
 
@@ -1550,8 +1550,8 @@ fn dnxhd_get_blocks(
                 16,
                 uv_x,
                 mb_y << 4,
-                uv_w,
-                uv_h,
+                uv_plane_w,
+                uv_plane_h,
             );
             emulated_edge_mc(
                 &mut ctx.edge_buf_uv[1],
@@ -1562,8 +1562,8 @@ fn dnxhd_get_blocks(
                 16,
                 uv_x,
                 mb_y << 4,
-                uv_w,
-                uv_h,
+                uv_plane_w,
+                uv_plane_h,
             );
 
             dct_y_offset = (bw as isize * linesize) as u32;
@@ -1573,10 +1573,6 @@ fn dnxhd_get_blocks(
             v_slice = &ctx.edge_buf_uv[1];
         } else if bit_depth == 10 && ((mb_x << 4) + 16 > width || (mb_y << 4) + 16 > height) {
             edge = true;
-            let y_w = width - (mb_x << 4);
-            let y_h = height - (mb_y << 4);
-            let uv_w = if is_444 != 0 { y_w } else { (y_w + 1) / 2 };
-            let uv_h = y_h;
             linesize = 32;
             uvlinesize = (16 + 16 * is_444) as isize;
 
@@ -1601,8 +1597,8 @@ fn dnxhd_get_blocks(
                 16,
                 uv_x,
                 mb_y << 4,
-                uv_w,
-                uv_h,
+                uv_plane_w,
+                uv_plane_h,
             );
             emulated_edge_mc(
                 &mut ctx.edge_buf_uv[1],
@@ -1613,8 +1609,8 @@ fn dnxhd_get_blocks(
                 16,
                 uv_x,
                 mb_y << 4,
-                uv_w,
-                uv_h,
+                uv_plane_w,
+                uv_plane_h,
             );
 
             dct_y_offset = (bw as isize * linesize / 2) as u32;

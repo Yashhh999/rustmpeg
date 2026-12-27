@@ -724,15 +724,15 @@ fn h264_initialise_ref_list(h: &mut H264Context, sl: &mut H264SliceContext) {
 
     for j in 0..(1 + i32::from(sl.slice_type_nos == AV_PICTURE_TYPE_B)) as usize {
         for i in 0..sl.ref_count[j] as usize {
-            if let Some(p) = sl.ref_list[j][i].parent {
-                if mismatches_ref(h, p) {
-                    av_log(
-                        Some(&h.avctx.opts),
-                        AV_LOG_ERROR,
-                        "Discarding mismatching reference\n",
-                    );
-                    sl.ref_list[j][i] = H264Ref::default();
-                }
+            if let Some(p) = sl.ref_list[j][i].parent
+                && mismatches_ref(h, p)
+            {
+                av_log(
+                    Some(&h.avctx.opts),
+                    AV_LOG_ERROR,
+                    "Discarding mismatching reference\n",
+                );
+                sl.ref_list[j][i] = H264Ref::default();
             }
         }
     }
@@ -1014,18 +1014,17 @@ pub fn ff_h264_build_ref_list(h: &mut H264Context, sl: &mut H264SliceContext) ->
                 for j in 0..sl.list_count as usize {
                     let list2 = (list + j) & 1;
                     let d = &h.default_ref[list2];
-                    if let Some(dp) = d.parent {
-                        if h.pool[dp].gray == 0
-                            && !( !field_picture(h) && (d.reference & 3) != 3 )
-                        {
-                            sl.ref_list[list][index] = *d;
-                            av_log(
-                                Some(&h.avctx.opts),
-                                AV_LOG_DEBUG,
-                                "replacement of gray gap frame\n",
-                            );
-                            break;
-                        }
+                    if let Some(dp) = d.parent
+                        && h.pool[dp].gray == 0
+                        && !( !field_picture(h) && (d.reference & 3) != 3 )
+                    {
+                        sl.ref_list[list][index] = *d;
+                        av_log(
+                            Some(&h.avctx.opts),
+                            AV_LOG_DEBUG,
+                            "replacement of gray gap frame\n",
+                        );
+                        break;
                     }
                 }
             }

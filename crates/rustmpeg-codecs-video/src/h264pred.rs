@@ -58,6 +58,28 @@
 //! * The C `H264PredContext` leaves entries that `ff_h264_pred_init` does not
 //!   install uninitialised (calling one is UB).  Rust models that as
 //!   `Option<fn>`; `None` means "not installed".
+//! * `pred8x8_dc` / `pred8x16_dc` compute **all** quadrant splats from the
+//!   *accumulated* `dc0..dc4` (`dc3splat = (dc1 + dc2 + 4) >> 3`,
+//!   `dc4splat = (dc3 + 2) >> 2`, ...).  Shadowing the accumulators with the
+//!   splatted values silently corrupts the cross-quadrant entries.
+//! * `pred8x8l_dc` / `pred8x8l_top_dc` sum only `t0..t7` (the eight top
+//!   samples), **not** the full 16-sample filtered boundary.
+//! * `pred8x8_mad_cow_dc_l00` / `_0l0` (and the `8x16` twins) address the
+//!   bottom-right / top-right 4x4 with `src + 4*sizeof(pixel)` — a *column*
+//!   offset, not a row offset.
+//! * The `*_add` drivers address each 4x4 sub-block at `pix + block_offset[i]`
+//!   (`block_offset` is relative to `pix`, not absolute).  The 8x16 drivers
+//!   read `block_offset[0..3]` and `block_offset[8..11]` (never `[4..7]`) and
+//!   `block[0..127]`.
+//! * `pred4x4_vertical_left_vp8`'s `(3,2)` entry is `(t4 + 2*t5 + t6 + 2) >> 2`
+//!   (the RV40 twin uses `avg2(t4, t5)` there).
+//! * `pred4x4_vertical_left_rv40` takes an `l0` parameter the C never uses.
+//! * The C header declares `int16_t *block` for the `*_add` tables, but for
+//!   `BIT_DEPTH > 8` the real functions take `int32_t *` (the upstream
+//!   assignment is an incompatible-pointer-type warning).  The Rust API
+//!   models this correctly with `DctCoef` (`i16` / `i32`).
+//! * The C `topright` argument is `src + 4 - stride` (the top row, four pixels
+//!   to the right), not `src + 4`.
 //!
 //! # Documented limits
 //!
@@ -72,6 +94,8 @@
 //! * `ff_h264_pred_init` asserts `bit_depth <= 8` for the 8-bit entry point and
 //!   `bit_depth in {9,10,12,14}` for the high-bit-depth one, matching the C
 //!   `av_assert0(bit_depth<=8)` / `switch (bit_depth)`.
+//! * The `pred8x8l_*` kernels require `topright.len() >= 4` pixels only for
+//!   the `pred4x4` modes that read it; the rest ignore the slice.
 
 #![allow(
     clippy::cast_possible_truncation,
@@ -86,6 +110,7 @@
     clippy::doc_markdown,
     clippy::fn_params_excessive_bools,
     clippy::module_name_repetitions,
+    clippy::needless_range_loop,
     non_upper_case_globals
 )]
 
@@ -717,7 +742,7 @@ fn pred16x16_plane_compat<const BD: u32>(
         let b = a;
         a += v;
         for x in 0..16 {
-            stc::<BD>(buf, src, stride, x as isize, y as isize, (b + x as i32 * h) >> 5);
+            stc::<BD>(buf, src, stride, x as isize, y as isize, (b + x * h) >> 5);
         }
     }
 }
@@ -979,7 +1004,7 @@ pub fn pred8x8_plane<const BD: u32>(buf: &mut [u8], src: usize, stride: isize) {
         let b = a;
         a += v;
         for x in 0..8 {
-            stc::<BD>(buf, src, stride, x as isize, y as isize, (b + x as i32 * h) >> 5);
+            stc::<BD>(buf, src, stride, x as isize, y as isize, (b + x * h) >> 5);
         }
     }
 }
@@ -1009,7 +1034,7 @@ pub fn pred8x16_plane<const BD: u32>(buf: &mut [u8], src: usize, stride: isize) 
         let b = a;
         a += v;
         for x in 0..8 {
-            stc::<BD>(buf, src, stride, x as isize, y as isize, (b + x as i32 * h) >> 5);
+            stc::<BD>(buf, src, stride, x as isize, y as isize, (b + x * h) >> 5);
         }
     }
 }
@@ -1782,7 +1807,7 @@ pub fn pred8x16_vertical_add<T: DctCoef, const BD: u32>(
         pred4x4_vertical_add::<T, BD>(buf, off, b, stride);
     }
     for i in 4..8 {
-        let off = block_offset[i + 4] as usize;
+        let off = src + block_offset[i + 4] as usize;
         let b = &mut block[i * 16..i * 16 + 16];
         pred4x4_vertical_add::<T, BD>(buf, off, b, stride);
     }
@@ -1817,7 +1842,7 @@ pub fn pred8x16_horizontal_add<T: DctCoef, const BD: u32>(
         pred4x4_horizontal_add::<T, BD>(buf, off, b, stride);
     }
     for i in 4..8 {
-        let off = block_offset[i + 4] as usize;
+        let off = src + block_offset[i + 4] as usize;
         let b = &mut block[i * 16..i * 16 + 16];
         pred4x4_horizontal_add::<T, BD>(buf, off, b, stride);
     }
@@ -2463,5 +2488,80 @@ pub fn ff_h264_pred_init_16(
         12 => init_impl::<i32, 12>(codec_id, chroma_format_idc),
         14 => init_impl::<i32, 14>(codec_id, chroma_format_idc),
         _ => panic!("ff_h264_pred_init_16: unsupported bit_depth {bit_depth}"),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Unit tests (the full compiled-C oracle lives in
+// `tests/oracle_video_h264pred.rs`).
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rustmpeg_codec_core::codec_id::{AV_CODEC_ID_H264, AV_CODEC_ID_RV40, AV_CODEC_ID_VP8};
+
+    const W: usize = 32;
+    const SRC: usize = 512;
+
+    fn set(raw: &mut [u8], v: u16, x: i32, y: i32) {
+        let i = SRC as i32 + x + y * W as i32;
+        raw[i as usize] = v as u8;
+    }
+    fn get(raw: &[u8], x: i32, y: i32) -> u8 {
+        raw[(SRC as i32 + x + y * W as i32) as usize]
+    }
+
+    #[test]
+    fn kat_pred4x4_dc_8() {
+        let mut raw = vec![0u8; 4096];
+        for (i, x) in (0..4).enumerate() {
+            set(&mut raw, [10, 20, 30, 40][i], x as i32, -1);
+            set(&mut raw, [1, 2, 3, 4][i], -1, x as i32);
+        }
+        pred4x4_dc::<8>(&mut raw, SRC, &[], W as isize);
+        // (10+20+30+40 + 1+2+3+4 + 4) >> 3 = 14
+        for y in 0..4 {
+            for x in 0..4 {
+                assert_eq!(get(&raw, x, y), 14, "at ({x},{y})");
+            }
+        }
+    }
+
+    #[test]
+    fn kat_pred16x16_128_dc_14() {
+        let mut raw = vec![0u8; 4096];
+        pred16x16_128_dc::<14>(&mut raw, SRC, (W * 2) as isize);
+        for y in 0..16 {
+            for x in 0..16 {
+                let i = (SRC as i32 + x * 2 + y * W as i32 * 2) as usize;
+                assert_eq!(u16::from_ne_bytes([raw[i], raw[i + 1]]), 1 << 13);
+            }
+        }
+    }
+
+    #[test]
+    fn init_dispatch_counts() {
+        let h = ff_h264_pred_init_8(AV_CODEC_ID_H264, 1);
+        assert_eq!(h.pred4x4.iter().filter(|x| x.is_some()).count(), 12);
+        assert_eq!(h.pred8x8l.iter().filter(|x| x.is_some()).count(), 12);
+        assert_eq!(h.pred8x8.iter().filter(|x| x.is_some()).count(), 11);
+        assert_eq!(h.pred16x16.iter().filter(|x| x.is_some()).count(), 7);
+        assert!(h.pred4x4[DC_128_PRED].is_some());
+        assert!(h.pred4x4[DC_127_PRED].is_none());
+
+        let v = ff_h264_pred_init_8(AV_CODEC_ID_VP8, 1);
+        assert_eq!(v.pred4x4.iter().filter(|x| x.is_some()).count(), 14);
+        assert!(v.pred4x4[DC_128_PRED].is_none());
+        assert!(v.pred4x4[DC_127_PRED].is_some());
+        assert!(v.pred4x4[TM_VP8_PRED].is_some());
+
+        let r = ff_h264_pred_init_8(AV_CODEC_ID_RV40, 1);
+        assert_eq!(r.pred4x4.iter().filter(|x| x.is_some()).count(), 15);
+        assert!(r.pred4x4[DIAG_DOWN_LEFT_PRED_RV40_NODOWN].is_some());
+
+        let h10 = ff_h264_pred_init_16(10, AV_CODEC_ID_H264, 1);
+        assert_eq!(h10.pred4x4.iter().filter(|x| x.is_some()).count(), 12);
+        assert!(h10.pred8x8[ALZHEIMER_DC_L0T_PRED8x8].is_some());
     }
 }

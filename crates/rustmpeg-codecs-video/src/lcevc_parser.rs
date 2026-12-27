@@ -657,7 +657,7 @@ mod tests {
             for i in (0..n).rev() {
                 let b = (value >> i) & 1;
                 let pos = self.bit as usize;
-                if pos % 8 == 0 {
+                if pos & 7 == 0 {
                     self.bytes.push(0);
                 }
                 self.bytes[pos / 8] |= (b as u8) << (7 - pos % 8);
@@ -667,7 +667,7 @@ mod tests {
 
         fn finish(mut self) -> Vec<u8> {
             // Pad to a byte boundary with zeros (the C reader zero-fills).
-            if self.bit % 8 != 0 {
+            if self.bit & 7 != 0 {
                 self.bytes.push(0);
             }
             self.bytes

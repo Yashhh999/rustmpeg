@@ -153,7 +153,7 @@ use rustmpeg_codec_core::parser::{
     PARSER_FLAG_COMPLETE_FRAMES, PARSER_FLAG_ONCE, ParseContext, ParserImpl, ParserRegistry,
 };
 use rustmpeg_util::char::av_log2;
-use rustmpeg_util::pixfmt::{
+pub use rustmpeg_util::pixfmt::{
     AV_PIX_FMT_NONE, AV_PIX_FMT_YUV420P, AV_PIX_FMT_YUV422P, AV_PIX_FMT_YUV444P,
 };
 use rustmpeg_util::rational::{av_mul_q, av_reduce, AVRational};
@@ -4079,12 +4079,15 @@ fn parse_slice_header(
         if (p.sei.common.unregistered.x264_build as u32) < 44 {
             den *= 2;
         }
-        let (num, den_out, _exact) = av_reduce(
+        // C: av_reduce(&framerate.den, &framerate.num, num_units_in_tick * 2,
+        //     den, 1 << 30) — dst_num lands in framerate.den and dst_den in
+        //     framerate.num (swapped on purpose: frame rate = den / num).
+        let (red_num, red_den, _exact) = av_reduce(
             i64::from(sps.num_units_in_tick.wrapping_mul(2)),
             den,
             1 << 30,
         );
-        avctx.set_framerate(AVRational::new(num, den_out));
+        avctx.set_framerate(AVRational::new(red_den, red_num));
     }
     0
 }
@@ -4526,5 +4529,307 @@ mod tests {
         let mut p = H264Parser::new();
         assert_eq!(p.find_frame_end(&[], 0), END_NOT_FOUND);
         assert_eq!(p.pc.state, 0);
+    }
+
+    // ------------------------------------------------------------------
+    // SEI / parameter-set state tests (private-field access).
+    // ------------------------------------------------------------------
+
+    /// MSB-first bit writer for crafting SPS / SEI RBSPs.
+    struct BitWriter {
+        bits: Vec<bool>,
+    }
+
+    impl BitWriter {
+        fn new() -> Self {
+            Self { bits: Vec::new() }
+        }
+
+        fn u(&mut self, n: u32, v: u32) {
+            for i in (0..n).rev() {
+                self.bits.push((v >> i) & 1 != 0);
+            }
+        }
+
+        fn ue(&mut self, v: u32) {
+            let v = v + 1;
+            let n = 32 - v.leading_zeros();
+            self.u(n - 1, 0);
+            self.u(n, v);
+        }
+
+        fn se(&mut self, v: i32) {
+            self.ue(if v > 0 {
+                (2 * v - 1) as u32
+            } else {
+                (-2 * v) as u32
+            });
+        }
+
+        /// RBSP bytes with rbsp_trailing_bits (stop bit + alignment).
+        fn bytes(&self) -> Vec<u8> {
+            let mut bits = self.bits.clone();
+            bits.push(true);
+            while bits.len() % 8 != 0 {
+                bits.push(false);
+            }
+            bits.chunks(8)
+                .map(|c| c.iter().fold(0u8, |a, &b| (a << 1) | b as u8))
+                .collect()
+        }
+
+        /// SEI payload bytes: zero-padded to a byte boundary, no stop bit.
+        fn payload_bytes(&self) -> Vec<u8> {
+            let mut bits = self.bits.clone();
+            while bits.len() % 8 != 0 {
+                bits.push(false);
+            }
+            bits.chunks(8)
+                .map(|c| c.iter().fold(0u8, |a, &b| (a << 1) | b as u8))
+                .collect()
+        }
+    }
+
+    fn annexb(nals: &[Vec<u8>]) -> Vec<u8> {
+        let mut v = Vec::new();
+        for n in nals {
+            v.extend_from_slice(&[0, 0, 0, 1]);
+            v.extend_from_slice(n);
+        }
+        v
+    }
+
+    /// SEI NAL: header 0x06, payload_type, payload_size, payload, trailing.
+    fn sei_nal(payload_type: u8, payload: &[u8]) -> Vec<u8> {
+        let mut v = vec![0x06, payload_type, payload.len() as u8];
+        v.extend_from_slice(payload);
+        v.push(0x80);
+        v
+    }
+
+    /// Baseline SPS (64x48, profile 66, level 10) + PPS from the fixtures.
+    const SPS_PPS: [&str; 2] = [
+        "6742c00ad9047b011000000300100000030320f1226480",
+        "68cb83cb20",
+    ];
+
+    fn sps_pps_nals() -> Vec<Vec<u8>> {
+        SPS_PPS.iter().map(|h| hex_bytes(h)).collect()
+    }
+
+    /// Parse `buf` with a fresh parser (COMPLETE_FRAMES) and return the
+    /// private state. `h264_parse` runs the full path including the
+    /// dts_sync_point / framerate bookkeeping.
+    fn parse_state(buf: &[u8]) -> (H264Parser, AVCodecParserContext, AVCodecContext) {
+        let mut p = H264Parser::new();
+        let mut s = h264_parser_init().expect("h264 parser");
+        let mut avctx = avcodec_alloc_context3(None);
+        avctx.codec_id = AV_CODEC_ID_H264;
+        avctx.codec_type = AVMEDIA_TYPE_VIDEO;
+        s.flags |= PARSER_FLAG_COMPLETE_FRAMES;
+        let _ = h264_parse(&mut s, &mut avctx, &mut p, buf, buf.len() as i32);
+        (p, s, avctx)
+    }
+
+    #[test]
+    fn sei_recovery_point_state() {
+        let mut bw = BitWriter::new();
+        bw.ue(0); // recovery_frame_cnt
+        bw.u(4, 0); // exact_match, broken_link, changing_slice_group_idc
+        let nals = sps_pps_nals();
+        let mut all = nals.clone();
+        all.push(sei_nal(6, &bw.payload_bytes()));
+        let (p, s, _) = parse_state(&annexb(&all));
+        assert_eq!(p.sei.recovery_point.recovery_frame_cnt, 0);
+        // The recovery point SEI marks the next picture as a key frame.
+        assert_eq!(s.key_frame, 0); // no slice parsed -> default
+    }
+
+    #[test]
+    fn sei_frame_packing_state() {
+        let mut bw = BitWriter::new();
+        bw.ue(0); // arrangement_id
+        bw.u(1, 0); // arrangement_cancel_flag
+        bw.u(7, 3); // arrangement_type = SIDE_BY_SIDE
+        bw.u(1, 0); // quincunx_sampling_flag
+        bw.u(6, 0); // content_interpretation_type
+        bw.u(3, 0); // spatial_flipping, frame0_flipped, field_views
+        bw.u(1, 0); // current_frame_is_frame0_flag
+        bw.u(2, 0); // frame0/1_self_contained
+        bw.u(16, 0); // grid positions
+        bw.u(8, 0); // reserved
+        bw.ue(0); // arrangement_repetition_period
+        bw.u(1, 0); // extension flag
+        let mut all = sps_pps_nals();
+        all.push(sei_nal(45, &bw.payload_bytes()));
+        let (p, _, _) = parse_state(&annexb(&all));
+        let fp = &p.sei.common.frame_packing;
+        assert_eq!(fp.present, 1);
+        assert_eq!(fp.arrangement_id, 0);
+        assert_eq!(fp.arrangement_cancel_flag, 0);
+        assert_eq!(fp.arrangement_type, 3);
+        assert_eq!(fp.quincunx_sampling_flag, 0);
+        assert_eq!(fp.content_interpretation_type, 0);
+    }
+
+    #[test]
+    fn sei_frame_packing_cancel_state() {
+        let mut bw = BitWriter::new();
+        bw.ue(0); // arrangement_id
+        bw.u(1, 1); // arrangement_cancel_flag
+        bw.u(1, 0); // extension flag
+        let mut all = sps_pps_nals();
+        all.push(sei_nal(45, &bw.payload_bytes()));
+        let (p, _, _) = parse_state(&annexb(&all));
+        let fp = &p.sei.common.frame_packing;
+        assert_eq!(fp.arrangement_cancel_flag, 1);
+        assert_eq!(fp.present, 0);
+    }
+
+    #[test]
+    fn sei_display_orientation_state() {
+        let mut bw = BitWriter::new();
+        bw.u(1, 0); // display_orientation_cancel_flag
+        bw.u(1, 0); // hor_flip
+        bw.u(1, 0); // ver_flip
+        bw.u(16, 16384); // 90 degrees
+        let mut all = sps_pps_nals();
+        all.push(sei_nal(47, &bw.payload_bytes()));
+        let (p, _, _) = parse_state(&annexb(&all));
+        let do_ = &p.sei.common.display_orientation;
+        assert_eq!(do_.present, 1);
+        assert_eq!(do_.hflip, 0);
+        assert_eq!(do_.vflip, 0);
+        assert_eq!(do_.anticlockwise_rotation, 16384);
+    }
+
+    #[test]
+    fn sei_x264_build_state() {
+        // 16-byte UUID + "x264 - core 165 r3223"
+        let mut ud = vec![0u8; 16];
+        ud.extend_from_slice(b"x264 - core 165 r3223");
+        let mut all = sps_pps_nals();
+        all.push(sei_nal(5, &ud));
+        let (p, _, _) = parse_state(&annexb(&all));
+        assert_eq!(p.sei.common.unregistered.x264_build, 165);
+        assert_eq!(p.sei.common.unregistered.nb_buf_ref, 1);
+    }
+
+    #[test]
+    fn sei_x264_build_legacy_state() {
+        // FFmpeg quirk (ported literally): the legacy branch requires
+        // `build == 1`, but sscanf("x264 - core 0000", "%d") yields 0, so
+        // the branch is dead and x264_build stays -1.
+        let mut ud = vec![0u8; 16];
+        ud.extend_from_slice(b"x264 - core 0000");
+        let mut all = sps_pps_nals();
+        all.push(sei_nal(5, &ud));
+        let (p, _, _) = parse_state(&annexb(&all));
+        assert_eq!(p.sei.common.unregistered.x264_build, -1);
+    }
+
+    /// SPS with VUI timing info + nal HRD (cpb_cnt 1, 1-bit delays) +
+    /// pic_struct_present_flag. Baseline profile, 16x16.
+    fn sps_with_hrd() -> Vec<u8> {
+        let mut bw = BitWriter::new();
+        bw.u(8, 66); // profile_idc
+        bw.u(8, 0); // constraint_set_flags
+        bw.u(8, 10); // level_idc
+        bw.ue(0); // sps_id
+        bw.ue(0); // log2_max_frame_num_minus4
+        bw.ue(0); // poc_type
+        bw.ue(0); // log2_max_poc_lsb_minus4
+        bw.ue(0); // ref_frame_count
+        bw.u(1, 0); // gaps_in_frame_num_allowed_flag
+        bw.ue(0); // pic_width_in_mbs_minus1
+        bw.ue(0); // pic_height_in_map_units_minus1
+        bw.u(1, 1); // frame_mbs_only_flag
+        bw.u(1, 0); // direct_8x8_inference_flag
+        bw.u(1, 0); // frame_cropping_flag
+        bw.u(1, 1); // vui_parameters_present_flag
+        // VUI
+        bw.u(1, 0); // aspect_ratio_info_present_flag
+        bw.u(1, 0); // overscan_info_present_flag
+        bw.u(1, 0); // video_signal_type_present_flag
+        bw.u(1, 0); // chroma_loc_info_present_flag
+        bw.u(1, 1); // timing_info_present_flag
+        bw.u(32, 1); // num_units_in_tick
+        bw.u(32, 25); // time_scale
+        bw.u(1, 0); // fixed_frame_rate_flag
+        bw.u(1, 1); // nal_hrd_parameters_present_flag
+        bw.ue(0); // cpb_cnt_minus1
+        bw.u(4, 0); // bit_rate_scale
+        bw.u(4, 0); // cpb_size_scale
+        bw.ue(0); // bit_rate_value_minus1
+        bw.ue(0); // cpb_size_value_minus1
+        bw.u(1, 0); // cpr_flag
+        bw.u(5, 0); // initial_cpb_removal_delay_length_minus1 -> 1
+        bw.u(5, 0); // cpb_removal_delay_length_minus1 -> 1
+        bw.u(5, 0); // dpb_output_delay_length_minus1 -> 1
+        bw.u(5, 0); // time_offset_length
+        bw.u(1, 0); // vcl_hrd_parameters_present_flag
+        bw.u(1, 0); // low_delay_hrd_flag
+        bw.u(1, 1); // pic_struct_present_flag
+        bw.u(1, 0); // bitstream_restriction_flag
+        let mut nal = vec![0x67];
+        nal.extend_from_slice(&bw.bytes());
+        nal
+    }
+
+    /// First bytes of a baseline IDR slice (enough for the slice header:
+    /// first_mb_in_slice, slice_type, pps_id, frame_num, idr_pic_id,
+    /// poc_lsb; the parser never reads the slice data).
+    const IDR_PREFIX: &str = "658884087c4222a00c0843f01d48007d9996640005accd228d07c9dfec0e8433202a0a4cb36e2dfedc89c8a70fb77fb03a9d2393257fd0b1b8d0548fe75d6ac245e74d5eacd8f2737d5ea1e8928c07e7f7ca1cd3b60b5fef810010429a07001601000aac9234110f1bb1dcca38fc38ffe70a1711434540bd6e806ec596702dc24242663f3f313e5671f17f7445444786ed4f80a28ca24034b4996f72ffe1afcf00126e4a70fb3bfd5ab165e74d5e1574d1aa7a01d25307dfcf6ba569b483a9aab6e76d199a2357d69dae9a907540dce2c9fceb035309418c4ce86afcf12d8659b0c3e8b7ff386fb1c6f9c5dcdd90f97de3af8d23cd3d871ffef018f565bfff7e62a035026cac3c1e000200f9f72d2659be3fff6ab334451a0d4ddfe81d0423201a5a4cb37cbff83ad4c245516357b153a43d9512ffa83a889a28fbbfdf2838a8baa8d9bfdf2b53091545cd5e0ccad1a35abd43744a0e97ff6ce92d33683a82800170008126e2503ae0836a61b1ef24040ff880ae634a36a784b4d482d2ffdf4bc72a628743d1ee9282b31d1a2a8f0de7bff9f88e22aeed42ff01651955401845c89c3523f7b7300a5ab5bfeb722e45387c9dfe0d729bbd62aea393257fced3932683aa057342a47f3ae2916fcba9e8947b727a7a01d25307dfcf6d0e69db0597fbe01410a100476098757c161657bc2953b3a6de83953ffdc603e31251b53d5cb2868e44847e6a07ce146d4eb55e4ebdfdc6014ee5b06d4e001f087d868e4fffcf0f10101220107890e05801901e1c0700320f980800b40f301c01687c3ffc345fc14fdfe1815240c000e3ed0f742424773c3a4773178f01214000408d302b0100008040600c02fcfe2f970d883c362387ffa0d7d8520fcfe2138800070007ed0f742410cd73c390cd73861807c386846026534ab57570602332090481c2011483046e9d20a64ad7be1600027cda42cc5244cc273d0447520cb000400231c0300ff86be04c58d904bdf210090612104152708de324a1043125b095cc067a4db2462719d201109b9f861ff7e0eacf03c188c9df7f038001bc003041a2d0710859603c6f11e5adf2c1b404bcc9377792c8036380601fec35f013531b56af7c8481a0304000548019e3dc874e56e592ee603d36f22463ca8410c4964004388b9c";
+
+    fn hrd_nals(with_x264: bool) -> Vec<Vec<u8>> {
+        // Buffering period SEI: sps_id ue(0), initial_cpb_removal_delay u(1)
+        // = 1, offset u(1) = 0.
+        let mut bp = BitWriter::new();
+        bp.ue(0);
+        bp.u(1, 1);
+        bp.u(1, 0);
+        // Picture timing SEI: cpb_removal_delay u(1) = 1,
+        // dpb_output_delay u(1) = 0, pic_struct u(4) = 0.
+        let mut pt = BitWriter::new();
+        pt.u(1, 1);
+        pt.u(1, 0);
+        pt.u(4, 0);
+        let mut nals = vec![sps_with_hrd(), hex_bytes(SPS_PPS[1])];
+        if with_x264 {
+            let mut ud = vec![0u8; 16];
+            ud.extend_from_slice(b"x264 - core 10");
+            nals.push(sei_nal(5, &ud));
+        }
+        nals.push(sei_nal(0, &bp.payload_bytes()));
+        nals.push(sei_nal(1, &pt.payload_bytes()));
+        // A slice triggers ff_h264_sei_process_picture_timing + framerate.
+        nals.push(hex_bytes(IDR_PREFIX));
+        nals
+    }
+
+    #[test]
+    fn sei_buffering_period_hrd_state() {
+        let (p, s, avctx) = parse_state(&annexb(&hrd_nals(false)));
+        assert_eq!(p.sei.buffering_period.present, 1);
+        assert_eq!(p.sei.picture_timing.present, 1);
+        assert_eq!(p.sei.picture_timing.cpb_removal_delay, 1);
+        assert_eq!(p.sei.picture_timing.dpb_output_delay, 0);
+        assert_eq!(p.sei.picture_timing.pic_struct, 0);
+        assert_eq!(s.dts_sync_point, 1);
+        assert_eq!(s.dts_ref_dts_delta, 1);
+        assert_eq!(s.pts_dts_delta, 0);
+        // framerate = time_scale / (num_units_in_tick * 2) = 25 / 2
+        // (x264_build == -1 does not double time_scale).
+        assert_eq!(avctx.framerate(), AVRational::new(25, 2));
+    }
+
+    #[test]
+    fn sei_picture_timing_x264_doubling() {
+        // With an x264 build < 44 SEI, time_scale is doubled (25 -> 50)
+        // before av_reduce: av_reduce(2, 50) = (1, 25) -> framerate 25 / 1
+        // (vs 25 / 2 without the doubling).
+        let (p, _, avctx) = parse_state(&annexb(&hrd_nals(true)));
+        assert_eq!(p.sei.common.unregistered.x264_build, 10);
+        assert_eq!(avctx.framerate(), AVRational::new(25, 1));
     }
 }

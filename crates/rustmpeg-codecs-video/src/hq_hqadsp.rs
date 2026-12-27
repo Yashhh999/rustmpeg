@@ -288,7 +288,7 @@ mod tests {
         let mut r = [0i16; 8];
         r[0] = 30000;
         idct_row(&mut r);
-        assert_eq!(r, i16_from_hex("30753075307530753075307530753075"));
+        assert_eq!(&r[..], i16_from_hex("30753075307530753075307530753075").as_slice());
     }
 
     #[test]
@@ -297,13 +297,13 @@ mod tests {
         let mut r = [0i16; 8];
         r[3] = 1000;
         idct_row(&mut r);
-        assert_eq!(r, i16_from_hex("e80318ff60fb68fd9802a004e80018fc"));
+        assert_eq!(&r[..], i16_from_hex("e80318ff60fb68fd9802a004e80018fc").as_slice());
 
         let mut r = [0i16; 8];
         r[0] = 1;
         r[7] = -1;
         idct_row(&mut r);
-        assert_eq!(r, i16_from_hex("00000200fcff0600fcff060000000200"));
+        assert_eq!(&r[..], i16_from_hex("00000200fcff0600fcff060000000200").as_slice());
     }
 
     #[test]
@@ -388,7 +388,11 @@ mod tests {
             idct_put: hq_idct_put,
         };
         ff_hqdsp_init(&mut ctx);
-        assert!(std::ptr::fn_addr_eq(ctx.idct_put, hq_idct_put));
+        let expected: HqIdctPutFunc = hq_idct_put;
+        // Address comparison, exactly like the C harness's
+        // `ctx.idct_put == hq_idct_put`; cast to usize to sidestep
+        // clippy::fn_ptr_comparisons (same-function comparison is exact).
+        assert_eq!(ctx.idct_put as usize, expected as usize);
 
         let mut dst = [0u8; 64];
         let mut blk = [0i16; 64];

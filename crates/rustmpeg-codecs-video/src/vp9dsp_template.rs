@@ -1,4 +1,4 @@
-﻿//! VP9 DSP kernels - literal port of FFmpeg release/9.1
+//! VP9 DSP kernels - literal port of FFmpeg release/9.1
 //! `libavcodec/vp9dsp_template.c` (plus its `bit_depth_template.c` /
 //! `rnd_avg.h` / `vp9dsp.c` dependencies).
 //!
@@ -47,7 +47,7 @@
 //!   `top[i]`.  `left[i]` is the C `left[i]` directly.
 //! * MC source buffers keep the C overhang contract: the 8-tap/bilinear
 //!   kernels read `src[-3*stride .. src+w+4]`.  Because negative slice
-//! * indices are not expressible in safe Rust, every MC kernel takes an
+//!   indices are not expressible in safe Rust, every MC kernel takes an
 //!   extra `src_off: isize` (a **pixel** offset of the block's `(0,0)` from
 //!   the start of the `src` slice); the caller allocates the overhang and
 //!   passes `src_off = 3*stride_px + 3` (or whatever covers the reads).
@@ -113,6 +113,16 @@
 //! * **The DC predictors round with `(sum + N) >> log2`**, where the rounding
 //!   constant is `size` (full DC), `size/2` (left/top DC) - not a fixed
 //!   power of two.
+//! * **`av_clip_uint8` returns the C `int` `-1` (not 255) on a high clamp.**
+//!   This only matters where the clip result is consumed by *arithmetic*
+//!   rather than stored: the 8-tap *avg* path computes
+//!   `(dst + av_clip_pixel(...) + 1) >> 1`, so for 8-bit a saturating filter
+//!   feeds `-1` into the average (e.g. `(170 + (-1) + 1) >> 1 == 85`, not
+//!   `(170 + 255 + 1) >> 1 == 213`).  The *put* path stores `-1` into a
+//!   `uint8_t` (yielding 255), so it looks correct either way.  For
+//!   `BIT_DEPTH > 8`, `av_clip_uintp2` returns `0..max` (non-negative), so the
+//!   trap is 8-bit-only.  [`clip_pixel_i32`] / [`filter_8tap`] reproduce the
+//!   signed C `int`; the oracle pins it (`tap_avg_uses_signed_clip`).
 //! * **`diag_downleft_4x4` reads 8 top pixels** (`top[0..7]`) while the
 //!   generic 8/16/32 path only reads `top[0..size-1]`; the 4x4 special case
 //!   must not be merged with the generic loop.
@@ -417,6 +427,31 @@ pub fn clip_intp2(a: i32, p: u32) -> i32 {
         (a >> 31) ^ ((1 << p) - 1)
     } else {
         a
+    }
+}
+
+/// `av_clip_pixel()` returning the C `int` (not the pixel type).  This matters
+/// for the 8-tap *avg* path: for `BIT_DEPTH == 8`, `av_clip_uint8` returns the
+/// **int** `-1` on a high clamp (not 255), and the C avg arithmetic
+/// `(dst + clip + 1) >> 1` uses that signed value before any pixel store.
+/// For `BIT_DEPTH > 8`, `av_clip_uintp2` returns `0..max` (non-negative).
+#[inline]
+pub fn clip_pixel_i32<const BD: u32>(a: i32) -> i32 {
+    if BD == 8 {
+        // av_clip_uint8
+        if a & !255 != 0 {
+            (-a) >> 31
+        } else {
+            a
+        }
+    } else {
+        // av_clip_uintp2(a, BD)
+        let max = (1 << BD) - 1;
+        if a & !max != 0 {
+            ((-a) >> 31) & max
+        } else {
+            a
+        }
     }
 }
 
@@ -738,7 +773,7 @@ fn vert_right_impl<P: Pixel>(size: usize, dst: &mut [P], stride: isize, left: &[
     vo[size / 2 - 1] = (l(size - 1) + tl * 2 + t(0) + 2) >> 2;
     for i in 0..size - 1 {
         ve[size / 2 + i] = (t(i) + t(i + 1) + 1) >> 1;
-        vo[size / 2 + i] = (t(i.wrapping_sub(1)) + t(i) * 2 + t(i + 1) + 2) >> 2;
+        vo[size / 2 + i] = (top[i].to_i32() + t(i) * 2 + t(i + 1) + 2) >> 2;
     }
     for j in 0..size / 2 {
         for i in 0..size {
@@ -793,7 +828,7 @@ fn hor_down_impl<P: Pixel>(size: usize, dst: &mut [P], stride: isize, left: &[P]
     for i in 0..size - 2 {
         v[i * 2] = (l(i + 1) + l(i) + 1) >> 1;
         v[i * 2 + 1] = (l(i + 2) + l(i + 1) * 2 + l(i) + 2) >> 2;
-        v[size * 2 + i] = (t(i.wrapping_sub(1)) + t(i) * 2 + t(i + 1) + 2) >> 2;
+        v[size * 2 + i] = (top[i].to_i32() + t(i) * 2 + t(i + 1) + 2) >> 2;
     }
     v[size * 2 - 2] = (tl + l(size - 1) + 1) >> 1;
     v[size * 2 - 4] = (l(size - 1) + l(size - 2) + 1) >> 1;
@@ -1247,8 +1282,8 @@ fn idct16_1d<P: Pixel>(inp: &[P::Coef], stride: usize, out: &mut [P::Coef], _pas
     let mut t1a = d(0).wrapping_sub(d(8)).wrapping_mul(c(11585)).wrapping_add(c(1 << 13)).shr(14);
     let mut t2a = d(4).wrapping_mul(c(6270)).wrapping_sub(d(12).wrapping_mul(c(15137))).wrapping_add(c(1 << 13)).shr(14);
     let mut t3a = d(4).wrapping_mul(c(15137)).wrapping_add(d(12).wrapping_mul(c(6270))).wrapping_add(c(1 << 13)).shr(14);
-    let mut t4a = d(2).wrapping_mul(c(3196)).wrapping_sub(d(14).wrapping_mul(c(16069))).wrapping_add(c(1 << 13)).shr(14);
-    let mut t7a = d(2).wrapping_mul(c(16069)).wrapping_add(d(14).wrapping_mul(c(3196))).wrapping_add(c(1 << 13)).shr(14);
+    let t4a = d(2).wrapping_mul(c(3196)).wrapping_sub(d(14).wrapping_mul(c(16069))).wrapping_add(c(1 << 13)).shr(14);
+    let t7a = d(2).wrapping_mul(c(16069)).wrapping_add(d(14).wrapping_mul(c(3196))).wrapping_add(c(1 << 13)).shr(14);
     let mut t5a = d(10).wrapping_mul(c(13623)).wrapping_sub(d(6).wrapping_mul(c(9102))).wrapping_add(c(1 << 13)).shr(14);
     let mut t6a = d(10).wrapping_mul(c(9102)).wrapping_add(d(6).wrapping_mul(c(13623))).wrapping_add(c(1 << 13)).shr(14);
     let mut t8a = d(1).wrapping_mul(c(1606)).wrapping_sub(d(15).wrapping_mul(c(16305))).wrapping_add(c(1 << 13)).shr(14);
@@ -1260,22 +1295,22 @@ fn idct16_1d<P: Pixel>(inp: &[P::Coef], stride: usize, out: &mut [P::Coef], _pas
     let mut t11a = d(13).wrapping_mul(c(15679)).wrapping_sub(d(3).wrapping_mul(c(4756))).wrapping_add(c(1 << 13)).shr(14);
     let mut t12a = d(13).wrapping_mul(c(4756)).wrapping_add(d(3).wrapping_mul(c(15679))).wrapping_add(c(1 << 13)).shr(14);
 
-    let mut t0 = t0a.wrapping_add(t3a);
-    let mut t1 = t1a.wrapping_add(t2a);
-    let mut t2 = t1a.wrapping_sub(t2a);
-    let mut t3 = t0a.wrapping_sub(t3a);
+    let t0 = t0a.wrapping_add(t3a);
+    let t1 = t1a.wrapping_add(t2a);
+    let t2 = t1a.wrapping_sub(t2a);
+    let t3 = t0a.wrapping_sub(t3a);
     let mut t4 = t4a.wrapping_add(t5a);
     let mut t5 = t4a.wrapping_sub(t5a);
     let mut t6 = t7a.wrapping_sub(t6a);
     let mut t7 = t7a.wrapping_add(t6a);
-    let mut t8 = t8a.wrapping_add(t9a);
+    let t8 = t8a.wrapping_add(t9a);
     let mut t9 = t8a.wrapping_sub(t9a);
     let mut t10 = t11a.wrapping_sub(t10a);
     let mut t11 = t11a.wrapping_add(t10a);
     let mut t12 = t12a.wrapping_add(t13a);
     let mut t13 = t12a.wrapping_sub(t13a);
     let mut t14 = t15a.wrapping_sub(t14a);
-    let mut t15 = t15a.wrapping_add(t14a);
+    let t15 = t15a.wrapping_add(t14a);
 
     t5a = t6.wrapping_sub(t5).wrapping_mul(c(11585)).wrapping_add(c(1 << 13)).shr(14);
     t6a = t6.wrapping_add(t5).wrapping_mul(c(11585)).wrapping_add(c(1 << 13)).shr(14);
@@ -1344,10 +1379,10 @@ fn iadst16_1d<P: Pixel>(inp: &[P::Coef], stride: usize, out: &mut [P::Coef], _pa
     let mut t14 = d(1).wrapping_mul(c(2404)).wrapping_add(d(14).wrapping_mul(c(16207)));
     let mut t15 = d(1).wrapping_mul(c(16207)).wrapping_sub(d(14).wrapping_mul(c(2404)));
 
-    let mut t0a = c(1 << 13).wrapping_add(t0).wrapping_add(t8).shr(14);
-    let mut t1a = c(1 << 13).wrapping_add(t1).wrapping_add(t9).shr(14);
-    let mut t2a = c(1 << 13).wrapping_add(t2).wrapping_add(t10).shr(14);
-    let mut t3a = c(1 << 13).wrapping_add(t3).wrapping_add(t11).shr(14);
+    let t0a = c(1 << 13).wrapping_add(t0).wrapping_add(t8).shr(14);
+    let t1a = c(1 << 13).wrapping_add(t1).wrapping_add(t9).shr(14);
+    let t2a = c(1 << 13).wrapping_add(t2).wrapping_add(t10).shr(14);
+    let t3a = c(1 << 13).wrapping_add(t3).wrapping_add(t11).shr(14);
     let mut t4a = c(1 << 13).wrapping_add(t4).wrapping_add(t12).shr(14);
     let mut t5a = c(1 << 13).wrapping_add(t5).wrapping_add(t13).shr(14);
     let mut t6a = c(1 << 13).wrapping_add(t6).wrapping_add(t14).shr(14);
@@ -1714,7 +1749,7 @@ fn itxfm_add<P: Pixel>(
                 } else {
                     t.to_i64() as i32
                 };
-                let off = dix::<P>(stride, j, i);
+                let off = dix::<P>(stride, i, j);
                 dst[off] = P::clip(dst[off].to_i32().wrapping_add(add));
             }
         }
@@ -1738,7 +1773,7 @@ fn itxfm_add<P: Pixel>(
             } else {
                 oj
             };
-            let off = dix::<P>(stride, j, i);
+            let off = dix::<P>(stride, i, j);
             dst[off] = P::clip(dst[off].to_i32().wrapping_add(add));
         }
     }
@@ -2049,13 +2084,30 @@ fpel!(avg_4_c, 4, avg_c);
 // ============================================================================
 
 #[inline]
-fn filter_8tap<P: Pixel>(src: &[P], x: isize, f: &[i16; 8], stride: isize) -> P {
+fn filter_8tap<P: Pixel>(src: &[P], x: isize, f: &[i16; 8], stride: isize) -> i32 {
     let mut sum = 0i32;
     for k in 0..8 {
         let idx = x + (k as isize - 3) * stride;
         sum += i32::from(f[k]) * src[idx as usize].to_i32();
     }
-    P::clip((sum + 64) >> 7)
+    // av_clip_pixel() returning the C `int` (see clip_pixel_i32): the 8-tap avg
+    // path relies on the signed -1 high-clamp for 8-bit.  Inlined because a
+    // generic parameter's associated const cannot be a const-generic argument.
+    let a = (sum + 64) >> 7;
+    if P::BD == 8 {
+        if a & !255 != 0 {
+            (-a) >> 31
+        } else {
+            a
+        }
+    } else {
+        let max = (1 << P::BD) - 1;
+        if a & !max != 0 {
+            ((-a) >> 31) & max
+        } else {
+            a
+        }
+    }
 }
 
 #[inline]
@@ -2088,7 +2140,13 @@ pub fn do_8tap_1d_c<P: Pixel>(
         for x in 0..w {
             let v = filter_8tap::<P>(src, srow + x as isize, filter, ds);
             let off = drow + x;
-            dst[off] = if avg { P::avg(dst[off], v) } else { v };
+            // The C avg uses the signed `int` clip value (av_clip_uint8 returns
+            // -1 on a high clamp for 8-bit); store through P::from_i32.
+            dst[off] = if avg {
+                P::from_i32((dst[off].to_i32() + v + 1) >> 1)
+            } else {
+                P::from_i32(v)
+            };
         }
         drow += dsp as usize;
         srow += ssp;
@@ -2117,7 +2175,7 @@ pub fn do_8tap_2d_c<P: Pixel>(
     let mut srow = src_off - 3 * ssp;
     for n in 0..tmp_h {
         for x in 0..w {
-            tmp[n * 64 + x] = filter_8tap::<P>(src, srow + x as isize, filterx, 1);
+            tmp[n * 64 + x] = P::from_i32(filter_8tap::<P>(src, srow + x as isize, filterx, 1));
         }
         srow += ssp;
     }
@@ -2127,7 +2185,11 @@ pub fn do_8tap_2d_c<P: Pixel>(
         for x in 0..w {
             let v = filter_8tap::<P>(&tmp, trow + x as isize, filtery, 64);
             let off = drow + x;
-            dst[off] = if avg { P::avg(dst[off], v) } else { v };
+            dst[off] = if avg {
+                P::from_i32((dst[off].to_i32() + v + 1) >> 1)
+            } else {
+                P::from_i32(v)
+            };
         }
         trow += 64;
         drow += dsp as usize;
@@ -2228,7 +2290,7 @@ pub fn do_scaled_8tap_c<P: Pixel>(
         let mut imx = mx;
         let mut ioff = 0isize;
         for x in 0..w {
-            tmp[n * 64 + x] = filter_8tap::<P>(src, srow + ioff, &filters[imx as usize], 1);
+            tmp[n * 64 + x] = P::from_i32(filter_8tap::<P>(src, srow + ioff, &filters[imx as usize], 1));
             imx += dx;
             ioff += (imx >> 4) as isize;
             imx &= 0xf;
@@ -2243,7 +2305,11 @@ pub fn do_scaled_8tap_c<P: Pixel>(
         for x in 0..w {
             let v = filter_8tap::<P>(&tmp, trow + x as isize, filter, 64);
             let off = drow + x;
-            dst[off] = if avg { P::avg(dst[off], v) } else { v };
+            dst[off] = if avg {
+                P::from_i32((dst[off].to_i32() + v + 1) >> 1)
+            } else {
+                P::from_i32(v)
+            };
         }
         my += dy;
         trow += (my >> 4) as isize * 64;
@@ -2630,4 +2696,254 @@ mc_scaled_bilin!(avg_scaled_bilin_16_c, true, 16);
 mc_scaled_bilin!(avg_scaled_bilin_8_c, true, 8);
 mc_scaled_bilin!(avg_scaled_bilin_4_c, true, 4);
 
-// ===APPEND===
+// ============================================================================
+// Unit tests (scalar sanity + the bit-exactness traps).  The comprehensive
+// bit-exact oracle lives in tests/oracle_video_vp9dsp_template.rs.
+// ============================================================================
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clip_helpers() {
+        assert_eq!(clip_uintp2(0, 8), 0);
+        assert_eq!(clip_uintp2(255, 8), 255);
+        assert_eq!(clip_uintp2(256, 8), 255);
+        assert_eq!(clip_uintp2(-1, 8), 0);
+        assert_eq!(clip_intp2(127, 7), 127);
+        assert_eq!(clip_intp2(128, 7), 127);
+        assert_eq!(clip_intp2(-128, 7), -128);
+        assert_eq!(clip_intp2(-129, 7), -128);
+        // av_clip_uint8 returns the C int -1 on a high clamp (not 255).
+        assert_eq!(clip_pixel_i32::<8>(255), 255);
+        assert_eq!(clip_pixel_i32::<8>(256), -1);
+        assert_eq!(clip_pixel_i32::<8>(-1), 0);
+        // av_clip_uintp2 returns max on a high clamp (BD > 8).
+        assert_eq!(clip_pixel_i32::<10>(1023), 1023);
+        assert_eq!(clip_pixel_i32::<10>(1024), 1023);
+        assert_eq!(clip_pixel_i32::<12>(4095), 4095);
+        assert_eq!(clip_pixel_i32::<12>(4096), 4095);
+    }
+
+    #[test]
+    fn intra_basic_4x4() {
+        // top[0] = above-left; top[1..] = above row.
+        let top = [5u8, 10, 20, 30, 40, 50, 60, 70];
+        let left = [1u8, 2, 3, 4];
+        let mut dst = vec![0u8; 64 * 64];
+
+        vert_4x4_c::<u8>(&mut dst, 64, &left, &top);
+        for y in 0..4 {
+            for x in 0..4 {
+                assert_eq!(dst[y * 64 + x], top[1 + x]);
+            }
+        }
+
+        hor_4x4_c::<u8>(&mut dst, 64, &left, &top);
+        for y in 0..4 {
+            for x in 0..4 {
+                assert_eq!(dst[y * 64 + x], left[3 - y]);
+            }
+        }
+
+        tm_4x4_c::<u8>(&mut dst, 64, &left, &top);
+        for y in 0..4 {
+            for x in 0..4 {
+                let v = top[1 + x] as i32 + left[3 - y] as i32 - top[0] as i32;
+                assert_eq!(dst[y * 64 + x], v.clamp(0, 255) as u8);
+            }
+        }
+
+        dc_128_4x4_c::<u8>(&mut dst, 64, &left, &top);
+        for y in 0..4 {
+            for x in 0..4 {
+                assert_eq!(dst[y * 64 + x], 128);
+            }
+        }
+        dc_127_4x4_c::<u8>(&mut dst, 64, &left, &top);
+        for y in 0..4 {
+            for x in 0..4 {
+                assert_eq!(dst[y * 64 + x], 127);
+            }
+        }
+        dc_129_4x4_c::<u8>(&mut dst, 64, &left, &top);
+        for y in 0..4 {
+            for x in 0..4 {
+                assert_eq!(dst[y * 64 + x], 129);
+            }
+        }
+    }
+
+    #[test]
+    fn diag_downleft_4x4_known() {
+        let top = [0u8, 10, 20, 30, 40, 50, 60, 70, 80];
+        let left = [0u8; 4];
+        let mut dst = vec![0u8; 64 * 64];
+        diag_downleft_4x4_c::<u8>(&mut dst, 64, &left, &top);
+        // a0..a7 = 10,20,30,40,50,60,70,80
+        assert_eq!(dst[0], (10 + 2 * 20 + 30 + 2) >> 2); // 20
+        assert_eq!(dst[3 * 64 + 3], 80); // a7 (differs from vp8)
+        assert_eq!(dst[1], (20 + 2 * 30 + 40 + 2) >> 2);
+    }
+
+    #[test]
+    fn idct4_dc_flat() {
+        let mut block = [0i16; 16];
+        block[0] = 1000;
+        let mut dst = vec![0u8; 64 * 64];
+        idct_idct_4x4_add_c::<u8>(&mut dst, 64, &mut block, 16);
+        // DC-only 4x4 IDCT is flat; value pinned by the C oracle (201 - 170).
+        for y in 0..4 {
+            for x in 0..4 {
+                assert_eq!(dst[y * 64 + x], 31);
+            }
+        }
+    }
+
+    #[test]
+    fn itxfm_dconly() {
+        let mut block = [0i16; 16];
+        block[0] = 1000;
+        let mut dst = vec![0u8; 64 * 64];
+        idct_idct_4x4_add_c::<u8>(&mut dst, 64, &mut block, 1); // eob == 1
+        assert!(block.iter().all(|&c| c == 0)); // block zeroed
+        let v = dst[0];
+        for y in 0..4 {
+            for x in 0..4 {
+                assert_eq!(dst[y * 64 + x], v);
+            }
+        }
+    }
+
+    #[test]
+    fn loop_filter_noop_when_not_flat() {
+        // Random-ish edge that fails the fm test -> unchanged.
+        let mut dst = vec![0u8; 64 * 64];
+        for (i, v) in dst.iter_mut().enumerate() {
+            *v = (i * 37 + 11) as u8;
+        }
+        let before = dst.clone();
+        loop_filter_h_4_8_c::<u8>(&mut dst, 64, 8 * 64 + 8, 0, 0, 0);
+        assert_eq!(dst, before);
+    }
+
+    #[test]
+    fn copy_avg_fullpel() {
+        let src = vec![7u8; 64];
+        let mut dst = vec![0u8; 64];
+        copy_c::<u8>(&mut dst, 8, &src, 8, 0, 8, 8);
+        assert!(dst.iter().all(|&v| v == 7));
+        let mut dst2 = vec![9u8; 64];
+        avg_c::<u8>(&mut dst2, 8, &src, 8, 0, 8, 8);
+        // (9 + 7 + 1) >> 1 = 8
+        assert!(dst2.iter().all(|&v| v == 8));
+    }
+
+    #[test]
+    fn tap_mx0_is_copy() {
+        // FILTER_8TAP with the identity filter (phase 0) is a copy.
+        let src = vec![3u8; 128];
+        let mut dst = vec![0u8; 64];
+        do_8tap_1d_c::<u8>(&mut dst, 8, &src, 8, 3, 8, 4, 1, &SUBPEL_FILTERS[1][0], false);
+        for y in 0..4 {
+            for x in 0..8 {
+                assert_eq!(dst[y * 8 + x], 3);
+            }
+        }
+        let mut dst2 = vec![0u8; 64];
+        do_bilin_1d_c::<u8>(&mut dst2, 8, &src, 8, 3, 8, 4, 1, 0, false);
+        for y in 0..4 {
+            for x in 0..8 {
+                assert_eq!(dst2[y * 8 + x], 3);
+            }
+        }
+    }
+
+    #[test]
+    fn tap_avg_uses_signed_clip() {
+        // The 8-tap avg feeds the C int clip into (dst + clip + 1) >> 1.  For
+        // 8-bit a high clamp is the int -1 (not 255): a saturating filter must
+        // yield (170 + (-1) + 1) >> 1 = 85, not (170 + 255 + 1) >> 1 = 213.
+        let src = vec![255u8; 64];
+        let mut dst = vec![170u8; 64];
+        let f = [0i16, 0, 0, 200, 0, 0, 0, 0];
+        do_8tap_1d_c::<u8>(&mut dst, 8, &src, 8, 3, 4, 4, 1, &f, true);
+        for y in 0..4 {
+            for x in 0..4 {
+                assert_eq!(dst[y * 8 + x], 85);
+            }
+        }
+        // The put path stores -1 -> 255.
+        let mut dst2 = vec![0u8; 64];
+        do_8tap_1d_c::<u8>(&mut dst2, 8, &src, 8, 3, 4, 4, 1, &f, false);
+        for y in 0..4 {
+            for x in 0..4 {
+                assert_eq!(dst2[y * 8 + x], 255);
+            }
+        }
+    }
+
+    #[test]
+    fn scaled_unit_is_copy() {
+        // dx = dy = 16, mx = my = 0 -> identity scaled MC.
+        let src = vec![5u8; 8 * 64];
+        let mut dst = vec![0u8; 64];
+        do_scaled_8tap_c::<u8>(&mut dst, 8, &src, 8, 27, 4, 4, 0, 0, 16, 16, false, &SUBPEL_FILTERS[1]);
+        for y in 0..4 {
+            for x in 0..4 {
+                assert_eq!(dst[y * 8 + x], 5);
+            }
+        }
+        let mut dst2 = vec![0u8; 64];
+        do_scaled_bilin_c::<u8>(&mut dst2, 8, &src, 8, 27, 4, 4, 0, 0, 16, 16, false);
+        for y in 0..4 {
+            for x in 0..4 {
+                assert_eq!(dst2[y * 8 + x], 5);
+            }
+        }
+    }
+
+    #[test]
+    fn high_bit_depth() {
+        // 10-bit: dc_128 = 128 << 2 = 512, dc_127 = 511, dc_129 = 513.
+        let top = [0u16, 100, 200, 300, 400, 500, 600, 700];
+        let left = [0u16; 4];
+        let mut dst = vec![0u16; 64 * 64];
+        dc_128_4x4_c::<u16>(&mut dst, 128, &left, &top);
+        for y in 0..4 {
+            for x in 0..4 {
+                assert_eq!(dst[y * 64 + x], 512);
+            }
+        }
+        // 12-bit via P12: dc_128 = 128 << 4 = 2048.
+        let top12 = [P12(0), P12(100), P12(200), P12(300), P12(400), P12(500), P12(600), P12(700)];
+        let left12 = [P12(0); 4];
+        let mut dst12 = vec![P12(0); 64 * 64];
+        dc_128_4x4_c::<P12>(&mut dst12, 128, &left12, &top12);
+        for y in 0..4 {
+            for x in 0..4 {
+                assert_eq!(dst12[y * 64 + x].0, 2048);
+            }
+        }
+        // 10-bit tm clips to 1023.
+        let mut dst10 = vec![0u16; 64 * 64];
+        let topbig = [0u16, 1000, 1000, 1000, 1000, 0, 0, 0];
+        let leftbig = [1000u16; 4];
+        tm_4x4_c::<u16>(&mut dst10, 128, &leftbig, &topbig);
+        // top + left - tl = 1000 + 1000 - 0 = 2000 -> clip 1023
+        for y in 0..4 {
+            for x in 0..4 {
+                assert_eq!(dst10[y * 64 + x], 1023);
+            }
+        }
+    }
+
+    #[test]
+    fn loop_filter_flat16() {
+        // A perfectly flat edge triggers the wd>=16 flat path; result stays flat.
+        let mut dst = vec![100u8; 64 * 64];
+        loop_filter_h_16_16_c::<u8>(&mut dst, 64, 8 * 64 + 8, 255, 255, 255);
+        assert!(dst.iter().all(|&v| v == 100));
+    }
+}

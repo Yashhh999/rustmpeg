@@ -534,7 +534,7 @@ const CHANNEL_LAYOUT_MAP: &[u64] = &[
     0x1_8003_F737, // hexadecagonal
     0x6000_0000_0000_0000, // binaural
     0x6000_0000, // downmix
-    0x1F80_003F_FFFF, // 22.2
+    0x1F_8000_3FFFF, // 22.2
 ];
 
 /// `av_channel_layout_default()` (channel_layout.c).
@@ -1204,9 +1204,11 @@ pub fn swr_init(s: &mut SwrContext) -> i32 {
     debug_assert_ne!(s.out_ch_count, 0); // av_assert0
     // C: RSC*s->out.ch_count/s->used_ch_layout.nb_channels - RSC <
     //    s->out_sample_rate/(float)s->in_sample_rate - 1.0
-    // (integer division on the left, f32 division on the right)
-    let resample_first_lhs = (s.out_ch_count / s.used_ch_layout.nb_channels - RSC) as f32;
-    let resample_first_rhs = s.out_sample_rate as f32 / s.in_sample_rate as f32 - 1.0;
+    // Left: integer division, then int -> double. Right: float division
+    // (the (float) cast), promoted to double for the - 1.0.
+    let resample_first_lhs = (s.out_ch_count / s.used_ch_layout.nb_channels - RSC) as f64;
+    let resample_first_div = s.out_sample_rate as f32 / s.in_sample_rate as f32;
+    let resample_first_rhs = resample_first_div as f64 - 1.0;
     s.resample_first = resample_first_lhs < resample_first_rhs;
 
     s.in_buffer_ch_count = s.in_ch_count; // s->in_buffer = s->in
@@ -1440,24 +1442,24 @@ mod tests {
 
     #[test]
     fn channel_layout_default_first_match() {
-        // 1..=24 channels -> first channel_layout_map[] match.
+        // Channel count -> first channel_layout_map[] match (popcounts
+        // verified against the C table; e.g. hexagonal is 6 channels, 7.1.6
+        // and 9.1.4 are both 14 with 7.1.6 first, and 9/11/13 have no
+        // entry at all).
         let expected: &[(i32, u64)] = &[
-            (1, 0x4),
-            (2, 0x3),
-            (3, 0xB),
-            (4, 0x107),
-            (5, 0x37),
-            (6, 0x3F),
-            (7, 0x137),
-            (8, 0x63F),
-            (9, 0x2D60F),
-            (10, 0x2FE0F),
-            (11, 0x2D63F),
-            (12, 0x2FE3F),
-            (13, 0x8000_1563F),
-            (14, 0x2D6FF),
-            (16, 0x3_0000_2D6FF),
-            (24, 0x1F80_003F_FFFF),
+            (1, 0x4),       // mono
+            (2, 0x3),       // stereo
+            (3, 0xB),       // 2.1
+            (4, 0x107),     // 4.0
+            (5, 0x37),      // 5.0
+            (6, 0x3F),      // 5.1
+            (7, 0x70F),     // 6.1
+            (8, 0x63F),     // 7.1
+            (10, 0x2D60F),  // 5.1.4
+            (12, 0x2FE0F),  // 5.1.6
+            (14, 0x2FE3F),  // 7.1.6
+            (16, 0x3_0000_2D6FF), // 9.1.6
+            (24, 0x1F_8000_3FFFF), // 22.2
         ];
         for &(n, mask) in expected {
             let mut l = AVChannelLayout::default();
@@ -1467,7 +1469,7 @@ mod tests {
             assert_eq!(l.nb_channels, n, "nb={n}");
         }
         // Not in the map: UNSPEC fallback, mask/map left untouched (C).
-        for &n in &[0, 15, 23, 25, 100] {
+        for &n in &[0, 9, 11, 13, 15, 23, 25, 100] {
             let mut l = AVChannelLayout {
                 order: AV_CHANNEL_ORDER_NATIVE,
                 nb_channels: 7,
@@ -1553,10 +1555,13 @@ mod tests {
         assert_eq!(swri_dither_init(&mut s, AV_SAMPLE_FMT_FLTP, AV_SAMPLE_FMT_DSD), 0);
         assert_eq!(s.dither_method, SWR_DITHER_NONE);
         // method range check: (TRIANGULAR_HIGHPASS, NS] -> EINVAL
+        // (NS_LIPSHITZ = 65 is above NS = 64 and therefore allowed).
         let mut s = swr_alloc();
-        s.dither_method = SWR_DITHER_NS_LIPSHITZ;
+        s.dither_method = SWR_DITHER_NS;
         assert_eq!(swri_dither_init(&mut s, AV_SAMPLE_FMT_S16, AV_SAMPLE_FMT_S16), EINVAL);
         s.dither_method = SWR_DITHER_TRIANGULAR_HIGHPASS;
+        assert_eq!(swri_dither_init(&mut s, AV_SAMPLE_FMT_S16, AV_SAMPLE_FMT_S16), 0);
+        s.dither_method = SWR_DITHER_NS_LIPSHITZ;
         assert_eq!(swri_dither_init(&mut s, AV_SAMPLE_FMT_S16, AV_SAMPLE_FMT_S16), 0);
     }
 

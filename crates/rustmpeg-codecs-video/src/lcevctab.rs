@@ -147,7 +147,10 @@ pub struct FFLcevcDim {
 
 impl FFLcevcDim {
     /// The zero entry (`{ 0, 0 }`).
-    pub const ZERO: Self = Self { width: 0, height: 0 };
+    pub const ZERO: Self = Self {
+        width: 0,
+        height: 0,
+    };
 }
 
 /// `ff_lcevc_resolution_type` (`libavcodec/lcevctab.c`), 63 entries.
@@ -158,56 +161,206 @@ impl FFLcevcDim {
 /// no entry.
 pub const FF_LCEVC_RESOLUTION_TYPE: [FFLcevcDim; 63] = [
     FFLcevcDim::ZERO,
-    FFLcevcDim { width: 360, height: 200 },
-    FFLcevcDim { width: 400, height: 240 },
-    FFLcevcDim { width: 480, height: 320 },
-    FFLcevcDim { width: 640, height: 360 },
-    FFLcevcDim { width: 640, height: 480 },
-    FFLcevcDim { width: 768, height: 480 },
-    FFLcevcDim { width: 800, height: 600 },
-    FFLcevcDim { width: 852, height: 480 },
-    FFLcevcDim { width: 854, height: 480 },
-    FFLcevcDim { width: 856, height: 480 },
-    FFLcevcDim { width: 960, height: 540 },
-    FFLcevcDim { width: 960, height: 640 },
-    FFLcevcDim { width: 1024, height: 576 },
-    FFLcevcDim { width: 1024, height: 600 },
-    FFLcevcDim { width: 1024, height: 768 },
-    FFLcevcDim { width: 1152, height: 864 },
-    FFLcevcDim { width: 1280, height: 720 },
-    FFLcevcDim { width: 1280, height: 800 },
-    FFLcevcDim { width: 1280, height: 1024 },
-    FFLcevcDim { width: 1360, height: 768 },
-    FFLcevcDim { width: 1366, height: 768 },
-    FFLcevcDim { width: 1400, height: 1050 },
-    FFLcevcDim { width: 1440, height: 900 },
-    FFLcevcDim { width: 1600, height: 1200 },
-    FFLcevcDim { width: 1680, height: 1050 },
-    FFLcevcDim { width: 1920, height: 1080 },
-    FFLcevcDim { width: 1920, height: 1200 },
-    FFLcevcDim { width: 2048, height: 1080 },
-    FFLcevcDim { width: 2048, height: 1152 },
-    FFLcevcDim { width: 2048, height: 1536 },
-    FFLcevcDim { width: 2160, height: 1440 },
-    FFLcevcDim { width: 2560, height: 1440 },
-    FFLcevcDim { width: 2560, height: 1600 },
-    FFLcevcDim { width: 2560, height: 2048 },
-    FFLcevcDim { width: 3200, height: 1800 },
-    FFLcevcDim { width: 3200, height: 2048 },
-    FFLcevcDim { width: 3200, height: 2400 },
-    FFLcevcDim { width: 3440, height: 1440 },
-    FFLcevcDim { width: 3840, height: 1600 },
-    FFLcevcDim { width: 3840, height: 2160 },
-    FFLcevcDim { width: 3840, height: 2400 },
-    FFLcevcDim { width: 4096, height: 2160 },
-    FFLcevcDim { width: 4096, height: 3072 },
-    FFLcevcDim { width: 5120, height: 2880 },
-    FFLcevcDim { width: 5120, height: 3200 },
-    FFLcevcDim { width: 5120, height: 4096 },
-    FFLcevcDim { width: 6400, height: 4096 },
-    FFLcevcDim { width: 6400, height: 4800 },
-    FFLcevcDim { width: 7680, height: 4320 },
-    FFLcevcDim { width: 7680, height: 4800 },
+    FFLcevcDim {
+        width: 360,
+        height: 200,
+    },
+    FFLcevcDim {
+        width: 400,
+        height: 240,
+    },
+    FFLcevcDim {
+        width: 480,
+        height: 320,
+    },
+    FFLcevcDim {
+        width: 640,
+        height: 360,
+    },
+    FFLcevcDim {
+        width: 640,
+        height: 480,
+    },
+    FFLcevcDim {
+        width: 768,
+        height: 480,
+    },
+    FFLcevcDim {
+        width: 800,
+        height: 600,
+    },
+    FFLcevcDim {
+        width: 852,
+        height: 480,
+    },
+    FFLcevcDim {
+        width: 854,
+        height: 480,
+    },
+    FFLcevcDim {
+        width: 856,
+        height: 480,
+    },
+    FFLcevcDim {
+        width: 960,
+        height: 540,
+    },
+    FFLcevcDim {
+        width: 960,
+        height: 640,
+    },
+    FFLcevcDim {
+        width: 1024,
+        height: 576,
+    },
+    FFLcevcDim {
+        width: 1024,
+        height: 600,
+    },
+    FFLcevcDim {
+        width: 1024,
+        height: 768,
+    },
+    FFLcevcDim {
+        width: 1152,
+        height: 864,
+    },
+    FFLcevcDim {
+        width: 1280,
+        height: 720,
+    },
+    FFLcevcDim {
+        width: 1280,
+        height: 800,
+    },
+    FFLcevcDim {
+        width: 1280,
+        height: 1024,
+    },
+    FFLcevcDim {
+        width: 1360,
+        height: 768,
+    },
+    FFLcevcDim {
+        width: 1366,
+        height: 768,
+    },
+    FFLcevcDim {
+        width: 1400,
+        height: 1050,
+    },
+    FFLcevcDim {
+        width: 1440,
+        height: 900,
+    },
+    FFLcevcDim {
+        width: 1600,
+        height: 1200,
+    },
+    FFLcevcDim {
+        width: 1680,
+        height: 1050,
+    },
+    FFLcevcDim {
+        width: 1920,
+        height: 1080,
+    },
+    FFLcevcDim {
+        width: 1920,
+        height: 1200,
+    },
+    FFLcevcDim {
+        width: 2048,
+        height: 1080,
+    },
+    FFLcevcDim {
+        width: 2048,
+        height: 1152,
+    },
+    FFLcevcDim {
+        width: 2048,
+        height: 1536,
+    },
+    FFLcevcDim {
+        width: 2160,
+        height: 1440,
+    },
+    FFLcevcDim {
+        width: 2560,
+        height: 1440,
+    },
+    FFLcevcDim {
+        width: 2560,
+        height: 1600,
+    },
+    FFLcevcDim {
+        width: 2560,
+        height: 2048,
+    },
+    FFLcevcDim {
+        width: 3200,
+        height: 1800,
+    },
+    FFLcevcDim {
+        width: 3200,
+        height: 2048,
+    },
+    FFLcevcDim {
+        width: 3200,
+        height: 2400,
+    },
+    FFLcevcDim {
+        width: 3440,
+        height: 1440,
+    },
+    FFLcevcDim {
+        width: 3840,
+        height: 1600,
+    },
+    FFLcevcDim {
+        width: 3840,
+        height: 2160,
+    },
+    FFLcevcDim {
+        width: 3840,
+        height: 2400,
+    },
+    FFLcevcDim {
+        width: 4096,
+        height: 2160,
+    },
+    FFLcevcDim {
+        width: 4096,
+        height: 3072,
+    },
+    FFLcevcDim {
+        width: 5120,
+        height: 2880,
+    },
+    FFLcevcDim {
+        width: 5120,
+        height: 3200,
+    },
+    FFLcevcDim {
+        width: 5120,
+        height: 4096,
+    },
+    FFLcevcDim {
+        width: 6400,
+        height: 4096,
+    },
+    FFLcevcDim {
+        width: 6400,
+        height: 4800,
+    },
+    FFLcevcDim {
+        width: 7680,
+        height: 4320,
+    },
+    FFLcevcDim {
+        width: 7680,
+        height: 4800,
+    },
     // The C initializer stops here; indices 51..=62 are {0, 0}.
     FFLcevcDim::ZERO,
     FFLcevcDim::ZERO,
@@ -326,19 +479,31 @@ mod tests {
         assert_eq!(FF_LCEVC_RESOLUTION_TYPE[0], FFLcevcDim::ZERO);
         assert_eq!(
             FF_LCEVC_RESOLUTION_TYPE[1],
-            FFLcevcDim { width: 360, height: 200 }
+            FFLcevcDim {
+                width: 360,
+                height: 200
+            }
         );
         assert_eq!(
             FF_LCEVC_RESOLUTION_TYPE[26],
-            FFLcevcDim { width: 1920, height: 1080 }
+            FFLcevcDim {
+                width: 1920,
+                height: 1080
+            }
         );
         assert_eq!(
             FF_LCEVC_RESOLUTION_TYPE[29],
-            FFLcevcDim { width: 2048, height: 1152 }
+            FFLcevcDim {
+                width: 2048,
+                height: 1152
+            }
         );
         assert_eq!(
             FF_LCEVC_RESOLUTION_TYPE[50],
-            FFLcevcDim { width: 7680, height: 4800 }
+            FFLcevcDim {
+                width: 7680,
+                height: 4800
+            }
         );
         for (i, d) in FF_LCEVC_RESOLUTION_TYPE.iter().enumerate().skip(51) {
             assert_eq!(*d, FFLcevcDim::ZERO, "index {i}");

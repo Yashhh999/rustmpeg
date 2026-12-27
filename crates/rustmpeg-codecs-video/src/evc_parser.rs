@@ -128,9 +128,6 @@
     // The C `ret = f(...); if (ret < 0) { av_log(...); return ret; }`
     // error paths are kept verbatim (the av_log comment sits in the block).
     clippy::question_mark,
-    // The C `int ExpectedTemporalId;` / `int PocOffset;` late initializations
-    // are kept verbatim.
-    clippy::late_init,
     // The C nested `if (type is PS) { if (parse fails) ... }` is kept verbatim.
     clippy::collapsible_if,
     // Dead `= 0` initializers in the C `int flag = 0; if/else if/else`
@@ -1282,7 +1279,6 @@ pub fn ff_evc_derive_poc(
             poc.prev_pic_order_cnt_val = poc.pic_order_cnt_val;
         } else {
             let mut expected_temporal_id;
-            let poc_offset;
             let prev_doc_offset = poc.doc_offset;
 
             poc.doc_offset = (prev_doc_offset + 1) % sub_gop_length;
@@ -1302,7 +1298,7 @@ pub fn ff_evc_derive_poc(
                 }
             }
             // C: (int)(SubGopLength * ((2.0 * DocOffset + 1) / (1 << tid) - 2))
-            poc_offset = (f64::from(sub_gop_length)
+            let poc_offset = (f64::from(sub_gop_length)
                 * ((2.0 * f64::from(poc.doc_offset) + 1.0) / f64::from(1u32 << tid) - 2.0))
                 as i32;
             poc.pic_order_cnt_val = poc.prev_pic_order_cnt_val.wrapping_add(poc_offset);

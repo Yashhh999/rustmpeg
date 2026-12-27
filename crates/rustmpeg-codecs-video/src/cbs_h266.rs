@@ -138,7 +138,7 @@
 use std::sync::Arc;
 
 use rustmpeg_bitstream::{GetBitContext, GetByteContext, PutBitContext};
-use rustmpeg_codec_core::codec_id::{AV_CODEC_ID_HEVC, AV_CODEC_ID_VVC};
+use rustmpeg_codec_core::codec_id::{AV_CODEC_ID_H264, AV_CODEC_ID_HEVC, AV_CODEC_ID_VVC};
 pub use rustmpeg_util::error::{AVERROR_BUG, AVERROR_INVALIDDATA, AVERROR_PATCHWELCOME};
 use rustmpeg_util::char::{av_log2, ceil_log2};
 use rustmpeg_util::log::{
@@ -1457,6 +1457,19 @@ pub struct CodedBitstreamH266Context {
     pub ph: Option<Arc<H266RawPictureHeader>>,
 }
 
+impl Default for CodedBitstreamH266Context {
+    fn default() -> Self {
+        Self {
+            common: Default::default(),
+            vps: Default::default(),
+            sps: Default::default(),
+            // VVC_MAX_PPS_COUNT = 64 > 32: no array Default derive.
+            pps: std::array::from_fn(|_| None),
+            ph: None,
+        }
+    }
+}
+
 /// `CodedBitstreamContext` (cbs.h), H.266-specialized: the C `void
 /// *priv_data` is the concrete [`CodedBitstreamH266Context`] and `codec` is
 /// fixed to `ff_cbs_type_h266`.
@@ -2033,13 +2046,13 @@ pub fn ff_cbs_h2645_payload_extension_present(
 macro_rules! xu {
     (read, $ctx:expr, $rw:expr, $width:expr, $name:expr, $var:expr, $rmin:expr, $rmax:expr $(, $sub:expr)*) => {{
         let _ = ($($sub),*);
-        let value: u32 = cbs_read_unsigned($ctx, $rw, $width, $name, ($rmin) as i64, ($rmax) as i64)?;
+        let value: u32 = cbs_read_unsigned($ctx, $rw, ($width) as i32, $name, ($rmin) as i64, ($rmax) as i64)?;
         $var = value as _;
     }};
     (write, $ctx:expr, $rw:expr, $width:expr, $name:expr, $var:expr, $rmin:expr, $rmax:expr $(, $sub:expr)*) => {{
         let _ = ($($sub),*);
         let value: u32 = $var as u32;
-        cbs_write_unsigned($ctx, $rw, $width, $name, value, ($rmin) as i64, ($rmax) as i64)?;
+        cbs_write_unsigned($ctx, $rw, ($width) as i32, $name, value, ($rmin) as i64, ($rmax) as i64)?;
     }};
 }
 
@@ -2084,12 +2097,12 @@ macro_rules! xse {
 
 macro_rules! ub {
     (read, $ctx:expr, $rw:expr, $width:expr, $name:expr, $var:expr) => {{
-        let value: u32 = cbs_read_simple_unsigned($ctx, $rw, $width, $name)?;
+        let value: u32 = cbs_read_simple_unsigned($ctx, $rw, ($width) as i32, $name)?;
         $var = value as _;
     }};
     (write, $ctx:expr, $rw:expr, $width:expr, $name:expr, $var:expr) => {{
         let value: u32 = $var as u32;
-        cbs_write_simple_unsigned($ctx, $rw, $width, $name, value)?;
+        cbs_write_simple_unsigned($ctx, $rw, ($width) as i32, $name, value)?;
     }};
 }
 
@@ -2169,11 +2182,11 @@ macro_rules! us {
 macro_rules! ubs {
     (read, $ctx:expr, $rw:expr, $width:expr, $name:expr, $var:expr, $subs:expr $(, $sub:expr)*) => {{
         let _ = ($subs $(, $sub)*);
-        xu!(read, $ctx, $rw, $width, $name, $var, 0, max_uint_bits($width))
+        xu!(read, $ctx, $rw, $width, $name, $var, 0, max_uint_bits(($width) as i32))
     }};
     (write, $ctx:expr, $rw:expr, $width:expr, $name:expr, $var:expr, $subs:expr $(, $sub:expr)*) => {{
         let _ = ($subs $(, $sub)*);
-        xu!(write, $ctx, $rw, $width, $name, $var, 0, max_uint_bits($width))
+        xu!(write, $ctx, $rw, $width, $name, $var, 0, max_uint_bits(($width) as i32))
     }};
 }
 
@@ -2285,6 +2298,12 @@ macro_rules! if_write {
 macro_rules! mref {
     (read, $e:expr) => { &mut $e };
     (write, $e:expr) => { &$e };
+}
+
+// Sub-structure reference that is &mut in BOTH directions (used for
+// ref_pic_lists, whose write path memcpys into rpl_ref_list like the C).
+macro_rules! mref_mut {
+    ($e:expr) => { &mut $e };
 }
 
 // HEADER(name)
@@ -4119,6 +4138,16 @@ macro_rules! byte_alignment {
     };
 }
 
+// bit_position(rw): get_bits_count (read) / put_bits_count (write).
+macro_rules! bit_position {
+    (read, $rw:expr) => {
+        $rw.get_bits_count()
+    };
+    (write, $rw:expr) => {
+        $rw.put_bits_count()
+    };
+}
+
 // Direction dispatchers: FUNC(name) in the C template expands to
 // cbs_h266_read_name / cbs_h266_write_name (or the ff_cbs_sei_* exports for
 // the SEI layer) depending on the inclusion direction.  These macros are
@@ -4542,7 +4571,6 @@ pub fn cbs_h266_write_profile_tier_level(
 
 macro_rules! cbs_h266_vui_parameters_default_body {
     ($dir:ident, $ctx:ident, $rw:ident, $current:ident) => {{
-        let _ = ($ctx, $rw);
         // defined in D.8
         infer!($dir, $current.vui_progressive_source_flag, 0);
         infer!($dir, $current.vui_interlaced_source_flag, 0);
@@ -4582,7 +4610,6 @@ pub fn cbs_h266_write_vui_parameters_default(
 
 macro_rules! cbs_h266_vui_parameters_body {
     ($dir:ident, $ctx:ident, $rw:ident, $current:ident, $chroma_format_idc:expr) => {{
-        let _ = ($ctx, $rw);
         flag!($dir, $ctx, $rw, "vui_progressive_source_flag", $current.vui_progressive_source_flag);
         flag!($dir, $ctx, $rw, "vui_interlaced_source_flag", $current.vui_interlaced_source_flag);
         flag!($dir, $ctx, $rw, "vui_non_packed_constraint_flag", $current.vui_non_packed_constraint_flag);
@@ -4689,6 +4716,14 @@ macro_rules! cbs_h266_payload_extension_body {
         });
 
         byte_length = ($current.bit_length + 7) / 8;
+        if_write!($dir, {
+            // C dereferences current->data without a check (UB if unset);
+            // the safe port rejects a short buffer instead of panicking.
+            if $current.data.len() < byte_length {
+                av_log_error!("reserved_payload_extension_data must be set for writing.\n");
+                return Err(AVERROR_INVALIDDATA);
+            }
+        });
         for k in 0..byte_length {
             let length = ($current.bit_length as i32 - k as i32 * 8).min(8);
             xu!($dir, $ctx, $rw, length, "reserved_payload_extension_data", $current.data[k], 0, max_uint_bits(length), 0);
@@ -4724,12 +4759,12 @@ macro_rules! cbs_h266_vui_payload_body {
     ($dir:ident, $ctx:ident, $rw:ident, $current:ident, $vui_payload_size:expr, $chroma_format_idc:expr) => {{
         let mut start_position: i32;
         let mut current_position: i32;
-        start_position = $rw.get_bits_count();
+        start_position = bit_position!($dir, $rw);
         cbs_h266_vui_parameters!($dir, $ctx, $rw, $current, $chroma_format_idc)?;
-        current_position = $rw.get_bits_count() - start_position;
+        current_position = bit_position!($dir, $rw) - start_position;
 
         if current_position < 8 * $vui_payload_size as i32 {
-            cbs_h266_payload_extension!($dir, $ctx, $rw, mref!($dir, $current.extension_data), $vui_payload_size, current_position)?;
+            cbs_h266_payload_extension!($dir, $ctx, $rw, mref!($dir, $current.extension_data), $vui_payload_size as u32, current_position)?;
             fixed!($dir, $ctx, $rw, 1, "vui_payload_bit_equal_to_one", 1);
             while byte_alignment!($dir, $rw) != 0 {
                 fixed!($dir, $ctx, $rw, 1, "vui_payload_bit_equal_to_zero", 0);
@@ -4784,6 +4819,12 @@ macro_rules! cbs_h266_extension_data_body {
             }
         });
         if_write!($dir, {
+            // C dereferences current->data without a check (UB if unset);
+            // the safe port rejects a short buffer instead of panicking.
+            if $current.data.len() < ($current.bit_length + 7) / 8 {
+                av_log_error!("extension_data must be set for writing.\n");
+                return Err(AVERROR_INVALIDDATA);
+            }
             for k in 0..$current.bit_length {
                 let bit = ($current.data[k / 8] >> (7 - k % 8)) & 1;
                 xu!($dir, $ctx, $rw, 1, "extension_data", bit, 0, 1, 0);
@@ -5045,7 +5086,7 @@ pub fn cbs_h266_write_ref_pic_lists(
     rw: &mut PutBitContext,
     sps: &H266RawSPS,
     pps: &H266RawPPS,
-    current: &H266RefPicLists,
+    current: &mut H266RefPicLists,
 ) -> Result<(), i32> {
     cbs_h266_ref_pic_lists_body!(write, ctx, rw, sps, pps, current)
 }
@@ -5549,10 +5590,20 @@ macro_rules! cbs_h266_vps_body {
         }
 
         // allocate(current->vps_profile_tier_level, (current->vps_num_ptls_minus1 + 1) * sizeof(...))
-        $current.vps_profile_tier_level =
-            vec![H266RawProfileTierLevel::default(); $current.vps_num_ptls_minus1 as usize + 1];
+        if_read!($dir, {
+            $current.vps_profile_tier_level =
+                vec![H266RawProfileTierLevel::default(); $current.vps_num_ptls_minus1 as usize + 1];
+        });
+        if_write!($dir, {
+            // C allocate() in write mode is a NULL check; the safe port also
+            // rejects a length mismatch (C would read out of bounds).
+            if $current.vps_profile_tier_level.len() < $current.vps_num_ptls_minus1 as usize + 1 {
+                av_log_error!("vps_profile_tier_level must be set for writing.\n");
+                return Err(AVERROR_INVALIDDATA);
+            }
+        });
         for i in 0..=$current.vps_num_ptls_minus1 as i32 {
-            cbs_h266_profile_tier_level!($dir, $ctx, $rw, mref!($dir, $current.vps_profile_tier_level[i as usize]), $current.vps_pt_present_flag[i as usize], $current.vps_ptl_max_tid[i as usize])?;
+            cbs_h266_profile_tier_level!($dir, $ctx, $rw, mref!($dir, $current.vps_profile_tier_level[i as usize]), $current.vps_pt_present_flag[i as usize] as i32, $current.vps_ptl_max_tid[i as usize] as i32)?;
         }
         for i in 0..total_num_olss as i32 {
             if $current.vps_num_ptls_minus1 > 0
@@ -5666,7 +5717,7 @@ pub fn cbs_h266_read_vps(
 pub fn cbs_h266_write_vps(
     ctx: &mut CodedBitstreamContext,
     rw: &mut PutBitContext,
-    current: &H266RawVPS,
+    current: &mut H266RawVPS,
 ) -> Result<(), i32> {
     cbs_h266_vps_body!(write, ctx, rw, current)
 }
@@ -6118,10 +6169,16 @@ macro_rules! cbs_h266_sps_body {
         flag!($dir, $ctx, $rw, "sps_idr_rpl_present_flag", $current.sps_idr_rpl_present_flag);
         flag!($dir, $ctx, $rw, "sps_rpl1_same_as_rpl0_flag", $current.sps_rpl1_same_as_rpl0_flag);
 
+        // The C passes `current` (the SPS being parsed) as the const `sps`
+        // argument while mutating current->sps_ref_pic_list_struct[i][j].
+        // Rust cannot hold &current (whole) and &mut current.field at once,
+        // so a value clone of the SPS is used: every field ref_pic_list_struct
+        // reads is already set here, and it never reads sps_ref_pic_list_struct.
+        let sps_for_rpl = (*$current).clone();
         for i in 0..(if $current.sps_rpl1_same_as_rpl0_flag != 0 { 1 } else { 2 }) {
             ues!($dir, $ctx, $rw, "sps_num_ref_pic_lists[i]", $current.sps_num_ref_pic_lists[i as usize], 0, VVC_MAX_REF_PIC_LISTS as i64, 1, i);
             for j in 0..$current.sps_num_ref_pic_lists[i as usize] as i32 {
-                cbs_h266_ref_pic_list_struct!($dir, $ctx, $rw, mref!($dir, $current.sps_ref_pic_list_struct[i as usize][j as usize]), i as u8, j as u8, $current)?;
+                cbs_h266_ref_pic_list_struct!($dir, $ctx, $rw, mref!($dir, $current.sps_ref_pic_list_struct[i as usize][j as usize]), i as u8, j as u8, &sps_for_rpl)?;
             }
         }
 
@@ -6364,7 +6421,7 @@ pub fn cbs_h266_read_sps(
 pub fn cbs_h266_write_sps(
     ctx: &mut CodedBitstreamContext,
     rw: &mut PutBitContext,
-    current: &H266RawSPS,
+    current: &mut H266RawSPS,
 ) -> Result<(), i32> {
     cbs_h266_sps_body!(write, ctx, rw, current)
 }
@@ -6604,7 +6661,7 @@ macro_rules! cbs_h266_pps_body {
             }
             $current.num_tile_rows = i as u16;
 
-            $current.num_tiles_in_pic = $current.num_tile_columns as u32 * $current.num_tile_rows as u32;
+            $current.num_tiles_in_pic = ($current.num_tile_columns as u32 * $current.num_tile_rows as u32) as u16;
             if $current.num_tiles_in_pic as u32 > VVC_MAX_TILES_PER_AU {
                 av_log_error!("NumTilesInPic({}) > than VVC_MAX_TILES_PER_AU({})\n", $current.num_tiles_in_pic, VVC_MAX_TILES_PER_AU);
                 return Err(AVERROR_INVALIDDATA);
@@ -6995,7 +7052,7 @@ pub fn cbs_h266_read_pps(
 pub fn cbs_h266_write_pps(
     ctx: &mut CodedBitstreamContext,
     rw: &mut PutBitContext,
-    current: &H266RawPPS,
+    current: &mut H266RawPPS,
 ) -> Result<(), i32> {
     cbs_h266_pps_body!(write, ctx, rw, current)
 }
@@ -7248,18 +7305,18 @@ macro_rules! cbs_h266_scaling_list_data_body {
                     };
                     if id > 13 {
                         let idx = id - 14;
-                        ses!($dir, $ctx, $rw, "scaling_list_dc_coef[idx]", $current.scaling_list_dc_coef[idx], -128, 127, 1, idx);
+                        ses!($dir, $ctx, $rw, "scaling_list_dc_coef[idx]", $current.scaling_list_dc_coef[idx as usize], -128, 127, 1, idx);
                     }
                     for i in 0..matrix_size * matrix_size {
-                        let x = H266_DIAG_SCAN_ORDER[i][0];
-                        let y = H266_DIAG_SCAN_ORDER[i][1];
+                        let x = H266_DIAG_SCAN_ORDER[i as usize][0];
+                        let y = H266_DIAG_SCAN_ORDER[i as usize][1];
                         if !(id > 25 && x >= 4 && y >= 4) {
-                            ses!($dir, $ctx, $rw, "scaling_list_delta_coef[id][i]", $current.scaling_list_delta_coef[id][i], -128, 127, 2, id, i);
+                            ses!($dir, $ctx, $rw, "scaling_list_delta_coef[id][i]", $current.scaling_list_delta_coef[id as usize][i as usize], -128, 127, 2, id, i);
                         }
                     }
                 } else if id > 13 {
                     let idx = id - 14;
-                    infer!($dir, $current.scaling_list_dc_coef[idx], 0);
+                    infer!($dir, $current.scaling_list_dc_coef[idx as usize], 0);
                 }
             } else {
                 infer!($dir, $current.scaling_list_copy_mode_flag[id], 1);
@@ -7302,18 +7359,18 @@ macro_rules! cbs_h266_aps_body {
         cbs_h266_nal_unit_header!($dir, $ctx, $rw, mref!($dir, $current.nal_unit_header), if $prefix { VVC_PREFIX_APS_NUT as i32 } else { VVC_SUFFIX_APS_NUT as i32 })?;
 
         ub!($dir, $ctx, $rw, 3, "aps_params_type", $current.aps_params_type);
-        if $current.aps_params_type == VVC_ASP_TYPE_ALF || $current.aps_params_type == VVC_ASP_TYPE_SCALING {
+        if $current.aps_params_type as u32 == VVC_ASP_TYPE_ALF || $current.aps_params_type as u32 == VVC_ASP_TYPE_SCALING {
             aps_id_max = 7;
-        } else if $current.aps_params_type == VVC_ASP_TYPE_LMCS {
+        } else if $current.aps_params_type as u32 == VVC_ASP_TYPE_LMCS {
             aps_id_max = 3;
         }
         u!($dir, $ctx, $rw, 5, "aps_adaptation_parameter_set_id", $current.aps_adaptation_parameter_set_id, 0, aps_id_max);
         flag!($dir, $ctx, $rw, "aps_chroma_present_flag", $current.aps_chroma_present_flag);
-        if $current.aps_params_type == VVC_ASP_TYPE_ALF {
+        if $current.aps_params_type as u32 == VVC_ASP_TYPE_ALF {
             cbs_h266_alf_data!($dir, $ctx, $rw, $current)?;
-        } else if $current.aps_params_type == VVC_ASP_TYPE_LMCS {
+        } else if $current.aps_params_type as u32 == VVC_ASP_TYPE_LMCS {
             cbs_h266_lmcs_data!($dir, $ctx, $rw, $current)?;
-        } else if $current.aps_params_type == VVC_ASP_TYPE_SCALING {
+        } else if $current.aps_params_type as u32 == VVC_ASP_TYPE_SCALING {
             cbs_h266_scaling_list_data!($dir, $ctx, $rw, $current)?;
         }
         flag!($dir, $ctx, $rw, "aps_extension_flag", $current.aps_extension_flag);
@@ -7385,7 +7442,7 @@ macro_rules! cbs_h266_pred_weight_table_body {
         let mut j: i32;
         ue!($dir, $ctx, $rw, "luma_log2_weight_denom", $current.luma_log2_weight_denom, 0, 7);
         if $sps.sps_chroma_format_idc != 0 {
-            se!($dir, $ctx, $rw, "delta_chroma_log2_weight_denom", $current.delta_chroma_log2_weight_denom, -$current.luma_log2_weight_denom as i32, 7 - $current.luma_log2_weight_denom as i32);
+            se!($dir, $ctx, $rw, "delta_chroma_log2_weight_denom", $current.delta_chroma_log2_weight_denom, -($current.luma_log2_weight_denom as i32), 7 - $current.luma_log2_weight_denom as i32);
         } else {
             infer!($dir, $current.delta_chroma_log2_weight_denom, 0);
         }
@@ -7638,7 +7695,7 @@ macro_rules! cbs_h266_picture_header_body {
             infer!($dir, $current.ph_pic_output_flag, 1);
         }
         if pps.pps_rpl_info_in_ph_flag != 0 {
-            cbs_h266_ref_pic_lists!($dir, $ctx, $rw, &sps, &pps, mref!($dir, $current.ph_ref_pic_lists))?;
+            cbs_h266_ref_pic_lists!($dir, $ctx, $rw, &sps, &pps, mref_mut!($current.ph_ref_pic_lists))?;
         }
         if sps.sps_partition_constraints_override_enabled_flag != 0 {
             flag!($dir, $ctx, $rw, "ph_partition_constraints_override_flag", $current.ph_partition_constraints_override_flag);
@@ -7787,7 +7844,7 @@ macro_rules! cbs_h266_picture_header_body {
 
         qp_bd_offset = 6 * sps.sps_bitdepth_minus8;
         if pps.pps_qp_delta_info_in_ph_flag != 0 {
-            se!($dir, $ctx, $rw, "ph_qp_delta", $current.ph_qp_delta, -qp_bd_offset as i32 - (26 + pps.pps_init_qp_minus26 as i32), 63 - (26 + pps.pps_init_qp_minus26 as i32));
+            se!($dir, $ctx, $rw, "ph_qp_delta", $current.ph_qp_delta, -(qp_bd_offset as i32) - (26 + pps.pps_init_qp_minus26 as i32), 63 - (26 + pps.pps_init_qp_minus26 as i32));
         }
 
         if sps.sps_joint_cbcr_enabled_flag != 0 {
@@ -7870,7 +7927,7 @@ pub fn cbs_h266_read_picture_header(
 pub fn cbs_h266_write_picture_header(
     ctx: &mut CodedBitstreamContext,
     rw: &mut PutBitContext,
-    current: &H266RawPictureHeader,
+    current: &mut H266RawPictureHeader,
 ) -> Result<(), i32> {
     cbs_h266_picture_header_body!(write, ctx, rw, current)
 }
@@ -7880,7 +7937,7 @@ macro_rules! cbs_h266_ph_body {
         header!($ctx, "Picture Header");
 
         cbs_h266_nal_unit_header!($dir, $ctx, $rw, mref!($dir, $current.nal_unit_header), VVC_PH_NUT as i32)?;
-        cbs_h266_picture_header!($dir, $ctx, $rw, mref!($dir, $current.ph_picture_header))?;
+        cbs_h266_picture_header!($dir, $ctx, $rw, mref_mut!($current.ph_picture_header))?;
         cbs_h266_rbsp_trailing_bits!($dir, $ctx, $rw)?;
         Ok(())
     }};
@@ -7899,7 +7956,7 @@ pub fn cbs_h266_read_ph(
 pub fn cbs_h266_write_ph(
     ctx: &mut CodedBitstreamContext,
     rw: &mut PutBitContext,
-    current: &H266RawPH,
+    current: &mut H266RawPH,
 ) -> Result<(), i32> {
     cbs_h266_ph_body!(write, ctx, rw, current)
 }
@@ -7922,7 +7979,7 @@ macro_rules! cbs_h266_slice_header_body {
         // pointer aliases are read-only here).
         let ph: H266RawPictureHeader = if $current.sh_picture_header_in_slice_header_flag != 0 {
             // 7.4.8 if sh_picture_header_in_slice_header_flag is true, we do not have a PH NAL unit
-            cbs_h266_picture_header!($dir, $ctx, $rw, mref!($dir, $current.sh_picture_header))?;
+            cbs_h266_picture_header!($dir, $ctx, $rw, mref_mut!($current.sh_picture_header))?;
             $current.sh_picture_header.clone()
         } else {
             match $ctx.priv_data.ph.as_ref() {
@@ -8092,8 +8149,8 @@ macro_rules! cbs_h266_slice_header_body {
             && ((nal_unit_type != VVC_IDR_W_RADL as u8 && nal_unit_type != VVC_IDR_N_LP as u8)
                 || sps.sps_idr_rpl_present_flag != 0)
         {
-            cbs_h266_ref_pic_lists!($dir, $ctx, $rw, &sps, &pps, mref!($dir, $current.sh_ref_pic_lists))?;
-            mref!($dir, $current.sh_ref_pic_lists)
+            cbs_h266_ref_pic_lists!($dir, $ctx, $rw, &sps, &pps, mref_mut!($current.sh_ref_pic_lists))?;
+            mref_mut!($current.sh_ref_pic_lists)
         } else {
             &ph.ph_ref_pic_lists
         };
@@ -8179,7 +8236,7 @@ macro_rules! cbs_h266_slice_header_body {
         }
         qp_bd_offset = 6 * sps.sps_bitdepth_minus8;
         if pps.pps_qp_delta_info_in_ph_flag == 0 {
-            se!($dir, $ctx, $rw, "sh_qp_delta", $current.sh_qp_delta, -qp_bd_offset as i32 - (26 + pps.pps_init_qp_minus26 as i32), 63 - (26 + pps.pps_init_qp_minus26 as i32));
+            se!($dir, $ctx, $rw, "sh_qp_delta", $current.sh_qp_delta, -(qp_bd_offset as i32) - (26 + pps.pps_init_qp_minus26 as i32), 63 - (26 + pps.pps_init_qp_minus26 as i32));
         }
         if pps.pps_slice_chroma_qp_offsets_present_flag != 0 {
             let mut off: i8;
@@ -8444,7 +8501,7 @@ macro_rules! cbs_h266_sei_body {
 
         cbs_h266_nal_unit_header!($dir, $ctx, $rw, mref!($dir, $current.nal_unit_header), if $prefix { VVC_PREFIX_SEI_NUT as i32 } else { VVC_SUFFIX_SEI_NUT as i32 })?;
 
-        cbs_sei_message_list!($dir, $ctx, $rw, mref!($dir, $current.message_list), $prefix)?;
+        cbs_sei_message_list!($dir, $ctx, $rw, &mut $current.message_list, $prefix)?;
 
         cbs_h266_rbsp_trailing_bits!($dir, $ctx, $rw)?;
 
@@ -8550,7 +8607,8 @@ fn cbs_h266_split_fragment(
             }
 
             start = gbc.tell() as usize;
-            for i in 0..num_nalus as i32 {
+            i = 0;
+            while i < num_nalus as i32 {
                 if gbc.bytes_left() < 2 {
                     return Err(AVERROR_INVALIDDATA);
                 }
@@ -8559,6 +8617,7 @@ fn cbs_h266_split_fragment(
                     return Err(AVERROR_INVALIDDATA);
                 }
                 gbc.skip(size);
+                i += 1;
             }
             end = gbc.tell() as usize;
 
@@ -8611,7 +8670,7 @@ fn cbs_h266_replace_vps(
     };
     let id = vps.vps_video_parameter_set_id as usize;
     // ff_cbs_make_unit_refcounted: content is always refcounted (Arc).
-    debug_assert!(unit.content_ref.is_some() || unit.content.is_some());
+    debug_assert!(unit.content.is_some());
     ctx.priv_data.vps[id] = Some(vps.clone());
     Ok(())
 }
@@ -8627,7 +8686,7 @@ fn cbs_h266_replace_pps(
     };
     let id = pps.pps_pic_parameter_set_id as usize;
     // ff_cbs_make_unit_refcounted: content is always refcounted (Arc).
-    debug_assert!(unit.content_ref.is_some() || unit.content.is_some());
+    debug_assert!(unit.content.is_some());
     ctx.priv_data.pps[id] = Some(pps.clone());
     Ok(())
 }
@@ -8649,7 +8708,7 @@ fn cbs_h266_replace_sps(
     };
     let id = sps.sps_seq_parameter_set_id as usize;
     // ff_cbs_make_unit_refcounted: content is always refcounted (Arc).
-    debug_assert!(unit.content_ref.is_some() || unit.content.is_some());
+    debug_assert!(unit.content.is_some());
     if let Some(old) = ctx.priv_data.sps[id].as_ref() {
         if old.as_ref() != sps.as_ref() {
             for pps in ctx.priv_data.pps.iter_mut() {
@@ -8678,7 +8737,7 @@ fn cbs_h266_replace_ph(
     ph: &H266RawPictureHeader,
 ) -> Result<(), i32> {
     // ff_cbs_make_unit_refcounted: content is always refcounted (Arc).
-    debug_assert!(unit.content_ref.is_some() || unit.content.is_some());
+    debug_assert!(unit.content.is_some());
     ctx.priv_data.ph = Some(Arc::new(ph.clone()));
     Ok(())
 }
@@ -8829,24 +8888,42 @@ fn cbs_h266_write_nal_unit(
             cbs_h266_write_opi(ctx, pbc, opi)?;
         }
         VVC_VPS_NUT => {
-            let H266Content::Vps(vps) = unit.content.as_ref().ok_or(AVERROR_BUG)? else {
+            let H266Content::Vps(vps) = unit.content.as_mut().ok_or(AVERROR_BUG)? else {
                 return Err(AVERROR_BUG);
             };
-            cbs_h266_write_vps(ctx, pbc, vps)?;
+            // C mutates the VPS (vps_profile_tier_level allocate check) during
+            // write; ensure exclusive access (COW if the Arc is shared).
+            if Arc::get_mut(vps).is_none() {
+                let new = Arc::new((**vps).clone());
+                *vps = new;
+            }
+            cbs_h266_write_vps(ctx, pbc, Arc::get_mut(vps).unwrap())?;
             cbs_h266_replace_vps(ctx, unit)?;
         }
         VVC_SPS_NUT => {
-            let H266Content::Sps(sps) = unit.content.as_ref().ok_or(AVERROR_BUG)? else {
+            let H266Content::Sps(sps) = unit.content.as_mut().ok_or(AVERROR_BUG)? else {
                 return Err(AVERROR_BUG);
             };
-            cbs_h266_write_sps(ctx, pbc, sps)?;
+            // C mutates the SPS (rpl1_same_as_rpl0 copy) during write;
+            // ensure exclusive access (COW if the Arc is shared).
+            if Arc::get_mut(sps).is_none() {
+                let new = Arc::new((**sps).clone());
+                *sps = new;
+            }
+            cbs_h266_write_sps(ctx, pbc, Arc::get_mut(sps).unwrap())?;
             cbs_h266_replace_sps(ctx, unit)?;
         }
         VVC_PPS_NUT => {
-            let H266Content::Pps(pps) = unit.content.as_ref().ok_or(AVERROR_BUG)? else {
+            let H266Content::Pps(pps) = unit.content.as_mut().ok_or(AVERROR_BUG)? else {
                 return Err(AVERROR_BUG);
             };
-            cbs_h266_write_pps(ctx, pbc, pps)?;
+            // C mutates the PPS (derived tile/slice values) during write;
+            // ensure exclusive access (COW if the Arc is shared).
+            if Arc::get_mut(pps).is_none() {
+                let new = Arc::new((**pps).clone());
+                *pps = new;
+            }
+            cbs_h266_write_pps(ctx, pbc, Arc::get_mut(pps).unwrap())?;
             cbs_h266_replace_pps(ctx, unit)?;
         }
         VVC_PREFIX_APS_NUT | VVC_SUFFIX_APS_NUT => {
@@ -8856,11 +8933,20 @@ fn cbs_h266_write_nal_unit(
             cbs_h266_write_aps(ctx, pbc, aps, unit.r#type == VVC_PREFIX_APS_NUT)?;
         }
         VVC_PH_NUT => {
-            let H266Content::Ph(ph) = unit.content.as_ref().ok_or(AVERROR_BUG)? else {
+            let H266Content::Ph(ph) = unit.content.as_mut().ok_or(AVERROR_BUG)? else {
                 return Err(AVERROR_BUG);
             };
-            cbs_h266_write_ph(ctx, pbc, ph)?;
-            cbs_h266_replace_ph(ctx, unit, &ph.ph_picture_header)?;
+            // C mutates the PH (ref_pic_lists memcpy) during write; ensure
+            // exclusive access (COW if the Arc is shared).
+            if Arc::get_mut(ph).is_none() {
+                let new = Arc::new((**ph).clone());
+                *ph = new;
+            }
+            cbs_h266_write_ph(ctx, pbc, Arc::get_mut(ph).unwrap())?;
+            // Clone so the mutable `unit.content` borrow (ph) ends before
+            // cbs_h266_replace_ph takes &unit.
+            let ph_picture_header = ph.ph_picture_header.clone();
+            cbs_h266_replace_ph(ctx, unit, &ph_picture_header)?;
         }
         VVC_TRAIL_NUT
         | VVC_STSA_NUT
@@ -8883,7 +8969,12 @@ fn cbs_h266_write_nal_unit(
             cbs_h266_write_slice_header(ctx, pbc, &mut slice.header)?;
 
             if slice.header.sh_picture_header_in_slice_header_flag != 0 {
-                cbs_h266_replace_ph(ctx, unit, &slice.header.sh_picture_header)?;
+                // cbs_h266_replace_ph(ctx, unit, &slice.header.sh_picture_header)
+                // inlined: `slice` is a live mutable borrow of unit.content,
+                // so the `&unit` argument of replace_ph cannot be taken here.
+                // replace_ph only assigns ctx.priv_data.ph (ctx is a separate
+                // object), which is exactly what this does.
+                ctx.priv_data.ph = Some(Arc::new(slice.header.sh_picture_header.clone()));
             }
 
             if !slice.data.is_empty() {

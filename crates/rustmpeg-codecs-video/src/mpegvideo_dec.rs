@@ -1024,7 +1024,7 @@ pub const FF_MPEG12_DC_SCALE_TABLE: [[u8; 32]; 4] = [
 
 /// `op_put(a, b)`: `a = (((b) + 32) >> 6)`.
 #[inline]
-fn h264_chroma_op_put(a: u8, b: i32) -> u8 {
+fn h264_chroma_op_put(_a: u8, b: i32) -> u8 {
     (((b + 32) >> 6).clamp(0, 255)) as u8
 }
 
@@ -3832,8 +3832,6 @@ fn put_obmc(dst: &mut [u8], src: [&[u8]; 5], stride: isize) {
     let s3 = 3 * s1;
     let s4 = 4 * s1;
     let s5 = 5 * s1;
-    let s6 = 6 * s1;
-    let s7 = 7 * s1;
     obmc_filter!(s0, 2, 2, 4, 0, 0);
     obmc_filter!(s0 + 1, 2, 1, 5, 0, 0);
     obmc_filter4!(s0 + 2, 2, 1, 5, 0, 0);
@@ -5368,7 +5366,6 @@ fn ff_wmv2_add_mb(s: &mut MpegEncContext, block1: &[[i16; 64]; 12], dest_y: &mut
     let d1 = s.dest[1];
     let d2 = s.dest[2];
     let ls = linesize as usize;
-    let uvs = uvlinesize as usize;
     wmv2_add_block(s, block1, dest_y, d0, linesize, 0);
     wmv2_add_block(s, block1, dest_y, d0 + 8, linesize, 1);
     wmv2_add_block(s, block1, dest_y, d0 + 8 * ls, linesize, 2);

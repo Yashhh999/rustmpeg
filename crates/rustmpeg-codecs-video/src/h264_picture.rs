@@ -1219,7 +1219,7 @@ mod tests {
 
     #[test]
     fn replace_picture_empty_src_unrefs_dst() {
-        let mut src = H264Picture::default();
+        let src = H264Picture::default();
         let mut dst = picture_with_frame();
         let qs = av_refstruct_allocz::<Vec<i8>>().expect("qs");
         dst.qscale_table_base = Some(qs.clone());
@@ -1354,6 +1354,11 @@ mod tests {
 
     fn ctx() -> (H264Context, std::sync::MutexGuard<'static, ()>) {
         let _guard = test_lock();
+        // Reset the shared hook state (the lock above serializes the tests).
+        MARK_CALLS.store(0, Ordering::Relaxed);
+        MARK_RET.store(0, Ordering::Relaxed);
+        FG_CALLS.store(0, Ordering::Relaxed);
+        FG_RET.store(0, Ordering::Relaxed);
         let mut h = H264Context::default();
         // active_thread_type = 0 (no frame threading) so the marking branch runs.
         let _ = rustmpeg_util::opt::av_opt_set_int(&mut h.avctx.opts, "thread_type", 0, 0);
@@ -1505,7 +1510,6 @@ mod tests {
             ..AVFilmGrainParams::default()
         };
         params.write_to(sd.buf.make_mut());
-        drop(sd);
         h.dpb[idx].tf.progress = Some(av_refstruct_allocz::<ThreadFrameProgress>().expect("p"));
         h.dpb[idx].tf.progress.as_ref().unwrap().data().init_fields();
 
@@ -1535,7 +1539,6 @@ mod tests {
         )
         .expect("side data");
         AVFilmGrainParams::default().write_to(sd.buf.make_mut());
-        drop(sd);
         h.dpb[idx].tf.progress = Some(av_refstruct_allocz::<ThreadFrameProgress>().expect("p"));
         h.dpb[idx].tf.progress.as_ref().unwrap().data().init_fields();
 
@@ -1584,7 +1587,6 @@ mod tests {
         )
         .expect("side data");
         AVFilmGrainParams::default().write_to(sd.buf.make_mut());
-        drop(sd);
         h.dpb[idx].tf.progress = Some(av_refstruct_allocz::<ThreadFrameProgress>().expect("p"));
         h.dpb[idx].tf.progress.as_ref().unwrap().data().init_fields();
 
@@ -1615,7 +1617,6 @@ mod tests {
         )
         .expect("side data");
         AVFilmGrainParams::default().write_to(sd.buf.make_mut());
-        drop(sd);
         h.dpb[idx].tf.progress = Some(av_refstruct_allocz::<ThreadFrameProgress>().expect("p"));
         h.dpb[idx].tf.progress.as_ref().unwrap().data().init_fields();
 
@@ -1642,7 +1643,6 @@ mod tests {
         )
         .expect("side data");
         AVFilmGrainParams::default().write_to(sd.buf.make_mut());
-        drop(sd);
         h.dpb[idx].tf.progress = Some(av_refstruct_allocz::<ThreadFrameProgress>().expect("p"));
         h.dpb[idx].tf.progress.as_ref().unwrap().data().init_fields();
 
@@ -1667,7 +1667,6 @@ mod tests {
         )
         .expect("side data");
         AVFilmGrainParams::default().write_to(sd.buf.make_mut());
-        drop(sd);
         h.dpb[idx].tf.progress = Some(av_refstruct_allocz::<ThreadFrameProgress>().expect("p"));
         h.dpb[idx].tf.progress.as_ref().unwrap().data().init_fields();
 

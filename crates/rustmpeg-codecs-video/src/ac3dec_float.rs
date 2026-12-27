@@ -2478,7 +2478,7 @@ pub struct AC3DecodeContext {
     /// Frame produced by the last `ac3_decode_frame` (moved out by the
     /// `Decoder` impl). The C `AVFrame *frame` out-parameter has no field
     /// equivalent in the context.
-    pending_frame: Option<AVFrame>,
+    pub pending_frame: Option<AVFrame>,
 }
 
 impl AC3DecodeContext {
@@ -4652,7 +4652,7 @@ impl AC3DecodeContext {
 
 /// `idct6()` (eac3dec.c): 6-point IDCT of the pre-mantissas (24-bit
 /// fixed point).
-fn idct6(pre_mant: &mut [i32; 6]) {
+pub fn idct6(pre_mant: &mut [i32; 6]) {
     const COEFF_0: i64 = 10273905;
     const COEFF_1: i64 = 11863283;
     const COEFF_2: i64 = 3070444;
@@ -5149,8 +5149,10 @@ impl AC3DecodeContext {
 /// is shared with [`Eac3Decoder`] exactly like the C `ac3_decode_frame`.
 pub struct Ac3Decoder {
     /// The `AC3DecodeContext` (public so oracle tests can inspect state and
-    /// call the literal C functions directly).
-    pub s: AC3DecodeContext,
+    /// call the literal C functions directly). Heap-allocated: the context is
+    /// ~220 KB (the `pre_mantissa`/`output_buffer`/`delay` arrays), which would
+    /// overflow the default test-thread stack if stored inline.
+    pub s: Box<AC3DecodeContext>,
     queue: VecDeque<AVFrame>,
     flushed: bool,
     opened: bool,
@@ -5162,7 +5164,7 @@ impl Ac3Decoder {
     #[must_use]
     pub fn new() -> Self {
         Self {
-            s: AC3DecodeContext::new().expect("ac3 decode init"),
+            s: Box::new(AC3DecodeContext::new().expect("ac3 decode init")),
             queue: VecDeque::new(),
             flushed: false,
             opened: false,
@@ -5337,10 +5339,11 @@ mod tests {
     fn kbd_window_matches_ffmpeg() {
         let mut w = [0f32; 256];
         kbd_window_init(&mut w, 5.0, 256);
-        // KBD window starts at sqrt(scale) > 0 and rises monotonically to 1.
-        assert!(w[0] > 0.0 && w[0] < 0.5, "w[0]={}", w[0]);
-        assert!(w[128] > 0.99 && w[128] <= 1.0);
-        assert!(w[255] > 0.99 && w[255] <= 1.0);
+        // Exact bit patterns from ff_kbd_window_init(5.0, 256) (C reference).
+        assert_eq!(w[0].to_bits(), 0x390e_9922);
+        assert_eq!(w[1].to_bits(), 0x397f_bf9c);
+        assert_eq!(w[128].to_bits(), 0x3f36_24a4);
+        assert_eq!(w[255].to_bits(), 0x3f80_0000);
         for i in 1..256 {
             assert!(w[i] >= w[i - 1], "non-monotonic at {i}");
         }
@@ -5410,6 +5413,161 @@ mod tests {
         assert_eq!(s[0][0], 3.5);
         // v1 = s1*0.5 + s2*0.5 + s4*0.5 = (2+3+5)*0.5 = 5.0
         assert_eq!(s[1][0], 5.0);
+    }
+
+    /// C-verified known-answer for `ac3_bit_alloc_calc_bap_c` (ac3dsp.c).
+    #[test]
+    fn bit_alloc_calc_bap_known_answer() {
+        let txt = include_str!("../tests/ac3dec_float/bap_known_answer.txt");
+        let mut mask = [0i16; AC3_CRITICAL_BANDS];
+        let mut psd = [0i16; AC3_MAX_COEFS];
+        let mut want = [[0u8; AC3_MAX_COEFS]; 3];
+        for line in txt.lines() {
+            let parts: Vec<&str> = line.split_whitespace().collect();
+            let vals: Vec<i32> = parts[1..].iter().map(|v| v.parse().unwrap()).collect();
+            match parts[0] {
+                "MASK" => {
+                    for (i, &v) in vals.iter().enumerate() {
+                        mask[i] = v as i16;
+                    }
+                }
+                "PSD" => {
+                    for (i, &v) in vals.iter().enumerate() {
+                        psd[i] = v as i16;
+                    }
+                }
+                "BAP" => {
+                    for (i, &v) in vals.iter().enumerate() {
+                        want[0][i] = v as u8;
+                    }
+                }
+                "BAP960" => {
+                    for (i, &v) in vals.iter().enumerate() {
+                        want[1][i] = v as u8;
+                    }
+                }
+                "BAP100" => {
+                    for (i, &v) in vals.iter().enumerate() {
+                        want[2][i] = v as u8;
+                    }
+                }
+                _ => {}
+            }
+        }
+        let args: [(i32, i32, i32, i32); 3] = [
+            (0, 253, -450, 0x2f0),
+            (40, 200, -960, 0x2f0),
+            (100, 253, -100, 0x170),
+        ];
+        for (k, &(start, end, snr, floor)) in args.iter().enumerate() {
+            let mut bap = [0xffu8; AC3_MAX_COEFS];
+            ac3_bit_alloc_calc_bap(&mask, &psd, start, end, snr, floor, &BAP_TAB, &mut bap);
+            assert_eq!(bap, want[k], "case {k}");
+        }
+    }
+
+    /// `idct6()` known-answer vectors (C reference, eac3dec.c).
+    #[test]
+    fn idct6_known_answer() {
+        let cases: [[i32; 6]; 4] = [
+            [1, 2, 3, 4, 5, 6],
+            [0, 0, 0, 0, 0, 0],
+            [-1000000, 2000000, -3000000, 4000000, -5000000, 6000000],
+            [8388607, -8388608, 1234567, -7654321, 999999, -999999],
+        ];
+        let want: [[i32; 6]; 4] = [
+            [15, -14, 5, -3, 2, -1],
+            [0, 0, 0, 0, 0, 0],
+            [718434, -1928932, 4066904, -5789502, 14071068, -17137972],
+            [-8871657, 7240107, 10801536, 4365832, 6708683, 30087141],
+        ];
+        for (c, case) in cases.iter().enumerate() {
+            let mut v = *case;
+            idct6(&mut v);
+            assert_eq!(v, want[c], "case {c}");
+        }
+    }
+
+    /// The flattened E-AC-3 VQ codebook offsets are the *start* row of each
+    /// hebap (vq_hebap1..7 sizes 4,8,16,32,128,256,512).
+    #[test]
+    fn eac3_vq_offsets() {
+        assert_eq!(EAC3_VQ_OFFSETS, [0, 0, 4, 12, 28, 60, 188, 444]);
+        assert_eq!(EAC3_VQ_SIZES, [0, 4, 8, 16, 32, 128, 256, 512]);
+        assert_eq!(EAC3_MANTISSA_VQ.len(), 956);
+        assert_eq!(EAC3_MANTISSA_VQ[0], [7167, 4739, 1106, 4269, 10412, 4820]);
+        assert_eq!(EAC3_MANTISSA_VQ[4], [-12073, 608, -7019, 590, 4000, 869]);
+    }
+
+    /// `av_log2_c` / `av_clip_c` edge cases (libavutil/intmath.h, common.h).
+    #[test]
+    fn log2_clip_edges() {
+        assert_eq!(av_log2(0), 0);
+        assert_eq!(av_log2(1), 0);
+        assert_eq!(av_log2(2), 1);
+        assert_eq!(av_log2(3), 1);
+        assert_eq!(av_log2(4), 2);
+        assert_eq!(av_log2(0x7fff_ffff), 30);
+        assert_eq!(av_log2(0x8000_0000), 31);
+        assert_eq!(av_log2(0xffff_ffff), 31);
+        assert_eq!(av_clip(5, 0, 10), 5);
+        assert_eq!(av_clip(-5, 0, 10), 0);
+        assert_eq!(av_clip(15, 0, 10), 10);
+    }
+
+    /// `ff_ac3dsp_downmix` symmetric-kernel dispatch (ac3dsp.c).
+    #[test]
+    fn ff_ac3dsp_downmix_dispatch() {
+        let mut in_ch = 0i32;
+        let mut out_ch = 0i32;
+        let mut d52 = false;
+        let mut d51 = false;
+        let mut matrix = [[0.0f32; AC3_MAX_CHANNELS]; 2];
+        matrix[0][0] = 0.5;
+        matrix[0][1] = 0.5;
+        matrix[0][3] = 0.5;
+        matrix[1][1] = 0.5;
+        matrix[1][2] = 0.5;
+        matrix[1][4] = 0.5;
+        let mut s5: Vec<Vec<f32>> = (0..5).map(|j| vec![j as f32 + 1.0; 2]).collect();
+        let mut refs5: Vec<&mut [f32]> = s5.iter_mut().map(|v| v.as_mut_slice()).collect();
+        let r5 = refs5.as_mut_slice();
+        ff_ac3dsp_downmix(&mut in_ch, &mut out_ch, &mut d52, &mut d51, r5, &matrix, 2, 5, 2);
+        assert!(d52);
+        assert!(!d51);
+        assert_eq!(s5[0][0], 3.5);
+        assert_eq!(s5[1][0], 5.0);
+    }
+
+    /// Decode the real mono fixture's first frame and compare against the
+    /// ffmpeg 9.1 C-path reference (bit-exact).
+    #[test]
+    fn ac3_decode_mono_frame() {
+        let bitstream = hexdec(include_str!("../tests/ac3dec_float/ac3_mono48_96.bitstream.hex"));
+        let reference: Vec<f32> = {
+            let b = hexdec(include_str!("../tests/ac3dec_float/ac3_mono48_96.f32.hex"));
+            b.chunks_exact(4)
+                .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+                .collect()
+        };
+        let mut dec = Ac3Decoder::new();
+        let (consumed, got) = dec.s.ac3_decode_frame(&bitstream[..384]);
+        assert_eq!(consumed, 384);
+        assert!(got);
+        let f = dec.s.pending_frame.take().unwrap();
+        assert_eq!(f.format, AV_SAMPLE_FMT_FLTP);
+        assert_eq!(f.nb_samples, 1536);
+        assert_eq!(f.sample_rate, 48000);
+        assert_eq!(f.ch_layout.nb_channels, 1);
+        let plane = f.plane(0);
+        assert_eq!(plane.len(), 1536 * 4);
+        let got: Vec<f32> = plane
+            .chunks_exact(4)
+            .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+            .collect();
+        for i in 0..1536 {
+            assert_eq!(got[i].to_bits(), reference[i].to_bits(), "sample {i}");
+        }
     }
 }
 

@@ -1204,25 +1204,29 @@ pub fn adaptive_quantization(m: &mut MPVMainEncContext, q: f64) {
         if s.mb_type[mb_xy as usize] as u32 & CANDIDATE_MB_TYPE_INTRA != 0 {
             // FIXME hq mode
             cplx = spat_cplx;
-            factor = 1.0f32 + p_masking;
+            // C: factor = 1.0 + p_masking;  (double add, then float)
+            factor = (1.0f64 + p_masking as f64) as f32;
         } else {
             cplx = temp_cplx;
             factor = ((temp_cplx as f64).powf(-(temp_cplx_masking as f64))) as f32;
         }
-        factor *= ((spat_cplx as f64).powf(-(spatial_cplx_masking as f64))) as f32;
+        // C: factor *= pow(...);  — the multiply is done in double.
+        factor = (factor as f64
+            * (spat_cplx as f64).powf(-(spatial_cplx_masking as f64)))
+        as f32;
 
         if lumi > 127 {
             let t = lumi
                 .wrapping_sub(128)
                 .wrapping_mul(lumi.wrapping_sub(128)) as f32
                 * lumi_masking;
-            factor *= (1.0f64 - t as f64) as f32;
+            factor = (factor as f64 * (1.0f64 - t as f64)) as f32;
         } else {
             let t = lumi
                 .wrapping_sub(128)
                 .wrapping_mul(lumi.wrapping_sub(128)) as f32
                 * dark_masking;
-            factor *= (1.0f64 - t as f64) as f32;
+            factor = (factor as f64 * (1.0f64 - t as f64)) as f32;
         }
 
         if mb_x < mb_width / 5 {
@@ -1241,7 +1245,7 @@ pub fn adaptive_quantization(m: &mut MPVMainEncContext, q: f64) {
         }
 
         let t = border_masking * mb_factor;
-        factor *= (1.0f64 - t as f64) as f32;
+        factor = (factor as f64 * (1.0f64 - t as f64)) as f32;
 
         if (factor as f64) < 0.00001 {
             factor = 0.00001f32;

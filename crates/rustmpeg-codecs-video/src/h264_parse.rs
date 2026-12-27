@@ -43,16 +43,37 @@
 //! All integer math is bit-exact two's-complement (`wrapping_*` wherever C
 //! relies on wrap-around).  No `unsafe`, no external crates.
 
-#![allow(clippy::too_many_lines)]
-#![allow(clippy::similar_names)]
-#![allow(clippy::cast_possible_truncation)]
-#![allow(clippy::cast_sign_loss)]
-#![allow(clippy::cast_possible_wrap)]
-#![allow(clippy::missing_panics_doc)]
-#![allow(clippy::module_name_repetitions)]
-#![allow(clippy::must_use_candidate)]
-#![allow(clippy::return_self_not_must_use)]
-#![allow(clippy::unnecessary_cast)]
+#![allow(
+    clippy::cast_lossless,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::cast_possible_wrap,
+    clippy::collapsible_if,
+    clippy::decimal_bitwise_operands,
+    clippy::doc_markdown,
+    clippy::erasing_op,
+    clippy::explicit_iter_loop,
+    clippy::field_reassign_with_default,
+    clippy::identity_op,
+    clippy::if_not_else,
+    clippy::large_stack_arrays,
+    clippy::manual_range_contains,
+    clippy::missing_panics_doc,
+    clippy::module_name_repetitions,
+    clippy::must_use_candidate,
+    clippy::needless_late_init,
+    clippy::needless_range_loop,
+    clippy::precedence,
+    clippy::redundant_else,
+    clippy::return_self_not_must_use,
+    clippy::similar_names,
+    clippy::too_many_lines,
+    clippy::uninlined_format_args,
+    clippy::unreadable_literal,
+    clippy::verbose_bit_mask
+)]
+#![allow(unused_assignments)]
+#![allow(unused_variables)]
 // C identifiers (`MB_TYPE_8x8DCT`, `DC_PRED8x8`, ...) are kept verbatim.
 #![allow(non_upper_case_globals)]
 // This is a 1:1 port of a C translation unit: constants / struct fields that
@@ -1206,7 +1227,7 @@ fn decode_extradata_ps(
     logctx: Option<&OptObject>,
 ) -> i32 {
     let mut pkt = H2645Packet { nals: Vec::new() };
-    let flags = H2645_FLAG_IS_NALFF * i32::from(is_avc != 0) | H2645_FLAG_SMALL_PADDING;
+    let flags = (H2645_FLAG_IS_NALFF * i32::from(is_avc != 0)) | H2645_FLAG_SMALL_PADDING;
     let avctx = H264Avctx::default();
     let mut i;
 
@@ -1438,9 +1459,9 @@ const LEVEL_MAX_DPB_MBS: [(i32, i32); 16] = [
     (40, 32768),
     (41, 32768),
     (42, 34816),
-    (50, 110400),
-    (51, 184320),
-    (52, 184320),
+    (50, 110_400),
+    (51, 184_320),
+    (52, 184_320),
 ];
 
 /// `ff_h2645_pixel_aspect[]` (h2645data.c).
@@ -2146,7 +2167,7 @@ fn decode_hrd_parameters(
     for i in 0..cpb_count as usize {
         sps.bit_rate_value[i] = gb.get_ue_golomb_long() + 1; /* bit_rate_value_minus1 + 1 */
         sps.cpb_size_value[i] = gb.get_ue_golomb_long() + 1; /* cpb_size_value_minus1 + 1 */
-        sps.cpr_flag |= (gb.get_bits1() as u32) << i;
+        sps.cpr_flag |= gb.get_bits1() << i;
     }
     sps.initial_cpb_removal_delay_length = gb.get_bits(5) as i32 + 1;
     sps.cpb_removal_delay_length = gb.get_bits(5) as i32 + 1;
@@ -2927,4 +2948,254 @@ fn decode_picture_parameter_set(
 #[inline]
 const fn ff_max(a: i32, b: i32) -> i32 {
     if a > b { a } else { b }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn br(bytes: &[u8]) -> BitReader<'_> {
+        BitReader::new(bytes, (bytes.len() as i32) * 8)
+    }
+
+    #[test]
+    fn scan8_layout() {
+        assert_eq!(SCAN8.len(), 51);
+        assert_eq!(&SCAN8[0..4], &[12, 13, 20, 21]);
+        assert_eq!(&SCAN8[4..8], &[14, 15, 22, 23]);
+        assert_eq!(&SCAN8[8..12], &[28, 29, 36, 37]);
+        assert_eq!(&SCAN8[48..51], &[0, 40, 80]);
+    }
+
+    #[test]
+    fn pict_constants() {
+        assert_eq!(PICT_TOP_FIELD, 1);
+        assert_eq!(PICT_BOTTOM_FIELD, 2);
+        assert_eq!(PICT_FRAME, 3);
+    }
+
+    #[test]
+    fn bitreader_golomb() {
+        // ue: 0,1,2,3,4 -> 1,010,011,00100,00101
+        // concatenated: 10100110 01000010 1
+        let bytes = [0b1010_0110, 0b0100_0010, 0b1000_0000];
+        let mut g = br(&bytes);
+        assert_eq!(g.get_ue_golomb(), 0);
+        assert_eq!(g.get_ue_golomb(), 1);
+        assert_eq!(g.get_ue_golomb(), 2);
+        assert_eq!(g.get_ue_golomb(), 3);
+        assert_eq!(g.get_ue_golomb(), 4);
+        // se: 0,1,-1,2,-2 -> 1,010,011,00100,00101
+        let mut g = br(&bytes);
+        assert_eq!(g.get_se_golomb(), 0);
+        assert_eq!(g.get_se_golomb(), 1);
+        assert_eq!(g.get_se_golomb(), -1);
+        assert_eq!(g.get_se_golomb(), 2);
+        assert_eq!(g.get_se_golomb(), -2);
+        // ue_golomb_31 table path
+        let mut g = br(&bytes);
+        assert_eq!(g.get_ue_golomb_31(), 0);
+        // long variants (fresh readers: each consumes from bit 0)
+        let mut g = br(&bytes);
+        assert_eq!(g.get_ue_golomb_long(), 0);
+        let mut g = br(&bytes);
+        assert_eq!(g.get_se_golomb_long(), 0);
+    }
+
+    #[test]
+    fn bitreader_overread_zero_fill() {
+        let bytes = [0x80];
+        let mut g = br(&bytes);
+        assert_eq!(g.get_bits(8), 0x80);
+        assert_eq!(g.get_bits_left(), 0);
+        // past the end: zero fill, clamped index
+        assert_eq!(g.get_bits(8), 0);
+        assert!(g.get_bits_left() < 0);
+    }
+
+    #[test]
+    fn get_profile_cases() {
+        let cases = [
+            (66, 0, 66),
+            (66, 1 << 1, 66 | (1 << 9)),
+            (77, 0, 77),
+            (100, 0, 100),
+            (110, 1 << 3, 110 | (1 << 11)),
+            (122, 1 << 3, 122 | (1 << 11)),
+            (244, 1 << 3, 244 | (1 << 11)),
+            (44, 0, 44),
+        ];
+        for (idc, flags, want) in cases {
+            let sps = Sps {
+                profile_idc: idc,
+                constraint_set_flags: flags,
+                ..Sps::default()
+            };
+            assert_eq!(ff_h264_get_profile(&sps), want);
+        }
+    }
+
+    #[test]
+    fn poc_context_init() {
+        let pc = H264PocContext::new();
+        assert_eq!(pc.prev_poc_msb, 1 << 16);
+        assert_eq!(pc.prev_poc_lsb, -1);
+        assert_eq!(pc.prev_frame_num, -1);
+    }
+
+    #[test]
+    fn check_intra_pred_mode_matrix() {
+        // mode 0 (DC_PRED8x8), top available, left available -> 0
+        assert_eq!(ff_h264_check_intra_pred_mode(None, 0x8000, 0x8080, 0, 0), 0);
+        // top unavailable -> LEFT_DC_PRED8x8 (4)
+        assert_eq!(ff_h264_check_intra_pred_mode(None, 0, 0x8080, 0, 0), LEFT_DC_PRED8x8);
+        // top+left unavailable -> LEFT[LEFT_DC_PRED8x8] = DC_128_PRED8x8 (6)
+        assert_eq!(ff_h264_check_intra_pred_mode(None, 0, 0, 0, 0), DC_128_PRED8x8);
+        // chroma MBAFF path: top available, only bottom-left available
+        assert_eq!(
+            ff_h264_check_intra_pred_mode(None, 0x8000, 0x0080, 0, 1),
+            ALZHEIMER_DC_L0T_PRED8x8 + 1
+        );
+        // out of range mode
+        assert_eq!(
+            ff_h264_check_intra_pred_mode(None, 0x8000, 0x8080, 4, 0),
+            AVERROR_INVALIDDATA
+        );
+    }
+
+    #[test]
+    fn check_intra4x4_cache() {
+        // All four top slots must hold a valid mode; DC_PRED maps to
+        // LEFT_DC_PRED when the top row is unavailable.
+        let mut cache = [DC_PRED as i8; 40];
+        assert_eq!(
+            ff_h264_check_intra4x4_pred_mode(&mut cache, None, 0, 0x8888),
+            0
+        );
+        assert_eq!(cache[SCAN8[0] as usize], LEFT_DC_PRED as i8);
+        // top unavailable, mode VERT_PRED -> error
+        let mut cache = [DC_PRED as i8; 40];
+        cache[SCAN8[0] as usize] = VERT_PRED as i8;
+        assert_eq!(
+            ff_h264_check_intra4x4_pred_mode(&mut cache, None, 0, 0x8888),
+            AVERROR_INVALIDDATA
+        );
+    }
+
+    #[test]
+    fn parse_ref_count_i_slice() {
+        let mut gb = GetBitContext::init_get_bits(&[]);
+        let pps = Pps {
+            ref_count: [3, 4],
+            ..Pps::default()
+        };
+        let mut plist = -1;
+        let mut rc = [-1, -1];
+        assert_eq!(
+            ff_h264_parse_ref_count(&mut plist, &mut rc, &mut gb, &pps, AV_PICTURE_TYPE_I, PICT_FRAME, None),
+            0
+        );
+        assert_eq!(plist, 0);
+        assert_eq!(rc, [0, 0]);
+    }
+
+    #[test]
+    fn init_poc_type2() {
+        let sps = Sps {
+            log2_max_frame_num: 4,
+            poc_type: 2,
+            ..Sps::default()
+        };
+        // ff_h264_init_poc seeds frame_num_offset from prev_frame_num_offset.
+        let mut pc = H264PocContext {
+            frame_num: 5,
+            prev_frame_num_offset: 2,
+            ..H264PocContext::default()
+        };
+        let mut field = [0, 0];
+        let mut poc = 0;
+        assert_eq!(
+            ff_h264_init_poc(&mut field, &mut poc, &sps, &mut pc, PICT_FRAME, 1),
+            0
+        );
+        // 2 * (2 + 5) = 14
+        assert_eq!(field, [14, 14]);
+        assert_eq!(poc, 14);
+        // nal_ref_idc == 0 -> poc - 1
+        let mut pc = H264PocContext {
+            frame_num: 5,
+            prev_frame_num_offset: 2,
+            ..H264PocContext::default()
+        };
+        assert_eq!(
+            ff_h264_init_poc(&mut field, &mut poc, &sps, &mut pc, PICT_FRAME, 0),
+            0
+        );
+        assert_eq!(poc, 13);
+    }
+
+    #[test]
+    fn pred_weight_table_default() {
+        // ue(0) luma denom, ue(0) chroma denom, luma/chroma flags 0: 1100....
+        let bytes = [0b1100_0000];
+        let mut gb = GetBitContext::init_get_bits(&bytes);
+        let sps = Sps {
+            chroma_format_idc: 1,
+            ..Sps::default()
+        };
+        let mut pwt = H264PredWeightTable::default();
+        assert_eq!(
+            ff_h264_pred_weight_table(&mut gb, &sps, &[1, 1], AV_PICTURE_TYPE_P, &mut pwt, PICT_FRAME, None),
+            0
+        );
+        assert_eq!(pwt.luma_log2_weight_denom, 0);
+        assert_eq!(pwt.chroma_log2_weight_denom, 0);
+        assert_eq!(pwt.use_weight, 0);
+        assert_eq!(pwt.luma_weight[0][0][0], 1);
+        assert_eq!(pwt.luma_weight[0][0][1], 0);
+        assert_eq!(pwt.chroma_weight[0][0][0][0], 1);
+        // MBAFF copy
+        assert_eq!(pwt.luma_weight[16][0][0], 1);
+        assert_eq!(pwt.luma_weight[17][0][0], 1);
+    }
+
+    #[test]
+    fn extradata_annexb_roundtrip() {
+        // baseline SPS+PPS from the live fixture
+        let annexb = hex_bytes_test("000000016742c00adc47b011000003000100000300020f1227800000000168ce0f2c80");
+        let mut ps = H264ParamSets::default();
+        let mut is_avc = 0;
+        let mut nls = 0;
+        let ret = ff_h264_decode_extradata(&annexb, annexb.len() as i32, &mut ps, &mut is_avc, &mut nls, 0, None);
+        assert_eq!(ret, annexb.len() as i32);
+        assert_eq!(is_avc, 0);
+        let sps = ps.sps_list[0].as_ref().unwrap();
+        assert_eq!(sps.profile_idc, 66);
+        assert_eq!(sps.mb_width, 4);
+        assert_eq!(sps.mb_height, 3);
+        let pps = ps.pps_list[0].as_ref().unwrap();
+        assert_eq!(pps.cabac, 0);
+        assert_eq!(pps.init_qp, 23);
+    }
+
+    #[test]
+    fn extradata_avcc_roundtrip() {
+        let avcc = hex_bytes_test("0142c00affe100166742c00adc47b011000003000100000300020f12278001000568ce0f2c80");
+        let mut ps = H264ParamSets::default();
+        let mut is_avc = 0;
+        let mut nls = 0;
+        let ret = ff_h264_decode_extradata(&avcc, avcc.len() as i32, &mut ps, &mut is_avc, &mut nls, 0, None);
+        assert_eq!(ret, avcc.len() as i32);
+        assert_eq!(is_avc, 1);
+        assert_eq!(nls, 4);
+        assert!(ps.sps_list[0].is_some());
+        assert!(ps.pps_list[0].is_some());
+    }
+
+    fn hex_bytes_test(s: &str) -> Vec<u8> {
+        (0..s.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap())
+            .collect()
+    }
 }

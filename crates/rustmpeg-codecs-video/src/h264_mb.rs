@@ -111,20 +111,14 @@
 // crate's existing types for this exact C translation unit (see
 // `h264_mb_template.rs`); only the orchestration functions below are new.
 use crate::h264_mb_template::{
-    mb_field, mb_mbaff, frame_mbaff, chroma, chroma422, chroma444, field_picture,
-    is_dir, is_intra, is_intra16x16, is_intra4x4, is_intra_pcm, is_sub_4x8, is_sub_8x4,
-    is_sub_8x8, is_16x16, is_16x8, is_8x16, is_8x8, is_8x8dct, uses_list,
+    mb_field, mb_mbaff, frame_mbaff, chroma444, field_picture,
+    is_dir, is_intra16x16, is_intra4x4, is_sub_4x8, is_sub_8x4,
+    is_sub_8x8, is_16x16, is_16x8, is_8x16, is_8x8dct,
     Context, SliceContext, Plane, Coeffs, Ref,
-    H264Dsp, H264Chroma, H264Pred, H264Qpel, VideoDsp,
     WeightFunc, BiweightFunc, QpelMcFunc, ChromaMcFunc,
-    IdctFunc, IdctAdd16Func, IdctAdd8Func,
-    LumaDcDequantIdctFunc, ChromaDcDequantIdctFunc, AddPixelsClearFunc,
-    Pred4x4Func, Pred8x8lFunc, Pred8x8Func, Pred16x16Func,
-    PredAddFunc, Pred8x8lFilterAddFunc, Pred8x8AddFunc,
-    EmulatedEdgeMcFunc, PrefetchFunc,
-    SCAN8, LUMA_DC_BLOCK_INDEX, CHROMA_DC_BLOCK_INDEX,
-    AV_CODEC_FLAG_GRAY, QP_MAX_NUM, PICT_FRAME,
-    VERT_PRED, HOR_PRED, DIAG_DOWN_LEFT_PRED, VERT_LEFT_PRED,
+    SCAN8, LUMA_DC_BLOCK_INDEX,
+    AV_CODEC_FLAG_GRAY, QP_MAX_NUM,
+    DIAG_DOWN_LEFT_PRED, VERT_LEFT_PRED,
     VERT_PRED8x8, HOR_PRED8x8,
 };
 
@@ -203,10 +197,11 @@ pub fn get_lowest_part_y(
 
     if list0 {
         let ref_n = sl.ref_cache[0][SCAN8[n] as usize];
-        let ref = &sl.ref_list[0][ref_n as usize];
+        // C names this `H264Ref *ref`; `ref` is a Rust keyword.
+        let ref_pic = &sl.ref_list[0][ref_n as usize];
         // Error resilience puts the current picture in the ref list; don't wait
         // on it (deadlock).  Fields can wait on each other, though.
-        if (ref.reference & 3) != h.picture_structure {
+        if (ref_pic.reference & 3) != h.picture_structure {
             let my = get_lowest_part_list_y(sl, n, height, y_offset, 0);
             if refs[0][ref_n as usize] < 0 {
                 nrefs[0] += 1;
@@ -217,8 +212,8 @@ pub fn get_lowest_part_y(
 
     if list1 {
         let ref_n = sl.ref_cache[1][SCAN8[n] as usize];
-        let ref = &sl.ref_list[1][ref_n as usize];
-        if (ref.reference & 3) != h.picture_structure {
+        let ref_pic = &sl.ref_list[1][ref_n as usize];
+        if (ref_pic.reference & 3) != h.picture_structure {
             let my = get_lowest_part_list_y(sl, n, height, y_offset, 1);
             if refs[1][ref_n as usize] < 0 {
                 nrefs[1] += 1;
@@ -251,7 +246,7 @@ pub fn await_references(h: &Context, sl: &SliceContext) {
         for i in 0..4usize {
             let sub_mb_type = sl.sub_mb_type[i];
             let n = 4 * i;
-            let y_offset = (i & 2) << 2;
+            let y_offset = ((i & 2) << 2) as i32;
             if is_sub_8x8(sub_mb_type) {
                 get_lowest_part_y(h, sl, &mut refs, n, 8, y_offset, is_dir(sub_mb_type, 0, 0), is_dir(sub_mb_type, 0, 1), &mut nrefs);
             } else if is_sub_8x4(sub_mb_type) {
@@ -263,7 +258,7 @@ pub fn await_references(h: &Context, sl: &SliceContext) {
             } else {
                 // av_assert2(IS_SUB_4X4(sub_mb_type));
                 for j in 0..4usize {
-                    let sub_y_offset = y_offset + 2 * (j & 2);
+                    let sub_y_offset = y_offset + 2 * ((j & 2) as i32);
                     get_lowest_part_y(h, sl, &mut refs, n + j, 4, sub_y_offset, is_dir(sub_mb_type, 0, 0), is_dir(sub_mb_type, 0, 1), &mut nrefs);
                 }
             }
@@ -280,7 +275,7 @@ pub fn await_references(h: &Context, sl: &SliceContext) {
                 let ref_field_picture = ref_pic.field_picture;
                 let pic_height = 16 * h.mb_height >> ref_field_picture as i32;
                 let mut row = row as i32;
-                row <<= mb_mbaff(h) as i32;
+                row <<= mb_mbaff(sl) as i32;
                 nrefs[list] -= 1;
                 // ff_thread_await_progress(...) is a no-op in this build; the
                 // four cases below only compute the (row, field) argument.
@@ -564,14 +559,14 @@ pub fn mc_part_weighted(
         if sl.pwt.use_weight == 2 {
             let weight0 = sl.pwt.implicit_weight[refn0 as usize][refn1 as usize][(sl.mb_y & 1) as usize];
             let weight1 = 64 - weight0;
-            (luma_weight_avg)(dest[0], dest_off[0], &tmp_dest[0], tmp_y_off, sl.mb_linesize, height, 5, weight0, weight1, 0);
+            (luma_weight_avg)(&mut dest[0], dest_off[0], &tmp_dest[0], tmp_y_off, sl.mb_linesize, height, 5, weight0, weight1, 0);
             if h.flags & AV_CODEC_FLAG_GRAY == 0 {
-                (chroma_weight_avg)(dest[1], dest_off[1], &tmp_dest[1], tmp_cb_off, sl.mb_uvlinesize, chroma_height, 5, weight0, weight1, 0);
-                (chroma_weight_avg)(dest[2], dest_off[2], &tmp_dest[2], tmp_cr_off, sl.mb_uvlinesize, chroma_height, 5, weight0, weight1, 0);
+                (chroma_weight_avg)(&mut dest[1], dest_off[1], &tmp_dest[1], tmp_cb_off, sl.mb_uvlinesize, chroma_height, 5, weight0, weight1, 0);
+                (chroma_weight_avg)(&mut dest[2], dest_off[2], &tmp_dest[2], tmp_cr_off, sl.mb_uvlinesize, chroma_height, 5, weight0, weight1, 0);
             }
         } else {
             (luma_weight_avg)(
-                dest[0], dest_off[0], &tmp_dest[0], tmp_y_off, sl.mb_linesize, height,
+                &mut dest[0], dest_off[0], &tmp_dest[0], tmp_y_off, sl.mb_linesize, height,
                 sl.pwt.luma_log2_weight_denom,
                 sl.pwt.luma_weight[refn0 as usize][0][0],
                 sl.pwt.luma_weight[refn1 as usize][1][0],
@@ -579,14 +574,14 @@ pub fn mc_part_weighted(
             );
             if h.flags & AV_CODEC_FLAG_GRAY == 0 {
                 (chroma_weight_avg)(
-                    dest[1], dest_off[1], &tmp_dest[1], tmp_cb_off, sl.mb_uvlinesize, chroma_height,
+                    &mut dest[1], dest_off[1], &tmp_dest[1], tmp_cb_off, sl.mb_uvlinesize, chroma_height,
                     sl.pwt.chroma_log2_weight_denom,
                     sl.pwt.chroma_weight[refn0 as usize][0][0][0],
                     sl.pwt.chroma_weight[refn1 as usize][1][0][0],
                     sl.pwt.chroma_weight[refn0 as usize][0][0][1] + sl.pwt.chroma_weight[refn1 as usize][1][0][1],
                 );
                 (chroma_weight_avg)(
-                    dest[2], dest_off[2], &tmp_dest[2], tmp_cr_off, sl.mb_uvlinesize, chroma_height,
+                    &mut dest[2], dest_off[2], &tmp_dest[2], tmp_cr_off, sl.mb_uvlinesize, chroma_height,
                     sl.pwt.chroma_log2_weight_denom,
                     sl.pwt.chroma_weight[refn0 as usize][0][1][0],
                     sl.pwt.chroma_weight[refn1 as usize][1][1][0],
@@ -600,11 +595,11 @@ pub fn mc_part_weighted(
         let pic = sl.ref_list[list][refn as usize].clone();
         mc_dir_part(h, sl, &pic, n, square, height, delta, list, dest, dest_off, x_offset, y_offset, qpix_put, chroma_put, pixel_shift, chroma_idc);
 
-        (luma_weight_op)(dest[0], dest_off[0], sl.mb_linesize, height, sl.pwt.luma_log2_weight_denom, sl.pwt.luma_weight[refn as usize][list][0], sl.pwt.luma_weight[refn as usize][list][1]);
+        (luma_weight_op)(&mut dest[0], dest_off[0], sl.mb_linesize, height, sl.pwt.luma_log2_weight_denom, sl.pwt.luma_weight[refn as usize][list][0], sl.pwt.luma_weight[refn as usize][list][1]);
         if h.flags & AV_CODEC_FLAG_GRAY == 0 {
             if sl.pwt.use_weight_chroma != 0 {
-                (chroma_weight_op)(dest[1], dest_off[1], sl.mb_uvlinesize, chroma_height, sl.pwt.chroma_log2_weight_denom, sl.pwt.chroma_weight[refn as usize][list][0][0], sl.pwt.chroma_weight[refn as usize][list][0][1]);
-                (chroma_weight_op)(dest[2], dest_off[2], sl.mb_uvlinesize, chroma_height, sl.pwt.chroma_log2_weight_denom, sl.pwt.chroma_weight[refn as usize][list][1][0], sl.pwt.chroma_weight[refn as usize][list][1][1]);
+                (chroma_weight_op)(&mut dest[1], dest_off[1], sl.mb_uvlinesize, chroma_height, sl.pwt.chroma_log2_weight_denom, sl.pwt.chroma_weight[refn as usize][list][0][0], sl.pwt.chroma_weight[refn as usize][list][0][1]);
+                (chroma_weight_op)(&mut dest[2], dest_off[2], sl.mb_uvlinesize, chroma_height, sl.pwt.chroma_log2_weight_denom, sl.pwt.chroma_weight[refn as usize][list][1][0], sl.pwt.chroma_weight[refn as usize][list][1][1]);
             }
         }
     }
@@ -689,20 +684,20 @@ pub fn xchg_mb_border(
 
     if !simple && frame_mbaff(h) {
         if sl.mb_y & 1 != 0 {
-            if !mb_mbaff(h) {
+            if !mb_mbaff(sl) {
                 return;
             }
         } else {
-            top_idx = if mb_mbaff(h) { 0 } else { 1 };
+            top_idx = if mb_mbaff(sl) { 0 } else { 1 };
         }
     }
 
     if sl.deblocking_filter == 2 {
-        deblock_topleft = h.slice_table[(sl.mb_xy as isize - 1 - (h.mb_stride << mb_field(sl) as i32)) as usize] == sl.slice_num as u16;
+        deblock_topleft = h.slice_table[(sl.mb_xy as isize - 1 - (h.mb_stride << mb_field(sl) as i32) as isize) as usize] == sl.slice_num as u16;
         deblock_top = sl.top_type;
     } else {
         deblock_topleft = sl.mb_x > 0;
-        deblock_top = sl.mb_y > if mb_field(sl) { 1 } else { 0 };
+        deblock_top = (sl.mb_y > if mb_field(sl) { 1 } else { 0 }) as i32;
     }
 
     let src_y_off = src_y_off - linesize as isize - 1 - pixel_shift as isize;
@@ -713,11 +708,11 @@ pub fn xchg_mb_border(
     let mbw = h.mb_width as usize;
     // Per-row block offsets within `top_borders[top_idx]` (each row is
     // `mb_width` blocks of `top_borders_stride` bytes).
-    top_border_m1_off = mbx.wrapping_sub(1) * sl.top_borders_stride;
+    top_border_m1_off = mbx.wrapping_sub(1).wrapping_mul(sl.top_borders_stride);
     top_border_off = mbx * sl.top_borders_stride;
     let next_border_off = (mbx + 1) * sl.top_borders_stride;
 
-    if deblock_top {
+    if deblock_top != 0 {
         if deblock_topleft {
             xchg_bytes(&mut sl.top_borders[top_idx], top_border_m1_off + (8 << pixel_shift), src_y, src_y_off - (7 << pixel_shift) as isize, pixel_shift, true);
         }
@@ -823,8 +818,8 @@ pub fn hl_decode_mb_predict_luma(
     let sps = h.ps.sps.clone();
     let pps = h.ps.pps.clone();
     let profile_idc = sps.as_ref().map(|s| s.profile_idc).unwrap_or(0);
-    let mut idct_add;
-    let mut idct_dc_add;
+    let idct_add;
+    let idct_dc_add;
 
     if is_intra4x4(mb_type) {
         if is_8x8dct(mb_type) {
@@ -899,7 +894,7 @@ pub fn hl_decode_mb_predict_luma(
         (h.hpc.pred16x16[sl.intra16x16_pred_mode as usize])(dest_y, dest_off, linesize);
         if sl.non_zero_count_cache[SCAN8[LUMA_DC_BLOCK_INDEX + p] as usize] != 0 {
             if !transform_bypass {
-                let qmul = pps.as_ref().map(|pp| pp.dequant4_coeff[p][qscale.clamp(0, QP_MAX_NUM as i32 - 1) as usize][0]).unwrap_or(0);
+                let qmul = pps.as_ref().map(|pp| pp.dequant4_coeff[p][qscale.clamp(0, QP_MAX_NUM as i32 - 1) as usize][0] as i32).unwrap_or(0);
                 let boff = (p * 256) << pixel_shift;
                 (h.h264dsp.luma_dc_dequant_idct)(&mut sl.mb, boff, &mut sl.mb_luma_dc[p], 0, qmul);
             } else {
@@ -1020,5 +1015,65 @@ pub fn ff_h264_hl_decode_mb(h: &mut Context, sl: &mut SliceContext, cur: &mut [P
         crate::h264_mb_template::hl_decode_mb_simple_16(h, sl, cur);
     } else {
         crate::h264_mb_template::hl_decode_mb_simple_8(h, sl, cur);
+    }
+}
+
+// ===========================================================================
+// Inline unit tests (cargo test --lib h264_mb)
+// ===========================================================================
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::h264_mb_template as tpl;
+
+    /// `dctcoef_get`/`dctcoef_set` known-answer vectors (both element sizes).
+    #[test]
+    fn h264_mb_dctcoef_get_set_kat() {
+        let mut c = Coeffs::new(8);
+        // 8-bit path: 16-bit load/store at mb + index.
+        dctcoef_set(&mut c, 0, 0, 0x1234);
+        dctcoef_set(&mut c, 0, 1, -1);
+        dctcoef_set(&mut c, 0, 2, 0x7fff);
+        dctcoef_set(&mut c, 0, 3, -0x8000);
+        assert_eq!(dctcoef_get(&c, 0, 0), 0x1234);
+        assert_eq!(dctcoef_get(&c, 0, 1), -1);
+        assert_eq!(dctcoef_get(&c, 0, 2), 0x7fff);
+        assert_eq!(dctcoef_get(&c, 0, 3), -0x8000);
+        // 16-bit path: 32-bit load/store at ((int32_t *)mb) + index.
+        dctcoef_set(&mut c, 1, 0, 0x12345678);
+        dctcoef_set(&mut c, 1, 1, -1);
+        dctcoef_set(&mut c, 1, 2, 0x7fffffff);
+        dctcoef_set(&mut c, 1, 3, i32::MIN);
+        assert_eq!(dctcoef_get(&c, 1, 0), 0x12345678);
+        assert_eq!(dctcoef_get(&c, 1, 1), -1);
+        assert_eq!(dctcoef_get(&c, 1, 2), 0x7fffffff);
+        assert_eq!(dctcoef_get(&c, 1, 3), i32::MIN);
+        // little-endian slot layout for the 16-bit path
+        assert_eq!(c.data[0], 0x5678i16);
+        assert_eq!(c.data[1], 0x1234i16);
+    }
+
+    /// Constant / predicate sanity (scan8 layout, MB_TYPE flags, IS_* macros).
+    #[test]
+    fn h264_mb_constants_and_predicates() {
+        assert_eq!(SCAN8[0], 12);
+        assert_eq!(SCAN8[1], 13);
+        // scan8[48..51] are the luma/chroma DC block indices (0, 40, 80).
+        assert_eq!(SCAN8[48], 0);
+        assert_eq!(SCAN8[49], 40);
+        assert_eq!(SCAN8[50], 80);
+        assert_eq!(LUMA_DC_BLOCK_INDEX, 48);
+        assert!(is_intra4x4(tpl::MB_TYPE_INTRA4X4));
+        assert!(is_intra16x16(tpl::MB_TYPE_INTRA16X16));
+        assert!(!is_intra4x4(tpl::MB_TYPE_16X16));
+        assert!(is_16x16(tpl::MB_TYPE_16X16));
+        assert!(is_8x8dct(tpl::MB_TYPE_8X8DCT));
+        assert!(is_dir(tpl::MB_TYPE_P0L0, 0, 0));
+        assert!(!is_dir(tpl::MB_TYPE_P0L0, 0, 1));
+        assert!(tpl::uses_list(tpl::MB_TYPE_P0L0, 0));
+        assert!(is_sub_8x8(tpl::MB_TYPE_16X16));
+        assert_eq!(AV_CODEC_FLAG_GRAY, 1 << 13);
+        assert_eq!(QP_MAX_NUM, 87);
     }
 }

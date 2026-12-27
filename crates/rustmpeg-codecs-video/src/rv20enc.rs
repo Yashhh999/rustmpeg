@@ -87,7 +87,10 @@
 //!   encoder is only compatible with minor <= 1 streams.
 //! * The header is 23 bits for `mb_num <= 48`: 2 (pict_type) + 1 (reserved) +
 //!   5 (qscale) + 8 (picture_number) + `ff_mba_length[i]` (MBA) + 1
-//!   (no_rounding).  `mb_x`/`mb_y` are reset to 0 *before* the MBA write.
+//!   (no_rounding).  `mb_x`/`mb_y` are reset to 0 *before* the MBA write, so
+//!   the MBA field is **always value 0** (a zero field of `ff_mba_length[i]`
+//!   bits); only its *width* depends on `mb_num`.  `ff_h263_encode_mba`
+//!   itself (tested directly) does encode a non-zero `mb_pos`.
 //! * Side effects: `h263_aic` is set to `pict_type == I`, and
 //!   `y_dc_scale_table`/`c_dc_scale_table` are repointed to
 //!   `ff_aic_dc_scale_table` (I) or `ff_mpeg1_dc_scale_table` (P/B) — the
@@ -124,7 +127,7 @@
 )]
 
 use crate::h263_tables::{AIC_DC_SCALE_TABLE, MBA_LENGTH, MBA_MAX, MPEG1_DC_SCALE_TABLE};
-use crate::mpegvideo_enc::{MPVEncContext, MPVMainEncContext, Pb};
+use crate::mpegvideo_enc::{MPVEncContext, MPVMainEncContext};
 use rustmpeg_codec_core::codec_id::{AVMEDIA_TYPE_VIDEO, AV_CODEC_ID_RV20};
 use rustmpeg_util::pixfmt::AV_PIX_FMT_YUV420P;
 
@@ -195,7 +198,10 @@ pub fn ff_h263_encode_mba(s: &mut MPVEncContext) {
         }
         i += 1;
     }
-    let mb_pos = s.c.mb_x + s.c.mb_width * s.c.mb_y;
+    let mb_pos = s
+        .c
+        .mb_x
+        .wrapping_add(s.c.mb_width.wrapping_mul(s.c.mb_y));
     s.pb.put_bits(MBA_LENGTH[i] as i32, mb_pos as u32 as u64);
 }
 
@@ -247,6 +253,7 @@ pub const FF_RV20_ENCODER_COLOR_RANGES: u32 = AVCOL_RANGE_MPEG;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::mpegvideo_enc::Pb;
 
     /// A context shaped exactly like `ff_mpv_encode_init`'s
     /// `AV_CODEC_ID_RV20` arm leaves it (64x48, 4x3 MBs).
@@ -294,14 +301,10 @@ mod tests {
         assert_eq!(bytes(&mut m), vec![0x43, 0x00, 0x00]);
         // Side effects.
         assert_eq!(m.s.c.h263_aic, 1);
-        assert!(std::ptr::eq(
-            m.s.c.y_dc_scale_table,
-            &AIC_DC_SCALE_TABLE
-        ));
-        assert!(std::ptr::eq(
-            m.s.c.c_dc_scale_table,
-            &AIC_DC_SCALE_TABLE
-        ));
+        // Compare contents, not pointer identity: `&CONST` is const-promoted
+        // and the compiler is free to materialise distinct statics.
+        assert_eq!(*m.s.c.y_dc_scale_table, AIC_DC_SCALE_TABLE);
+        assert_eq!(*m.s.c.c_dc_scale_table, AIC_DC_SCALE_TABLE);
         assert_eq!((m.s.c.mb_x, m.s.c.mb_y), (0, 0));
     }
 
@@ -317,14 +320,26 @@ mod tests {
         assert_eq!(m.s.pb.put_bits_count(), 23);
         assert_eq!(bytes(&mut m), vec![0x82, 0x01, 0x00]);
         assert_eq!(m.s.c.h263_aic, 0);
-        assert!(std::ptr::eq(
-            m.s.c.y_dc_scale_table,
-            &MPEG1_DC_SCALE_TABLE
-        ));
-        assert!(std::ptr::eq(
-            m.s.c.c_dc_scale_table,
-            &MPEG1_DC_SCALE_TABLE
-        ));
+        assert_eq!(*m.s.c.y_dc_scale_table, MPEG1_DC_SCALE_TABLE);
+        assert_eq!(*m.s.c.c_dc_scale_table, MPEG1_DC_SCALE_TABLE);
+    }
+
+    #[test]
+    fn rv20_header_pict_type_zero() {
+        // The raw 2-bit pict_type is written verbatim; the decoder maps 0
+        // through pict_types[] = {I, I, P, B} (the "hmm ..." entry), so 0
+        // decodes as I but the encoder-side h263_aic flag is 0 (P/B path).
+        let mut m = rv20_ctx();
+        m.s.c.pict_type = 0;
+        m.s.c.qscale = 3;
+        m.s.picture_number = 0;
+        m.s.c.no_rounding = 0;
+        assert_eq!(header(&mut m), 0);
+        assert_eq!(m.s.pb.put_bits_count(), 23);
+        // 00 0 00011 00000000 000000 0 -> 0x03 0x00 0x00
+        assert_eq!(bytes(&mut m), vec![0x03, 0x00, 0x00]);
+        assert_eq!(m.s.c.h263_aic, 0);
+        assert_eq!(*m.s.c.y_dc_scale_table, MPEG1_DC_SCALE_TABLE);
     }
 
     #[test]
@@ -364,9 +379,10 @@ mod tests {
             m.s.c.no_rounding = 0;
             assert_eq!(header(&mut m), 0);
             let b = bytes(&mut m);
-            // bits 3..7 hold qscale.
-            let field = ((b[0] as i32) & 0x07) << 2 | (b[1] as i32) >> 6;
-            assert_eq!(field, q, "qscale {q}");
+            // bits 3..7 of the header hold qscale (pict_type 2 + reserved 1
+            // precede it), i.e. the low 5 bits of the first byte.
+            let field = b[0] & 0x1f;
+            assert_eq!(field, q as u8, "qscale {q}");
         }
     }
 
@@ -409,8 +425,12 @@ mod tests {
     }
 
     #[test]
-    fn rv20_header_mba_pos() {
-        // mb_num=12 -> 6-bit MBA; mb_pos = mb_x + mb_width*mb_y = 3 + 4*2 = 11.
+    fn rv20_header_resets_mb_before_mba() {
+        // The C code does `s->c.mb_x = s->c.mb_y = 0;` BEFORE
+        // `ff_h263_encode_mba(s)`, so the picture header always writes
+        // mb_pos = 0 (a zero field of ff_mba_length[i] bits), regardless of
+        // the incoming mb_x/mb_y.  mb_num (which selects the field width)
+        // is *not* reset.
         let mut m = rv20_ctx();
         m.s.c.pict_type = 1;
         m.s.c.qscale = 3;
@@ -420,7 +440,7 @@ mod tests {
         m.s.c.mb_y = 2;
         assert_eq!(header(&mut m), 0);
         assert_eq!(m.s.pb.put_bits_count(), 23);
-        assert_eq!(bytes(&mut m), vec![0x43, 0x00, 0x2c]);
+        assert_eq!(bytes(&mut m), vec![0x43, 0x00, 0x00]);
         // mb_x/mb_y were reset by the header.
         assert_eq!((m.s.c.mb_x, m.s.c.mb_y), (0, 0));
     }
@@ -460,7 +480,7 @@ mod tests {
         ff_h263_encode_mba(&mut s);
         assert_eq!(s.pb.put_bits_count(), 7);
         s.pb.flush_put_bits();
-        assert_eq!(s.pb.output(), &[0xa8]);
+        assert_eq!(s.pb.output(), &[0xaa]);
     }
 
     #[test]

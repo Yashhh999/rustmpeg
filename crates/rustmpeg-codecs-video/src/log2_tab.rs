@@ -1,5 +1,5 @@
 //! `ff_log2_tab` - port of `libavutil/log2_tab.c`, which `libavcodec/log2_tab.c`
-//! consists of (FFmpeg release/9.1).
+//! consists of (`FFmpeg` release/9.1).
 //!
 //! Upstream `libavcodec/log2_tab.c` is a one-line translation unit:
 //!
@@ -50,16 +50,17 @@ pub const FF_LOG2_TAB: [u8; 256] = [
     0, 0, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4,
     5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5,
     6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6,
-    6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6,
+    6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6,
     7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7,
-    7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7,
-    7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7,
-    7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7,
+    7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7,
+    7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7,
+    7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7,
 ];
 
 /// `ff_log2_c()` (`libavutil/intmath.h`): table-based floor(log2(v));
 /// `ff_log2_c(0) == 0`.
 #[inline]
+#[must_use]
 pub const fn ff_log2_c(v: u32) -> i32 {
     let mut v = v;
     let mut n = 0i32;
@@ -71,7 +72,7 @@ pub const fn ff_log2_c(v: u32) -> i32 {
         v >>= 8;
         n += 8;
     }
-    n + i32::from(FF_LOG2_TAB[usize::from(v)])
+    n + FF_LOG2_TAB[v as usize] as i32
 }
 
 /// `ff_log2_16bit_c()` (`libavutil/intmath.h`): 16-bit-input fast path.
@@ -79,6 +80,7 @@ pub const fn ff_log2_c(v: u32) -> i32 {
 /// Trap: like C, this assumes `v <= 0xFFFF`; a larger value indexes past
 /// `ff_log2_tab` (out-of-bounds read in C, bounds-check panic here).
 #[inline]
+#[must_use]
 pub const fn ff_log2_16bit_c(v: u32) -> i32 {
     let mut v = v;
     let mut n = 0i32;
@@ -86,7 +88,7 @@ pub const fn ff_log2_16bit_c(v: u32) -> i32 {
         v >>= 8;
         n += 8;
     }
-    n + i32::from(FF_LOG2_TAB[usize::from(v)])
+    n + FF_LOG2_TAB[v as usize] as i32
 }
 
 #[cfg(test)]
@@ -96,7 +98,10 @@ mod tests {
     #[test]
     fn log2_tab_is_floor_log2() {
         assert_eq!(FF_LOG2_TAB.len(), 256);
-        assert_eq!(FF_LOG2_TAB[0], 0, "ff_log2_tab[0] is unused by the fast path");
+        assert_eq!(
+            FF_LOG2_TAB[0], 0,
+            "ff_log2_tab[0] is unused by the fast path"
+        );
         for (i, &v) in FF_LOG2_TAB.iter().enumerate().skip(1) {
             let i = u32::try_from(i).unwrap();
             assert!(
@@ -108,7 +113,7 @@ mod tests {
 
     /// The GCC `HAVE_FAST_CLZ` path from `libavutil/intmath.h`:
     /// `ff_log2(x) = 31 - __builtin_clz((x) | 1)`.
-    #[allow(clippy::cast_possible_wrap)]
+    #[allow(clippy::cast_possible_wrap, clippy::manual_ilog2)]
     const fn builtin(v: u32) -> i32 {
         (31 - (v | 1).leading_zeros()) as i32
     }
@@ -140,7 +145,7 @@ mod tests {
     }
 
     #[test]
-    #[should_panic]
+    #[should_panic(expected = "index out of bounds")]
     fn ff_log2_16bit_c_out_of_range_panics() {
         // C reads ff_log2_tab out of bounds for v > 0xFFFF (undefined
         // behavior); the Rust port bounds-checks. Documented trap.

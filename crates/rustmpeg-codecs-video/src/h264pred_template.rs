@@ -1552,7 +1552,7 @@ macro_rules! impl_depth_module {
                 pred4x4_vertical_add(buf, sub_src, &mut block[i * 16..i * 16 + 16], _stride);
             }
             for i in 4..8 {
-                let sub_src = (src as isize + (block_offset[i] as isize >> $shift)) as usize;
+                let sub_src = (src as isize + (block_offset[i + 4] as isize >> $shift)) as usize;
                 pred4x4_vertical_add(buf, sub_src, &mut block[i * 16..i * 16 + 16], _stride);
             }
         }
@@ -1582,7 +1582,7 @@ macro_rules! impl_depth_module {
                 pred4x4_horizontal_add(buf, sub_src, &mut block[i * 16..i * 16 + 16], _stride);
             }
             for i in 4..8 {
-                let sub_src = (src as isize + (block_offset[i] as isize >> $shift)) as usize;
+                let sub_src = (src as isize + (block_offset[i + 4] as isize >> $shift)) as usize;
                 pred4x4_horizontal_add(buf, sub_src, &mut block[i * 16..i * 16 + 16], _stride);
             }
         }
@@ -1643,8 +1643,34 @@ macro_rules! impl_depth_module {
     };
 }
 
+/// The four `BIT_DEPTH == 8`-only DC constants (`#if BIT_DEPTH == 8` in the
+/// C template): `pred16x16_127_dc` / `pred16x16_129_dc` / `pred8x8_127_dc` /
+/// `pred8x8_129_dc`.  Invoked only inside [`d8`], where the `impl_depth_module`
+/// helpers (`splat`, `pred16x16_dc_splat`, `pred8x8_dc_splat`) are in scope.
+macro_rules! impl_depth8_extra {
+    ($pixel:ty) => {
+        pub fn pred16x16_127_dc(buf: &mut [$pixel], src: usize, _stride: isize) {
+            let base = src as isize;
+            pred16x16_dc_splat(buf, base, _stride, splat(((1 << 7) - 1) as i32));
+        }
+        pub fn pred16x16_129_dc(buf: &mut [$pixel], src: usize, _stride: isize) {
+            let base = src as isize;
+            pred16x16_dc_splat(buf, base, _stride, splat(((1 << 7) + 1) as i32));
+        }
+        pub fn pred8x8_127_dc(buf: &mut [$pixel], src: usize, _stride: isize) {
+            let base = src as isize;
+            pred8x8_dc_splat(buf, base, _stride, splat(((1 << 7) - 1) as i32));
+        }
+        pub fn pred8x8_129_dc(buf: &mut [$pixel], src: usize, _stride: isize) {
+            let base = src as isize;
+            pred8x8_dc_splat(buf, base, _stride, splat(((1 << 7) + 1) as i32));
+        }
+    };
+}
+
 pub mod d8 {
     impl_depth_module!(u8, u32, i16, 8, 0, 8, 0x0101_0101u32);
+    impl_depth8_extra!(u8);
 }
 pub mod d9 {
     impl_depth_module!(u16, u64, i32, 16, 1, 9, 0x0001_0001_0001_0001u64);
@@ -1657,4 +1683,225 @@ pub mod d12 {
 }
 pub mod d14 {
     impl_depth_module!(u16, u64, i32, 16, 1, 14, 0x0001_0001_0001_0001u64);
+}
+
+// ===========================================================================
+// Unit tests (scalar sanity / known-answer).  The exhaustive bit-exact oracle
+// is tests/oracle_video_h264pred_template.rs (gcc verbatim-C harness).
+// ===========================================================================
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 16-wide d8 grid, 4x4 block at (4,4).  `stride` is a pixel count
+    /// (cast to `isize` at the call sites).
+    fn d8_grid() -> (Vec<u8>, usize, usize) {
+        let buf = vec![0u8; 16 * 16];
+        (buf, 4 + 4 * 16, 16)
+    }
+
+    #[test]
+    fn pred4x4_dc_known_answer() {
+        let (mut buf, src, stride) = d8_grid();
+        // top row (y=3, x=4..7) = 10,20,30,40 ; left col (x=3, y=4..7) = 50,60,70,80
+        for (i, v) in [10u8, 20, 30, 40].into_iter().enumerate() {
+            buf[3 * 16 + 4 + i] = v;
+        }
+        for (i, v) in [50u8, 60, 70, 80].into_iter().enumerate() {
+            buf[(4 + i) * 16 + 3] = v;
+        }
+        d8::pred4x4_dc(&mut buf, src, &[], stride as isize);
+        // dc = (100 + 260 + 4) >> 3 = 45
+        for y in 4..8 {
+            for x in 4..8 {
+                assert_eq!(buf[y * 16 + x], 45, "pixel ({x},{y})");
+            }
+        }
+    }
+
+    #[test]
+    fn pred4x4_vertical_horizontal_copy() {
+        let (mut buf, src, stride) = d8_grid();
+        for i in 0..4 {
+            buf[3 * 16 + 4 + i] = (i + 1) as u8; // top
+            buf[(4 + i) * 16 + 3] = (10 + i) as u8; // left
+        }
+        d8::pred4x4_vertical(&mut buf, src, &[], stride as isize);
+        for y in 4..8 {
+            for x in 0..4 {
+                assert_eq!(buf[y * 16 + 4 + x], (x + 1) as u8);
+            }
+        }
+        d8::pred4x4_horizontal(&mut buf, src, &[], stride as isize);
+        for y in 0..4 {
+            for x in 0..4 {
+                assert_eq!(buf[(4 + y) * 16 + 4 + x], (10 + y) as u8);
+            }
+        }
+    }
+
+    #[test]
+    fn dc_128_all_depths() {
+        // 4x4 / 8x8 / 16x16 128_dc fill with 1 << (bd-1).
+        let mut b8 = vec![0u8; 16 * 16];
+        d8::pred4x4_128_dc(&mut b8, 4 + 4 * 16, &[], 16);
+        d8::pred8x8_128_dc(&mut b8, 0, 16);
+        d8::pred16x16_128_dc(&mut b8, 0, 16);
+        assert!(b8.iter().all(|&v| v == 128));
+
+        let mut b14 = vec![0u16; 16 * 16];
+        d14::pred4x4_128_dc(&mut b14, 4 + 4 * 16, &[], 32);
+        d14::pred8x8_128_dc(&mut b14, 0, 32);
+        d14::pred16x16_128_dc(&mut b14, 0, 32);
+        assert!(b14.iter().all(|&v| v == 8192));
+
+        for (bd, val) in [(9u32, 256u16), (10, 512), (12, 2048)] {
+            let mut b = vec![0u16; 16 * 16];
+            match bd {
+                9 => d9::pred16x16_128_dc(&mut b, 0, 32),
+                10 => d10::pred16x16_128_dc(&mut b, 0, 32),
+                12 => d12::pred16x16_128_dc(&mut b, 0, 32),
+                _ => unreachable!(),
+            }
+            assert!(b.iter().all(|&v| v == val), "bd {bd}");
+        }
+    }
+
+    #[test]
+    fn plane_constant_boundary() {
+        // A constant boundary (top = left = C) gives H = V = 0 and a flat
+        // plane output == C for every bit depth.
+        let c8 = 77u8;
+        let mut b8 = vec![c8; 32 * 32];
+        d8::pred16x16_plane(&mut b8, 4 + 4 * 32, 32);
+        for y in 4..20 {
+            for x in 4..20 {
+                assert_eq!(b8[y * 32 + x], c8);
+            }
+        }
+        let c14 = 3000u16;
+        let mut b14 = vec![c14; 32 * 32];
+        d14::pred16x16_plane(&mut b14, 4 + 4 * 32, 64);
+        for y in 4..20 {
+            for x in 4..20 {
+                assert_eq!(b14[y * 32 + x], c14);
+            }
+        }
+    }
+
+    #[test]
+    fn add_zeroes_block() {
+        let (mut buf, src, stride) = d8_grid();
+        let mut blk = [7i16; 16];
+        d8::pred4x4_vertical_add(&mut buf, src, &mut blk, stride as isize);
+        assert!(blk.iter().all(|&v| v == 0), "4x4 vertical_add must zero block");
+        let mut blk = [7i16; 16];
+        d8::pred4x4_horizontal_add(&mut buf, src, &mut blk, stride as isize);
+        assert!(blk.iter().all(|&v| v == 0), "4x4 horizontal_add must zero block");
+
+        let mut b14 = vec![0u16; 16 * 16];
+        let mut blk = [7i32; 16];
+        d14::pred4x4_vertical_add(&mut b14, 4 + 4 * 16, &mut blk, 32);
+        assert!(blk.iter().all(|&v| v == 0));
+        let mut blk = [7i32; 64];
+        d14::pred8x8l_vertical_add(&mut b14, 4 * 16, &mut blk, 32);
+        assert!(blk.iter().all(|&v| v == 0));
+    }
+
+    #[test]
+    fn add_wrapping_truncation() {
+        // v is a pixel: each residual add truncates to u8 (wrapping).
+        let (mut buf, src, stride) = d8_grid();
+        buf[src - stride] = 250; // pixel above the block (column 0)
+        let mut blk = [10i16; 16]; // 250 + 10 = 260 -> 4 (u8 wrap)
+        d8::pred4x4_vertical_add(&mut buf, src, &mut blk, stride as isize);
+        // column 0: v = 250; +10 -> 4; +10 -> 14; +10 -> 24; +10 -> 34
+        assert_eq!(buf[src], 4);
+        assert_eq!(buf[src + stride], 14);
+        assert_eq!(buf[src + 2 * stride], 24);
+        assert_eq!(buf[src + 3 * stride], 34);
+    }
+
+    #[test]
+    fn stride_zero_aliasing() {
+        // stride 0 aliases every row onto the same bytes; the C sequential
+        // read-modify-write order is reproduced.
+        let mut buf = vec![0u8; 16];
+        buf[3] = 5; // left column (x = -1 relative to src = 4)
+        d8::pred4x4_horizontal(&mut buf, 4, &[], 0);
+        // stride 0: all 4 rows alias buf[4]; left column buf[3] is replicated.
+        assert_eq!(buf[4], 5);
+    }
+
+    #[test]
+    fn horizontal_up_upstream_typo() {
+        // pred4x4_horizontal_up reproduces the upstream typo
+        // (l2 + 2*l3 + l3 + 2) >> 2 == (l2 + 3*l3 + 2) >> 2.
+        let (mut buf, src, stride) = d8_grid();
+        for (i, v) in [1u8, 2, 3, 4].into_iter().enumerate() {
+            buf[(4 + i) * 16 + 3] = v; // l0..l3 = 1,2,3,4
+        }
+        d8::pred4x4_horizontal_up(&mut buf, src, &[], stride as isize);
+        // (l2 + 3*l3 + 2) >> 2 = (3 + 12 + 2) >> 2 = 17 >> 2 = 4
+        assert_eq!(buf[src + stride + 3], 4); // (3,1)
+        assert_eq!(buf[src + 2 * stride + 1], 4); // (1,2)
+        // tail cells are l3 = 4
+        assert_eq!(buf[src + 3 * stride + 3], 4);
+    }
+
+    #[test]
+    fn pred8x16_add_reads_offset_i_plus_4() {
+        // Regression for the upstream quirk: pred8x16_*_add index the second
+        // half of the sub-blocks with block_offset[i + 4] (i = 4..8), i.e.
+        // byte-offsets 8..11, NOT 4..7.  bo[4..7] is a decoy pointing at a
+        // sentinel region; the output must follow bo[8..11] and leave the
+        // sentinel untouched.  (The oracle covers the i+4 indexing bit-exactly;
+        // this pins it against future "simplification".)
+        //
+        // 8x16 block at (0,4) in an 8-wide grid, 2x4 sub-blocks, src = 32.
+        const W: usize = 8;
+        const H: usize = 28;
+        let mut buf = vec![0xAAu8; W * H];
+        for x in 0..W {
+            buf[3 * W + x] = 0; // top border (row above the block)
+        }
+        let bo: [i32; 16] = [
+            0, 4, 32, 36,        // 0..3   top half (sub0..3), rel to src=32
+            128, 132, 160, 164,  // 4..7   DECOY -> sentinel rows 20,20,24,24
+            64, 68, 96, 100,     // 8..11  bottom half (sub4..7), rel to src=32
+            0, 0, 0, 0,          // 12..15 unused
+        ];
+        let mut blk = [0i16; 128]; // residuals 0 -> output == border == 0
+        d8::pred8x16_vertical_add(&mut buf, 32, &bo, &mut blk, W as isize);
+        for y in 4..20 {
+            for x in 0..W {
+                assert_eq!(buf[y * W + x], 0, "block ({x},{y})");
+            }
+        }
+        for y in 20..H {
+            for x in 0..W {
+                assert_eq!(buf[y * W + x], 0xAA, "sentinel ({x},{y}) must not be written");
+            }
+        }
+        assert!(blk.iter().all(|&v| v == 0), "block must be zeroed");
+
+        let mut blk = [0i16; 128];
+        d8::pred8x16_horizontal_add(&mut buf, 32, &bo, &mut blk, W as isize);
+        assert!(blk.iter().all(|&v| v == 0));
+    }
+
+    #[test]
+    fn cross_depth_constant_input() {
+        // For a constant input C, pred4x4_vertical / dc / 128_dc reproduce C
+        // (or the dc average) identically across bit depths.
+        let c = 100i32;
+        let mut b8 = vec![c as u8; 64];
+        d8::pred4x4_vertical(&mut b8, 18, &[], 8);
+        assert!(b8.iter().all(|&v| v == c as u8));
+
+        let mut b14 = vec![c as u16; 64];
+        d14::pred4x4_vertical(&mut b14, 18, &[], 16);
+        assert!(b14.iter().all(|&v| v == c as u16));
+    }
 }

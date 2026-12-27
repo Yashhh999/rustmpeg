@@ -1090,9 +1090,10 @@ pub fn h264_qpel_put(
             qpel_avg(&h, &hv, nsq)
         }
         (3, 1) => {
+            // C mc31: l2(h_lowpass(src), v_lowpass(src + 1))
             let mut h = vec![0u8; nsq];
             let mut v = vec![0u8; nsq];
-            h264_lowpass(&mut h, src, src_off + stride as i64, stride, size, true);
+            h264_lowpass(&mut h, src, src_off, stride, size, true);
             h264_lowpass(&mut v, src, src_off + 1, stride, size, false);
             qpel_avg(&h, &v, nsq)
         }
@@ -1126,10 +1127,11 @@ pub fn h264_qpel_put(
             qpel_avg(&copy_src(src_off + stride as i64), &v, nsq)
         }
         (1, 3) => {
+            // C mc13: l2(h_lowpass(src + stride), v_lowpass(src))
             let mut h = vec![0u8; nsq];
             let mut v = vec![0u8; nsq];
             h264_lowpass(&mut h, src, src_off + stride as i64, stride, size, true);
-            h264_lowpass(&mut v, src, src_off + 1, stride, size, false);
+            h264_lowpass(&mut v, src, src_off, stride, size, false);
             qpel_avg(&h, &v, nsq)
         }
         (2, 3) => {
@@ -1996,7 +1998,7 @@ impl SnowContext {
             let my_context =
                 av_log2(2 * ((left.my as i32 - top.my as i32).abs()) as u32) as i32;
             let type_ = if self.c.get_rac(
-                &mut self.block_state[(1 + left.type_ as usize + top.type_ as usize)],
+                &mut self.block_state[1 + left.type_ as usize + top.type_ as usize],
             ) != 0
             {
                 BLOCK_INTRA
@@ -2048,6 +2050,8 @@ impl SnowContext {
     }
 
     /// `unpack_coeffs` (snowdec.c). `parent` is `b->parent` in C.
+    #[allow(unused_assignments)] // C initializes lt/t/rt to 0; the first
+    // loop iteration overwrites them before any read.
     pub fn unpack_coeffs(
         c: &mut RangeCoder,
         quant3ba: &[i8; 256],
@@ -3474,6 +3478,139 @@ mod tests {
             let mut ctx = SnowContext::new();
             ctx.common_init(32, 32);
             let _ = ctx.decode_frame(&buf, buf.len());
+        }
+    }
+
+    // -----------------------------------------------------------------
+    // H.264 quarter-pel: independent reference for all 16 mc indices.
+    // Derived directly from h264qpel_template.c (H264_MC / H264_LOWPASS).
+    // -----------------------------------------------------------------
+
+    fn ref_h(src: &[u8], off: i64, s: i64, n: i64) -> Vec<u8> {
+        let mut out = vec![0u8; (n * n) as usize];
+        for y in 0..n {
+            for x in 0..n {
+                let p = off + y * s + x;
+                let val = (get_u8(src, p) as i32 + get_u8(src, p + 1) as i32) * 20
+                    - (get_u8(src, p - 1) as i32 + get_u8(src, p + 2) as i32) * 5
+                    + (get_u8(src, p - 2) as i32 + get_u8(src, p + 3) as i32);
+                out[(y * n + x) as usize] = clip_uint8((val + 16) >> 5);
+            }
+        }
+        out
+    }
+
+    fn ref_v(src: &[u8], off: i64, s: i64, n: i64) -> Vec<u8> {
+        let mut out = vec![0u8; (n * n) as usize];
+        for x in 0..n {
+            for y in 0..n {
+                let p = off + y * s + x;
+                let val = (get_u8(src, p) as i32 + get_u8(src, p + s) as i32) * 20
+                    - (get_u8(src, p - s) as i32 + get_u8(src, p + 2 * s) as i32) * 5
+                    + (get_u8(src, p - 2 * s) as i32 + get_u8(src, p + 3 * s) as i32);
+                out[(y * n + x) as usize] = clip_uint8((val + 16) >> 5);
+            }
+        }
+        out
+    }
+
+    fn ref_hv(src: &[u8], off: i64, s: i64, n: i64) -> Vec<u8> {
+        let mut tmp = vec![0i32; ((n + 5) * n) as usize];
+        for row in 0..(n + 5) {
+            for x in 0..n {
+                let p = off + (row - 2) * s + x;
+                let val = (get_u8(src, p) as i32 + get_u8(src, p + 1) as i32) * 20
+                    - (get_u8(src, p - 1) as i32 + get_u8(src, p + 2) as i32) * 5
+                    + (get_u8(src, p - 2) as i32 + get_u8(src, p + 3) as i32);
+                tmp[(row * n + x) as usize] = val;
+            }
+        }
+        let mut out = vec![0u8; (n * n) as usize];
+        for y in 0..n {
+            for x in 0..n {
+                let v0 = tmp[(y * n + x) as usize];
+                let v1 = tmp[((y + 1) * n + x) as usize];
+                let v2 = tmp[((y + 2) * n + x) as usize];
+                let v3 = tmp[((y + 3) * n + x) as usize];
+                let v4 = tmp[((y + 4) * n + x) as usize];
+                let v5 = tmp[((y + 5) * n + x) as usize];
+                let val = (v2 + v3) * 20 - (v1 + v4) * 5 + (v0 + v5);
+                out[(y * n + x) as usize] = clip_uint8((val + 512) >> 10);
+            }
+        }
+        out
+    }
+
+    /// Reference for `put_h264_qpel{SIZE}_mc{dx}{dy}` (h264qpel_template.c).
+    fn ref_qpel(src: &[u8], off: i64, stride: i32, size: i32, dx: i32, dy: i32) -> Vec<u8> {
+        let n = size as i64;
+        let nn = (n * n) as usize;
+        let s = stride as i64;
+        let copy = |o: i64| -> Vec<u8> {
+            let mut r = vec![0u8; nn];
+            for y in 0..n {
+                for x in 0..n {
+                    r[(y * n + x) as usize] = get_u8(src, o + y * s + x);
+                }
+            }
+            r
+        };
+        let avg = |a: &[u8], b: &[u8]| -> Vec<u8> {
+            (0..nn)
+                .map(|i| ((a[i] as u32 + b[i] as u32 + 1) >> 1) as u8)
+                .collect()
+        };
+        match (dx, dy) {
+            (0, 0) => copy(off),
+            (1, 0) => avg(&copy(off), &ref_h(src, off, s, n)),
+            (2, 0) => ref_h(src, off, s, n),
+            (3, 0) => avg(&copy(off + 1), &ref_h(src, off, s, n)),
+            (0, 1) => avg(&copy(off), &ref_v(src, off, s, n)),
+            (1, 1) => avg(&ref_h(src, off, s, n), &ref_v(src, off, s, n)),
+            (2, 1) => avg(&ref_h(src, off, s, n), &ref_hv(src, off, s, n)),
+            (3, 1) => avg(&ref_h(src, off, s, n), &ref_v(src, off + 1, s, n)),
+            (0, 2) => ref_v(src, off, s, n),
+            (1, 2) => avg(&ref_v(src, off, s, n), &ref_hv(src, off, s, n)),
+            (2, 2) => ref_hv(src, off, s, n),
+            (3, 2) => avg(&ref_v(src, off + 1, s, n), &ref_hv(src, off, s, n)),
+            (0, 3) => avg(&copy(off + s), &ref_v(src, off, s, n)),
+            (1, 3) => avg(&ref_h(src, off + s, s, n), &ref_v(src, off, s, n)),
+            (2, 3) => avg(&ref_h(src, off + s, s, n), &ref_hv(src, off, s, n)),
+            (3, 3) => avg(&ref_h(src, off + s, s, n), &ref_v(src, off + 1, s, n)),
+            _ => unreachable!(),
+        }
+    }
+
+    #[test]
+    fn snowdec_h264_qpel_all_indices() {
+        // Random-ish source with a wide margin so every filter tap is in
+        // bounds; stride 64, block sizes 4/8/16, all 16 mc indices.
+        let mut src = vec![0u8; 64 * 64];
+        let mut s = 0xDEADBEEFu32;
+        for b in src.iter_mut() {
+            s = s.wrapping_mul(1664525).wrapping_add(1013904223);
+            *b = (s >> 16) as u8;
+        }
+        for &size in &[4i32, 8, 16] {
+            for dy in 0..4 {
+                for dx in 0..4 {
+                    let idx = (dy * 4 + dx) as usize;
+                    let off = 8 + 3 * 64; // margin for the 6-tap filters
+                    // dst is laid out with the same 64-byte stride as src.
+                    let mut dst = vec![0u8; 64 * size as usize];
+                    h264_qpel_put(&mut dst, 0, &src, off, 64, size, idx);
+                    let want = ref_qpel(&src, off, 64, size, dx, dy);
+                    let mut got = vec![0u8; (size * size) as usize];
+                    for y in 0..size as usize {
+                        got[y * size as usize..(y + 1) * size as usize]
+                            .copy_from_slice(&dst[y * 64..y * 64 + size as usize]);
+                    }
+                    assert_eq!(
+                        got, want,
+                        "qpel size {size} idx {idx} (dx={dx}, dy={dy})"
+                    );
+                }
+            }
         }
     }
 }

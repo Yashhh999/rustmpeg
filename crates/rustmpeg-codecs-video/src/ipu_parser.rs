@@ -308,14 +308,24 @@ mod tests {
 
     #[test]
     fn scan_exact_32bit_match() {
-        // The match is an exact u32 equality: the four bytes must be
-        // 00 00 01 B0. A 00 00 01 B0 preceded by a non-zero byte does NOT
-        // match (the upper 16 bits are non-zero).
+        // The match is an exact u32 equality: the last four bytes must be
+        // exactly 00 00 01 B0.
+        let mut p = IpuParser::new();
+        // 3 bytes 00 00 01 -> state 0x00000001, no match (needs the B0).
+        assert_eq!(p.scan(&[0, 0, 1]), END_NOT_FOUND);
+        let mut p = IpuParser::new();
+        // Wrong last byte.
+        assert_eq!(p.scan(&[0, 0, 1, 0xB1]), END_NOT_FOUND);
+        let mut p = IpuParser::new();
+        // Wrong third byte.
+        assert_eq!(p.scan(&[0, 0, 2, 0xB0]), END_NOT_FOUND);
+        // A non-zero byte 5+ positions back is shifted out of the u32 state
+        // and does NOT prevent the match: the last four bytes are 00 00 01 B0.
         let mut p = IpuParser::new();
         let buf = [0xAA, 0, 0, 1, 0xB0];
-        assert_eq!(p.scan(&buf), END_NOT_FOUND);
-        assert_eq!(p.pc.state, 0xAA00_01B0);
-        // But 00 00 00 00 01 B0 does match (last four bytes 00 00 01 B0).
+        assert_eq!(p.scan(&buf), 5);
+        assert_eq!(p.pc.state, 0x1b0);
+        // 00 00 00 00 01 B0 matches (last four bytes 00 00 01 B0).
         let mut p = IpuParser::new();
         let buf = [0, 0, 0, 0, 1, 0xB0];
         assert_eq!(p.scan(&buf), 6);
@@ -364,7 +374,7 @@ mod tests {
         // First call emits f0, consumes f0.len().
         let (index, pkt) = parse2(&mut s, &mut avctx, &both, 0);
         assert_eq!(index, f0.len() as i32);
-        assert_eq!(pkt, Some(f0));
+        assert_eq!(pkt, Some(f0.clone()));
         // Second call emits f1.
         let (index, pkt) = parse2(&mut s, &mut avctx, &both[f0.len()..], f0.len() as i64);
         assert_eq!(index, f1.len() as i32);
@@ -510,8 +520,10 @@ mod tests {
         avctx.codec_type = AVMEDIA_TYPE_VIDEO;
 
         // Without the flag: scan [0,0,1] -> pc.state = 0x000001, buffered.
+        // When ff_combine_frame buffers, ipu_parse returns buf_size (3), not
+        // next (END_NOT_FOUND) — C `return buf_size;`.
         let (next, pkt) = p.parse(&mut s, &mut avctx, &[0, 0, 1]).unwrap();
-        assert_eq!(next, END_NOT_FOUND);
+        assert_eq!(next, 3);
         assert!(pkt.is_none());
         assert_eq!(p.pc.state, 0x0000_0001);
         assert_eq!(p.pc.index, 3);

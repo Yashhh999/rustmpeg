@@ -2208,19 +2208,19 @@ fn do_8tap_2d(
         }
         sp += src_stride as isize;
     }
-    let mut tp = 64 * 3;
     for y in 0..h {
         for x in 0..w {
             let mut sum = 0i64;
             for k in 0..8 {
-                sum += i64::from(filtery[k]) * i64::from(tmp[(tp + k) * 64 + x]);
+                // FILTER_8TAP reads tmp_ptr[x + (k-3)*64]; tmp_ptr starts at
+                // tmp + 3*64, so the index is (y + k) * 64 + x.
+                sum += i64::from(filtery[k]) * i64::from(tmp[(y + k) * 64 + x]);
             }
             let v = clip_pixel((sum + 64) >> 7);
             let off = y as isize * dst_stride as isize + x as isize * 2;
             let d = rd_u16(dst, off);
             wr_u16(dst, off, if avg { avg_px(d, v) } else { v });
         }
-        tp += 64;
     }
 }
 
@@ -2480,14 +2480,16 @@ fn do_scaled_8tap(
         }
         sp += src_stride as isize;
     }
-    let mut tp = 64 * 3;
+    let mut tp: isize = 64 * 3;
     let mut my = my;
     for y in 0..h {
         let filter = &filters[my as usize];
         for x in 0..w {
             let mut sum = 0i64;
             for k in 0..8 {
-                sum += i64::from(filter[k]) * i64::from(tmp[(tp + k) * 64 + x]);
+                // FILTER_8TAP reads tmp_ptr[x + (k-3)*64]; tmp_ptr starts at
+                // tmp + 3*64 and advances by (my>>4)*64 per output row.
+                sum += i64::from(filter[k]) * i64::from(tmp[(tp + (k as isize - 3) * 64 + x as isize) as usize]);
             }
             let v = clip_pixel((sum + 64) >> 7);
             let off = y as isize * dst_stride as isize + x as isize * 2;
@@ -2495,7 +2497,7 @@ fn do_scaled_8tap(
             wr_u16(dst, off, if avg { avg_px(d, v) } else { v });
         }
         my += dy;
-        tp += (my >> 4) as usize * 64;
+        tp += (my >> 4) as isize * 64;
         my &= 0xf;
     }
 }
@@ -2655,7 +2657,7 @@ pub struct Vp9Dsp10 {
     /// `[w1 0=4,1=8][w2 0=4,1=8][0=col(h),1=row(v)]`
     pub loop_filter_mix2: [[[LfFn; 2]; 2]; 2],
     /// `[hsize][filter][put/avg][!!mx][!!my]`
-    pub mc: [[[[[McFn; 2]; 2]; N_FILTERS]; 2]; 5],
+    pub mc: [[[[[McFn; 2]; 2]; 2]; N_FILTERS]; 5],
     /// `[hsize][filter][put/avg]`
     pub smc: [[[SmcFn; 2]; N_FILTERS]; 5],
 }
@@ -2668,7 +2670,7 @@ impl Default for Vp9Dsp10 {
             loop_filter_8: [[loop_filter_h_4_8; 2]; 3],
             loop_filter_16: [loop_filter_h_16_16; 2],
             loop_filter_mix2: [[[loop_filter_h_44_16; 2]; 2]; 2],
-            mc: [[[[[copy64_c; 2]; 2]; N_FILTERS]; 2]; 5],
+            mc: [[[[[copy64_c; 2]; 2]; 2]; N_FILTERS]; 5],
             smc: [[[put_scaled_regular_64; 2]; N_FILTERS]; 5],
         };
         ff_vp9dsp_init_10(&mut dsp);
@@ -2748,88 +2750,88 @@ fn vp9dsp_loopfilter_init(dsp: &mut Vp9Dsp10) {
 
 fn vp9dsp_mc_init(dsp: &mut Vp9Dsp10) {
     macro_rules! init_fpel {
-        ($idx1:expr, $idx2:expr, $copy:ident, $avg:ident) => {
-            dsp.mc[$idx1][FILTER_8TAP_SMOOTH][$idx2][0][0] = $copy;
-            dsp.mc[$idx1][FILTER_8TAP_REGULAR][$idx2][0][0] = $copy;
-            dsp.mc[$idx1][FILTER_8TAP_SHARP][$idx2][0][0] = $copy;
-            dsp.mc[$idx1][FILTER_BILINEAR][$idx2][0][0] = $copy;
-            dsp.mc[$idx1][FILTER_8TAP_SMOOTH][$idx2 + 1][0][0] = $avg;
-            dsp.mc[$idx1][FILTER_8TAP_REGULAR][$idx2 + 1][0][0] = $avg;
-            dsp.mc[$idx1][FILTER_8TAP_SHARP][$idx2 + 1][0][0] = $avg;
-            dsp.mc[$idx1][FILTER_BILINEAR][$idx2 + 1][0][0] = $avg;
+        ($hsize:expr, $copy:ident, $avg:ident) => {
+            dsp.mc[$hsize][FILTER_8TAP_SMOOTH][0][0][0] = $copy;
+            dsp.mc[$hsize][FILTER_8TAP_REGULAR][0][0][0] = $copy;
+            dsp.mc[$hsize][FILTER_8TAP_SHARP][0][0][0] = $copy;
+            dsp.mc[$hsize][FILTER_BILINEAR][0][0][0] = $copy;
+            dsp.mc[$hsize][FILTER_8TAP_SMOOTH][1][0][0] = $avg;
+            dsp.mc[$hsize][FILTER_8TAP_REGULAR][1][0][0] = $avg;
+            dsp.mc[$hsize][FILTER_8TAP_SHARP][1][0][0] = $avg;
+            dsp.mc[$hsize][FILTER_BILINEAR][1][0][0] = $avg;
         };
     }
-    init_fpel!(0, 0, copy64_c, avg64_c);
-    init_fpel!(1, 0, copy32_c, avg32_c);
-    init_fpel!(2, 0, copy16_c, avg16_c);
-    init_fpel!(3, 0, copy8_c, avg8_c);
-    init_fpel!(4, 0, copy4_c, avg4_c);
+    init_fpel!(0, copy64_c, avg64_c);
+    init_fpel!(1, copy32_c, avg32_c);
+    init_fpel!(2, copy16_c, avg16_c);
+    init_fpel!(3, copy8_c, avg8_c);
+    init_fpel!(4, copy4_c, avg4_c);
 
     macro_rules! init_subpel1 {
-        ($idx1:expr, $idx2:expr, $idxh:expr, $idxv:expr, $smooth:ident, $regular:ident, $sharp:ident, $bilin:ident) => {
-            dsp.mc[$idx1][FILTER_8TAP_SMOOTH][$idx2][$idxh][$idxv] = $smooth;
-            dsp.mc[$idx1][FILTER_8TAP_REGULAR][$idx2][$idxh][$idxv] = $regular;
-            dsp.mc[$idx1][FILTER_8TAP_SHARP][$idx2][$idxh][$idxv] = $sharp;
-            dsp.mc[$idx1][FILTER_BILINEAR][$idx2][$idxh][$idxv] = $bilin;
+        ($hsize:expr, $avg:expr, $idxh:expr, $idxv:expr, $smooth:ident, $regular:ident, $sharp:ident, $bilin:ident) => {
+            dsp.mc[$hsize][FILTER_8TAP_SMOOTH][$avg][$idxh][$idxv] = $smooth;
+            dsp.mc[$hsize][FILTER_8TAP_REGULAR][$avg][$idxh][$idxv] = $regular;
+            dsp.mc[$hsize][FILTER_8TAP_SHARP][$avg][$idxh][$idxv] = $sharp;
+            dsp.mc[$hsize][FILTER_BILINEAR][$avg][$idxh][$idxv] = $bilin;
         };
     }
-    // put, hv
+    // put (avg = 0), hv
     init_subpel1!(0, 0, 1, 1, put_8tap_smooth_64hv, put_8tap_regular_64hv, put_8tap_sharp_64hv, put_bilin_64hv);
-    init_subpel1!(0, 1, 1, 1, put_8tap_smooth_32hv, put_8tap_regular_32hv, put_8tap_sharp_32hv, put_bilin_32hv);
-    init_subpel1!(0, 2, 1, 1, put_8tap_smooth_16hv, put_8tap_regular_16hv, put_8tap_sharp_16hv, put_bilin_16hv);
-    init_subpel1!(0, 3, 1, 1, put_8tap_smooth_8hv, put_8tap_regular_8hv, put_8tap_sharp_8hv, put_bilin_8hv);
-    init_subpel1!(0, 4, 1, 1, put_8tap_smooth_4hv, put_8tap_regular_4hv, put_8tap_sharp_4hv, put_bilin_4hv);
+    init_subpel1!(1, 0, 1, 1, put_8tap_smooth_32hv, put_8tap_regular_32hv, put_8tap_sharp_32hv, put_bilin_32hv);
+    init_subpel1!(2, 0, 1, 1, put_8tap_smooth_16hv, put_8tap_regular_16hv, put_8tap_sharp_16hv, put_bilin_16hv);
+    init_subpel1!(3, 0, 1, 1, put_8tap_smooth_8hv, put_8tap_regular_8hv, put_8tap_sharp_8hv, put_bilin_8hv);
+    init_subpel1!(4, 0, 1, 1, put_8tap_smooth_4hv, put_8tap_regular_4hv, put_8tap_sharp_4hv, put_bilin_4hv);
     // put, v
     init_subpel1!(0, 0, 0, 1, put_8tap_smooth_64v, put_8tap_regular_64v, put_8tap_sharp_64v, put_bilin_64v);
-    init_subpel1!(0, 1, 0, 1, put_8tap_smooth_32v, put_8tap_regular_32v, put_8tap_sharp_32v, put_bilin_32v);
-    init_subpel1!(0, 2, 0, 1, put_8tap_smooth_16v, put_8tap_regular_16v, put_8tap_sharp_16v, put_bilin_16v);
-    init_subpel1!(0, 3, 0, 1, put_8tap_smooth_8v, put_8tap_regular_8v, put_8tap_sharp_8v, put_bilin_8v);
-    init_subpel1!(0, 4, 0, 1, put_8tap_smooth_4v, put_8tap_regular_4v, put_8tap_sharp_4v, put_bilin_4v);
+    init_subpel1!(1, 0, 0, 1, put_8tap_smooth_32v, put_8tap_regular_32v, put_8tap_sharp_32v, put_bilin_32v);
+    init_subpel1!(2, 0, 0, 1, put_8tap_smooth_16v, put_8tap_regular_16v, put_8tap_sharp_16v, put_bilin_16v);
+    init_subpel1!(3, 0, 0, 1, put_8tap_smooth_8v, put_8tap_regular_8v, put_8tap_sharp_8v, put_bilin_8v);
+    init_subpel1!(4, 0, 0, 1, put_8tap_smooth_4v, put_8tap_regular_4v, put_8tap_sharp_4v, put_bilin_4v);
     // put, h
     init_subpel1!(0, 0, 1, 0, put_8tap_smooth_64h, put_8tap_regular_64h, put_8tap_sharp_64h, put_bilin_64h);
-    init_subpel1!(0, 1, 1, 0, put_8tap_smooth_32h, put_8tap_regular_32h, put_8tap_sharp_32h, put_bilin_32h);
-    init_subpel1!(0, 2, 1, 0, put_8tap_smooth_16h, put_8tap_regular_16h, put_8tap_sharp_16h, put_bilin_16h);
-    init_subpel1!(0, 3, 1, 0, put_8tap_smooth_8h, put_8tap_regular_8h, put_8tap_sharp_8h, put_bilin_8h);
-    init_subpel1!(0, 4, 1, 0, put_8tap_smooth_4h, put_8tap_regular_4h, put_8tap_sharp_4h, put_bilin_4h);
-    // avg, hv
-    init_subpel1!(1, 0, 1, 1, avg_8tap_smooth_64hv, avg_8tap_regular_64hv, avg_8tap_sharp_64hv, avg_bilin_64hv);
+    init_subpel1!(1, 0, 1, 0, put_8tap_smooth_32h, put_8tap_regular_32h, put_8tap_sharp_32h, put_bilin_32h);
+    init_subpel1!(2, 0, 1, 0, put_8tap_smooth_16h, put_8tap_regular_16h, put_8tap_sharp_16h, put_bilin_16h);
+    init_subpel1!(3, 0, 1, 0, put_8tap_smooth_8h, put_8tap_regular_8h, put_8tap_sharp_8h, put_bilin_8h);
+    init_subpel1!(4, 0, 1, 0, put_8tap_smooth_4h, put_8tap_regular_4h, put_8tap_sharp_4h, put_bilin_4h);
+    // avg (avg = 1), hv
+    init_subpel1!(0, 1, 1, 1, avg_8tap_smooth_64hv, avg_8tap_regular_64hv, avg_8tap_sharp_64hv, avg_bilin_64hv);
     init_subpel1!(1, 1, 1, 1, avg_8tap_smooth_32hv, avg_8tap_regular_32hv, avg_8tap_sharp_32hv, avg_bilin_32hv);
-    init_subpel1!(1, 2, 1, 1, avg_8tap_smooth_16hv, avg_8tap_regular_16hv, avg_8tap_sharp_16hv, avg_bilin_16hv);
-    init_subpel1!(1, 3, 1, 1, avg_8tap_smooth_8hv, avg_8tap_regular_8hv, avg_8tap_sharp_8hv, avg_bilin_8hv);
-    init_subpel1!(1, 4, 1, 1, avg_8tap_smooth_4hv, avg_8tap_regular_4hv, avg_8tap_sharp_4hv, avg_bilin_4hv);
+    init_subpel1!(2, 1, 1, 1, avg_8tap_smooth_16hv, avg_8tap_regular_16hv, avg_8tap_sharp_16hv, avg_bilin_16hv);
+    init_subpel1!(3, 1, 1, 1, avg_8tap_smooth_8hv, avg_8tap_regular_8hv, avg_8tap_sharp_8hv, avg_bilin_8hv);
+    init_subpel1!(4, 1, 1, 1, avg_8tap_smooth_4hv, avg_8tap_regular_4hv, avg_8tap_sharp_4hv, avg_bilin_4hv);
     // avg, v
-    init_subpel1!(1, 0, 0, 1, avg_8tap_smooth_64v, avg_8tap_regular_64v, avg_8tap_sharp_64v, avg_bilin_64v);
+    init_subpel1!(0, 1, 0, 1, avg_8tap_smooth_64v, avg_8tap_regular_64v, avg_8tap_sharp_64v, avg_bilin_64v);
     init_subpel1!(1, 1, 0, 1, avg_8tap_smooth_32v, avg_8tap_regular_32v, avg_8tap_sharp_32v, avg_bilin_32v);
-    init_subpel1!(1, 2, 0, 1, avg_8tap_smooth_16v, avg_8tap_regular_16v, avg_8tap_sharp_16v, avg_bilin_16v);
-    init_subpel1!(1, 3, 0, 1, avg_8tap_smooth_8v, avg_8tap_regular_8v, avg_8tap_sharp_8v, avg_bilin_8v);
-    init_subpel1!(1, 4, 0, 1, avg_8tap_smooth_4v, avg_8tap_regular_4v, avg_8tap_sharp_4v, avg_bilin_4v);
+    init_subpel1!(2, 1, 0, 1, avg_8tap_smooth_16v, avg_8tap_regular_16v, avg_8tap_sharp_16v, avg_bilin_16v);
+    init_subpel1!(3, 1, 0, 1, avg_8tap_smooth_8v, avg_8tap_regular_8v, avg_8tap_sharp_8v, avg_bilin_8v);
+    init_subpel1!(4, 1, 0, 1, avg_8tap_smooth_4v, avg_8tap_regular_4v, avg_8tap_sharp_4v, avg_bilin_4v);
     // avg, h
-    init_subpel1!(1, 0, 1, 0, avg_8tap_smooth_64h, avg_8tap_regular_64h, avg_8tap_sharp_64h, avg_bilin_64h);
+    init_subpel1!(0, 1, 1, 0, avg_8tap_smooth_64h, avg_8tap_regular_64h, avg_8tap_sharp_64h, avg_bilin_64h);
     init_subpel1!(1, 1, 1, 0, avg_8tap_smooth_32h, avg_8tap_regular_32h, avg_8tap_sharp_32h, avg_bilin_32h);
-    init_subpel1!(1, 2, 1, 0, avg_8tap_smooth_16h, avg_8tap_regular_16h, avg_8tap_sharp_16h, avg_bilin_16h);
-    init_subpel1!(1, 3, 1, 0, avg_8tap_smooth_8h, avg_8tap_regular_8h, avg_8tap_sharp_8h, avg_bilin_8h);
-    init_subpel1!(1, 4, 1, 0, avg_8tap_smooth_4h, avg_8tap_regular_4h, avg_8tap_sharp_4h, avg_bilin_4h);
+    init_subpel1!(2, 1, 1, 0, avg_8tap_smooth_16h, avg_8tap_regular_16h, avg_8tap_sharp_16h, avg_bilin_16h);
+    init_subpel1!(3, 1, 1, 0, avg_8tap_smooth_8h, avg_8tap_regular_8h, avg_8tap_sharp_8h, avg_bilin_8h);
+    init_subpel1!(4, 1, 1, 0, avg_8tap_smooth_4h, avg_8tap_regular_4h, avg_8tap_sharp_4h, avg_bilin_4h);
 }
 
 fn vp9dsp_scaled_mc_init(dsp: &mut Vp9Dsp10) {
     macro_rules! init_scaled {
-        ($idx1:expr, $idx2:expr, $smooth:ident, $regular:ident, $sharp:ident, $bilin:ident) => {
-            dsp.smc[$idx1][FILTER_8TAP_SMOOTH][$idx2] = $smooth;
-            dsp.smc[$idx1][FILTER_8TAP_REGULAR][$idx2] = $regular;
-            dsp.smc[$idx1][FILTER_8TAP_SHARP][$idx2] = $sharp;
-            dsp.smc[$idx1][FILTER_BILINEAR][$idx2] = $bilin;
+        ($hsize:expr, $avg:expr, $smooth:ident, $regular:ident, $sharp:ident, $bilin:ident) => {
+            dsp.smc[$hsize][FILTER_8TAP_SMOOTH][$avg] = $smooth;
+            dsp.smc[$hsize][FILTER_8TAP_REGULAR][$avg] = $regular;
+            dsp.smc[$hsize][FILTER_8TAP_SHARP][$avg] = $sharp;
+            dsp.smc[$hsize][FILTER_BILINEAR][$avg] = $bilin;
         };
     }
     init_scaled!(0, 0, put_scaled_smooth_64, put_scaled_regular_64, put_scaled_sharp_64, put_scaled_bilin_64);
-    init_scaled!(0, 1, put_scaled_smooth_32, put_scaled_regular_32, put_scaled_sharp_32, put_scaled_bilin_32);
-    init_scaled!(0, 2, put_scaled_smooth_16, put_scaled_regular_16, put_scaled_sharp_16, put_scaled_bilin_16);
-    init_scaled!(0, 3, put_scaled_smooth_8, put_scaled_regular_8, put_scaled_sharp_8, put_scaled_bilin_8);
-    init_scaled!(0, 4, put_scaled_smooth_4, put_scaled_regular_4, put_scaled_sharp_4, put_scaled_bilin_4);
-    init_scaled!(1, 0, avg_scaled_smooth_64, avg_scaled_regular_64, avg_scaled_sharp_64, avg_scaled_bilin_64);
+    init_scaled!(1, 0, put_scaled_smooth_32, put_scaled_regular_32, put_scaled_sharp_32, put_scaled_bilin_32);
+    init_scaled!(2, 0, put_scaled_smooth_16, put_scaled_regular_16, put_scaled_sharp_16, put_scaled_bilin_16);
+    init_scaled!(3, 0, put_scaled_smooth_8, put_scaled_regular_8, put_scaled_sharp_8, put_scaled_bilin_8);
+    init_scaled!(4, 0, put_scaled_smooth_4, put_scaled_regular_4, put_scaled_sharp_4, put_scaled_bilin_4);
+    init_scaled!(0, 1, avg_scaled_smooth_64, avg_scaled_regular_64, avg_scaled_sharp_64, avg_scaled_bilin_64);
     init_scaled!(1, 1, avg_scaled_smooth_32, avg_scaled_regular_32, avg_scaled_sharp_32, avg_scaled_bilin_32);
-    init_scaled!(1, 2, avg_scaled_smooth_16, avg_scaled_regular_16, avg_scaled_sharp_16, avg_scaled_bilin_16);
-    init_scaled!(1, 3, avg_scaled_smooth_8, avg_scaled_regular_8, avg_scaled_sharp_8, avg_scaled_bilin_8);
-    init_scaled!(1, 4, avg_scaled_smooth_4, avg_scaled_regular_4, avg_scaled_sharp_4, avg_scaled_bilin_4);
+    init_scaled!(2, 1, avg_scaled_smooth_16, avg_scaled_regular_16, avg_scaled_sharp_16, avg_scaled_bilin_16);
+    init_scaled!(3, 1, avg_scaled_smooth_8, avg_scaled_regular_8, avg_scaled_sharp_8, avg_scaled_bilin_8);
+    init_scaled!(4, 1, avg_scaled_smooth_4, avg_scaled_regular_4, avg_scaled_sharp_4, avg_scaled_bilin_4);
 }
 
 /// `ff_vp9dsp_init_10(VP9DSPContext *dsp)` — wire every scalar kernel.

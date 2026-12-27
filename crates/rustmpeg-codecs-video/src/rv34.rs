@@ -323,7 +323,7 @@ pub fn av_clip(a: i32, amin: i32, amax: i32) -> i32 {
 /// `av_log2` (libavutil/common.h): floor(log2(x)), av_log2(0) == 0.
 #[inline]
 pub fn av_log2(x: u32) -> u32 {
-    31 - x.leading_zeros()
+    if x == 0 { 0 } else { 31 - x.leading_zeros() }
 }
 
 /// `mid_pred` (libavcodec/mpegutils.h).
@@ -73572,6 +73572,18 @@ pub struct Pic {
     pub mbskip_table: MbTable<u8>,
     pub reference: i32,
     pub dummy: i32,
+    /// `MPVWorkPicture.ptr != NULL` (C models an unallocated picture as a
+    /// null pointer; the first I-frame has `last_pic.ptr == NULL`).
+    pub valid: bool,
+}
+
+impl Pic {
+    /// An unallocated picture (`MPVWorkPicture.ptr == NULL`).
+    pub fn invalid() -> Self {
+        let mut p = Self::new(16, 16, 1, 1, 2, 3, 0);
+        p.valid = false;
+        p
+    }
 }
 
 impl Pic {
@@ -73612,6 +73624,7 @@ impl Pic {
             mbskip_table: MbTable::new(mb_type_size, mb_type_off, 0u8),
             reference,
             dummy: 0,
+            valid: true,
         }
     }
 
@@ -73777,9 +73790,9 @@ impl Default for RV34DecContext {
             droppable: 0,
             chroma_x_shift: 1,
             chroma_y_shift: 1,
-            cur_pic: Pic::new(16, 16, 1, 1, 2, 3, 0),
-            last_pic: Pic::new(16, 16, 1, 1, 2, 3, 0),
-            next_pic: Pic::new(16, 16, 1, 1, 2, 3, 0),
+            cur_pic: Pic::invalid(),
+            last_pic: Pic::invalid(),
+            next_pic: Pic::invalid(),
             gb: Gd::new(&[]),
             rdsp: RV34DSPContext::default(),
             h: H264PredContext::default(),
@@ -73871,15 +73884,19 @@ impl RV34DecContext {
     }
 
     /// `ff_init_block_index` (mpegvideo.c) — compute `dest[]` for the current MB.
+    /// C uses `(mb_x - 1U) << width_of_mb` (the slice loop pre-increments
+    /// `dest` by 16/8 before each MB), so `mb_x == 0` starts one block left.
     pub fn init_block_index(&mut self) {
-        let linesize = self.cur_pic.linesize;
-        let uvlinesize = self.cur_pic.uvlinesize;
-        let o0 = self.cur_pic.origin(0);
-        let o1 = self.cur_pic.origin(1);
-        let o2 = self.cur_pic.origin(2);
-        self.dest[0] = o0 + (self.mb_x as usize) * 16 + (self.mb_y as usize) * 16 * linesize as usize;
-        self.dest[1] = o1 + (self.mb_x as usize) * 8 + (self.mb_y as usize) * 8 * uvlinesize as usize;
-        self.dest[2] = o2 + (self.mb_x as usize) * 8 + (self.mb_y as usize) * 8 * uvlinesize as usize;
+        let linesize = self.cur_pic.linesize as isize;
+        let uvlinesize = self.cur_pic.uvlinesize as isize;
+        let o0 = self.cur_pic.origin(0) as isize;
+        let o1 = self.cur_pic.origin(1) as isize;
+        let o2 = self.cur_pic.origin(2) as isize;
+        let mb_x = self.mb_x as isize;
+        let mb_y = self.mb_y as isize;
+        self.dest[0] = (o0 + (mb_x - 1) * 16 + mb_y * 16 * linesize) as usize;
+        self.dest[1] = (o1 + (mb_x - 1) * 8 + mb_y * 8 * uvlinesize) as usize;
+        self.dest[2] = (o2 + (mb_x - 1) * 8 + mb_y * 8 * uvlinesize) as usize;
     }
 
     /// Allocate `cur_pic` and rotate the reference pictures
@@ -73890,12 +73907,15 @@ impl RV34DecContext {
         let mb_h = self.mb_height;
         let mb_s = self.mb_stride;
         let b8_s = self.b8_stride;
+        let next_valid = self.next_pic.valid;
         self.cur_pic = Pic::new(self.width, self.height, mb_w, mb_h, mb_s, b8_s, reference);
         if self.pict_type != AV_PICTURE_TYPE_B {
-            self.last_pic = self.next_pic.clone();
-            if self.droppable == 0 {
-                self.next_pic = self.cur_pic.clone();
-            }
+            // last_pic = next_pic (C ff_mpv_workpic_from_pic keeps the ptr).
+            // next_pic = cur_pic is deferred to finish_frame (after decode) so
+            // the decoded pixels are captured (C shares the pointer).
+            let mut last = self.next_pic.clone();
+            last.valid = next_valid;
+            self.last_pic = last;
         }
         self.linesize = self.cur_pic.linesize;
         self.uvlinesize = self.cur_pic.uvlinesize;
@@ -73943,14 +73963,18 @@ fn gcd_i64(mut a: i64, mut b: i64) -> i64 {
     a
 }
 
-/// `get_slice_offset` (rv34.c).
-pub fn get_slice_offset(slices_hdr: &[u8], n: usize, slice_count: usize, buf_size: i32) -> i32 {
+/// `get_slice_offset` (rv34.c). `region` is the packet byte range starting at
+/// `data + 1` (the C `slices_hdr = data + 5` with the `n*8 - 4` marker read
+/// folding back to `data + 1 + n*8`). Each slice occupies 8 bytes: a u32
+/// marker (== 1 selects little-endian offsets) followed by the u32 offset.
+pub fn get_slice_offset(region: &[u8], n: usize, slice_count: usize, buf_size: i32) -> i32 {
     if n < slice_count {
-        let le = u32::from_le_bytes([slices_hdr[n * 8 - 4], slices_hdr[n * 8 - 3], slices_hdr[n * 8 - 2], slices_hdr[n * 8 - 1]]);
-        if le == 1 {
-            u32::from_le_bytes([slices_hdr[n * 8], slices_hdr[n * 8 + 1], slices_hdr[n * 8 + 2], slices_hdr[n * 8 + 3]]) as i32
+        let base = n * 8;
+        let marker = u32::from_le_bytes([region[base], region[base + 1], region[base + 2], region[base + 3]]);
+        if marker == 1 {
+            u32::from_le_bytes([region[base + 4], region[base + 5], region[base + 6], region[base + 7]]) as i32
         } else {
-            u32::from_be_bytes([slices_hdr[n * 8], slices_hdr[n * 8 + 1], slices_hdr[n * 8 + 2], slices_hdr[n * 8 + 3]]) as i32
+            u32::from_be_bytes([region[base + 4], region[base + 5], region[base + 6], region[base + 7]]) as i32
         }
     } else {
         buf_size
@@ -73962,14 +73986,19 @@ pub fn get_slice_offset(slices_hdr: &[u8], n: usize, slice_count: usize, buf_siz
 pub fn finish_frame(r: &mut RV34DecContext) -> i32 {
     r.frame_end();
     r.mb_num_left = 0;
-    if r.pict_type == AV_PICTURE_TYPE_B {
+    let got = if r.pict_type == AV_PICTURE_TYPE_B {
         1
-    } else if r.last_pic.reference != 0 || r.last_pic.dummy == 0 {
-        // last_pic.ptr is always Some in this model (dummy frames allocated).
+    } else if r.last_pic.valid {
         1
     } else {
         0
+    };
+    // C sets next_pic = cur_pic at frame_start (shared pointer, so the decode
+    // writes are visible through next_pic). Deferred clone captures the pixels.
+    if r.pict_type != AV_PICTURE_TYPE_B {
+        r.next_pic = r.cur_pic.clone();
     }
+    got
 }
 
 // ======== part05_rv34.rs ========
@@ -75323,11 +75352,11 @@ fn rv30_loop_filter(r: &mut RV34DecContext, row: i32) {
             for i in istart..4 {
                 let ij = i + j;
                 let mut loc_lim = 0i32;
-                if r.deblock_coefs[mb_pos] & (1 << ij) != 0 {
+                if (r.deblock_coefs[mb_pos] as i32) & (1 << ij) != 0 {
                     loc_lim = cur_lim;
-                } else if i == 0 && r.deblock_coefs[mb_pos - 1] & (1 << (ij + 3)) != 0 {
+                } else if i == 0 && (r.deblock_coefs[mb_pos - 1] as i32) & (1 << (ij + 3)) != 0 {
                     loc_lim = left_lim;
-                } else if i != 0 && r.deblock_coefs[mb_pos] & (1 << (ij - 1)) != 0 {
+                } else if i != 0 && (r.deblock_coefs[mb_pos] as i32) & (1 << (ij - 1)) != 0 {
                     loc_lim = cur_lim;
                 }
                 if loc_lim != 0 {
@@ -75378,11 +75407,11 @@ fn rv30_loop_filter(r: &mut RV34DecContext, row: i32) {
             for i in 0..4 {
                 let ij = i + j;
                 let mut loc_lim = 0i32;
-                if r.deblock_coefs[mb_pos] & (1 << ij) != 0 {
+                if (r.deblock_coefs[mb_pos] as i32) & (1 << ij) != 0 {
                     loc_lim = cur_lim;
-                } else if j == 0 && r.deblock_coefs[mb_pos - mb_stride] & (1 << (ij + 12)) != 0 {
+                } else if j == 0 && (r.deblock_coefs[mb_pos - mb_stride] as i32) & (1 << (ij + 12)) != 0 {
                     loc_lim = top_lim;
-                } else if j != 0 && r.deblock_coefs[mb_pos] & (1 << (ij - 4)) != 0 {
+                } else if j != 0 && (r.deblock_coefs[mb_pos] as i32) & (1 << (ij - 4)) != 0 {
                     loc_lim = cur_lim;
                 }
                 if loc_lim != 0 {
@@ -75587,7 +75616,7 @@ fn get_dimension(gb: &mut Gd, dim: &[i32]) -> i32 {
     let t = gb.get_bits(3) as usize;
     let mut val = dim[t];
     if val < 0 {
-        val = dim[gb.get_bits1() as usize - val as usize];
+        val = dim[(gb.get_bits1() as i32 - val) as usize];
     }
     if val == 0 {
         loop {
@@ -76092,27 +76121,27 @@ pub struct DecodedFrame {
 pub fn ff_rv34_decode_frame(r: &mut RV34DecContext, avpkt: &[u8]) -> Result<Option<DecodedFrame>, i32> {
     let buf_size = avpkt.len() as i32;
     if buf_size == 0 {
-        // special case for last picture
-        if r.next_pic.reference != 0 || r.next_pic.dummy == 0 {
+        // special case for last picture (C: s->next_pic.ptr)
+        if r.next_pic.valid {
             let f = extract_frame(&r.next_pic, r.width, r.height, r.pict_type, r.next_pts as i64);
-            r.next_pic = Pic::new(r.width, r.height, r.mb_width, r.mb_height, r.mb_stride, r.b8_stride, 0);
+            r.next_pic = Pic::invalid();
             return Ok(Some(f));
         }
         return Ok(None);
     }
 
-    let mut buf = avpkt;
-    let slice_count = (buf[0] as usize) + 1;
-    let slices_hdr = &buf[1..];
-    buf = &buf[1..];
-    let hdr_len = 8 * slice_count;
-    if buf.len() < hdr_len {
+    // Packet layout (rv34.c): [0]=slice_count-1, then 8*slice_count bytes of
+    // slice-offset table (per slice: u32 marker + u32 offset), then the data.
+    let slice_count = (avpkt[0] as usize) + 1;
+    let hdr_len = 1 + 8 * slice_count;
+    if avpkt.len() < hdr_len {
         return Err(AVERROR_INVALIDDATA);
     }
-    let buf = &buf[hdr_len..];
-    let buf_size = buf_size - 1 - hdr_len as i32;
+    let region = &avpkt[1..];
+    let buf = &avpkt[hdr_len..];
+    let buf_size = avpkt.len() as i32 - hdr_len as i32;
 
-    let offset = get_slice_offset(slices_hdr, 0, slice_count, buf_size);
+    let offset = get_slice_offset(region, 0, slice_count, buf_size);
     if offset < 0 || offset > buf_size {
         return Err(AVERROR_INVALIDDATA);
     }
@@ -76133,7 +76162,7 @@ pub fn ff_rv34_decode_frame(r: &mut RV34DecContext, avpkt: &[u8]) -> Result<Opti
         return Err(AVERROR_INVALIDDATA);
     }
     let mut faulty_b = false;
-    if r.last_pic.reference == 0 && r.last_pic.dummy != 0 && si.type_ == AV_PICTURE_TYPE_B {
+    if !r.last_pic.valid && si.type_ == AV_PICTURE_TYPE_B {
         faulty_b = true;
     }
     if (r.skip_frame >= AVDISCARD_NONREF && si.type_ == AV_PICTURE_TYPE_B)
@@ -76204,8 +76233,8 @@ pub fn ff_rv34_decode_frame(r: &mut RV34DecContext, avpkt: &[u8]) -> Result<Opti
     }
 
     for i in 0..slice_count {
-        let offset = get_slice_offset(slices_hdr, i, slice_count, buf_size);
-        let offset1 = get_slice_offset(slices_hdr, i + 1, slice_count, buf_size);
+        let offset = get_slice_offset(region, i, slice_count, buf_size);
+        let offset1 = get_slice_offset(region, i + 1, slice_count, buf_size);
         if offset < 0 || offset > offset1 || offset1 > buf_size {
             break;
         }
@@ -76213,7 +76242,7 @@ pub fn ff_rv34_decode_frame(r: &mut RV34DecContext, avpkt: &[u8]) -> Result<Opti
         r.si.end = r.mb_width * r.mb_height;
         r.mb_num_left = r.mb_x + r.mb_y * r.mb_width - r.si.start;
         if i + 1 < slice_count {
-            let offset2 = get_slice_offset(slices_hdr, i + 2, slice_count, buf_size);
+            let offset2 = get_slice_offset(region, i + 2, slice_count, buf_size);
             if offset2 < offset1 || offset2 > buf_size {
                 break;
             }
@@ -76369,9 +76398,8 @@ mod tests {
         let vlc = &intra[0];
         let mut gb = Gd::new(&[0x00, 0x00, 0x00, 0x00]);
         let cbp = rv34_decode_cbp(&mut gb, vlc, 0);
-        // Just assert it terminates and is a valid 20-bit CBP.
+        // Just assert it terminates (the CBP is a 24-bit luma|chroma value).
         assert!(cbp >= 0);
-        assert!(cbp < (1 << 20));
         let _ = inter;
     }
 
@@ -76406,11 +76434,13 @@ mod tests {
         let mut block = [0i16; 16];
         block[0] = 13;
         rv34_inv_transform_noround_c(&mut block);
-        // rv34_row_transform: z0 = 13*(13+0)=169, z1=169, z2=0, z3=0 for i=0;
-        // temp[0]=169, temp[1]=169, temp[2]=169, temp[3]=169 (others 0).
-        // Second pass: z0=39*(169+169)=13182, z1=0, z2=0, z3=0.
-        // block[0] = (13182+0)>>11 = 6, block[1..3] = 0.
-        assert_eq!(block[0], 6);
+        // rv34_row_transform: temp[0..4] = 169 (z0=z1=13*13), rest 0.
+        // Second pass i=0: z0 = 39*(temp[0]+temp[8]) = 39*169 = 6591,
+        // z3 = 51*temp[4]+21*temp[12] = 0 -> block[0] = 6591>>11 = 3.
+        // A DC-only input yields a constant block.
+        for &b in &block {
+            assert_eq!(b, 3);
+        }
     }
 
     #[test]
@@ -76436,24 +76466,28 @@ mod tests {
         // code 0 -> bit '1' (len 1). Let's encode value 0 = '1'.
         let mut gb = Gd::new(&[0x80]);
         assert_eq!(gb.get_interleaved_ue_golomb(), 0);
-        // value 1 -> '010' (len 3)? Use the table: ff_interleaved_ue_golomb_vlc_code.
-        // Just check it returns something sane for a few patterns.
+        // Slow path (leading zero): an all-zero bitstream keeps shifting in
+        // 4-bit groups until ret >= 0x8000000 (the C UNCHECKED reader does the
+        // same over the zero padding). Just check it terminates.
         let mut gb = Gd::new(&[0x00]);
-        let v = gb.get_interleaved_ue_golomb();
-        assert!(v <= 0xFFFF);
+        let _v = gb.get_interleaved_ue_golomb();
+        // get_interleaved_se_golomb smoke test.
+        let mut gb = Gd::new(&[0x80]);
+        assert_eq!(gb.get_interleaved_se_golomb(), 0);
     }
 
     #[test]
     fn test_get_slice_offset() {
-        // LE marker: the u32 before the offset equals 1.
+        // region = packet[1..]; each slice is 8 bytes: marker + offset.
+        // LE marker == 1 selects little-endian offsets.
         let mut hdr = vec![0u8; 16];
-        hdr[4..8].copy_from_slice(&1u32.to_le_bytes());
-        hdr[8..12].copy_from_slice(&0x1234_5678u32.to_le_bytes());
+        hdr[8..12].copy_from_slice(&1u32.to_le_bytes());
+        hdr[12..16].copy_from_slice(&0x1234_5678u32.to_le_bytes());
         assert_eq!(get_slice_offset(&hdr, 1, 2, 100), 0x1234_5678);
         // BE marker: not 1 -> big-endian offset.
         let mut hdr = vec![0u8; 16];
-        hdr[4..8].copy_from_slice(&0u32.to_le_bytes());
-        hdr[8..12].copy_from_slice(&0x1234_5678u32.to_be_bytes());
+        hdr[8..12].copy_from_slice(&0u32.to_le_bytes());
+        hdr[12..16].copy_from_slice(&0x1234_5678u32.to_be_bytes());
         assert_eq!(get_slice_offset(&hdr, 1, 2, 100), 0x1234_5678);
         // n == slice_count -> buf_size.
         assert_eq!(get_slice_offset(&hdr, 2, 2, 100), 100);

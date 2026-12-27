@@ -429,7 +429,7 @@ mod tests {
         AV_CODEC_ID_MPEG4, AV_CODEC_ID_NONE, AV_CODEC_ID_THEORA, AV_CODEC_ID_VP3, AV_CODEC_ID_VP6,
         AV_CODEC_ID_VP6A, AV_CODEC_ID_VP6F,
     };
-    use rustmpeg_codec_core::parser::{av_parser_parse2, ParserImpl};
+    use rustmpeg_codec_core::parser::av_parser_parse2;
 
     /// The video slice of the C declaration order, as (extern name, parser
     /// name, primary codec id) triples.

@@ -1,5 +1,5 @@
 //! HQ/HQA common data - literal port of `libavcodec/hq_common.c` and
-//! `libavcodec/hq_common.h` (FFmpeg release/9.1).
+//! `libavcodec/hq_common.h` (`FFmpeg` release/9.1).
 //!
 //! The C file contains no functions, only the static decode table
 //! `ff_hq_cbp_vlc` that the Canopus HQ/HQA decoder uses to read the coded

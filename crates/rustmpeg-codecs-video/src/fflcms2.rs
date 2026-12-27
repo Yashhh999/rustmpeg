@@ -54,45 +54,53 @@
 //!   UTC time, exactly like lcms2's `_cmsGetTime`.  It is therefore
 //!   non-deterministic; oracle comparisons mask the 12-byte date field.
 
+use rustmpeg_util::codec_par::AV_PKT_DATA_ICC_PROFILE;
 use rustmpeg_util::csp::{
-    av_csp_primaries_desc_from_id, AVColorPrimariesDesc, AVCOL_PRI_NB, AVCOL_TRC_BT1361_ECG,
+    av_csp_primaries_desc_from_id, AVColorPrimariesDesc, AVCOL_TRC_BT1361_ECG,
     AVCOL_TRC_BT2020_10, AVCOL_TRC_BT2020_12, AVCOL_TRC_BT709, AVCOL_TRC_GAMMA22,
     AVCOL_TRC_GAMMA28, AVCOL_TRC_IEC61966_2_1, AVCOL_TRC_IEC61966_2_4, AVCOL_TRC_LINEAR,
     AVCOL_TRC_LOG, AVCOL_TRC_LOG_SQRT, AVCOL_TRC_NB, AVCOL_TRC_SMPTE170M, AVCOL_TRC_SMPTE240M,
     AVCOL_TRC_SMPTE2084, AVCOL_TRC_SMPTE428, AVCOL_TRC_ARIB_STD_B67, AVCOL_TRC_V_LOG,
 };
-use rustmpeg_util::error::{
-    averror, AVERROR_EXTERNAL, AVERROR_INVALIDDATA, AVERROR_PATCHWELCOME,
-};
-use rustmpeg_util::frame::{
-    av_frame_new_side_data_from_buf, AVBuffer, AVFrame, AV_FRAME_DATA_ICC_PROFILE,
-};
+use rustmpeg_util::error::{averror, AVERROR_EXTERNAL, AVERROR_INVALIDDATA, AVERROR_PATCHWELCOME};
+use rustmpeg_util::frame::{av_frame_new_side_data_from_buf, AVBuffer, AVFrame};
 use rustmpeg_util::log::{av_log, AV_LOG_ERROR, AV_LOG_WARNING};
-use rustmpeg_util::rational::{
-    av_add_q, av_cmp_q, av_div_q, av_d2q, av_make_q, av_sub_q, AVRational,
-};
+use rustmpeg_util::rational::{av_add_q, av_cmp_q, av_div_q, av_d2q, av_sub_q, AVRational};
 
 // ============================================================
 // SECTION 1 — pure-Rust lcms2 subset
 // ============================================================
 
 /// lcms2 `cmsContext` — an opaque context handle.  The C API passes it around
-/// as a pointer; here it is a plain struct owning the log callback.
-#[derive(Debug, Default)]
+/// as a pointer; here it is a plain struct owning the log callback and the
+/// observer adaptation state.
+#[derive(Debug)]
 pub struct CmsContext {
     /// `cmsSetLogErrorHandlerTHR` callback (the FFmpeg wrapper installs
     /// `log_cb`, which forwards to `av_log`).
     log_cb: Option<fn(u32, &str)>,
+    /// `AdaptationStateContext` chunk (`DEFAULT_OBSERVER_ADAPTATION_STATE`).
+    adaptation_state: f64,
+}
+
+impl Default for CmsContext {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl CmsContext {
     fn new() -> Self {
-        Self::default()
+        Self {
+            log_cb: None,
+            adaptation_state: 1.0,
+        }
     }
 }
 
 /// lcms2 `cmsUInt32Number` error codes (only the ones the wrapper can observe).
 const CMS_ERROR_UNKNOWN_EXTENSION: u32 = 4;
+
 
 // ---------------------------------------------------------------------
 // 1.1 fixed point helpers (lcms2_internal.h)
@@ -148,6 +156,8 @@ fn quick_saturate_word(d: f64) -> u16 {
 fn from_8_to_16(rgb: u8) -> u16 {
     ((rgb as u16) << 8) | rgb as u16
 }
+#[allow(dead_code)]
+
 
 // ---------------------------------------------------------------------
 // 1.2 3x3 matrix (cmsmtrx.c)
@@ -155,8 +165,8 @@ fn from_8_to_16(rgb: u8) -> u16 {
 
 /// `cmsMAT3` — row-major 3x3.  `v[i].n[j]` is row `i`, column `j`.
 #[derive(Debug, Clone, Copy)]
-struct Mat3 {
-    v: [[f64; 3]; 3],
+pub struct Mat3 {
+    pub v: [[f64; 3]; 3],
 }
 
 impl Mat3 {
@@ -275,9 +285,9 @@ impl CmsToneCurve {
 /// `DefaultEvalParametricFn` — the built-in parametric curve evaluator.
 /// `type_` is the ICC parametric type (negative = analytical inverse).
 fn eval_parametric_fn(type_: i32, p: &[f64; 10], r: f64) -> f64 {
-    let mut e;
-    let mut val;
-    let mut disc;
+    let e;
+    let val;
+    let disc;
     match type_ {
         // X = Y ^ Gamma
         1 => {
@@ -500,7 +510,7 @@ fn eval_parametric_fn(type_: i32, p: &[f64; 10], r: f64) -> f64 {
         -109 => {
             val = inverse_sigmoid_factory(p[0], r);
         }
-        default => {
+        _ => {
             // Unsupported parametric curve.  Should never reach here.
             return 0.0;
         }
@@ -835,45 +845,6 @@ fn adapt_matrix_to_d50(r: &mut Mat3, source_white_pt: (f64, f64)) -> bool {
     true
 }
 
-/// `_cmsBuildRGB2XYZtransferMatrix`.
-fn build_rgb2xyz_transfer_matrix(
-    white_pt: (f64, f64),
-    prim: &rustmpeg_util::csp::AVPrimaryCoefficients,
-) -> Option<Mat3> {
-    let (xn, yn) = white_pt;
-    let (xr, yr) = (prim.r.x.q2d(), prim.r.y.q2d());
-    let (xg, yg) = (prim.g.x.q2d(), prim.g.y.q2d());
-    let (xb, yb) = (prim.b.x.q2d(), prim.b.y.q2d());
-
-    // Build Primaries matrix
-    let primaries = Mat3 {
-        v: [
-            [xr, xg, xb],
-            [yr, yg, yb],
-            [1.0 - xr - yr, 1.0 - xg - yg, 1.0 - xb - yb],
-        ],
-    };
-    // Result = Primaries^(-1)
-    let result = primaries.inverse()?;
-    let white_point = [xn / yn, 1.0, (1.0 - xn - yn) / yn];
-    // Across inverse primaries ...
-    let coef = result.eval(white_point);
-    let mut r = Mat3::identity();
-    r.v[0][0] = coef[0] * xr;
-    r.v[0][1] = coef[1] * xg;
-    r.v[0][2] = coef[2] * xb;
-    r.v[1][0] = coef[0] * yr;
-    r.v[1][1] = coef[1] * yg;
-    r.v[1][2] = coef[2] * yb;
-    r.v[2][0] = coef[0] * (1.0 - xr - yr);
-    r.v[2][1] = coef[1] * (1.0 - xg - yg);
-    r.v[2][2] = coef[2] * (1.0 - xb - yb);
-    if !adapt_matrix_to_d50(&mut r, white_pt) {
-        return None;
-    }
-    Some(r)
-}
-
 // ---------------------------------------------------------------------
 // 1.5 ICC signatures, fixed point, profiles, tags (cmsio0.c, cmstypes.c,
 //     cmsvirt.c, cmsplugin.c, cmsnamed.c)
@@ -911,7 +882,6 @@ const SIG_XYZTYPE: u32 = 0x5859_5a20; // 'XYZ '
 /// Rendering intents (lcms2.h).
 const INTENT_PERCEPTUAL: u32 = 0;
 const INTENT_RELATIVE_COLORIMETRIC: u32 = 1;
-const INTENT_SATURATION: u32 = 2;
 const INTENT_ABSOLUTE_COLORIMETRIC: u32 = 3;
 
 /// `_cmsDoubleTo15Fixed16`: `floor(v * 65536.0 + 0.5)`.
@@ -940,25 +910,25 @@ fn fixed8_to_double(v: u16) -> f64 {
 
 /// `cmsCIExyY` (double x, y, Y).
 #[derive(Debug, Clone, Copy)]
-struct XyY {
-    x: f64,
-    y: f64,
-    y_lum: f64,
+pub struct XyY {
+    pub x: f64,
+    pub y: f64,
+    pub y_lum: f64,
 }
 
 /// `cmsCIExyYTRIPLE`.
 #[derive(Debug, Clone, Copy)]
-struct XyYTriple {
-    red: XyY,
-    green: XyY,
-    blue: XyY,
+pub struct XyYTriple {
+    pub red: XyY,
+    pub green: XyY,
+    pub blue: XyY,
 }
 
 /// A multi-localized unicode string (`cmsMLU`).  Each entry is
 /// (language, country, UTF-16 code units).
 #[derive(Debug, Clone)]
-struct Mlu {
-    entries: Vec<(u16, u16, Vec<u16>)>,
+pub struct Mlu {
+    pub entries: Vec<(u16, u16, Vec<u16>)>,
 }
 
 impl Mlu {
@@ -976,7 +946,7 @@ impl Mlu {
 
 /// A parsed ICC tag value.
 #[derive(Debug, Clone)]
-enum TagValue {
+pub enum TagValue {
     Mlu(Mlu),
     Xyz([f64; 3]),
     Curve(CmsToneCurve),
@@ -1013,30 +983,33 @@ pub fn cms_get_header_rendering_intent(p: &CmsProfile) -> u32 {
     p.rendering_intent
 }
 
-/// `cmsSetProfileVersion`.
+/// `cmsSetProfileVersion`: `BaseToBase(floor(Version*100+0.5), 10, 16) << 16`.
 pub fn cms_set_profile_version(p: &mut CmsProfile, v: f64) {
-    // C: Icc->Version = _cmsDoubleTo15Fixed16(Version) << 8?  Actually
-    // cmsSetProfileVersion stores the version as a double and the encoded
-    // form is (major << 24) | (minor << 20) | ...
-    // lcms2: Icc->Version = (cmsUInt32Number) (Version * 1000000.0)?  No:
-    // see cmsio0.c cmsSetProfileVersion.
     p.version = version_to_encoded(v);
 }
 
-/// `cmsSetProfileVersion` encoding: `((major << 24) | (minor << 20) |
-/// (bugfix << 16) | 0x00000000)`?  lcms2 stores the version as a double and
-/// `cmsGetEncodedICCversion` returns the raw encoded field.
+/// `BaseToBase`: render `n` in `in_base`, reinterpret the digit string in
+/// `out_base`.
+fn base_to_base(n: u32, in_base: u32, out_base: u32) -> u32 {
+    let mut digits: Vec<u32> = Vec::new();
+    let mut m = n;
+    if m == 0 {
+        digits.push(0);
+    }
+    while m > 0 {
+        digits.push(m % in_base);
+        m /= in_base;
+    }
+    digits.reverse();
+    let mut result = 0u32;
+    for d in digits {
+        result = result * out_base + d;
+    }
+    result
+}
+
 fn version_to_encoded(v: f64) -> u32 {
-    // lcms2 cmsSetProfileVersion: Icc->Version = (cmsUInt32Number)
-    // (Version * 1000000.0) is NOT it.  The actual code:
-    //   Icc->Version = (cmsUInt32Number) ((Version) * 0x1000000.0);
-    // No — see below; the callers pass 4.4 / 2.1 and the encoded result is
-    // 0x04400000 / 0x02100000.  That is (major << 24) | (minor << 20) |
-    // (bugfix << 16) with the double's fractional part scaled.
-    let major = v.floor() as u32;
-    let frac = (v - major as f64) * 100.0; // 4.4 -> 40
-    let minor = frac.floor() as u32;
-    (major << 24) | (minor << 20)
+    base_to_base((v * 100.0 + 0.5).floor() as u32, 10, 16) << 16
 }
 
 /// `cmsSetHeaderRenderingIntent`.
@@ -1181,8 +1154,8 @@ pub fn cms_create_rgb_profile_thr(
 
     if let Some(wp) = white_point {
         // wtpt is always D50
-        cms_write_tag(p_tags_xyz(D50_XYZ), SIG_WTPT, TagValue::Xyz(D50_XYZ));
-        let wp_xyz = xyy_to_xyz(wp);
+        cms_write_tag(&mut p, SIG_WTPT, TagValue::Xyz(D50_XYZ));
+        let wp_xyz = xyy_to_xyz(wp.x, wp.y, wp.y_lum);
         let chad = adaptation_matrix(wp_xyz, D50_XYZ)?;
         cms_write_tag(&mut p, SIG_CHAD, TagValue::Chad(chad));
     }
@@ -1193,7 +1166,7 @@ pub fn cms_create_rgb_profile_thr(
             y: wp.y,
             y_lum: 1.0,
         };
-        let m = build_rgb2xyz_transfer_matrix((max_white.x, max_white.y), &prim_to_coeffs(prim))?;
+        let m = build_rgb2xyz_transfer_matrix_xyy((max_white.x, max_white.y), prim)?;
         // Colorants are COLUMNS of the matrix; write order is Red, Blue, Green.
         let red = [m.v[0][0], m.v[1][0], m.v[2][0]];
         let green = [m.v[0][1], m.v[1][1], m.v[2][1]];
@@ -1233,7 +1206,7 @@ pub fn cms_create_gray_profile_thr(
     set_text_tags(&mut p, "gray built-in");
 
     if let Some(wp) = white_point {
-        let xyz = xyy_to_xyz(wp);
+        let xyz = xyy_to_xyz(wp.x, wp.y, wp.y_lum);
         cms_write_tag(&mut p, SIG_WTPT, TagValue::Xyz(xyz));
     }
     if let Some(tf) = transfer_function {
@@ -1272,27 +1245,41 @@ fn d50_xyy() -> XyY {
 
 const D50_XYZ: [f64; 3] = [CMS_D50_X, CMS_D50_Y, CMS_D50_Z];
 
-fn p_tags_xyz(_: [f64; 3]) -> CmsProfile {
-    unreachable!()
-}
+/// `_cmsBuildRGB2XYZtransferMatrix` over double chromaticities (the profile
+/// creators take `cmsCIExyYTRIPLE`, i.e. doubles — no rational round-trip).
+fn build_rgb2xyz_transfer_matrix_xyy(
+    white_pt: (f64, f64),
+    prim: &XyYTriple,
+) -> Option<Mat3> {
+    let (xn, yn) = white_pt;
+    let (xr, yr) = (prim.red.x, prim.red.y);
+    let (xg, yg) = (prim.green.x, prim.green.y);
+    let (xb, yb) = (prim.blue.x, prim.blue.y);
 
-fn prim_to_coeffs(p: &XyYTriple) -> rustmpeg_util::csp::AVPrimaryCoefficients {
-    use rustmpeg_util::rational::AVRational;
-    let q = |v: f64| AVRational::make_q(double_to_15fixed16(v), 65536);
-    rustmpeg_util::csp::AVPrimaryCoefficients {
-        r: rustmpeg_util::csp::AVCIExy {
-            x: q(p.red.x),
-            y: q(p.red.y),
-        },
-        g: rustmpeg_util::csp::AVCIExy {
-            x: q(p.green.x),
-            y: q(p.green.y),
-        },
-        b: rustmpeg_util::csp::AVCIExy {
-            x: q(p.blue.x),
-            y: q(p.blue.y),
-        },
+    let primaries = Mat3 {
+        v: [
+            [xr, xg, xb],
+            [yr, yg, yb],
+            [1.0 - xr - yr, 1.0 - xg - yg, 1.0 - xb - yb],
+        ],
+    };
+    let result = primaries.inverse()?;
+    let white_point = [xn / yn, 1.0, (1.0 - xn - yn) / yn];
+    let coef = result.eval(white_point);
+    let mut r = Mat3::identity();
+    r.v[0][0] = coef[0] * xr;
+    r.v[0][1] = coef[1] * xg;
+    r.v[0][2] = coef[2] * xb;
+    r.v[1][0] = coef[0] * yr;
+    r.v[1][1] = coef[1] * yg;
+    r.v[1][2] = coef[2] * yb;
+    r.v[2][0] = coef[0] * (1.0 - xr - yr);
+    r.v[2][1] = coef[1] * (1.0 - xg - yg);
+    r.v[2][2] = coef[2] * (1.0 - xb - yb);
+    if !adapt_matrix_to_d50(&mut r, white_pt) {
+        return None;
     }
+    Some(r)
 }
 
 /// `cmsxyY2XYZ`.
@@ -1357,11 +1344,9 @@ fn serialize_xyz(out: &mut Vec<u8>, xyz: [f64; 3]) {
 
 /// `DecideCurveType`: v4 + single segment + 0 < type <= 5 → 'para', else 'curv'.
 fn decide_curve_type(version: u32, curve: &CmsToneCurve) -> u32 {
-    let v = version as f64 / 1_000_000.0; // not used; see below
-    let _ = v;
-    // ICC version comparison: lcms2 uses cmsGetProfileVersion() (double).
-    // version >= 4.0
-    let major = (version >> 24) as u32;
+    // lcms2 compares cmsGetProfileVersion() (double) against 4.0; the encoded
+    // major byte is version >> 24.
+    let major = version >> 24;
     if major < 4 {
         return SIG_CURV;
     }
@@ -1448,27 +1433,15 @@ impl CmsProfile {
     #[must_use]
     pub fn save_to_mem(&self) -> Option<Vec<u8>> {
         let n = self.tags.len();
-        let mut data_offset = 128u32 + 4 + 12 * n as u32;
+        let data_offset = 128u32 + 4 + 12 * n as u32;
         let mut tag_data: Vec<u8> = Vec::new();
         let mut directory: Vec<(u32, u32, u32)> = Vec::new();
 
         for (sig, value) in &self.tags {
-            // Linked tags share the target's offset/size.
+            // Linked tags share the target's offset/size (SetLinks resolves
+            // one level; the FFmpeg wrapper only uses direct links).
             if let Some((_, target)) = self.links.iter().find(|(s, _)| s == sig) {
-                let (_, off, size) = *directory
-                    .iter()
-                    .find(|(s, _, _)| s == target)
-                    .or_else(|| {
-                        // target may itself be linked; follow
-                        let mut t = *target;
-                        for _ in 0..n {
-                            if let Some((_, o, sz)) = directory.iter().find(|(s, _, _)| s == &t) {
-                                return Some((&t, *o, *sz));
-                            }
-                            t = *self.links.iter().find(|(s, _)| s == &t)?.1;
-                        }
-                        None
-                    })?;
+                let (_, off, size) = *directory.iter().find(|(s, _, _)| s == target)?;
                 directory.push((*sig, off, size));
                 continue;
             }
@@ -1716,4 +1689,1024 @@ fn parse_tag_value(raw: &[u8]) -> Option<TagValue> {
         }
         _ => Some(TagValue::Raw(raw.to_vec())),
     }
+}
+
+// ---------------------------------------------------------------------
+// 1.6 float transform pipeline (cmslut.c, cmsxform.c, cmscnvrt.c,
+//     cmsopt.c, cmspack.c, cmsio1.c)
+// ---------------------------------------------------------------------
+
+/// `MAX_STAGE_CHANNELS`.
+const MAX_STAGE_CHANNELS: usize = 128;
+
+/// A matrix stage (`cmsStageAllocMatrix`): `rows` x `cols`, row-major.
+#[derive(Debug, Clone)]
+struct MatrixStage {
+    rows: usize,
+    cols: usize,
+    data: Vec<f64>,
+    offset: Option<Vec<f64>>,
+}
+
+impl MatrixStage {
+    fn new(rows: usize, cols: usize, data: Vec<f64>, offset: Option<Vec<f64>>) -> Self {
+        Self {
+            rows,
+            cols,
+            data,
+            offset,
+        }
+    }
+    /// A 3x3 stage from a `Mat3` (row-major).
+    fn from_mat3(m: &Mat3) -> Self {
+        let mut data = Vec::with_capacity(9);
+        for i in 0..3 {
+            for j in 0..3 {
+                data.push(m.v[i][j]);
+            }
+        }
+        Self::new(3, 3, data, None)
+    }
+    fn to_mat3(&self) -> Option<Mat3> {
+        if self.rows != 3 || self.cols != 3 || self.offset.is_some() {
+            return None;
+        }
+        let mut m = Mat3::identity();
+        for i in 0..3 {
+            for j in 0..3 {
+                m.v[i][j] = self.data[i * 3 + j];
+            }
+        }
+        Some(m)
+    }
+}
+
+/// A pipeline stage: tone curves or a matrix (+ optional offset).  `identity`
+/// mirrors `cmsStage.Implements == cmsSigIdentityElemType` (used by
+/// `PreOptimize`'s `_Remove1Op`).
+#[derive(Debug, Clone)]
+enum Stage {
+    Curves {
+        curves: Vec<CmsToneCurve>,
+        identity: bool,
+    },
+    Matrix(MatrixStage),
+}
+
+impl Stage {
+    fn input_channels(&self) -> usize {
+        match self {
+            Stage::Curves { curves, .. } => curves.len(),
+            Stage::Matrix(m) => m.cols,
+        }
+    }
+    fn output_channels(&self) -> usize {
+        match self {
+            Stage::Curves { curves, .. } => curves.len(),
+            Stage::Matrix(m) => m.rows,
+        }
+    }
+    fn is_identity(&self) -> bool {
+        matches!(self, Stage::Curves { identity: true, .. })
+    }
+    /// `EvaluateCurves` / `EvaluateMatrix` (float32 in/out, double accumulate).
+    fn eval(&self, inp: &[f32], out: &mut [f32]) {
+        match self {
+            Stage::Curves { curves, .. } => {
+                for (i, c) in curves.iter().enumerate() {
+                    out[i] = cms_eval_tone_curve_float(c, inp[i]);
+                }
+            }
+            Stage::Matrix(m) => {
+                for i in 0..m.rows {
+                    let mut tmp = 0.0f64;
+                    for j in 0..m.cols {
+                        tmp += inp[j] as f64 * m.data[i * m.cols + j];
+                    }
+                    if let Some(o) = &m.offset {
+                        tmp += o[i];
+                    }
+                    out[i] = tmp as f32;
+                }
+            }
+        }
+    }
+}
+
+/// `cmsPipeline` — a sequence of stages evaluated in float32.
+#[derive(Debug, Clone)]
+struct Pipeline {
+    stages: Vec<Stage>,
+}
+
+impl Pipeline {
+    fn input_channels(&self) -> usize {
+        self.stages.first().map(|s| s.input_channels()).unwrap_or(0)
+    }
+    fn output_channels(&self) -> usize {
+        self.stages.last().map(|s| s.output_channels()).unwrap_or(0)
+    }
+
+    /// `_LUTevalFloat`: ping-pong float32 buffers across the stages.
+    fn eval_float(&self, inp: &[f32], out: &mut [f32]) {
+        let mut storage = [[0.0f32; MAX_STAGE_CHANNELS]; 2];
+        let mut phase = 0usize;
+        let n_in = self.input_channels();
+        storage[0][..n_in].copy_from_slice(&inp[..n_in]);
+        for stage in &self.stages {
+            let next = phase ^ 1;
+            let (lo, hi) = storage.split_at_mut(1);
+            let (cur, nxt) = if phase == 0 {
+                (&lo[0], &mut hi[0])
+            } else {
+                (&hi[0], &mut lo[0])
+            };
+            stage.eval(cur, nxt);
+            phase = next;
+        }
+        let n_out = self.output_channels();
+        out[..n_out].copy_from_slice(&storage[phase][..n_out]);
+    }
+}
+
+/// `CloseEnoughFloat` (cmsopt.c): `fabs(b - a) < 1e-5`.
+fn close_enough_float(a: f64, b: f64) -> bool {
+    (b - a).abs() < 0.00001
+}
+
+/// `isFloatMatrixIdentity` (cmsopt.c).
+fn is_float_matrix_identity(m: &Mat3) -> bool {
+    let ident = Mat3::identity();
+    for i in 0..3 {
+        for j in 0..3 {
+            if !close_enough_float(m.v[i][j], ident.v[i][j]) {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+/// `PreOptimize` (cmsopt.c): remove identity stages and merge adjacent 3x3
+/// matrices.  Runs even when `cmsFLAGS_NOOPTIMIZE` is set.
+fn pre_optimize(stages: &mut Vec<Stage>) {
+    loop {
+        let mut changed = false;
+
+        // _Remove1Op(cmsSigIdentityElemType)
+        let before = stages.len();
+        stages.retain(|s| !s.is_identity());
+        changed |= stages.len() != before;
+
+        // _MultiplyMatrix: merge adjacent 3x3 matrices (res = m2 * m1).
+        let mut i = 0usize;
+        while i + 1 < stages.len() {
+            let merge = matches!(&stages[i], Stage::Matrix(m1) if m1.rows == 3 && m1.cols == 3 && m1.offset.is_none())
+                && matches!(&stages[i + 1], Stage::Matrix(m2) if m2.rows == 3 && m2.cols == 3 && m2.offset.is_none());
+            if merge {
+                let m1 = match &stages[i] {
+                    Stage::Matrix(m) => m.to_mat3().unwrap(),
+                    _ => unreachable!(),
+                };
+                let m2 = match &stages[i + 1] {
+                    Stage::Matrix(m) => m.to_mat3().unwrap(),
+                    _ => unreachable!(),
+                };
+                let res = Mat3::per(&m2, &m1);
+                stages.remove(i + 1);
+                if is_float_matrix_identity(&res) {
+                    stages.remove(i);
+                } else {
+                    stages[i] = Stage::Matrix(MatrixStage::from_mat3(&res));
+                }
+                changed = true;
+                i = 0;
+            } else {
+                i += 1;
+            }
+        }
+
+        if !changed {
+            break;
+        }
+    }
+}
+
+/// `_cmsReadInputLUT` for an RGB matrix-shaper profile.
+fn read_input_lut_rgb(p: &CmsProfile) -> Option<Pipeline> {
+    // ReadICCMatrixRGB2XYZ: columns of the colorant matrix.
+    let red = match cms_read_tag(p, SIG_RXYZ)? {
+        TagValue::Xyz(x) => x,
+        _ => return None,
+    };
+    let green = match cms_read_tag(p, SIG_GXYZ)? {
+        TagValue::Xyz(x) => x,
+        _ => return None,
+    };
+    let blue = match cms_read_tag(p, SIG_BXYZ)? {
+        TagValue::Xyz(x) => x,
+        _ => return None,
+    };
+    let mut mat = Mat3::identity();
+    mat.v[0] = [red[0], green[0], blue[0]];
+    mat.v[1] = [red[1], green[1], blue[1]];
+    mat.v[2] = [red[2], green[2], blue[2]];
+    // XYZ PCS is 1.15 encoded; scale by InpAdj.
+    for i in 0..3 {
+        for j in 0..3 {
+            mat.v[i][j] *= INP_ADJ;
+        }
+    }
+    let rtrc = match cms_read_tag(p, SIG_RTRC)? {
+        TagValue::Curve(c) => c,
+        _ => return None,
+    };
+    let gtrc = match cms_read_tag(p, SIG_GTRC)? {
+        TagValue::Curve(c) => c,
+        _ => return None,
+    };
+    let btrc = match cms_read_tag(p, SIG_BTRC)? {
+        TagValue::Curve(c) => c,
+        _ => return None,
+    };
+    Some(Pipeline {
+        stages: vec![
+            Stage::Curves {
+                curves: vec![rtrc, gtrc, btrc],
+                identity: false,
+            },
+            Stage::Matrix(MatrixStage::from_mat3(&mat)),
+        ],
+    })
+}
+
+/// `_cmsReadOutputLUT` for a gray profile (`BuildGrayOutputPipeline`).
+fn read_output_lut_gray(p: &CmsProfile) -> Option<Pipeline> {
+    let ktrc = match cms_read_tag(p, SIG_KTRC)? {
+        TagValue::Curve(c) => c,
+        _ => return None,
+    };
+    let rev = cms_reverse_tone_curve(&ktrc)?;
+    // PickYMatrix = { 0, OutpAdj * cmsD50Y, 0 } — a 1x3 matrix.
+    let m = MatrixStage::new(1, 3, vec![0.0, OUTP_ADJ * CMS_D50_Y, 0.0], None);
+    Some(Pipeline {
+        stages: vec![
+            Stage::Matrix(m),
+            Stage::Curves {
+                curves: vec![rev],
+                identity: false,
+            },
+        ],
+    })
+}
+
+/// `_cmsReadDevicelinkLUT` for the built-in XYZ abstract identity profile.
+fn read_devicelink_lut_xyz(_p: &CmsProfile) -> Option<Pipeline> {
+    let ident = cms_build_gamma(1.0)?;
+    Some(Pipeline {
+        stages: vec![Stage::Curves {
+            curves: vec![ident.clone(), ident.clone(), ident],
+            identity: true,
+        }],
+    })
+}
+
+/// `_cmsReadMediaWhitePoint`.
+fn read_media_white_point(p: &CmsProfile) -> [f64; 3] {
+    match cms_read_tag(p, SIG_WTPT) {
+        Some(TagValue::Xyz(x)) => {
+            // V2 display profiles should give D50
+            if p.version < 0x0400_0000 && p.device_class == SIG_MNTR {
+                D50_XYZ
+            } else {
+                x
+            }
+        }
+        _ => D50_XYZ,
+    }
+}
+
+/// `_cmsReadCHAD`.
+fn read_chad(p: &CmsProfile) -> Mat3 {
+    if let Some(TagValue::Chad(m)) = cms_read_tag(p, SIG_CHAD) {
+        return m;
+    }
+    // No CHAD: identity; V2 display profiles adapt from the white point.
+    if p.version < 0x0400_0000 && p.device_class == SIG_MNTR {
+        let white = read_media_white_point(p);
+        if let Some(m) = adaptation_matrix(white, D50_XYZ) {
+            return m;
+        }
+    }
+    Mat3::identity()
+}
+
+/// `ComputeAbsoluteIntent`.
+fn compute_absolute_intent(
+    adaptation: f64,
+    wp_in: [f64; 3],
+    chad_in: &Mat3,
+    wp_out: [f64; 3],
+    chad_out: &Mat3,
+) -> Option<Mat3> {
+    if adaptation == 1.0 {
+        let mut m = Mat3::identity();
+        m.v[0][0] = wp_in[0] / wp_out[0];
+        m.v[1][1] = wp_in[1] / wp_out[1];
+        m.v[2][2] = wp_in[2] / wp_out[2];
+        return Some(m);
+    }
+    let mut scale = Mat3::identity();
+    scale.v[0][0] = wp_in[0] / wp_out[0];
+    scale.v[1][1] = wp_in[1] / wp_out[1];
+    scale.v[2][2] = wp_in[2] / wp_out[2];
+    if adaptation == 0.0 {
+        // m2 = CHAD_out * Scale; m = m2 * inverse(CHAD_in)
+        let m2 = Mat3::per(chad_out, &scale);
+        let chad_in_inv = chad_in.inverse()?;
+        return Some(Mat3::per(&m2, &chad_in_inv));
+    }
+    // 0 < adaptation < 1
+    let chad_in_inv = chad_in.inverse()?;
+    let m3 = Mat3::per(&chad_in_inv, &scale);
+    let temp_src = chad2temp(chad_in)?;
+    let temp_dest = chad2temp(chad_out)?;
+    if scale_is_identity(&scale) && (temp_src - temp_dest).abs() < 0.01 {
+        return Some(Mat3::identity());
+    }
+    let temp = (1.0 - adaptation) * temp_dest + adaptation * temp_src;
+    let mixed = temp2chad(temp);
+    Some(Mat3::per(&m3, &mixed))
+}
+
+fn scale_is_identity(s: &Mat3) -> bool {
+    s.v[0][0] == 1.0
+        && s.v[1][1] == 1.0
+        && s.v[2][2] == 1.0
+        && s.v[0][1] == 0.0
+        && s.v[0][2] == 0.0
+        && s.v[1][0] == 0.0
+        && s.v[1][2] == 0.0
+        && s.v[2][0] == 0.0
+        && s.v[2][1] == 0.0
+}
+
+/// `CHAD2Temp` (cmswtpnt.c): correlated temperature of a Bradford CHAD.
+fn chad2temp(chad: &Mat3) -> Option<f64> {
+    // The Bradford CHAD maps D50 -> the illuminant.  Recover the white point
+    // by applying it to D50 and converting xyY -> CCT via Robertson's method.
+    let d50 = D50_XYZ;
+    let wp = chad.eval(d50);
+    let (x, y) = cms_xyz2xyy(wp);
+    temp_from_white_point(x, y)
+}
+
+/// `Temp2CHAD` (cmswtpnt.c): Bradford CHAD for a correlated temperature.
+fn temp2chad(temp: f64) -> Mat3 {
+    // Invert the CCT -> white point -> Bradford(D50 -> WP) chain.
+    let (x, y) = white_point_from_temp(temp);
+    let wp = cms_xyy2xyz(x, y, 1.0);
+    adaptation_matrix(D50_XYZ, wp).unwrap_or_else(Mat3::identity)
+}
+
+/// `cmsWhitePointFromTemp` (Robertson / McCamy approximation used by lcms2).
+fn white_point_from_temp(temp_k: f64) -> (f64, f64) {
+    let t = temp_k;
+    let t2 = t * t;
+    let t3 = t2 * t;
+    let x = if (4000.0..=7000.0).contains(&t) {
+        -4.6070 * (1e9 / t3) + 2.9678 * (1e6 / t2) + 0.09911 * (1e3 / t) + 0.244063
+    } else if (7000.0..=25000.0).contains(&t) {
+        -2.0064 * (1e9 / t3) + 1.9018 * (1e6 / t2) + 0.24748 * (1e3 / t) + 0.237040
+    } else {
+        0.3127
+    };
+    let y = if (4000.0..=7000.0).contains(&t) || (7000.0..=25000.0).contains(&t) {
+        -3.000 * (x * x) + 2.870 * x - 0.275
+    } else {
+        0.3290
+    };
+    (x, y)
+}
+
+/// `cmsTempFromWhitePoint` (Robertson's method, isotempdata table).
+fn temp_from_white_point(xs: f64, ys: f64) -> Option<f64> {
+    const ISOTEMPDATA: [(f64, f64, f64, f64); 31] = [
+        (0.0, 0.18006, 0.26352, -0.24341),
+        (10.0, 0.18066, 0.26589, -0.25479),
+        (20.0, 0.18133, 0.26846, -0.26876),
+        (30.0, 0.18208, 0.27119, -0.28539),
+        (40.0, 0.18293, 0.27407, -0.30470),
+        (50.0, 0.18388, 0.27709, -0.32675),
+        (60.0, 0.18494, 0.28021, -0.35156),
+        (70.0, 0.18611, 0.28342, -0.37915),
+        (80.0, 0.18740, 0.28668, -0.40955),
+        (90.0, 0.18880, 0.28997, -0.44278),
+        (100.0, 0.19032, 0.29326, -0.47888),
+        (125.0, 0.19462, 0.30141, -0.58204),
+        (150.0, 0.19962, 0.30921, -0.70471),
+        (175.0, 0.20525, 0.31647, -0.84901),
+        (200.0, 0.21142, 0.32312, -1.0182),
+        (225.0, 0.21807, 0.32909, -1.2168),
+        (250.0, 0.22511, 0.33439, -1.4512),
+        (275.0, 0.23247, 0.33904, -1.7298),
+        (300.0, 0.24010, 0.34308, -2.0637),
+        (325.0, 0.24702, 0.34655, -2.4681),
+        (350.0, 0.25591, 0.34951, -2.9641),
+        (375.0, 0.26400, 0.35200, -3.5814),
+        (400.0, 0.27218, 0.35407, -4.3633),
+        (425.0, 0.28039, 0.35577, -5.3762),
+        (450.0, 0.28863, 0.35714, -6.7262),
+        (475.0, 0.29685, 0.35823, -8.5955),
+        (500.0, 0.30505, 0.35907, -11.324),
+        (525.0, 0.31320, 0.35968, -15.628),
+        (550.0, 0.32129, 0.36011, -23.325),
+        (575.0, 0.32931, 0.36038, -40.770),
+        (600.0, 0.33724, 0.36051, -116.45),
+    ];
+    let us = (2.0 * xs) / (-xs + 6.0 * ys + 1.5);
+    let vs = (3.0 * ys) / (-xs + 6.0 * ys + 1.5);
+    let mut di = 0.0f64;
+    let mut mi = 0.0f64;
+    for (mj, uj, vj, tj) in ISOTEMPDATA {
+        let dj = ((vs - vj) - tj * (us - uj)) / (1.0 + tj * tj).sqrt();
+        if mi != 0.0 && di / dj < 0.0 {
+            return Some(1_000_000.0 / (mi + (di / (di - dj)) * (mj - mi)));
+        }
+        di = dj;
+        mi = mj;
+    }
+    None
+}
+
+/// `ComputeConversion` + `AddConversion` (cmscnvrt.c).
+fn compute_conversion(
+    input: &CmsProfile,
+    output: &CmsProfile,
+    intent: u32,
+    adaptation: f64,
+) -> Option<(Mat3, [f64; 3])> {
+    let mut m = Mat3::identity();
+    let mut off = [0.0f64; 3];
+    if intent == INTENT_ABSOLUTE_COLORIMETRIC {
+        let wp_in = read_media_white_point(input);
+        let chad_in = read_chad(input);
+        let wp_out = read_media_white_point(output);
+        let chad_out = read_chad(output);
+        m = compute_absolute_intent(adaptation, wp_in, &chad_in, wp_out, &chad_out)?;
+    }
+    // BPC is never set by the FFmpeg wrapper.
+    for k in 0..3 {
+        off[k] /= MAX_ENCODEABLE_XYZ;
+    }
+    Some((m, off))
+}
+
+/// `AddConversion`: insert the conversion matrix stage when not empty.
+fn add_conversion(
+    stages: &mut Vec<Stage>,
+    in_pcs: u32,
+    out_pcs: u32,
+    m: &Mat3,
+    off: &[f64; 3],
+) -> Option<()> {
+    if in_pcs == SIG_XYZ && out_pcs == SIG_XYZ {
+        if !is_empty_layer(m, off) {
+            let mut data = Vec::with_capacity(9);
+            for i in 0..3 {
+                for j in 0..3 {
+                    data.push(m.v[i][j]);
+                }
+            }
+            stages.push(Stage::Matrix(MatrixStage::new(
+                3,
+                3,
+                data,
+                Some(off.to_vec()),
+            )));
+        }
+        return Some(());
+    }
+    if in_pcs == SIG_XYZ && out_pcs == SIG_GRAY {
+        // XYZ -> non-PCS: only same-space allowed; gray is handled by the
+        // output LUT itself, so no conversion stage.
+        return Some(());
+    }
+    if in_pcs == out_pcs {
+        return Some(());
+    }
+    None
+}
+
+/// `IsEmptyLayer`.
+fn is_empty_layer(m: &Mat3, off: &[f64; 3]) -> bool {
+    let ident = Mat3::identity();
+    let mut diff = 0.0f64;
+    for i in 0..3 {
+        for j in 0..3 {
+            diff += (m.v[i][j] - ident.v[i][j]).abs();
+        }
+    }
+    for i in 0..3 {
+        diff += off[i].abs();
+    }
+    diff < 0.002
+}
+
+/// `cmsHTRANSFORM` — a float transform over a pipeline.
+#[derive(Debug, Clone)]
+pub struct CmsTransform {
+    pipeline: Pipeline,
+    #[allow(dead_code)]
+    input_format: u32,
+    output_format: u32,
+}
+
+/// `cmsSetAdaptationStateTHR` — the context adaptation state (default 1.0).
+#[derive(Debug, Clone, Copy)]
+pub struct CmsAdaptationState {
+    pub value: f64,
+}
+
+impl CmsContext {
+    /// `cmsSetAdaptationStateTHR`: set (if `d >= 0`) and return the previous.
+    pub fn set_adaptation_state(&mut self, d: f64) -> f64 {
+        let prev = self.adaptation_state;
+        if d >= 0.0 {
+            self.adaptation_state = d;
+        }
+        prev
+    }
+}
+
+/// `cmsCreateTransformTHR` for the 2-profile RGB→XYZ / RGB→GRAY float case.
+pub fn cms_create_transform_thr(
+    ctx: &CmsContext,
+    input: &CmsProfile,
+    input_format: u32,
+    output: &CmsProfile,
+    output_format: u32,
+    intent: u32,
+    _dw_flags: u32,
+) -> Option<CmsTransform> {
+    let _ = ctx;
+    // GetXFormColorSpaces / IsProperColorSpace: the wrapper only ever uses
+    // RGB_8 in and XYZ_DBL / GRAY_DBL out, which always validate.
+    let mut stages: Vec<Stage> = Vec::new();
+
+    // i = 0: first profile is input (not a devicelink).
+    let input_lut = read_input_lut_rgb(input)?;
+    stages.extend(input_lut.stages);
+    let current = input.pcs;
+
+    // i = 1: output profile.
+    let out_is_devicelink = output.device_class == SIG_ABST || output.device_class == 0x6c69_6e6b;
+    if out_is_devicelink {
+        let lut = read_devicelink_lut_xyz(output)?;
+        let (m, off) = if output.device_class == SIG_ABST {
+            compute_conversion(input, output, intent, ctx.adaptation_state)?
+        } else {
+            (Mat3::identity(), [0.0; 3])
+        };
+        add_conversion(&mut stages, current, output.color_space, &m, &off)?;
+        stages.extend(lut.stages);
+    } else {
+        let lut = read_output_lut_gray(output)?;
+        let (m, off) = compute_conversion(input, output, intent, ctx.adaptation_state)?;
+        add_conversion(&mut stages, current, output.color_space, &m, &off)?;
+        stages.extend(lut.stages);
+    }
+
+    // _cmsOptimizePipeline runs PreOptimize even with cmsFLAGS_NOOPTIMIZE:
+    // identity stages are dropped and adjacent 3x3 matrices are merged.
+    pre_optimize(&mut stages);
+
+    Some(CmsTransform {
+        pipeline: Pipeline { stages },
+        input_format,
+        output_format,
+    })
+}
+
+/// `cmsDoTransform` (float output path).  `input` is RGB_8, `output` is
+/// XYZ_DBL (3 doubles) or GRAY_DBL (1 double).
+pub fn cms_do_transform(t: &CmsTransform, input: &[u8], output: &mut [u8], count: usize) {
+    let mut f_in = [0.0f32; MAX_STAGE_CHANNELS];
+    let mut f_out = [0.0f32; MAX_STAGE_CHANNELS];
+    for pixel in 0..count {
+        // FromInputFloat: TYPE_RGB_8 -> v / 255.0F
+        for i in 0..3 {
+            f_in[i] = input[pixel * 3 + i] as f32 / 255.0f32;
+        }
+        t.pipeline.eval_float(&f_in, &mut f_out);
+        if t.output_format == TYPE_XYZ_DBL {
+            // PackXYZDoubleFromFloat: wOut * MAX_ENCODEABLE_XYZ
+            let o = pixel * 24;
+            output[o..o + 8].copy_from_slice(&((f_out[0] as f64) * MAX_ENCODEABLE_XYZ).to_le_bytes());
+            output[o + 8..o + 16]
+                .copy_from_slice(&((f_out[1] as f64) * MAX_ENCODEABLE_XYZ).to_le_bytes());
+            output[o + 16..o + 24]
+                .copy_from_slice(&((f_out[2] as f64) * MAX_ENCODEABLE_XYZ).to_le_bytes());
+        } else {
+            // PackDoublesFromFloat: wOut * 1.0
+            let o = pixel * 8;
+            output[o..o + 8].copy_from_slice(&((f_out[0] as f64) * 1.0).to_le_bytes());
+        }
+    }
+}
+
+/// `TYPE_RGB_8`, `TYPE_XYZ_DBL`, `TYPE_GRAY_DBL` (lcms2.h).
+pub const TYPE_RGB_8: u32 = (4 << 16) | (3 << 3) | 1; // COLORSPACE_SH(PT_RGB)|CHANNELS_SH(3)|BYTES_SH(1)
+pub const TYPE_XYZ_DBL: u32 = (1 << 22) | (9 << 16) | (3 << 3); // FLOAT|PT_XYZ|3ch|0bytes
+pub const TYPE_GRAY_DBL: u32 = (1 << 22) | (3 << 16) | (1 << 3); // FLOAT|PT_GRAY|1ch|0bytes
+
+// ---------------------------------------------------------------------
+// SECTION 2 — FFmpeg wrapper (literal port of fflcms2.c)
+// ---------------------------------------------------------------------
+
+/// `FFIccContext` (fflcms2.h).
+#[derive(Debug)]
+pub struct FFIccContext {
+    /// `void *avctx` — opaque handle to the caller's AVCodecContext, used
+    /// only as the `av_log` object.  Stored verbatim.
+    pub avctx: Option<*mut core::ffi::c_void>,
+    /// `cmsContext ctx`.
+    pub ctx: CmsContext,
+    /// `cmsToneCurve *curves[AVCOL_TRC_NB]` — tone curve cache.
+    pub curves: [Option<Box<CmsToneCurve>>; AVCOL_TRC_NB as usize],
+}
+
+impl Default for FFIccContext {
+    fn default() -> Self {
+        Self {
+            avctx: None,
+            ctx: CmsContext::new(),
+            curves: std::array::from_fn(|_| None),
+        }
+    }
+}
+
+/// `log_cb`: lcms2 error handler → `av_log(s->avctx, AV_LOG_ERROR, ...)`.
+fn log_cb(error: u32, msg: &str) {
+    // The C code forwards to av_log with the context's avctx.  Safe Rust
+    // cannot dereference the opaque avctx, so log with no object (the
+    // message text is unchanged; see the module-level documented limits).
+    av_log(None, AV_LOG_ERROR, &format!("lcms2: [{error}] {msg}\n"));
+}
+
+/// `ff_icc_context_init`.
+pub fn ff_icc_context_init(s: &mut FFIccContext, avctx: Option<*mut core::ffi::c_void>) -> i32 {
+    *s = FFIccContext {
+        avctx,
+        ctx: CmsContext::new(),
+        curves: std::array::from_fn(|_| None),
+    };
+    // cmsCreateContext(NULL, s) + cmsSetLogErrorHandlerTHR(s->ctx, log_cb)
+    s.ctx.log_cb = Some(log_cb);
+    0
+}
+
+/// `ff_icc_context_uninit`.
+pub fn ff_icc_context_uninit(s: &mut FFIccContext) {
+    // for (i) cmsFreeToneCurve(s->curves[i]); cmsDeleteContext(s->ctx); memset(s,0)
+    for c in s.curves.iter_mut() {
+        *c = None;
+    }
+    *s = FFIccContext::default();
+}
+
+/// `get_curve` (static).  Returns the cached or freshly built tone curve.
+fn get_curve(s: &mut FFIccContext, trc: i32) -> Result<Option<&CmsToneCurve>, i32> {
+    if (trc as u32) < AVCOL_TRC_NB as u32 && s.curves[trc as usize].is_some() {
+        return Ok(s.curves[trc as usize].as_deref());
+    }
+    let curve = match trc {
+        AVCOL_TRC_LINEAR => cms_build_gamma(1.0),
+        AVCOL_TRC_GAMMA22 => cms_build_gamma(2.2),
+        AVCOL_TRC_GAMMA28 => cms_build_gamma(2.8),
+        AVCOL_TRC_BT709 | AVCOL_TRC_SMPTE170M | AVCOL_TRC_BT2020_10 | AVCOL_TRC_BT2020_12 => {
+            cms_build_parametric_tone_curve(
+                4,
+                &[
+                    1.0 / 0.45,
+                    1.0 / 1.099296826809442,
+                    1.0 - 1.0 / 1.099296826809442,
+                    1.0 / 4.5,
+                    4.5 * 0.018053968510807,
+                ],
+            )
+        }
+        AVCOL_TRC_SMPTE240M => cms_build_parametric_tone_curve(
+            4,
+            &[
+                1.0 / 0.45,
+                1.0 / 1.1115,
+                1.0 - 1.0 / 1.1115,
+                1.0 / 4.0,
+                4.0 * 0.0228,
+            ],
+        ),
+        AVCOL_TRC_LOG => cms_build_parametric_tone_curve(8, &[1.0, 10.0, 2.0, -1.0, 0.0]),
+        AVCOL_TRC_LOG_SQRT => cms_build_parametric_tone_curve(8, &[1.0, 10.0, 2.5, -1.0, 0.0]),
+        AVCOL_TRC_IEC61966_2_1 => cms_build_parametric_tone_curve(
+            4,
+            &[
+                2.4,
+                1.0 / 1.055,
+                1.0 - 1.0 / 1.055,
+                1.0 / 12.92,
+                12.92 * 0.0031308,
+            ],
+        ),
+        AVCOL_TRC_SMPTE428 => cms_build_parametric_tone_curve(
+            2,
+            &[2.6, (52.37 / 48.0f64).powf(1.0 / 2.6), 0.0],
+        ),
+        // Can't be represented using the existing parametric tone curves.
+        AVCOL_TRC_IEC61966_2_4
+        | AVCOL_TRC_BT1361_ECG
+        | AVCOL_TRC_SMPTE2084
+        | AVCOL_TRC_ARIB_STD_B67
+        | AVCOL_TRC_V_LOG => return Err(AVERROR_PATCHWELCOME),
+        _ => return Err(AVERROR_INVALIDDATA),
+    };
+    if curve.is_none() {
+        return Err(averror(12)); // ENOMEM
+    }
+    s.curves[trc as usize] = curve.map(Box::new);
+    Ok(s.curves[trc as usize].as_deref())
+}
+
+/// `ff_icc_profile_generate`.
+pub fn ff_icc_profile_generate(
+    s: &mut FFIccContext,
+    color_prim: i32,
+    color_trc: i32,
+    out_profile: &mut Option<CmsProfile>,
+) -> i32 {
+    let prim = match av_csp_primaries_desc_from_id(color_prim) {
+        Some(p) => p,
+        None => return AVERROR_INVALIDDATA,
+    };
+    let tonecurve = match get_curve(s, color_trc) {
+        Ok(c) => c,
+        Err(e) => return e,
+    };
+    let tonecurve = match tonecurve {
+        Some(c) => c,
+        None => return averror(12),
+    };
+    // Build the double chromaticities exactly as the C code does:
+    // av_q2d(prim->wp.x), av_q2d(prim->wp.y), 1.0, etc.
+    let wp = XyY {
+        x: prim.wp.x.q2d(),
+        y: prim.wp.y.q2d(),
+        y_lum: 1.0,
+    };
+    let primaries = XyYTriple {
+        red: XyY {
+            x: prim.prim.r.x.q2d(),
+            y: prim.prim.r.y.q2d(),
+            y_lum: 1.0,
+        },
+        green: XyY {
+            x: prim.prim.g.x.q2d(),
+            y: prim.prim.g.y.q2d(),
+            y_lum: 1.0,
+        },
+        blue: XyY {
+            x: prim.prim.b.x.q2d(),
+            y: prim.prim.b.y.q2d(),
+            y_lum: 1.0,
+        },
+    };
+    let tf = [tonecurve.clone(), tonecurve.clone(), tonecurve.clone()];
+    match cms_create_rgb_profile_thr(Some(wp), Some(&primaries), Some(tf)) {
+        Some(p) => {
+            *out_profile = Some(p);
+            0
+        }
+        None => averror(12),
+    }
+}
+
+/// `ff_icc_profile_attach`.
+pub fn ff_icc_profile_attach(
+    _s: &mut FFIccContext,
+    profile: &CmsProfile,
+    frame: &mut AVFrame,
+) -> i32 {
+    // cmsSaveProfileToMem(profile, NULL, &size)
+    let bytes = match profile.save_to_mem() {
+        Some(b) => b,
+        None => return AVERROR_EXTERNAL,
+    };
+    // av_buffer_alloc(size) + cmsSaveProfileToMem(profile, buf->data, &size)
+    let buf = AVBuffer::from_bytes(&bytes);
+    if buf.len() != bytes.len() {
+        return AVERROR_EXTERNAL;
+    }
+    // av_frame_new_side_data_from_buf(frame, AV_FRAME_DATA_ICC_PROFILE, buf)
+    // (AV_FRAME_DATA_ICC_PROFILE == AV_PKT_DATA_ICC_PROFILE == 28)
+    if av_frame_new_side_data_from_buf(frame, AV_PKT_DATA_ICC_PROFILE, buf).is_none() {
+        return averror(12);
+    }
+    0
+}
+
+/// `XYZ_xy` (static): XYZ -> AVCIExy via `av_d2q(.., 100000)`.
+fn xyz_xy(xyz: [f64; 3]) -> rustmpeg_util::csp::AVCIExy {
+    let k = 1.0 / (xyz[0] + xyz[1] + xyz[2]);
+    rustmpeg_util::csp::AVCIExy {
+        x: av_d2q(k * xyz[0], 100000),
+        y: av_d2q(k * xyz[1], 100000),
+    }
+}
+
+/// `abs_sub_q` (static).
+fn abs_sub_q(r1: AVRational, r2: AVRational) -> AVRational {
+    let diff = av_sub_q(r1, r2);
+    AVRational::make_q(diff.num.abs(), diff.den)
+}
+
+/// `wp_d50` = { {3457, 10000}, {3585, 10000} } (CIE D50).
+const WP_D50_X: AVRational = AVRational::new(3457, 10000);
+const WP_D50_Y: AVRational = AVRational::new(3585, 10000);
+
+/// `ff_icc_profile_sanitize`.
+pub fn ff_icc_profile_sanitize(_s: &mut FFIccContext, profile: &mut CmsProfile) -> i32 {
+    if profile.version < 0x0400_0000 {
+        return 0;
+    }
+    match profile.rendering_intent {
+        INTENT_RELATIVE_COLORIMETRIC | INTENT_ABSOLUTE_COLORIMETRIC => {
+            let white = match cms_read_tag(profile, SIG_WTPT) {
+                Some(TagValue::Xyz(x)) => x,
+                _ => return AVERROR_INVALIDDATA,
+            };
+            let wpxy = xyz_xy(white);
+            let diff = av_add_q(
+                abs_sub_q(wpxy.x, WP_D50_X),
+                abs_sub_q(wpxy.y, WP_D50_Y),
+            );
+            if av_cmp_q(diff, AVRational::make_q(1, 1000)) > 0 {
+                av_log(
+                    None,
+                    AV_LOG_WARNING,
+                    &format!(
+                        "Invalid colorimetric ICCv4 profile media white point tag (expected {:.4} {:.4}, got {:.4} {:.4})\n",
+                        WP_D50_X.q2d(),
+                        WP_D50_Y.q2d(),
+                        wpxy.x.q2d(),
+                        wpxy.y.q2d()
+                    ),
+                );
+                // x + y + z = 1
+                let z = av_sub_q(av_sub_q(AVRational::make_q(1, 1), WP_D50_X), WP_D50_Y);
+                let fixed = [
+                    av_div_q(WP_D50_X, WP_D50_Y).q2d() * white[1],
+                    white[1],
+                    av_div_q(z, WP_D50_Y).q2d() * white[1],
+                ];
+                cms_write_tag(profile, SIG_WTPT, TagValue::Xyz(fixed));
+            }
+        }
+        _ => {}
+    }
+    0
+}
+
+/// `ff_icc_profile_read_primaries`.
+pub fn ff_icc_profile_read_primaries(
+    s: &mut FFIccContext,
+    profile: &CmsProfile,
+    out_primaries: &mut AVColorPrimariesDesc,
+) -> i32 {
+    let xyz = match cms_create_xyz_profile_thr() {
+        Some(p) => p,
+        None => return averror(12),
+    };
+    // We need to use an unadapted observer to get the raw values.
+    let prev_adapt = s.ctx.set_adaptation_state(0.0);
+    let tf = cms_create_transform_thr(
+        &s.ctx,
+        profile,
+        TYPE_RGB_8,
+        &xyz,
+        TYPE_XYZ_DBL,
+        INTENT_ABSOLUTE_COLORIMETRIC,
+        0,
+    );
+    s.ctx.set_adaptation_state(prev_adapt);
+    let tf = match tf {
+        Some(t) => t,
+        None => {
+            av_log(None, AV_LOG_ERROR, "Invalid ICC profile (e.g. CMYK)\n");
+            return AVERROR_INVALIDDATA;
+        }
+    };
+    const TESTPRIMARIES: [[u8; 3]; 4] = [
+        [0xFF, 0, 0],
+        [0, 0xFF, 0],
+        [0, 0, 0xFF],
+        [0xFF, 0xFF, 0xFF],
+    ];
+    let mut input = [0u8; 12];
+    for (i, p) in TESTPRIMARIES.iter().enumerate() {
+        input[i * 3..i * 3 + 3].copy_from_slice(p);
+    }
+    let mut dst = [0u8; 96];
+    cms_do_transform(&tf, &input, &mut dst, 4);
+    let mut xyzs = [[0.0f64; 3]; 4];
+    for i in 0..4 {
+        let o = i * 24;
+        xyzs[i] = [
+            f64::from_le_bytes(dst[o..o + 8].try_into().unwrap()),
+            f64::from_le_bytes(dst[o + 8..o + 16].try_into().unwrap()),
+            f64::from_le_bytes(dst[o + 16..o + 24].try_into().unwrap()),
+        ];
+    }
+    let r = xyz_xy(xyzs[0]);
+    let g = xyz_xy(xyzs[1]);
+    let b = xyz_xy(xyzs[2]);
+    let wp = xyz_xy(xyzs[3]);
+    out_primaries.prim.r = r;
+    out_primaries.prim.g = g;
+    out_primaries.prim.b = b;
+    out_primaries.wp = wp;
+    0
+}
+
+/// `ff_icc_profile_detect_transfer`.
+pub fn ff_icc_profile_detect_transfer(
+    s: &mut FFIccContext,
+    profile: &CmsProfile,
+    out_trc: &mut i32,
+) -> i32 {
+    // 8-bit linear grayscale ramp (note: entry 6 is 0x02 upstream).
+    const TESTRAMP: [[u8; 3]; 16] = [
+        [1, 1, 1],
+        [17, 17, 17],
+        [34, 34, 34],
+        [51, 51, 51],
+        [68, 68, 68],
+        [85, 85, 85],
+        [02, 02, 02],
+        [119, 119, 119],
+        [136, 136, 136],
+        [153, 153, 153],
+        [170, 170, 170],
+        [187, 187, 187],
+        [204, 204, 204],
+        [221, 221, 221],
+        [238, 238, 238],
+        [255, 255, 255],
+    ];
+    let mut input = [0u8; 48];
+    for (i, p) in TESTRAMP.iter().enumerate() {
+        input[i * 3..i * 3 + 3].copy_from_slice(p);
+    }
+    for trc in 0..AVCOL_TRC_NB {
+        let tonecurve = match get_curve(s, trc) {
+            Ok(c) => c,
+            Err(_) => continue,
+        };
+        let tonecurve = match tonecurve {
+            Some(c) => c,
+            None => continue,
+        };
+        let ref_profile = match cms_create_gray_profile_thr(Some(d50_xyy()), Some(tonecurve.clone())) {
+            Some(p) => p,
+            None => return averror(12),
+        };
+        let tf = cms_create_transform_thr(
+            &s.ctx,
+            profile,
+            TYPE_RGB_8,
+            &ref_profile,
+            TYPE_GRAY_DBL,
+            INTENT_RELATIVE_COLORIMETRIC,
+            0,
+        );
+        let tf = match tf {
+            Some(t) => t,
+            None => {
+                av_log(None, AV_LOG_ERROR, "Invalid ICC profile (e.g. CMYK)\n");
+                return AVERROR_INVALIDDATA;
+            }
+        };
+        let mut dst = [0u8; 128];
+        cms_do_transform(&tf, &input, &mut dst, 16);
+        let mut delta = 0.0f64;
+        for i in 0..16 {
+            let v = f64::from_le_bytes(dst[i * 8..i * 8 + 8].try_into().unwrap());
+            delta += (TESTRAMP[i][0] as f64 / 255.0 - v).abs();
+        }
+        if delta < 0.01 {
+            *out_trc = trc;
+            return 0;
+        }
+    }
+    *out_trc = rustmpeg_util::csp::AVCOL_TRC_UNSPECIFIED;
+    0
 }

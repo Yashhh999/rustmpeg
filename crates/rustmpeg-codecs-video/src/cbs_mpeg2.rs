@@ -121,7 +121,12 @@
     clippy::must_use_candidate,
     clippy::similar_names,
     clippy::too_many_lines,
-    clippy::doc_markdown
+    clippy::doc_markdown,
+    // C-faithful patterns:
+    clippy::too_many_arguments,     // the C xuia/xsi macro signatures
+    clippy::needless_range_loop,    // the C `for (i = 0; i < 64; i++)` loops
+    clippy::collapsible_if,         // the C nested `if (scalable) { if (...) }`
+    clippy::large_enum_variant,     // the C union (QuantMatrix is 260 bytes)
 )]
 
 use std::any::Any;

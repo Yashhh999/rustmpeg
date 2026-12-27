@@ -110,11 +110,11 @@
 //! * **The 2-D (`hv`) filter is horizontal-first.**  The first pass writes
 //!   `size+5` rows of `pixeltmp` (no rounding), starting two source rows
 //!   *above* the block (`src -= 2*srcStride`); the second pass reads
-//!   `tmp[-2*tmpStride] .. tmp[6*tmpStride]` (11 taps for size 8/16) and
-//!   applies `op2` (`+512 >> 10`).  The `pad` term is non-zero **only for
-//!   `BIT_DEPTH == 10`**: `pad = -10 * ((1<<10)-1) = -10230`, added in the
-//!   first pass and subtracted in the second, which keeps the `int16_t`
-//!   temp in range for 10-bit input.
+//!   `tmp[-2*tmpStride] .. tmp[6*tmpStride]` (size 4) / `tmp[10*tmpStride]`
+//!   (size 8/16) and applies `op2` (`+512 >> 10`).  The `pad` term is
+//!   non-zero **only for `BIT_DEPTH == 10`**: `pad = -10 * ((1<<10)-1) =
+//!   -10230`, added in the first pass and subtracted in the second, which
+//!   keeps the `int16_t` temp in range for 10-bit input.
 //! * **`pixeltmp` truncation.**  For `BIT_DEPTH <= 10` the first-pass store
 //!   is an `int16_t` store: out-of-spec `u16` input (e.g. 0xFFFF at 10-bit)
 //!   makes the raw 6-tap sum overflow `int16_t` and the C truncates
@@ -2058,7 +2058,7 @@ mod tests {
     fn mc00_matches_pixels() {
         // mc00 put/avg must equal the corresponding pixels put/avg kernel.
         for depth in [8u32, 14] {
-            let src = src_buf(0x1234 + depth as u32);
+            let src = src_buf(0x1234 + depth);
             let mut d1 = dst_buf();
             let mut d2 = dst_buf();
             let stride = 64isize;
@@ -2122,7 +2122,7 @@ mod tests {
         let mut src = vec![0u8; 1024];
         fill(&mut src, 0xBEBE);
         // clamp to 10-bit range
-        for p in src.chunks_exact_mut(2) {
+        for p in src.as_chunks_mut::<2>().0 {
             let v = u16::from_ne_bytes([p[0], p[1]]) & 0x3FF;
             let b = v.to_ne_bytes();
             p[0] = b[0];
@@ -2238,5 +2238,60 @@ mod tests {
         put_h264_qpel4_mc00_8_c(&mut dst2, BUF - 64, &src, ORIGIN, -64);
         assert_eq!(dst2[BUF - 64], src[ORIGIN]);
         assert_eq!(dst2[BUF - 64 - 64], src[ORIGIN - 64]);
+    }
+
+    #[test]
+    fn hv_tmp_offset() {
+        // The public hv_lowpass takes tmp_off; a non-zero offset must not
+        // change the output vs tmp_off = 0, and must leave the tmp prefix
+        // untouched.
+        let mut src = vec![0u8; 1024];
+        fill(&mut src, 0x1111);
+        let origin = 160usize;
+        let stride = 64isize;
+        let mut d0 = vec![0u8; 1024];
+        let mut d1 = vec![0u8; 1024];
+        let mut t0 = vec![0i32; 16 * 21 * 2];
+        let mut t1 = vec![0i32; 16 * 21 * 2 + 32];
+        put_h264_qpel8_hv_lowpass_8(&mut d0, origin, &mut t0, 0, &src, origin, stride, 16, stride);
+        put_h264_qpel8_hv_lowpass_8(&mut d1, origin, &mut t1, 32, &src, origin, stride, 16, stride);
+        assert_eq!(d0, d1, "hv output with tmp_off != 0");
+        assert!(t1[..32].iter().all(|&v| v == 0), "tmp prefix written");
+    }
+
+    #[test]
+    fn context_init_all_depths() {
+        // ff_h264qpel_init for every depth (and the C default case): the
+        // mc00 row uses _8_c for depth <= 8 and the shared _16_c otherwise;
+        // the fractional rows switch on 8/9/10/12/14 with default = 8.
+        let mut c = H264QpelContext {
+            put_h264_qpel_pixels_tab: [[put_h264_qpel16_mc00_8_c; 16]; 3],
+            avg_h264_qpel_pixels_tab: [[avg_h264_qpel16_mc00_8_c; 16]; 3],
+        };
+        let src = src_buf(0x2222);
+        for depth in [8i32, 9, 10, 12, 14, 11, 0, -1] {
+            ff_h264qpel_init(&mut c, depth);
+            let mut d1 = dst_buf();
+            let mut d2 = dst_buf();
+            (c.put_h264_qpel_pixels_tab[0][0])(&mut d1, ORIGIN, &src, ORIGIN, 64);
+            if depth <= 8 {
+                put_h264_qpel16_mc00_8_c(&mut d2, ORIGIN, &src, ORIGIN, 64);
+            } else {
+                put_h264_qpel16_mc00_16_c(&mut d2, ORIGIN, &src, ORIGIN, 64);
+            }
+            assert_eq!(d1, d2, "mc00 depth {depth}");
+            let mut d1 = dst_buf();
+            let mut d2 = dst_buf();
+            (c.put_h264_qpel_pixels_tab[1][1])(&mut d1, ORIGIN, &src, ORIGIN, 64);
+            let expected: QpelMcFunc = match depth {
+                9 => put_h264_qpel8_mc10_9_c,
+                10 => put_h264_qpel8_mc10_10_c,
+                12 => put_h264_qpel8_mc10_12_c,
+                14 => put_h264_qpel8_mc10_14_c,
+                _ => put_h264_qpel8_mc10_8_c,
+            };
+            expected(&mut d2, ORIGIN, &src, ORIGIN, 64);
+            assert_eq!(d1, d2, "mc10 depth {depth}");
+        }
     }
 }

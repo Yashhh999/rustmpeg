@@ -49,7 +49,7 @@
 //!   `u16`s.  `stride == 0` or `1` gives step 0, so all 8 rows overwrite the
 //!   same 8 samples (last row wins) - well-defined in both C and Rust.
 //! * The transform is **in place**: `idct_col` rewrites each column, then
-//! * `idct_row` rewrites each row of the same buffer.  The caller's block is
+//!   `idct_row` rewrites each row of the same buffer.  The caller's block is
 //!   destroyed.
 //!
 //! # Documented limits
@@ -322,14 +322,16 @@ mod tests {
     }
 
     /// Odd byte strides truncate the row step (`17 >> 1 == 8`), exactly like
-    /// C.  A stride-17 write touches the same samples as stride 16.
+    /// C.  A stride-17 write touches the same samples as stride 16.  The
+    /// transform is in place, so each call needs its own copy of the block.
     #[test]
     fn odd_stride_truncates() {
-        let mut block = [3i16; 64];
+        let mut block_a = [3i16; 64];
+        let mut block_b = [3i16; 64];
         let mut a = [0u16; 64];
         let mut b = [0u16; 64];
-        hqx_idct_put(&mut a, 16, &mut block, &QUANT_LUMA);
-        hqx_idct_put(&mut b, 17, &mut block, &QUANT_LUMA);
+        hqx_idct_put(&mut a, 16, &mut block_a, &QUANT_LUMA);
+        hqx_idct_put(&mut b, 17, &mut block_b, &QUANT_LUMA);
         assert_eq!(a, b);
     }
 

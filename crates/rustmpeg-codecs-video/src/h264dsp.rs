@@ -13,7 +13,9 @@
 //!   luma / chroma DC dequant+IDCT helpers, instantiated for `BIT_DEPTH`
 //!   8, 9, 10, 12, 14 (IDCT) and `PIXELSIZE` 8 / 16 (dequant).  These are
 //!   the functions `ff_h264dsp_init` wires into `H264DSPContext`; a parallel
-//!   typed-block port lives in `rustmpeg_codec_core::h264idct`.
+//!   typed-block port lives in `rustmpeg_codec_core::h264idct` (note: that
+//!   port's `idct_add8_422` second pass uses the wrong block indices — see
+//!   the trap below; this module is the corrected, oracle-verified one).
 //! * `libavcodec/startcode.c` - `ff_startcode_find_candidate_c`, reused
 //!   verbatim from [`crate::startcode`] (the same C function
 //!   `ff_h264dsp_init` assigns to `startcode_find_candidate`).
@@ -69,10 +71,13 @@
 //!   `block_offset[i+4]`, but reuses `block + i*16` and the `block[i*16]` DC
 //!   test.  It therefore touches coefficients up to `39*16+15 = 639`.
 //!   (This is the one place where a naive reading of the template goes wrong;
-//!   the fixtures here were generated from the verbatim compiled C.)
+//!   the fixtures here were generated from the verbatim compiled C.  The
+//!   `rustmpeg_codec_core::h264idct` port has the naive/wrong indices.)
 //! * The deblocking **intra** kernels assign the raw filter result to
 //!   `pixel` (truncation to `u8` / `u16`), they do **not** clip.  The
-//!   non-intra kernels use `av_clip_pixel`.  Both are reproduced.
+//!   non-intra luma kernel clips `p0'`/`q0'` with `av_clip_pixel` but writes
+//!   `p1'`/`q1'` with a *raw* assignment (truncation); the non-intra chroma
+//!   kernel clips `p0'`/`q0'`.  All reproduced.
 //! * The chroma non-intra filter computes
 //!   `tc = ((tc0[i] - 1U) << (BIT_DEPTH-8)) + 1` in *unsigned* arithmetic,
 //!   so `tc0[i] <= 0` skips the 4-lane group; the luma filter only skips
@@ -351,25 +356,28 @@ fn loop_filter_luma<const BD: u32>(
                 let mut tc = tc_orig;
                 if ff_abs(p2 - p0) < beta {
                     if tc_orig != 0 {
+                        // p1' is a RAW pixel assignment (truncation), not
+                        // av_clip_pixel — only p0'/q0' clip below.
                         let v = p1
                             + av_clip(
                                 ((p2 + ((p0 + q0 + 1) >> 1)) >> 1) - p1,
                                 -tc_orig,
                                 tc_orig,
                             );
-                        px_wr_clip::<BD>(buf, pix - 2 * xstride, v);
+                        px_wr_trunc::<BD>(buf, pix - 2 * xstride, v);
                     }
                     tc += 1;
                 }
                 if ff_abs(q2 - q0) < beta {
                     if tc_orig != 0 {
+                        // q1' likewise raw assignment.
                         let v = q1
                             + av_clip(
                                 ((q2 + ((p0 + q0 + 1) >> 1)) >> 1) - q1,
                                 -tc_orig,
                                 tc_orig,
                             );
-                        px_wr_clip::<BD>(buf, pix + xstride, v);
+                        px_wr_trunc::<BD>(buf, pix + xstride, v);
                     }
                     tc += 1;
                 }
@@ -581,15 +589,15 @@ fn idct8_add_impl<const BD: u32>(dst: &mut [u8], block: &mut [u8], stride: isize
         let a3 = (coef_rd::<BD>(block, i + 1 * 8) as i32)
             .wrapping_add(coef_rd::<BD>(block, i + 7 * 8) as i32)
             .wrapping_sub(coef_rd::<BD>(block, i + 3 * 8) as i32)
-            .wrapping_sub((coef_rd::<BD>(block, i + 3 * 8) as i32 >> 1));
+            .wrapping_sub(coef_rd::<BD>(block, i + 3 * 8) as i32 >> 1);
         let a5 = (0i32.wrapping_sub(coef_rd::<BD>(block, i + 1 * 8) as i32))
             .wrapping_add(coef_rd::<BD>(block, i + 7 * 8) as i32)
             .wrapping_add(coef_rd::<BD>(block, i + 5 * 8) as i32)
-            .wrapping_add((coef_rd::<BD>(block, i + 5 * 8) as i32 >> 1));
+            .wrapping_add(coef_rd::<BD>(block, i + 5 * 8) as i32 >> 1);
         let a7 = (coef_rd::<BD>(block, i + 3 * 8) as i32)
             .wrapping_add(coef_rd::<BD>(block, i + 5 * 8) as i32)
             .wrapping_add(coef_rd::<BD>(block, i + 1 * 8) as i32)
-            .wrapping_add((coef_rd::<BD>(block, i + 1 * 8) as i32 >> 1));
+            .wrapping_add(coef_rd::<BD>(block, i + 1 * 8) as i32 >> 1);
 
         let b1 = ((a7 >> 2) as u32).wrapping_add(a1 as u32) as i32;
         let b3 = (a3 as u32).wrapping_add((a5 >> 2) as u32) as i32;
@@ -629,20 +637,20 @@ fn idct8_add_impl<const BD: u32>(dst: &mut [u8], block: &mut [u8], stride: isize
         let a3 = (coef_rd::<BD>(block, 1 + r) as i32)
             .wrapping_add(coef_rd::<BD>(block, 7 + r) as i32)
             .wrapping_sub(coef_rd::<BD>(block, 3 + r) as i32)
-            .wrapping_sub((coef_rd::<BD>(block, 3 + r) as i32 >> 1));
+            .wrapping_sub(coef_rd::<BD>(block, 3 + r) as i32 >> 1);
         let a5 = (0i32.wrapping_sub(coef_rd::<BD>(block, 1 + r) as i32))
             .wrapping_add(coef_rd::<BD>(block, 7 + r) as i32)
             .wrapping_add(coef_rd::<BD>(block, 5 + r) as i32)
-            .wrapping_add((coef_rd::<BD>(block, 5 + r) as i32 >> 1));
+            .wrapping_add(coef_rd::<BD>(block, 5 + r) as i32 >> 1);
         let a7 = (coef_rd::<BD>(block, 3 + r) as i32)
             .wrapping_add(coef_rd::<BD>(block, 5 + r) as i32)
             .wrapping_add(coef_rd::<BD>(block, 1 + r) as i32)
-            .wrapping_add((coef_rd::<BD>(block, 1 + r) as i32 >> 1));
+            .wrapping_add(coef_rd::<BD>(block, 1 + r) as i32 >> 1);
 
         let b1 = ((a7 >> 2) as u32).wrapping_add(a1 as u32);
-        let b3 = a3.wrapping_add((a5 >> 2) as u32);
+        let b3 = (a3 as u32).wrapping_add((a5 >> 2) as u32);
         let b5 = ((a3 >> 2) as u32).wrapping_sub(a5 as u32);
-        let b7 = a7.wrapping_sub((a1 >> 2) as u32);
+        let b7 = (a7 as u32).wrapping_sub((a1 >> 2) as u32);
 
         let c = i as isize;
         let v0 = (b0.wrapping_add(b7) as i32) >> 6;
@@ -1877,6 +1885,7 @@ pub fn ff_h264dsp_init(c: &mut H264DSPContext, bit_depth: i32, chroma_format_idc
 // ============================================================================
 
 #[cfg(test)]
+#[allow(unpredictable_function_pointer_comparisons)]
 mod tests {
     use super::*;
 
@@ -1890,17 +1899,18 @@ mod tests {
         assert_eq!(av_clip_uint8(255), 255);
         assert_eq!(av_clip_uint8(256), 255);
         assert_eq!(av_clip_uint8(1000), 255);
-        // av_clip_uintp2(a, 10)
+        // av_clip_uintp2(a, 10) saturates into [0, 1023]
         assert_eq!(av_clip_uintp2(-1, 10), 0);
         assert_eq!(av_clip_uintp2(0, 10), 0);
         assert_eq!(av_clip_uintp2(1023, 10), 1023);
-        assert_eq!(av_clip_uintp2(1024, 10), 0);
+        assert_eq!(av_clip_uintp2(1024, 10), 1023);
         assert_eq!(av_clip_uintp2(-1000, 10), 0);
-        // clip_pixel per depth
+        // clip_pixel per depth (av_clip_pixel saturates into [0, 2^bd))
         assert_eq!(clip_pixel::<8>(300), 255);
-        assert_eq!(clip_pixel::<10>(1024), 0);
-        assert_eq!(clip_pixel::<14>(16384), 0);
+        assert_eq!(clip_pixel::<10>(1024), 1023);
+        assert_eq!(clip_pixel::<14>(16384), 16383);
         assert_eq!(clip_pixel::<14>(16383), 16383);
+        assert_eq!(clip_pixel::<10>(-1), 0);
     }
 
     #[test]
@@ -1941,22 +1951,17 @@ mod tests {
     /// block is zeroed.
     #[test]
     fn idct_add_dc_only() {
-        for bd in [8u32, 10] {
-            let mut block = vec![0u8; 16 * cs(bd)];
-            // block[0] = 64
-            if bd == 8 {
-                block[..2].copy_from_slice(&64i16.to_ne_bytes());
-            } else {
-                block[..4].copy_from_slice(&64i32.to_ne_bytes());
-            }
-            let mut dst = vec![100u8; 3 * 16 + 4];
-            match bd {
-                8 => ff_h264_idct_add_8_c(&mut dst, &mut block, 16),
-                _ => ff_h264_idct_add_10_c(&mut dst, &mut block, 16),
-            }
-            assert!(dst.iter().all(|&v| v == 101), "bd={bd} dst not +1: {dst:?}");
-            assert!(block.iter().all(|&v| v == 0), "bd={bd} block not zeroed");
+        // 8-bit only (the high-depth paths are covered by the oracle fixtures).
+        let mut block = vec![0u8; 16 * 2];
+        block[..2].copy_from_slice(&64i16.to_ne_bytes());
+        let mut dst = vec![100u8; 3 * 16 + 4];
+        ff_h264_idct_add_8_c(&mut dst, &mut block, 16);
+        // Only the 4x4 block (cols 0..3, rows 0..3 at stride 16) is +1.
+        for (i, v) in dst.iter().enumerate() {
+            let in_block = (i % 16) < 4 && (i / 16) < 4;
+            assert_eq!(*v, if in_block { 101 } else { 100 }, "dst[{i}]");
         }
+        assert!(block.iter().all(|&v| v == 0), "block not zeroed");
     }
 
     /// `ff_h264_idct8_add` on a DC-only block: every pixel += (D+32)>>6.
@@ -1966,7 +1971,11 @@ mod tests {
         block[..2].copy_from_slice(&64i16.to_ne_bytes());
         let mut dst = vec![100u8; 7 * 16 + 8];
         ff_h264_idct8_add_8_c(&mut dst, &mut block, 16);
-        assert!(dst.iter().all(|&v| v == 101), "dst not +1: {dst:?}");
+        // Only the 8x8 block (cols 0..7, rows 0..7 at stride 16) is +1.
+        for (i, v) in dst.iter().enumerate() {
+            let in_block = (i % 16) < 8 && (i / 16) < 8;
+            assert_eq!(*v, if in_block { 101 } else { 100 }, "dst[{i}]");
+        }
         assert!(block.iter().all(|&v| v == 0));
     }
 
@@ -2017,32 +2026,37 @@ mod tests {
     #[test]
     fn idct_add8_422_second_pass_indices() {
         let stride = 64usize;
-        let mut d0 = vec![0u8; 16 * stride + 64];
-        let mut d1 = vec![0u8; 16 * stride + 64];
+        // Non-overlapping block offsets (i * 256 bytes, > one 4x4 block span).
+        let dstsz = 48 * 256 + 64;
+        let mut d0 = vec![0u8; dstsz];
+        let mut d1 = vec![0u8; dstsz];
         // 640 coefficients, all zero except block 36 DC = 64.
         let mut block = vec![0u8; 640 * 2];
         block[36 * 16 * 2..36 * 16 * 2 + 2].copy_from_slice(&64i16.to_ne_bytes());
-        // block_offset[i] = i * 16 (byte offsets, distinct per block).
-        let block_offset: Vec<i32> = (0..48).map(|i| (i * 16) as i32).collect();
+        let block_offset: Vec<i32> = (0..48).map(|i| (i * 256) as i32).collect();
         let mut nnzc = vec![0u8; 120];
         // Only nnzc[scan8[40]] (= scan8[8] = 28) is set -> second pass, i=36,
         // nnzc[scan8[i+4]] = nnzc[scan8[40]].
         nnzc[SCAN8[40] as usize] = 1;
         let mut dest: [&mut [u8]; 2] = [&mut d0, &mut d1];
         ff_h264_idct_add8_422_8_c(&mut dest, &block_offset, &mut block, stride as isize, &nnzc);
-        // The write goes to dest[j-1] + block_offset[40] = block_offset[40] = 640.
-        // block 36 DC = 64 -> (64+32)>>6 = 1 added to the 4x4 block at 640.
-        let off = 40 * 16;
+        // i=36 is in the j=2 group, so the write goes to dest[j-1] = dest[1]
+        // = d1 at block_offset[i+4] = block_offset[40] = 10240.  block 36
+        // DC = 64 -> (64+32)>>6 = 1 added to the 4x4 block there.
+        let off = 40 * 256;
         for y in 0..4 {
             for x in 0..4 {
-                assert_eq!(d0[off + y * stride + x], 1, "second-pass block 36 not written");
+                assert_eq!(d1[off + y * stride + x], 1, "second-pass block 36 not written to d1");
             }
         }
-        // block_offset[36] = 576 must NOT have been written (first pass only
-        // covers 16..19 / 32..35, and nnzc there is 0).
+        // d0 must be untouched (the j=1 group, blocks 20..23, has nnzc 0).
+        assert!(d0.iter().all(|&v| v == 0), "d0 unexpectedly written");
+        // block_offset[36] = 9216 (first-pass-only index) must NOT be written in
+        // either plane: the first pass covers 16..19 / 32..35 only.
         for y in 0..4 {
             for x in 0..4 {
-                assert_eq!(d0[36 * 16 + y * stride + x], 0, "first-pass index written");
+                assert_eq!(d0[36 * 256 + y * stride + x], 0, "first-pass index written (d0)");
+                assert_eq!(d1[36 * 256 + y * stride + x], 0, "first-pass index written (d1)");
             }
         }
         // The transformed coefficients are zeroed.

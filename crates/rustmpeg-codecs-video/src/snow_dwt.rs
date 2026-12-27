@@ -28,16 +28,19 @@
 //! # Bit-exactness contract
 //!
 //! Every integer operation is a literal translation of the C `int`
-//! arithmetic.  C signed overflow is undefined behaviour, but gcc (the
-//! reference oracle) emits two's-complement wrapping code for these
-//! loops; this port therefore uses `wrapping_*` everywhere so the results
-//! are identical for *all* inputs, including the edge-value fixtures.
-//! Right shifts are arithmetic (Rust `>>` on `i32`/`i16` == C `>>` on
-//! `int`); signed division truncates toward zero in both languages.
-//! Stores to `IDWTELEM` (`i16`) truncate exactly like the C assignment
-//! (`v as i16`), and — critically — a value that is stored and then
-//! re-read (e.g. the fused `b2[x] -= ..; b1[x] += ..` loop) is re-read
-//! *after* truncation, matching C.
+//! arithmetic.  Upstream `snow_dwt.c` uses plain signed `int`, so
+//! overflowing intermediates are undefined behaviour; the reference
+//! oracle is therefore compiled with `-fwrapv` (well-defined
+//! two's-complement wrapping) and this port uses `wrapping_*` everywhere
+//! so the results are identical for *all* inputs, including the
+//! edge-value fixtures.  Real Snow usage never overflows (see
+//! *Documented limits*).  Right shifts are arithmetic (Rust `>>` on
+//! `i32`/`i16` == C `>>` on `int`); signed division truncates toward
+//! zero in both languages.  Stores to `IDWTELEM` (`i16`) truncate
+//! exactly like the C assignment (`v as i16`), and — critically — a
+//! value that is stored and then re-read (e.g. the fused
+//! `b2[x] -= ..; b1[x] += ..` loop) is re-read *after* truncation,
+//! matching C.
 //!
 //! # Safe-Rust strategy (the crate forbids `unsafe`)
 //!
@@ -1772,10 +1775,11 @@ mod tests {
     fn dwt_buffered_matches_flat() {
         // The slice-buffered IDWT must produce the same pixels as the flat
         // IDWT for identical coefficient input.
-        for &(w, h, dec) in &[(8, 8, 1), (16, 16, 2), (9, 9, 1), (5, 7, 2)] {
+        let cases: &[(i32, i32, i32)] = &[(8, 8, 1), (16, 16, 2), (9, 9, 1), (5, 7, 2)];
+        for &(w, h, dec) in cases {
             for &type_ in &[DWT_53, DWT_97] {
-                let mut flat: Vec<i16> = (0..w * h).map(|i| (i * 11) % 201 - 100).collect();
-                let mut flat2 = flat.clone();
+                let mut flat: Vec<i16> = (0..w * h).map(|i| ((i * 11) % 201 - 100) as i16).collect();
+                let flat2 = flat.clone();
                 let mut temp = vec![0i16; w as usize];
                 ff_spatial_idwt(&mut flat, &mut temp, w, h, w, type_, dec);
 
@@ -1785,7 +1789,8 @@ mod tests {
                     let slot = sb.get_line(y);
                     let off = sb.line_off(slot);
                     let pool = sb.pool_mut();
-                    pool[off..off + w as usize].copy_from_slice(&flat2[(y * w) as usize..(y * w + w) as usize]);
+                    pool[off..off + w as usize]
+                        .copy_from_slice(&flat2[(y * w) as usize..(y * w + w) as usize]);
                 }
                 let dsp = SnowDWTContext::new();
                 let mut cs = [DwtCompose::default(); MAX_DECOMPOSITIONS as usize];
@@ -1809,18 +1814,31 @@ mod tests {
 
     #[test]
     fn ff_dwt_init_sets_scalar_kernels() {
-        let mut c = SnowDWTContext {
-            vertical_compose97i: snow_vertical_compose97i,
-            horizontal_compose97i: snow_horizontal_compose97i,
-            inner_add_yblock: ff_snow_inner_add_yblock_c,
-        };
-        // The function pointers are set to the scalar C kernels.
-        let before = c.vertical_compose97i as usize;
+        let mut c = SnowDWTContext::default();
         ff_dwt_init(&mut c);
-        assert_eq!(c.vertical_compose97i as usize, before);
-        assert_eq!(c.horizontal_compose97i as usize, snow_horizontal_compose97i as usize);
-        assert_eq!(c.inner_add_yblock as usize, ff_snow_inner_add_yblock_c as usize);
-        let _ = SnowDWTContext::default();
+        // The installed horizontal_compose97i must behave exactly like the
+        // direct scalar kernel (behavioral dispatch check).
+        let mut b1 = [4i16, 8, 15, 16];
+        let mut t1 = [0i16; 4];
+        (c.horizontal_compose97i)(&mut b1, 0, &mut t1, 4);
+        let mut b2 = [4i16, 8, 15, 16];
+        let mut t2 = [0i16; 4];
+        snow_horizontal_compose97i(&mut b2, 0, &mut t2, 4);
+        assert_eq!(b1, b2);
+        assert_eq!(t1, t2);
+        // inner_add_yblock through the pointer == direct call.
+        let obmc = [1u8; 64];
+        let block_arr = [[2u8; 16]; 4];
+        let block: [&[u8]; 4] = [&block_arr[0], &block_arr[1], &block_arr[2], &block_arr[3]];
+        let offsets = [0usize, 16, 32, 48];
+        let mut p1 = [0i16; 64];
+        let mut d1 = [0u8; 64];
+        (c.inner_add_yblock)(&obmc, 8, block, 4, 4, 0, 4, &mut p1, &offsets, 1, &mut d1);
+        let mut p2 = [0i16; 64];
+        let mut d2 = [0u8; 64];
+        ff_snow_inner_add_yblock_c(&obmc, 8, block, 4, 4, 0, 4, &mut p2, &offsets, 1, &mut d2);
+        assert_eq!(p1, p2);
+        assert_eq!(d1, d2);
     }
 
     #[test]
@@ -1843,16 +1861,27 @@ mod tests {
 
     #[test]
     fn inner_add_yblock_smoke() {
+        // 4x4 block, obmc_stride 8, src_stride 4, src_x 0, 4 live lines.
         let obmc = [1u8; 64];
-        let block = [[2u8; 16]; 4];
-        let mut pool = [0i16; 16];
-        let offsets = [0usize];
-        let mut dst8 = [0u8; 16];
-        ff_snow_inner_add_yblock_c(&obmc, 8, block, 4, 4, 16, 0, &mut pool, &offsets, 1, &mut dst8);
-        // All-zero input -> zero output.
-        assert_eq!(dst8, [0u8; 16]);
-        let mut pool2 = [100i16; 16];
-        ff_snow_inner_add_yblock_c(&obmc, 8, block, 4, 4, 16, 0, &mut pool2, &offsets, 0, &mut dst8);
-        assert!(pool2.iter().all(|v| *v <= 100), "add=0 subtracts");
+        let block_arr = [[2u8; 16]; 4];
+        let block: [&[u8]; 4] = [&block_arr[0], &block_arr[1], &block_arr[2], &block_arr[3]];
+        let offsets = [0usize, 16, 32, 48];
+        let mut pool = [0i16; 64];
+        let mut dst8 = [0u8; 64];
+        ff_snow_inner_add_yblock_c(
+            &obmc, 8, block, 4, 4, 0, 4, &mut pool, &offsets, 1, &mut dst8,
+        );
+        // obmc=1, block=2 -> v = 8 >> 2 = 2; (2 + 8) >> 4 = 0.
+        assert_eq!(dst8, [0u8; 64]);
+        let mut pool2 = [100i16; 64];
+        ff_snow_inner_add_yblock_c(
+            &obmc, 8, block, 4, 4, 0, 4, &mut pool2, &offsets, 0, &mut dst8,
+        );
+        // add=0: dst -= 2 -> 98 at the touched (y*16 + x, x<4) positions,
+        // 100 elsewhere.
+        for (i, v) in pool2.iter().enumerate() {
+            let expect = if i % 16 < 4 { 98 } else { 100 };
+            assert_eq!(*v, expect, "pool2[{i}]");
+        }
     }
 }
