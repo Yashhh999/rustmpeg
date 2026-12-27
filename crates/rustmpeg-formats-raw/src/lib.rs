@@ -512,7 +512,7 @@ pub mod aadec;
 
 pub mod apvenc;
 
-pub mod async;
+pub mod r#async;
 
 pub mod cache;
 

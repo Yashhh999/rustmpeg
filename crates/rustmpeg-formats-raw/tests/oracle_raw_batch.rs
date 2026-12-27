@@ -905,3 +905,381 @@ fn oracle_gif_demux_parity() {
     assert!(total > 0);
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn oracle_ac4_demux_parity() {
+    let Some(ffprobe) = find_tool("ffprobe") else { eprintln!("skip: ffprobe 9.1 not found"); return; };
+    let dir = tmpdir();
+    // Three 0xAC40 frames: sync(2) + size16(2) + payload.
+    let mut data = Vec::new();
+    let frame_sizes = [10u16, 20, 30];
+    for (i, &sz) in frame_sizes.iter().enumerate() {
+        data.extend_from_slice(&[0xAC, 0x40]);
+        data.extend_from_slice(&sz.to_be_bytes());
+        data.extend(std::iter::repeat(0xA0u8 + i as u8).take(sz as usize));
+    }
+    let file = write_tmp(&dir, "test.ac4", &data);
+
+    let s = ffprobe_stream_fields(&ffprobe, &file, &["-f", "ac4"]).expect("ffprobe streams");
+    let kv = parse_kv(&s);
+    assert_eq!(get(&kv, "codec_name"), Some("ac4"));
+    assert_eq!(get(&kv, "codec_type"), Some("audio"));
+
+    use rustmpeg_format_core::avio::MemoryIo;
+    use rustmpeg_format_core::context::AVFormatContext;
+    use rustmpeg_format_core::InputFormat;
+    use rustmpeg_formats_raw::Ac4Demuxer;
+    let mut demux = Ac4Demuxer::new();
+    assert!(demux.probe(&data) > 0);
+    let mut ctx = AVFormatContext::new("x.ac4");
+    let mut io = MemoryIo::from_slice(&data);
+    demux.read_header(&mut ctx, &mut io).unwrap();
+    let st = &ctx.streams[0];
+    assert_eq!(st.codecpar.codec_id, rustmpeg_codec_core::codec_id::AV_CODEC_ID_AC4);
+    let mut our_sizes = Vec::new();
+    let mut our_pos = Vec::new();
+    while let Ok(pkt) = demux.read_packet(&mut ctx, &mut io) {
+        our_sizes.push(pkt.size() as i64);
+        our_pos.push(pkt.pos);
+    }
+    assert_eq!(our_sizes, vec![10, 20, 30]);
+    assert_eq!(our_pos, vec![0, 14, 38]);
+
+    if let Some(p) = ffprobe_packets(&ffprobe, &file, &["-f", "ac4"]) {
+        let pkvs = parse_kv(&p);
+        let sizes: Vec<i64> = pkvs.iter().filter(|(k, _)| k == "size").filter_map(|(_, v)| v.parse().ok()).collect();
+        assert_eq!(sizes, our_sizes);
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn oracle_mlp_demux_parity() {
+    let Some(ffprobe) = find_tool("ffprobe") else { eprintln!("skip: ffprobe 9.1 not found"); return; };
+    let dir = tmpdir();
+    // 2500 bytes; byte[7]=0xBB (SYNC_MLP), byte[9]=0x00 -> mlp_samplerate(0)=48000.
+    let mut data = vec![0u8; 2500];
+    data[7] = 0xBB;
+    data[9] = 0x00;
+    let file = write_tmp(&dir, "test.mlp", &data);
+
+    if let Some(s) = ffprobe_stream_fields(&ffprobe, &file, &["-f", "mlp"]) {
+        let kv = parse_kv(&s);
+        assert_eq!(get(&kv, "codec_name"), Some("mlp"));
+        assert_eq!(get(&kv, "codec_type"), Some("audio"));
+    } else {
+        eprintln!("skip: ffprobe could not probe crafted mlp");
+    }
+
+    use rustmpeg_format_core::avio::MemoryIo;
+    use rustmpeg_format_core::context::AVFormatContext;
+    use rustmpeg_format_core::InputFormat;
+    use rustmpeg_formats_raw::MlpDemuxer;
+    let mut demux = MlpDemuxer::new();
+    let mut ctx = AVFormatContext::new("x.mlp");
+    let mut io = MemoryIo::from_slice(&data);
+    demux.read_header(&mut ctx, &mut io).unwrap();
+    let st = &ctx.streams[0];
+    assert_eq!(st.codecpar.codec_id, rustmpeg_codec_core::codec_id::AV_CODEC_ID_MLP);
+    // mlp_read_header sets time_base 1/48000 from the peeked major sync.
+    assert_eq!(st.time_base, rustmpeg_util::AVRational::new(1, 48000));
+    let mut our_sizes = Vec::new();
+    while let Ok(pkt) = demux.read_packet(&mut ctx, &mut io) {
+        our_sizes.push(pkt.size() as i64);
+    }
+    assert_eq!(our_sizes, vec![1024, 1024, 452]);
+
+    // TrueHD variant: byte[7]=0xBA, byte[8]>>4 = srate index.
+    let mut thd = vec![0u8; 2500];
+    thd[7] = 0xBA;
+    thd[8] = 0x00;
+    let mut demux = MlpDemuxer::truehd();
+    let mut ctx = AVFormatContext::new("x.thd");
+    let mut io = MemoryIo::from_slice(&thd);
+    demux.read_header(&mut ctx, &mut io).unwrap();
+    assert_eq!(ctx.streams[0].codecpar.codec_id, rustmpeg_codec_core::codec_id::AV_CODEC_ID_TRUEHD);
+    assert_eq!(ctx.streams[0].time_base, rustmpeg_util::AVRational::new(1, 48000));
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn oracle_astc_demux_parity() {
+    let Some(ffprobe) = find_tool("ffprobe") else { eprintln!("skip: ffprobe 9.1 not found"); return; };
+    let dir = tmpdir();
+    // 8x8 image, 4x4 blocks -> 2*2 blocks * 16 = 64 payload bytes.
+    let mut data = Vec::new();
+    data.extend_from_slice(&[0x13, 0xAB, 0xA1, 0x5C]);
+    data.extend_from_slice(&[4, 4, 1]); // bx, by, bz
+    data.extend_from_slice(&8u32.to_le_bytes()[..3]); // w = 8 (24-bit)
+    data.extend_from_slice(&8u32.to_le_bytes()[..3]); // h = 8
+    data.extend_from_slice(&1u32.to_le_bytes()[..3]); // dz = 1
+    data.extend(std::iter::repeat(0x5Au8).take(64));
+    let file = write_tmp(&dir, "test.astc", &data);
+
+    let s = ffprobe_stream_fields(&ffprobe, &file, &["-f", "astc"]).expect("ffprobe streams");
+    let kv = parse_kv(&s);
+    assert_eq!(get(&kv, "codec_name"), Some("astc"));
+    assert_eq!(get(&kv, "codec_type"), Some("video"));
+    assert_eq!(get(&kv, "width"), Some("8"));
+    assert_eq!(get(&kv, "height"), Some("8"));
+
+    use rustmpeg_format_core::avio::MemoryIo;
+    use rustmpeg_format_core::context::AVFormatContext;
+    use rustmpeg_format_core::InputFormat;
+    use rustmpeg_formats_raw::AstcDemuxer;
+    let mut demux = AstcDemuxer::new();
+    assert!(demux.probe(&data) > 0);
+    let mut ctx = AVFormatContext::new("x.astc");
+    let mut io = MemoryIo::from_slice(&data);
+    demux.read_header(&mut ctx, &mut io).unwrap();
+    let st = &ctx.streams[0];
+    assert_eq!(st.codecpar.codec_id, rustmpeg_codec_core::codec_id::AV_CODEC_ID_ASTC);
+    assert_eq!(st.codecpar.width, 8);
+    assert_eq!(st.codecpar.height, 8);
+    assert_eq!(st.codecpar.extradata.len(), 16);
+    assert_eq!(st.duration, 1);
+    assert_eq!(st.time_base, rustmpeg_util::AVRational::new(1, 1));
+    let pkt = demux.read_packet(&mut ctx, &mut io).unwrap();
+    assert_eq!(pkt.size(), 64);
+    assert!(pkt.is_key());
+    assert_eq!(demux.read_packet(&mut ctx, &mut io).unwrap_err(), rustmpeg_util::AVERROR_EOF);
+
+    if let Some(p) = ffprobe_packets(&ffprobe, &file, &["-f", "astc"]) {
+        let pkvs = parse_kv(&p);
+        let sizes: Vec<i64> = pkvs.iter().filter(|(k, _)| k == "size").filter_map(|(_, v)| v.parse().ok()).collect();
+        assert_eq!(sizes, vec![64]);
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn oracle_lc3_demux_mux_parity() {
+    let Some(ffprobe) = find_tool("ffprobe") else { eprintln!("skip: ffprobe 9.1 not found"); return; };
+    let dir = tmpdir();
+    // Header (18 bytes) + 3 frames of 120 samples (2500 us @ 48000).
+    let srate: u32 = 48000;
+    let bitrate: u32 = 64000;
+    let channels: u32 = 1;
+    let frame_us: u32 = 2500;
+    let length: u32 = 360;
+    let mut data = Vec::new();
+    data.extend_from_slice(&0x1cccu16.to_be_bytes());
+    data.extend_from_slice(&18u16.to_le_bytes());
+    data.extend_from_slice(&((srate / 100) as u16).to_le_bytes());
+    data.extend_from_slice(&((bitrate / 100) as u16).to_le_bytes());
+    data.extend_from_slice(&(channels as u16).to_le_bytes());
+    data.extend_from_slice(&((frame_us / 10) as u16).to_le_bytes());
+    data.extend_from_slice(&0u16.to_le_bytes()); // ep_mode
+    data.extend_from_slice(&length.to_le_bytes());
+    let frame_sizes = [7u16, 9, 11];
+    for &sz in &frame_sizes {
+        data.extend_from_slice(&sz.to_le_bytes());
+        data.extend(std::iter::repeat(0x3Cu8).take(sz as usize));
+    }
+    let file = write_tmp(&dir, "test.lc3", &data);
+
+    let s = ffprobe_stream_fields(&ffprobe, &file, &["-f", "lc3"]).expect("ffprobe streams");
+    let kv = parse_kv(&s);
+    assert_eq!(get(&kv, "codec_name"), Some("lc3"));
+    assert_eq!(get(&kv, "codec_type"), Some("audio"));
+    assert_eq!(get(&kv, "sample_rate"), Some("48000"));
+    assert_eq!(get(&kv, "channels"), Some("1"));
+
+    use rustmpeg_format_core::avio::MemoryIo;
+    use rustmpeg_format_core::context::AVFormatContext;
+    use rustmpeg_format_core::InputFormat;
+    use rustmpeg_format_core::OutputFormat;
+    use rustmpeg_formats_raw::{Lc3Demuxer, Lc3Muxer};
+    let mut demux = Lc3Demuxer::new();
+    assert!(demux.probe(&data) > 0);
+    let mut ctx = AVFormatContext::new("x.lc3");
+    let mut io = MemoryIo::from_slice(&data);
+    demux.read_header(&mut ctx, &mut io).unwrap();
+    let st = &ctx.streams[0];
+    assert_eq!(st.codecpar.codec_id, rustmpeg_codec_core::codec_id::AV_CODEC_ID_LC3);
+    assert_eq!(st.codecpar.sample_rate, 48000);
+    assert_eq!(st.time_base, rustmpeg_util::AVRational::new(1, 48000));
+    assert_eq!(st.duration, 360);
+    assert_eq!(st.codecpar.extradata.len(), 6);
+
+    let mut our_sizes = Vec::new();
+    let mut our_durs = Vec::new();
+    let mut packets = Vec::new();
+    // lc3_read_packet returns an empty packet at EOF (C av_get_packet returns 0
+    // for a 0-size read); the demux core treats that as EOF, so stop on empty.
+    loop {
+        let pkt = match demux.read_packet(&mut ctx, &mut io) {
+            Ok(p) => p,
+            Err(_) => break,
+        };
+        if pkt.size() == 0 {
+            break;
+        }
+        our_sizes.push(pkt.size() as i64);
+        our_durs.push(pkt.duration);
+        packets.push(pkt);
+    }
+    assert_eq!(our_sizes, vec![7, 9, 11]);
+    // frame_samples = 2500*48000/1e6 = 120; end_dts = 360 + 120 = 480.
+    assert_eq!(our_durs, vec![120, 120, 120]);
+
+    if let Some(p) = ffprobe_packets(&ffprobe, &file, &["-f", "lc3"]) {
+        let pkvs = parse_kv(&p);
+        let sizes: Vec<i64> = pkvs.iter().filter(|(k, _)| k == "size").filter_map(|(_, v)| v.parse().ok()).collect();
+        assert_eq!(sizes, our_sizes);
+    }
+
+    // Byte-identical remux: demux -> mux reproduces the input exactly.
+    let mut out_ctx = AVFormatContext::new("out.lc3");
+    {
+        let ost = out_ctx.new_stream();
+        ost.codecpar = ctx.streams[0].codecpar.clone();
+        ost.time_base = ctx.streams[0].time_base;
+        ost.duration = ctx.streams[0].duration;
+    }
+    let mut out_io = MemoryIo::new_writable();
+    let mut mux = Lc3Muxer::new();
+    mux.write_header(&mut out_ctx, &mut out_io).unwrap();
+    for pkt in &packets {
+        mux.write_packet(&mut out_ctx, &mut out_io, pkt).unwrap();
+    }
+    mux.write_trailer(&mut out_ctx, &mut out_io).unwrap();
+    let out = out_io.into_bytes();
+    assert_eq!(out, data, "lc3 remux must be byte-identical");
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn oracle_r3d_demux_parity() {
+    let Some(ffprobe) = find_tool("ffprobe") else { eprintln!("skip: ffprobe 9.1 not found"); return; };
+    let dir = tmpdir();
+    // Build RED1 + REDV + trailing REOB atoms.
+    let mut data = Vec::new();
+    // RED1 atom: size 324, tag 'RED1', body 316.
+    let mut red1 = Vec::new();
+    red1.push(1u8); // major
+    red1.push(0u8); // minor
+    red1.extend_from_slice(&0u16.to_be_bytes()); // unknown1
+    red1.extend_from_slice(&1000u32.to_be_bytes()); // timescale
+    red1.extend_from_slice(&0u32.to_be_bytes()); // filenum
+    red1.extend(std::iter::repeat(0u8).take(32)); // skip
+    red1.extend_from_slice(&640u32.to_be_bytes()); // width
+    red1.extend_from_slice(&480u32.to_be_bytes()); // height
+    red1.extend_from_slice(&0u16.to_be_bytes()); // unknown2
+    red1.extend_from_slice(&24u16.to_be_bytes()); // fr_num
+    red1.extend_from_slice(&1u16.to_be_bytes()); // fr_den
+    red1.push(0u8); // audio_channels
+    let mut fname = [0u8; 257];
+    fname[..8].copy_from_slice(b"test.r3d");
+    red1.extend_from_slice(&fname);
+    assert_eq!(red1.len(), 316);
+    data.extend_from_slice(&((8 + red1.len()) as u32).to_be_bytes());
+    data.extend_from_slice(b"RED1");
+    data.extend_from_slice(&red1);
+    // REDV atom: header 12 + payload 100.
+    let payload = vec![0xAAu8; 100];
+    let redv_size = 8 + 12 + payload.len();
+    data.extend_from_slice(&(redv_size as u32).to_be_bytes());
+    data.extend_from_slice(b"REDV");
+    data.extend_from_slice(&0x1234u32.to_be_bytes()); // dts
+    data.extend_from_slice(&0u32.to_be_bytes()); // frame num
+    data.push(0u8); // major
+    data.push(0u8); // minor
+    data.extend_from_slice(&0u16.to_be_bytes()); // unknown (<=4)
+    data.extend_from_slice(&payload);
+    // Trailing REOB atom (56 bytes), rdvo_offset = 0.
+    data.extend_from_slice(&56u32.to_be_bytes());
+    data.extend_from_slice(b"REOB");
+    data.extend_from_slice(&0u32.to_be_bytes()); // rdvo_offset
+    data.extend_from_slice(&0u32.to_be_bytes()); // rdvs
+    data.extend_from_slice(&0u32.to_be_bytes()); // rdao
+    data.extend_from_slice(&0u32.to_be_bytes()); // rdas
+    data.extend_from_slice(&0u32.to_be_bytes()); // num video
+    data.extend_from_slice(&0u32.to_be_bytes()); // num audio
+    data.extend(std::iter::repeat(0u8).take(24));
+
+    let file = write_tmp(&dir, "test.r3d", &data);
+
+    if let Some(s) = ffprobe_stream_fields(&ffprobe, &file, &["-f", "r3d"]) {
+        let kv = parse_kv(&s);
+        assert_eq!(get(&kv, "codec_name"), Some("jpeg2000"));
+        assert_eq!(get(&kv, "codec_type"), Some("video"));
+        assert_eq!(get(&kv, "width"), Some("640"));
+        assert_eq!(get(&kv, "height"), Some("480"));
+    } else {
+        eprintln!("skip: ffprobe could not probe crafted r3d");
+    }
+
+    use rustmpeg_format_core::avio::MemoryIo;
+    use rustmpeg_format_core::context::AVFormatContext;
+    use rustmpeg_format_core::InputFormat;
+    use rustmpeg_formats_raw::R3dDemuxer;
+    let mut demux = R3dDemuxer::new();
+    assert!(demux.probe(&data) > 0);
+    let mut ctx = AVFormatContext::new("x.r3d");
+    let mut io = MemoryIo::from_slice(&data);
+    demux.read_header(&mut ctx, &mut io).unwrap();
+    let st = &ctx.streams[0];
+    assert_eq!(st.codecpar.codec_id, rustmpeg_codec_core::codec_id::AV_CODEC_ID_JPEG2000);
+    assert_eq!(st.codecpar.width, 640);
+    assert_eq!(st.codecpar.height, 480);
+    assert_eq!(st.avg_frame_rate, rustmpeg_util::AVRational::new(24, 1));
+    assert_eq!(st.time_base, rustmpeg_util::AVRational::new(1, 1000));
+    let pkt = demux.read_packet(&mut ctx, &mut io).unwrap();
+    assert_eq!(pkt.size(), 100);
+    assert_eq!(pkt.dts, 0x1234);
+    assert_eq!(pkt.stream_index, 0);
+    assert_eq!(demux.read_packet(&mut ctx, &mut io).unwrap_err(), -1);
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn oracle_tedcaptions_demux_parity() {
+    let Some(ffprobe) = find_tool("ffprobe") else { eprintln!("skip: ffprobe 9.1 not found"); return; };
+    let dir = tmpdir();
+    let data = br#"{ "captions": [ { "startOfParagraph": true, "content": "Hello", "startTime": 100, "duration": 50 }, { "startOfParagraph": false, "content": "World", "startTime": 200, "duration": 60 } ] }"#;
+    let file = write_tmp(&dir, "test.tedcaptions", data);
+
+    let s = ffprobe_stream_fields(&ffprobe, &file, &["-f", "tedcaptions"]).expect("ffprobe streams");
+    let kv = parse_kv(&s);
+    assert_eq!(get(&kv, "codec_name"), Some("text"));
+    assert_eq!(get(&kv, "codec_type"), Some("subtitle"));
+
+    use rustmpeg_format_core::avio::MemoryIo;
+    use rustmpeg_format_core::context::AVFormatContext;
+    use rustmpeg_format_core::InputFormat;
+    use rustmpeg_formats_raw::TedCaptionsDemuxer;
+    let mut demux = TedCaptionsDemuxer::new();
+    assert!(demux.probe(data) > 0);
+    let mut ctx = AVFormatContext::new("x.tedcaptions");
+    let mut io = MemoryIo::from_slice(data);
+    demux.read_header(&mut ctx, &mut io).unwrap();
+    let st = &ctx.streams[0];
+    assert_eq!(st.codecpar.codec_id, rustmpeg_codec_core::codec_id::AV_CODEC_ID_TEXT);
+    assert_eq!(st.codecpar.codec_type, rustmpeg_codec_core::codec_id::AVMEDIA_TYPE_SUBTITLE);
+    assert_eq!(st.time_base, rustmpeg_util::AVRational::new(1, 1000));
+    // start_time default 15000: last pts 200 + 15000 = 15200, duration 60.
+    assert_eq!(st.duration, 15260);
+
+    let p0 = demux.read_packet(&mut ctx, &mut io).unwrap();
+    assert_eq!(p0.pts, 15100);
+    assert_eq!(p0.duration, 50);
+    assert_eq!(p0.data(), b"Hello");
+    let p1 = demux.read_packet(&mut ctx, &mut io).unwrap();
+    assert_eq!(p1.pts, 15200);
+    assert_eq!(p1.duration, 60);
+    assert_eq!(p1.data(), b"World");
+    assert_eq!(demux.read_packet(&mut ctx, &mut io).unwrap_err(), rustmpeg_util::AVERROR_EOF);
+
+    if let Some(p) = ffprobe_packets(&ffprobe, &file, &["-f", "tedcaptions"]) {
+        let pkvs = parse_kv(&p);
+        let pts: Vec<i64> = pkvs.iter().filter(|(k, _)| k == "pts").filter_map(|(_, v)| v.parse().ok()).collect();
+        let durs: Vec<i64> = pkvs.iter().filter(|(k, _)| k == "duration").filter_map(|(_, v)| v.parse().ok()).collect();
+        assert_eq!(pts, vec![15100, 15200]);
+        assert_eq!(durs, vec![50, 60]);
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
