@@ -1456,14 +1456,20 @@ fn create_decoder_default_is_none() {
 #[test]
 fn init_configuration_sequence() {
     let mock = MockDecoder::new();
+    {
+        // The peek returns the base desc (64x64) -> "Passing the base
+        // picture through" -> lcevc_send_frame returns 1 -> 0 (no receive).
+        let mut peek = LCEVC_PictureDesc::default();
+        peek.width = 64;
+        peek.height = 64;
+        peek.color_format = LCEVC_I420_8;
+        mock.state().peek = Some(Ok(peek));
+    }
     install_mock(&mock);
     let mut options: Option<AVDictionary> = None;
     rustmpeg_util::opt::av_dict_set(&mut options, Some("pipeline"), Some("cpu"), 0).unwrap();
     let mut ctx = ff_lcevc_alloc(&mut options, AV_LOG_DEBUG).expect("alloc");
-    // The enhanced frame context (1920x1080) and the base input (64x64):
-    // the mock's peek returns the base desc (64x64) which differs from the
-    // enhanced dims but equals the base desc -> "Passing the base picture
-    // through" -> lcevc_send_frame returns 1 -> ff_lcevc_process returns 0.
+    // The enhanced frame context (1920x1080) and the base input (64x64).
     let mut frame_ctx = frame_ctx_with_enhanced(1920, 1080, AV_PIX_FMT_YUV420P);
     let mut frame = input_frame(&hex_bytes("000001780041344080"), 64, 64);
     let ret = ff_lcevc_process(None, ctx.data_mut().unwrap(), &mut frame_ctx, &mut frame);

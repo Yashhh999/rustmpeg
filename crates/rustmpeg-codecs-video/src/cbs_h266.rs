@@ -10091,3 +10091,184 @@ impl Default for SEIRawFilmGrainCharacteristics {
         }
     }
 }
+
+// ---------------------------------------------------------------------------
+// cbs_h266.rs — unit tests.
+//
+// The bit-exact / external-oracle coverage lives in
+// `tests/oracle_video_cbs_h266.rs`.  These are self-contained unit tests for
+// the public helpers and the module vtable, run via
+// `cargo test -p rustmpeg-codecs-video --lib cbs_h266`.  They need no
+// fixtures: the golomb / unit-manipulation paths are exercised directly and
+// a single known-good OPI NAL exercises split -> read -> write -> assemble.
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn init() -> CodedBitstreamContext {
+        ff_cbs_init(AV_CODEC_ID_VVC).unwrap()
+    }
+
+    #[test]
+    fn init_codec_id() {
+        assert!(ff_cbs_init(AV_CODEC_ID_VVC).is_ok());
+        assert_eq!(ff_cbs_init(AV_CODEC_ID_HEVC).unwrap_err(), AVERROR_EINVAL);
+        assert_eq!(ff_cbs_init(AV_CODEC_ID_H264).unwrap_err(), AVERROR_EINVAL);
+    }
+
+    #[test]
+    fn ue_golomb_roundtrip() {
+        let ctx = init();
+        let vals: [u32; 8] = [0, 1, 2, 3, 10, 100, 1000, 65535];
+        let mut pbc = PutBitContext::with_capacity(256);
+        for &v in &vals {
+            ff_cbs_write_ue_golomb(&ctx, &mut pbc, "ue", v, 0, u32::MAX as i64).unwrap();
+        }
+        pbc.flush_put_bits();
+        let bytes = pbc.output().to_vec();
+        let mut gbc = GetBitContext::init_get_bits(&bytes);
+        for &v in &vals {
+            assert_eq!(
+                ff_cbs_read_ue_golomb(&ctx, &mut gbc, "ue", 0, u32::MAX as i64).unwrap(),
+                v
+            );
+        }
+    }
+
+    #[test]
+    fn se_golomb_roundtrip() {
+        let ctx = init();
+        let vals: [i32; 9] = [0, 1, -1, 2, -2, 100, -100, 1000, -1000];
+        let mut pbc = PutBitContext::with_capacity(256);
+        for &v in &vals {
+            ff_cbs_write_se_golomb(&ctx, &mut pbc, "se", v, i32::MIN, i32::MAX).unwrap();
+        }
+        pbc.flush_put_bits();
+        let bytes = pbc.output().to_vec();
+        let mut gbc = GetBitContext::init_get_bits(&bytes);
+        for &v in &vals {
+            assert_eq!(
+                ff_cbs_read_se_golomb(&ctx, &mut gbc, "se", i32::MIN, i32::MAX).unwrap(),
+                v
+            );
+        }
+    }
+
+    #[test]
+    fn golomb_out_of_range_rejected() {
+        let ctx = init();
+        // ue(2) = '011' read with max 1 must be rejected.
+        let bits = [0b01100000u8];
+        let mut gbc = GetBitContext::init_get_bits(&bits);
+        assert_eq!(
+            ff_cbs_read_ue_golomb(&ctx, &mut gbc, "ue", 0, 1).unwrap_err(),
+            AVERROR_INVALIDDATA
+        );
+        // se(5) read with range [-4, 4] must be rejected.
+        let mut pbc = PutBitContext::with_capacity(16);
+        ff_cbs_write_se_golomb(&ctx, &mut pbc, "se", 5, -10, 10).unwrap();
+        pbc.flush_put_bits();
+        let bytes = pbc.output().to_vec();
+        let mut gbc = GetBitContext::init_get_bits(&bytes);
+        assert_eq!(
+            ff_cbs_read_se_golomb(&ctx, &mut gbc, "se", -4, 4).unwrap_err(),
+            AVERROR_INVALIDDATA
+        );
+    }
+
+    #[test]
+    fn alloc_unit_content_types() {
+        let ctx = init();
+        fn alloc(ctx: &CodedBitstreamContext, type_: u32) -> Result<H266Content, i32> {
+            let mut unit = CodedBitstreamUnit::default();
+            unit.r#type = type_;
+            ff_cbs_alloc_unit_content(ctx, &mut unit)?;
+            Ok(unit.content.unwrap())
+        }
+        assert!(matches!(alloc(&ctx, VVC_DCI_NUT).unwrap(), H266Content::Dci(_)));
+        assert!(matches!(alloc(&ctx, VVC_OPI_NUT).unwrap(), H266Content::Opi(_)));
+        assert!(matches!(alloc(&ctx, VVC_VPS_NUT).unwrap(), H266Content::Vps(_)));
+        assert!(matches!(alloc(&ctx, VVC_SPS_NUT).unwrap(), H266Content::Sps(_)));
+        assert!(matches!(alloc(&ctx, VVC_PPS_NUT).unwrap(), H266Content::Pps(_)));
+        assert!(matches!(alloc(&ctx, VVC_PREFIX_APS_NUT).unwrap(), H266Content::Aps(_)));
+        assert!(matches!(alloc(&ctx, VVC_SUFFIX_APS_NUT).unwrap(), H266Content::Aps(_)));
+        assert!(matches!(alloc(&ctx, VVC_PH_NUT).unwrap(), H266Content::Ph(_)));
+        assert!(matches!(alloc(&ctx, VVC_AUD_NUT).unwrap(), H266Content::Aud(_)));
+        assert!(matches!(alloc(&ctx, VVC_TRAIL_NUT).unwrap(), H266Content::Slice(_)));
+        assert!(matches!(alloc(&ctx, VVC_IDR_W_RADL).unwrap(), H266Content::Slice(_)));
+        assert!(matches!(alloc(&ctx, VVC_PREFIX_SEI_NUT).unwrap(), H266Content::Sei(_)));
+        assert!(matches!(alloc(&ctx, VVC_SUFFIX_SEI_NUT).unwrap(), H266Content::Sei(_)));
+        // VVC_FD_NUT (25) is not in the unit-type table.
+        assert_eq!(alloc(&ctx, VVC_FD_NUT).unwrap_err(), AVERROR_ENOSYS);
+    }
+
+    #[test]
+    fn fragment_unit_manipulation() {
+        let _ctx = init();
+        let mut frag = CodedBitstreamFragment::default();
+        ff_cbs_append_unit_data(&mut frag, VVC_AUD_NUT, vec![0x00, 0xa1, 0x88]).unwrap();
+        assert_eq!(frag.units.len(), 1);
+        ff_cbs_insert_unit_content(&mut frag, 0, VVC_SPS_NUT, None).unwrap();
+        assert_eq!(frag.units.len(), 2);
+        assert_eq!(frag.units[0].r#type, VVC_SPS_NUT);
+        assert!(frag.units[0].content.is_none());
+        ff_cbs_delete_unit(&mut frag, 0);
+        assert_eq!(frag.units.len(), 1);
+        assert_eq!(frag.units[0].r#type, VVC_AUD_NUT);
+    }
+
+    #[test]
+    fn make_unit_writable_cow() {
+        let ctx = init();
+        let mut unit = CodedBitstreamUnit::default();
+        unit.r#type = VVC_SPS_NUT;
+        ff_cbs_alloc_unit_content(&ctx, &mut unit).unwrap();
+        // A second handle on the same content Arc (as the context slot shares
+        // with the unit content on the read path).
+        let mut unit2 = CodedBitstreamUnit {
+            content: unit.content.clone(),
+            ..Default::default()
+        };
+        let both = |a: &H266Content, b: &H266Content| match (a, b) {
+            (H266Content::Sps(x), H266Content::Sps(y)) => std::sync::Arc::ptr_eq(x, y),
+            _ => false,
+        };
+        assert!(both(unit.content.as_ref().unwrap(), unit2.content.as_ref().unwrap()));
+        ff_cbs_make_unit_writable(&ctx, &mut unit2).unwrap();
+        assert!(!both(unit.content.as_ref().unwrap(), unit2.content.as_ref().unwrap()));
+    }
+
+    #[test]
+    fn type_vtable_sanity() {
+        assert_eq!(FF_CBS_TYPE_H266.codec_id, AV_CODEC_ID_VVC);
+        assert_eq!(
+            FF_CBS_TYPE_H266.priv_data_size,
+            std::mem::size_of::<CodedBitstreamH266Context>()
+        );
+        assert!(FF_CBS_TYPE_H266.discarded_unit.is_none());
+    }
+
+    // A minimal, known-good OPI NAL (operating point information): Annex B
+    // start code + 2-byte NAL header (nut 12) + one payload byte
+    // (ols_info=0, htid_info=0, extension=0, rbsp_trailing).  Exercises the
+    // split -> read -> write -> assemble path at unit level.
+    const OPI_NAL: &[u8] = &[0x00, 0x00, 0x00, 0x01, 0x00, 0x61, 0x10];
+
+    #[test]
+    fn opi_read_write_roundtrip() {
+        let mut ctx = init();
+        let mut frag = CodedBitstreamFragment::default();
+        ff_cbs_read_packet(&mut ctx, &mut frag, OPI_NAL).unwrap();
+        assert_eq!(frag.units.len(), 1);
+        assert!(matches!(frag.units[0].content.as_ref(), Some(H266Content::Opi(_))));
+        let original = frag.units[0].data.clone();
+        ff_cbs_write_fragment_data(&mut ctx, &mut frag).unwrap();
+        assert_eq!(&frag.data[..frag.data_size], OPI_NAL);
+        // Re-read the rewritten stream: identical NAL bytes.
+        let mut frag2 = CodedBitstreamFragment::default();
+        ff_cbs_read_packet(&mut ctx, &mut frag2, &frag.data[..frag.data_size]).unwrap();
+        assert_eq!(frag2.units[0].data, original);
+    }
+}

@@ -904,8 +904,9 @@ impl Harness {
         b.mb_type_base[off as usize]
     }
 
-    /// Sync the Harness's copy of the MV tables back from `s` (the search
-    /// functions write through `s`).
+    /// Sync the Harness's copy of every table back from `s` (the search
+    /// functions write through `s` and the `Rc<RefCell<MPVPicture>>`
+    /// pictures; the C harness writes the static arrays directly).
     fn sync_tables(&mut self) {
         let s = &self.s;
         self.p_mv.copy_from_slice(&s.p_mv_table);
@@ -914,16 +915,33 @@ impl Harness {
         self.b_bidir_forw.copy_from_slice(&s.b_bidir_forw_mv_table);
         self.b_bidir_back.copy_from_slice(&s.b_bidir_back_mv_table);
         self.b_direct.copy_from_slice(&s.b_direct_mv_table);
-        self.mb_type_tbl.copy_from_slice(&s.mb_type);
+        self.mb_type_u16.copy_from_slice(&s.mb_type);
         self.mb_var.copy_from_slice(&s.mb_var);
         self.mc_mb_var.copy_from_slice(&s.mc_mb_var);
         self.mb_mean.copy_from_slice(&s.mb_mean);
         self.temp.copy_from_slice(&s.me.temp);
         self.scratch.copy_from_slice(&s.me.scratchpad);
+        for i in 0..2 {
+            self.p_fsel[i].copy_from_slice(&s.p_field_select_table[i]);
+            for j in 0..2 {
+                self.b_field[i][j].copy_from_slice(&s.b_field_mv_table[i][j]);
+                self.b_fsel[i][j].copy_from_slice(&s.b_field_select_table[i][j]);
+            }
+        }
         let cur = s.c.cur_pic.ptr.as_ref().unwrap();
         let b = cur.borrow();
         self.mv_tab.copy_from_slice(&b.motion_val_base[0].base);
+        self.mv_tab2.copy_from_slice(&b.motion_val_base[1].base);
         self.mb_type_tbl.copy_from_slice(&b.mb_type_base);
+        self.mbskip_tbl.copy_from_slice(&b.mbskip_table);
+        let last = s.c.last_pic.ptr.as_ref().unwrap();
+        let b = last.borrow();
+        self.mb_type_tbl2.copy_from_slice(&b.mb_type_base);
+        self.mbskip_tbl2.copy_from_slice(&b.mbskip_table);
+        let next = s.c.next_pic.ptr.as_ref().unwrap();
+        let b = next.borrow();
+        self.mb_type_tbl2.copy_from_slice(&b.mb_type_base);
+        self.mbskip_tbl2.copy_from_slice(&b.mbskip_table);
     }
 }
 
@@ -1030,6 +1048,7 @@ fn run_fix_long(h: &mut Harness, out: &mut Out) {
                             h.s.p_mv_table = h.p_mv.clone();
                             h.s.mb_type = h.mb_type_u16.clone();
                             ff_fix_long_mvs(&mut h.s, &h.p_fsel[0], fsel, &mut h.p_mv, c.f_code, CANDIDATE_MB_TYPE_INTER, trunc);
+                            h.sync_tables();
                             out.begin("fixlong");
                             out.kv("fc", fc as i64);
                             out.kv("mr", mr as i64);
@@ -1071,6 +1090,7 @@ fn run_fix_long(h: &mut Harness, out: &mut Out) {
                     h.reseed_pics();
                     h.s.mb_type = h.mb_type_u16.clone();
                     ff_fix_long_p_mvs(&mut h.s, CANDIDATE_MB_TYPE_INTER);
+                    h.sync_tables();
                     out.begin("fixlongp");
                     out.kv("fc", fc as i64);
                     out.kv("mr", mr as i64);
@@ -1111,6 +1131,7 @@ fn run_get_mb_score(h: &mut Harness, out: &mut Out) {
                 init_ref(&mut h.s.me, src_off, ref_off, ref2_off, 16, 16, 0);
                 let sizes = [(0i32, 16i32), (1, 8)];
                 let v = ff_get_mb_score(&mut h.s, 2, -1, 0, 0, sizes[sz].0, sizes[sz].1, add_rate);
+                h.sync_tables();
                 out.begin("getmbscore");
                 out.kv("qs", qs);
                 out.kv("add_rate", add_rate);
@@ -1152,6 +1173,7 @@ fn run_mv4_interlaced(h: &mut Harness, out: &mut Out) {
             let ref2_off = [h.ry2.org, h.ru2.org, h.rv2.org];
             init_ref(&mut h.s.me, src_off, ref_off, ref2_off, 16, 16, 0);
             let v = h263_mv4_search(&mut h.s, 1, -1, 1 + qs);
+            h.sync_tables();
             out.begin("mv4");
             out.kv("qs", qs);
             out.kv("umv", umv);
@@ -1193,6 +1215,7 @@ fn run_mv4_interlaced(h: &mut Harness, out: &mut Out) {
             let mut pfmv = h.s.c.p_field_mv_table.clone();
             let mut fst = h.s.p_field_select_table.clone();
             let v = interlaced_search(&mut h.s, 0, &mut pfmv, &mut fst, 1, -1, ufs != 0);
+            h.sync_tables();
             out.begin("interlaced");
             out.kv("qs", qs);
             out.kv("ufs", ufs);
@@ -1247,6 +1270,7 @@ fn run_bidir(h: &mut Harness, out: &mut Out) {
             let ref2_off = [h.ry2.org, h.ru2.org, h.rv2.org];
             init_ref(&mut h.s.me, src_off, ref_off, ref2_off, 16, 16, 2);
             let v = bidir_refine(&mut h.s, c.mb_x, c.mb_y);
+            h.sync_tables();
             out.begin("bidir");
             out.kv("bi", bi as i64);
             out.kv("qs", qs);
@@ -1284,6 +1308,7 @@ fn run_bidir(h: &mut Harness, out: &mut Out) {
             h.s.me.mb_penalty_factor = 7;
             h.s.me.current_mv_penalty = h.s.me.mv_penalty[1].to_vec();
             let v = direct_search(&mut h.s, c.mb_x, c.mb_y);
+            h.sync_tables();
             out.begin("direct");
             out.kv("qs", qs);
             out.kv("mvtype", mvtype);
@@ -1325,6 +1350,7 @@ fn run_bidir(h: &mut Harness, out: &mut Out) {
                 let mut tbl = if refi == 2 { h.b_back.clone() } else { h.b_forw.clone() };
                 let v = estimate_motion_b(&mut h.s, c.mb_x, c.mb_y, &mut tbl, refi, if fc != 0 { c.b_code } else { c.f_code });
                 if refi == 2 { h.b_back = tbl; } else { h.b_forw = tbl; }
+                h.sync_tables();
                 out.begin("estmb");
                 out.kv("qs", qs);
                 out.kv("ref", refi);
@@ -1770,6 +1796,7 @@ fn run_me_init(h: &mut Harness, out: &mut Out) {
                 let dmin = ff_epzs_motion_search(&mut h.s, &mut mx, &mut my, &mut p, 0, 0, &last, 1 << 16, 0, 16);
                 let sub = h.s.me.sub_motion_search.unwrap();
                 let subv = sub(&mut h.s, &mut mx, &mut my, dmin, 0, 0, 0, 16);
+                h.sync_tables();
                 out.begin("meinit");
                 out.kv("ci", ci as i64);
                 out.kv("fi", fi as i64);
@@ -1811,6 +1838,7 @@ fn epzs_case(h: &mut Harness, out: &mut Out, label: &str, c: &Cfg, extra: &[(&st
     h.s.me.current_mv_penalty = h.s.me.mv_penalty[1].to_vec();
     get_limits(&mut h.s, 16 * c.mb_x, 16 * c.mb_y, false);
     let dmin = ff_epzs_motion_search(&mut h.s, &mut mx, &mut my, &mut p, c.src_index, c.ref_index, &last, c.ref_mv_scale, c.size, c.h_param);
+    h.sync_tables();
     out.begin(label);
     for (k, v) in extra {
         out.kv(k, *v);
@@ -1919,6 +1947,7 @@ fn run_epzs(h: &mut Harness, out: &mut Out) {
                 h.s.me.current_mv_penalty = h.s.me.mv_penalty[1].to_vec();
                 get_limits(&mut h.s, 16 * c.mb_x, 16 * c.mb_y, false);
                 let dmin = ff_epzs_motion_search(&mut h.s, &mut mx, &mut my, &mut p, 0, 0, &last, c.ref_mv_scale, 0, 16);
+                h.sync_tables();
                 out.begin("epzs_pre");
                 out.kv("pp", pp);
                 out.kv("pf", pf);
@@ -1972,6 +2001,7 @@ fn run_sub_motion(h: &mut Harness, out: &mut Out) {
                 let d3 = qpel_motion_search(&mut h.s, &mut mx4, &mut my4, dmin, 0, 0, 0, 16);
                 let mut mx5 = mx; let mut my5 = my;
                 let d4 = no_sub_motion_search(&mut h.s, &mut mx5, &mut my5, dmin, 0, 0, 0, 16);
+                h.sync_tables();
                 out.begin("submotion");
                 out.kv("qs", qs);
                 out.kv("sz", sz);
@@ -2010,6 +2040,7 @@ fn run_sub_motion(h: &mut Harness, out: &mut Out) {
         let d2 = hpel_motion_search(&mut h.s, &mut mx, &mut my, 1234, 0, 0, 0, 16);
         let d3 = qpel_motion_search(&mut h.s, &mut mx, &mut my, 1234, 0, 0, 0, 16);
         let d4 = no_sub_motion_search(&mut h.s, &mut mx, &mut my, 1234, 0, 0, 0, 16);
+        h.sync_tables();
         out.begin("subskip");
         out.kv("qs", qs);
         out.kv("d1", d1 as i64); out.kv("d2", d2 as i64); out.kv("d3", d3 as i64); out.kv("d4", d4 as i64);
@@ -2053,6 +2084,7 @@ fn run_cmp(h: &mut Harness, out: &mut Out) {
                 let cmpf = h.s.me.me_cmp[0].unwrap();
                 let chromaf = h.s.me.me_cmp[1].unwrap();
                 let v = cmp(&mut h.s, 0, 0, 0, 0, 0, 16, 0, 0, cmpf, chromaf, h.s.me.flags);
+                h.sync_tables();
                 out.begin("cmp");
                 out.kv("qs", qs);
                 out.kv("mvtype", mvtype);
@@ -2087,6 +2119,7 @@ fn run_cmp(h: &mut Harness, out: &mut Out) {
                 let v = cmp(&mut h.s, 0, 0, subx, suby, 0, 16, 0, 0, cmpf, chromaf, 0);
                 let v2 = cmp_hpel(&mut h.s, 0, 0, subx, suby, 0, 16, 0, 0, cmpf, chromaf, 0);
                 let v3 = cmp_qpel(&mut h.s, 0, 0, subx, suby, 0, 16, 0, 0, cmpf, chromaf, 0);
+                h.sync_tables();
                 out.begin("cmpsub");
                 out.kv("qs", qs);
                 out.kv("subx", subx);
@@ -2128,6 +2161,7 @@ fn run_cmp(h: &mut Harness, out: &mut Out) {
             let cmpf = h.s.me.me_cmp[0].unwrap();
             let chromaf = h.s.me.me_cmp[1].unwrap();
             let v = cmp_direct_inline(&mut h.s, 0, 0, 0, 0, 0, 16, 0, 0, cmpf, chromaf, qs);
+            h.sync_tables();
             out.begin("cmpdirect");
             out.kv("qs", qs);
             out.kv("mvtype", mvtype);
@@ -2197,6 +2231,7 @@ fn run_init(h: &mut Harness, out: &mut Out) {
         init_mv4_ref(&mut h.s.me);
         init_interlaced_ref(&mut h.s, 0);
         init_interlaced_ref(&mut h.s, 2);
+        h.sync_tables();
         out.begin("setpmv");
         out.kv("mv4", mv4);
         out.kv("pmv0", h.p_mv[MB_STRIDE as usize + 1][0] as i64);
@@ -2251,6 +2286,7 @@ fn run_estimate_p(h: &mut Harness, out: &mut Out) {
                     h.s.me.mb_penalty_factor = 7;
                     h.s.me.current_mv_penalty = h.s.me.mv_penalty[1].to_vec();
                     ff_estimate_p_frame_motion(&mut h.s, c.mb_x, c.mb_y);
+                    h.sync_tables();
                     let xy = (h.s.c.mb_stride * c.mb_y + c.mb_x) as usize;
                     out.begin("estp");
                     out.kv("fi", fi as i64);
@@ -2308,6 +2344,7 @@ fn run_pre_estimate_p(h: &mut Harness, out: &mut Out) {
             h.s.me.pre_penalty_factor = 11;
             h.s.me.current_mv_penalty = h.s.me.mv_penalty[1].to_vec();
             let dmin = ff_pre_estimate_p_frame_motion(&mut h.s, c.mb_x, c.mb_y);
+            h.sync_tables();
             let xy = (c.mb_y * h.s.c.mb_stride + c.mb_x) as usize;
             out.begin("preestp");
             out.kv("qs", qs);
@@ -2371,6 +2408,7 @@ fn run_estimate_b(h: &mut Harness, out: &mut Out) {
                     h.s.me.mb_penalty_factor = 7;
                     h.s.me.current_mv_penalty = h.s.me.mv_penalty[1].to_vec();
                     ff_estimate_b_frame_motion(&mut h.s, c.mb_x, c.mb_y);
+                    h.sync_tables();
                     let xyu = xy as usize;
                     out.begin("estb");
                     out.kv("bi", bi as i64);

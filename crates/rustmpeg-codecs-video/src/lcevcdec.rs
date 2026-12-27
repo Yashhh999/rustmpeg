@@ -216,7 +216,6 @@
 use std::any::Any;
 use std::sync::{Arc, Mutex, OnceLock};
 
-use rustmpeg_codec_core::codec_id::AV_CODEC_ID_LCEVC;
 use rustmpeg_util::error::{averror, AVERROR_EXTERNAL, AVERROR_OPTION_NOT_FOUND};
 use rustmpeg_util::frame::frame_color::AVCOL_RANGE_UNSPECIFIED;
 use rustmpeg_util::frame::{
@@ -1648,6 +1647,8 @@ pub fn ff_lcevc_parse_frame(
             };
 
             *format = FF_LCEVC_DEPTH_TYPE[gc.enhancement_depth_type as usize]
+                [gc.chroma_sampling_type as usize];
+            *base_format = FF_LCEVC_DEPTH_TYPE[gc.base_depth_type as usize]
                 [gc.chroma_sampling_type as usize];
             if gc.resolution_type < 63 {
                 *width = i32::from(FF_LCEVC_RESOLUTION_TYPE[gc.resolution_type as usize].width);

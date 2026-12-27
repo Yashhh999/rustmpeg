@@ -96,6 +96,29 @@ fn test_rv40_32x32() {
     check_case("rv40_32x32", PKT, REF, 32, 32, false, &[]);
 }
 
+/// RV30 I+P sequence: the P-frame (P_16x16, MV=0, CBP=0) is a copy of the
+/// I-frame. Exercises the inter macroblock path, interleaved SE-golomb motion
+/// vectors, motion compensation and the low-delay reference rotation.
+#[test]
+fn test_rv30_ip_sequence() {
+    const I_PKT: &str = "0001000000000000000000000040";
+    const P_PKT: &str = "000100000000000000100000002d80";
+    let i_pkt = hex(I_PKT);
+    let p_pkt = hex(P_PKT);
+    let mut dec = Rv34Decoder::new_rv30();
+    dec.open(16, 16, &[0x00, 0x00]).unwrap();
+    // I-frame is delayed (no output yet).
+    assert!(dec.decode_packet(&i_pkt).unwrap().is_none());
+    // P-frame outputs the I-frame (last_pic).
+    let f_i = dec.decode_packet(&p_pkt).unwrap().expect("I-frame");
+    assert_eq!(f_i.width, 16);
+    for p in &f_i.data { for &px in p { assert_eq!(px, 128, "I-frame not gray"); } }
+    // Flush outputs the P-frame (next_pic).
+    let f_p = dec.flush().unwrap().expect("P-frame");
+    assert_eq!(f_p.width, 16);
+    for p in &f_p.data { for &px in p { assert_eq!(px, 128, "P-frame not gray"); } }
+}
+
 /// Minimal AVI muxer (only used by the live oracle test to feed raw packets
 /// to the system ffmpeg). Mirrors the Python `avimux.py` used to create the
 /// embedded fixtures.

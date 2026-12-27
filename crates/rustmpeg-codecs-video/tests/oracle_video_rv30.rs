@@ -66,11 +66,18 @@
 //!
 //! # Regenerating the fixtures
 //!
+//! The C harness is committed at `tests/rv30_harness/rv30_oracle.c` (with
+//! the verbatim `golomb.c` interleaved tables in `golomb_tables_c.txt`):
+//!
 //! ```text
+//! cd tests/rv30_harness
 //! gcc -O2 -fwrapv -o rv30_oracle.exe rv30_oracle.c
-//! ./rv30_oracle.exe       > rv30_oracle_transcript.txt
-//! ./rv30_oracle.exe raw   > rv30_oracle_raw.txt
+//! ./rv30_oracle.exe       > ../rv30_oracle_transcript.txt
+//! ./rv30_oracle.exe raw   > ../rv30_oracle_raw.txt
 //! ```
+//!
+//! (The harness sets stdout to binary mode on Windows so the fixtures are
+//! LF-only and byte-identical across regeneration.)
 
 // The case battery mirrors the C harness verbatim: single-character names
 // (i/j/k/s/n/y/u/v), hex seed literals and by-value plane buffers are

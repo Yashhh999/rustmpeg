@@ -75402,7 +75402,7 @@ fn rv30_loop_filter(r: &mut RV34DecContext, row: i32) {
         if row != 0 {
             top_lim = rv30_loop_filt_lim[r.cur_pic.qscale_table[mb_pos - mb_stride] as usize] as i32;
         }
-        for j in (4 * if row == 0 { 0 } else { 1 })..16 {
+        for j in (4 * if row == 0 { 0 } else { 1 }..16).step_by(4) {
             let mut y = origin0 + mb_x as usize * 16 + (row as usize * 16 + j as usize) * linesize as usize;
             for i in 0..4 {
                 let ij = i + j;
@@ -75426,7 +75426,7 @@ fn rv30_loop_filter(r: &mut RV34DecContext, row: i32) {
             if row != 0 {
                 top_cbp = ((r.cbp_chroma[mb_pos - mb_stride] >> (k * 4)) & 0x0F) as i32;
             }
-            for j in (4 * if row == 0 { 0 } else { 1 })..8 {
+            for j in (4 * if row == 0 { 0 } else { 1 }..8).step_by(4) {
                 let mut c = if k == 0 { origin1 } else { origin2 } + mb_x as usize * 8 + (row as usize * 8 + j as usize) * uvlinesize as usize;
                 for i in 0..2 {
                     let ij = i + (j >> 1);
