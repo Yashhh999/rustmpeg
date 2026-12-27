@@ -25181,7 +25181,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337 (Ling): rdt.rs (RDT RTSP dynamic payload layer + raw-RDT-dump demuxer adapter; inlined rmdec helpers). oracle_raw_rdt 8 tests + 27 unit tests; crate exit 0."
   },
   {
    "c_file": "libavformat/realtextdec.c",
