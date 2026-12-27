@@ -62,7 +62,11 @@
     clippy::doc_markdown,
     clippy::needless_raw_string_hashes,
     clippy::too_many_lines,
-    clippy::type_complexity
+    clippy::type_complexity,
+    // Suggested fixes use APIs newer than the workspace MSRV (1.85):
+    // slice::as_chunks (1.88) and usize::is_multiple_of (1.87).
+    clippy::chunks_exact_to_as_chunks,
+    clippy::manual_is_multiple_of
 )]
 
 use std::fmt::Write as _;
@@ -294,7 +298,7 @@ impl Transcript {
         writeln!(
             self.out,
             "init c={cn} prefill={prefill} twice={} permtype={} permfnv={permfnv:016x} idct_add={idct_add} idct_put={idct_put} idct_null={idct_null} rest_ok={rest_ok}",
-            twice as u32,
+            u32::from(twice),
             c.perm_type as i32,
         )
         .unwrap();
@@ -1251,10 +1255,8 @@ fn system_oracle(name: &str) -> Option<(PathBuf, String)> {
         if cand.components().any(|c| c.as_os_str() == "target") || !cand.is_file() {
             continue;
         }
-        if let Some(v) = version_output(&cand) {
-            if !is_rustmpeg(&v) {
-                return Some((cand, v));
-            }
+        if let Some(v) = version_output(&cand).filter(|v| !is_rustmpeg(v)) {
+            return Some((cand, v));
         }
     }
     None

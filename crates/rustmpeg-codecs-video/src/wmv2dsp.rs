@@ -504,12 +504,6 @@ mod tests {
     /// stride 9 (C oracle `PUT_ALT`).
     #[test]
     fn wmv2dsp_put_alt_known_answer() {
-        let mut b = [0i16; 64];
-        for (i, v) in b.iter_mut().enumerate() {
-            *v = if i & 1 != 0 { 32767 } else { -32768 };
-        }
-        let mut dest = [0xffu8; 80];
-        wmv2_idct_put_c(&mut dest, 9, &mut b);
         const WANT: &str = concat!(
             "ff00ff00ff00ffff",
             "ff00390007000000",
@@ -520,6 +514,12 @@ mod tests {
             "2b00280000ff3800",
             "b0ff8fff4f3aff18",
         );
+        let mut b = [0i16; 64];
+        for (i, v) in b.iter_mut().enumerate() {
+            *v = if i & 1 != 0 { 32767 } else { -32768 };
+        }
+        let mut dest = [0xffu8; 80];
+        wmv2_idct_put_c(&mut dest, 9, &mut b);
         // The oracle printed the first 64 bytes; with stride 9 the last
         // row starts at byte 63 and writes 63..=70, so only bytes 72..80
         // are guaranteed untouched 0xff.
