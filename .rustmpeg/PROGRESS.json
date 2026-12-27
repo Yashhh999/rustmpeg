@@ -1869,9 +1869,9 @@
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
    "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": " wave-338 (Ling): apv_parser.rs (find_frame_end, ApvParser, inlined CBS APV read path). oracle_video_apv_parser 9 tests + 6 unit tests + 72 fixtures; crate exit 0."
   },
   {
    "c_file": "libavcodec/arbc.c",
@@ -9447,9 +9447,9 @@
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
    "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": " wave-338 (Ling): mpegpicture.rs (ff_mpv_alloc_pic_pool, framesize_alloc, pic_check_linesize, alloc_pic_accessories + threadprogress). oracle_video_mpegpicture 8 tests + 6 unit tests + gcc C oracle byte-exact; crate exit 0."
   },
   {
    "c_file": "libavcodec/mpegutils.c",
