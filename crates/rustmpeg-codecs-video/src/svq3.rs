@@ -1,4 +1,4 @@
-//! SVQ3 (Sorenson Video 3) decoder - literal port of `libavcodec/svq3.c`
+﻿//! SVQ3 (Sorenson Video 3) decoder - literal port of `libavcodec/svq3.c`
 //! (FFmpeg release/9.1), together with the scalar 8-bit H.264 prediction,
 //! half-pel/third-pel and edge-emulation kernels it uses from
 //! `h264pred.c`/`h264pred_template.c`, `hpeldsp.c`, `h264idct_template.c`,
@@ -180,6 +180,10 @@ const H264_CHROMA_QP0: [u8; 52] = [
     25, 26, 27, 28, 29, 29, 30, 31, 32, 32, 33, 34, 34, 35, 35, 36, 36, 37, 37, 37, 38, 38, 38,
     39, 39, 39, 39,
 ];
+
+thread_local! {
+    static SVQ3_DBG: std::cell::RefCell<(i32, i32, bool)> = const { std::cell::RefCell::new((0, 0, false)) };
+}
 
 #[inline]
 fn mid_pred(a: i32, b: i32, c: i32) -> i32 {
@@ -981,11 +985,11 @@ fn h264_tpel(
                     ((4 * s(0, 0) + 3 * s(1, 0) + 3 * s(0, 1) + 2 * s(1, 1) + 6) * 2731) >> 15
                 }
                 (2, 1) => {
-                    ((3 * s(0, 0) + 2 * s(1, 0) + 4 * s(0, 1) + 3 * s(1, 1) + 6) * 2731) >> 15
+                    ((3 * s(0, 0) + 4 * s(1, 0) + 2 * s(0, 1) + 3 * s(1, 1) + 6) * 2731) >> 15
                 }
                 (0, 2) => ((s(0, 0) + 2 * s(0, 1) + 1) * 683) >> 11,
                 (1, 2) => {
-                    ((3 * s(0, 0) + 4 * s(1, 0) + 2 * s(0, 1) + 3 * s(1, 1) + 6) * 2731) >> 15
+                    ((3 * s(0, 0) + 2 * s(1, 0) + 4 * s(0, 1) + 3 * s(1, 1) + 6) * 2731) >> 15
                 }
                 _ => {
                     ((2 * s(0, 0) + 3 * s(1, 0) + 3 * s(0, 1) + 4 * s(1, 1) + 6) * 2731) >> 15
@@ -1382,6 +1386,13 @@ impl Svq3Context {
         let crc = av_crc_with(AvCrcId::Crc16Ccitt, 0, &dec);
         let key16 = ((crc & 0xFFFF) as u16).swap_bytes() as u32;
         self.watermark_key = (key16 << 16) | key16;
+        if std::env::var("SVQ3_DEBUG").is_ok() {
+            eprintln!(
+                "DBG extradata w={} h={} hp={} tp={} lowdelay={} wm={} key={:08x} dec_len={}",
+                w, h, self.halfpel_flag, self.thirdpel_flag, self.low_delay, self.has_watermark,
+                self.watermark_key, dec.len()
+            );
+        }
         Ok(())
     }
 
@@ -1609,6 +1620,9 @@ impl Svq3Context {
         let match_count = (diagonal_ref == ref_) as i32
             + (top_ref == ref_) as i32
             + (left_ref == ref_) as i32;
+        if std::env::var("SVQ3_DEBUG").is_ok() && n == 8 {
+            eprintln!("PREDMV n=8 list={} ref={} A={:?} B={:?} C={:?} top_ref={} left_ref={} diag_ref={} mc={}", list, ref_, a, b, c_mv, top_ref, left_ref, diagonal_ref, match_count);
+        }
         if match_count > 1 {
             *mx = mid_pred(a[0] as i32, b[0] as i32, c_mv[0] as i32);
             *my = mid_pred(a[1] as i32, b[1] as i32, c_mv[1] as i32);
@@ -1695,6 +1709,9 @@ impl Svq3Context {
                 }
                 mx = av_clip(mx, extra_width - 6 * x, h_edge_pos - 6 * x);
                 my = av_clip(my, extra_width - 6 * y, v_edge_pos - 6 * y);
+                if std::env::var("SVQ3_DEBUG").is_ok() && self.slice_num == 3 && self.mb_x == 7 && self.mb_y == 4 {
+                    eprintln!("BDIR k={} dir={} mode={} mx={} my={} x={} y={} fno={} pfno={}", k, dir, mode, mx, my, x, y, self.frame_num_offset, self.prev_frame_num_offset);
+                }
                 let mut dx = 0;
                 let mut dy = 0;
                 if mode != PREDICT_MODE {
@@ -1703,7 +1720,7 @@ impl Svq3Context {
                     dy = self.gb_slice.se_interleaved();
                     let bp2 = self.gb_slice.bits_count();
                     dx = self.gb_slice.se_interleaved();
-                    if std::env::var("SVQ3_DEBUG").is_ok() && self.pict_type == picture_type::P && self.slice_num == 2 && self.mb_x == 8 && self.mb_y == 4 {
+                    if std::env::var("SVQ3_DEBUG").is_ok() && self.slice_num == 3 {
                         eprintln!("  MV part k={} dir={} pred=({},{}) dx={} dy={} bitpos={} show32={:08x} bp2={}", k, dir, mx, my, dx, dy, bp, show, bp2);
                     }
                     if dx != dx as i16 as i32 || dy != dy as i16 as i32 {
@@ -1895,12 +1912,23 @@ impl Svq3Context {
                     }
                 }
             }
+            if self.slice_num == 3 && self.mb_x == 7 && self.mb_y == 4 {
+                eprintln!("MC k0 x={} y={} mxin={} myin={} mx={} my={} dxy={} thirdpel={} avg={} w={} h={} ref={}", x, y, mx_in, my_in, mx, my, dxy, thirdpel, avg, width, height, ref_frame_idx);
+                let mut s = String::new();
+                for yy in 0..4i64 { for xx in 0..9i64 { s.push_str(&format!("{} ", local[(yy*pw as i64+xx) as usize])); } s.push('\n'); }
+                eprint!("SRC {s}");
+            }
             let dst_off = (x as i64) + (y as i64) * linesize as i64;
             let dst = &mut self.frames[cur].data[0];
             if thirdpel {
                 h264_tpel(dst, dst_off, &local, 0, linesize, pw, width, height, dxy, avg);
             } else {
                 h264_hpel(dst, dst_off, &local, 0, linesize, pw, width, height, dxy, avg);
+            }
+            if self.slice_num == 3 && self.mb_x == 7 && self.mb_y == 4 {
+                let mut s = String::new();
+                for yy in 0..4i64 { for xx in 0..8i64 { s.push_str(&format!("{} ", get_u8(dst, dst_off + yy*linesize as i64 + xx))); } s.push('\n'); }
+                eprint!("MCOUT {s}");
             }
         }
         // chroma
@@ -1955,6 +1983,15 @@ impl Svq3Context {
                 } else {
                     h264_hpel(dst, dst_off, &local, 0, uvlinesize, pw, cwidth, cheight, dxy, avg);
                 }
+                if self.slice_num == 3 && self.mb_x == 7 && self.mb_y == 4 {
+                    eprintln!("CMC plane={} x={} y={} cmx={} cmy={} dxy={} thirdpel={} avg={} cw={} ch={} ref={}", plane, x, y, cmx, cmy, dxy, thirdpel, avg, cwidth, cheight, ref_frame_idx);
+                    let mut s = String::new();
+                    for yy in 0..(cheight + 1) as i64 { for xx in 0..(cwidth + 1) as i64 { s.push_str(&format!("{} ", local[(yy*pw as i64+xx) as usize])); } s.push('\n'); }
+                    eprint!("CSRC {s}");
+                    let mut s = String::new();
+                    for yy in 0..cheight as i64 { for xx in 0..cwidth as i64 { s.push_str(&format!("{} ", get_u8(dst, dst_off + yy*uvlinesize as i64 + xx))); } s.push('\n'); }
+                    eprint!("COUT {s}");
+                }
             }
         }
     }
@@ -1976,7 +2013,14 @@ impl Svq3Context {
         let mut limit = 16 >> intra;
         while index < 16 {
             loop {
+                let bp0 = gb.bits_count();
                 let vlc = gb.ue_interleaved();
+                if std::env::var("SVQ3_DEBUG").is_ok() {
+                    let (x, y, tr) = SVQ3_DBG.with(|d| *d.borrow());
+                    if tr {
+                        eprintln!("B {} {} {} {} {} {} {}", x, y, type_, index, vlc, bp0, gb.bits_count());
+                    }
+                }
                 if vlc == 0 {
                     break;
                 }
@@ -2049,6 +2093,12 @@ impl Svq3Context {
         let raw_mb_type = mb_type;
         let mb_xy = self.mb_xy;
         let b_xy = 4 * self.mb_x + 4 * self.mb_y * self.b_stride;
+        SVQ3_DBG.with(|d| *d.borrow_mut() = (self.mb_x, self.mb_y, self.slice_num == 3));
+        if self.pict_type == picture_type::B && self.mb_y == 3 && (self.mb_x == 7 || self.mb_x == 8) {
+            let ls = self.frames[self.cur_pic].linesize[0] as i64;
+            let v = get_u8(&self.frames[self.cur_pic].data[0], 51 * ls + 127);
+            eprintln!("MBORDER x={} y={} left51col127={} cur={}", self.mb_x, self.mb_y, v, self.cur_pic);
+        }
         self.top_samples_available = if self.mb_y == 0 { 0x33FF } else { 0xFFFF };
         self.left_samples_available = if self.mb_x == 0 { 0x5F5F } else { 0xFFFF };
         let mut cbp = 0i32;
@@ -2261,6 +2311,10 @@ impl Svq3Context {
                     let p1 = SVQ3_PRED_0[vlc as usize][1] as usize;
                     let v2 = SVQ3_PRED_1[top1.clamp(0, 5) as usize][left1.clamp(0, 5) as usize][p1];
                     self.intra4x4_pred_mode_cache[li + 2] = v2;
+                    if self.mb_x == 8 && self.mb_y == 3 {
+                        eprintln!("PVLC i={} vlc={} bp={} top0={} left0={} v1={} top1={} left1={} v2={}",
+                            i, vlc, self.gb_slice.bits_count(), top0, left0, v1, top1, left1, v2);
+                    }
                     if v1 == -1 || v2 == -1 {
                         return Err(AVERROR_INVALIDDATA);
                     }
@@ -2364,6 +2418,9 @@ impl Svq3Context {
                 return Err(AVERROR_INVALIDDATA);
             }
         }
+        if self.pict_type == picture_type::B && self.mb_x == 8 && self.mb_y == 3 {
+            eprintln!("CQ cbp={} qscale={} bp={}", cbp, self.qscale, self.gb_slice.bits_count());
+        }
         if is_intra16x16(mb_type) {
             for k in 0..16 {
                 self.mb_luma_dc[0][k] = 0;
@@ -2443,17 +2500,35 @@ impl Svq3Context {
             eprintln!("DBG mb pt={} x={} y={} raw={} out={:#x} q={} cbp={} cp={} i16={}",
                 self.pict_type, self.mb_x, self.mb_y, raw_mb_type, mb_type, self.qscale, self.cbp,
                 self.chroma_pred_mode, self.intra16x16_pred_mode);
+            if self.pict_type == picture_type::B && self.mb_x == 8 && self.mb_y == 4 {
+                eprintln!("PRED: {:?}", self.intra4x4_pred_mode_cache);
+                for b in 0..24usize {
+                    eprintln!("BLK {}: {:?}", b, &self.mb[b * 16..b * 16 + 16]);
+                }
+            }
+            if self.slice_num == 3 && self.mb_x == 7 && self.mb_y == 4 {
+                for b in 0..24usize {
+                    eprintln!("P4BLK {}: {:?}", b, &self.mb[b * 16..b * 16 + 16]);
+                }
+                eprintln!("P4OFF: {:?}", &self.block_offset[..16]);
+            }
         }
         Ok(())
     }
 
     fn zero_motion_val(&mut self, list: usize, b_xy: i32) {
         let cur = self.cur_pic;
+        // C: for (i = 0; i < 4; i++)
+        //        memset(motion_val[list][b_xy + i * b_stride], 0,
+        //               4 * 2 * sizeof(int16_t));
+        // i.e. four MV entries (4 * 2 int16_t) per row, four rows.
         for i in 0..4 {
-            let idx = b_xy + i * self.b_stride;
-            if idx >= 0 {
-                if let Some(slot) = self.frames[cur].motion_val[list].get_mut(idx as usize) {
-                    *slot = [0, 0];
+            for j in 0..4 {
+                let idx = b_xy + j + i * self.b_stride;
+                if idx >= 0 {
+                    if let Some(slot) = self.frames[cur].motion_val[list].get_mut(idx as usize) {
+                        *slot = [0, 0];
+                    }
                 }
             }
         }
@@ -2465,6 +2540,9 @@ impl Svq3Context {
             for i in 0..16usize {
                 let off = dest_y + self.block_offset[i].max(0) as usize;
                 let dir = self.intra4x4_pred_mode_cache[SCAN8[i] as usize] as i32;
+                if self.pict_type == picture_type::B && self.mb_x == 8 && self.mb_y == 3 {
+                    eprintln!("PRED4 i={} dir={} off={} nz={}", i, dir, self.block_offset[i], self.non_zero_count_cache[SCAN8[i] as usize]);
+                }
                 let tr = if dir == DIAG_DOWN_LEFT_PRED as i32 || dir == VERT_LEFT_PRED as i32 {
                     let base = off as i64 + 4 - linesize as i64;
                     [
@@ -2477,8 +2555,35 @@ impl Svq3Context {
                     [0u8; 4]
                 };
                 let mode = dir.clamp(0, 11) as usize;
+                if self.pict_type == picture_type::B && self.mb_x == 8 && self.mb_y == 3 && i == 0 {
+                    let t = [
+                        get_u8(&self.frames[cur].data[0], off as i64 - linesize as i64),
+                        get_u8(&self.frames[cur].data[0], off as i64 - linesize as i64 + 1),
+                        get_u8(&self.frames[cur].data[0], off as i64 - linesize as i64 + 2),
+                        get_u8(&self.frames[cur].data[0], off as i64 - linesize as i64 + 3),
+                    ];
+                    let l = [
+                        get_u8(&self.frames[cur].data[0], off as i64 - 1),
+                        get_u8(&self.frames[cur].data[0], off as i64 - 1 + linesize as i64),
+                        get_u8(&self.frames[cur].data[0], off as i64 - 1 + 2 * linesize as i64),
+                        get_u8(&self.frames[cur].data[0], off as i64 - 1 + 3 * linesize as i64),
+                    ];
+                    eprintln!("DC0 t={:?} l={:?} off={} ls={}", t, l, off, linesize);
+                }
                 svq3_pred4x4(&mut self.frames[cur].data[0], off, linesize, mode, tr);
+                if self.pict_type == picture_type::B && self.mb_x == 8 && self.mb_y == 3 && i == 0 {
+                    let mut blk = Vec::new();
+                    for y in 0..4i64 {
+                        for x in 0..4i64 {
+                            blk.push(get_u8(&self.frames[cur].data[0], off as i64 + y * linesize as i64 + x));
+                        }
+                    }
+                    eprintln!("DC0 after pred: {:?}", blk);
+                }
                 let nnz = self.non_zero_count_cache[SCAN8[i] as usize];
+                if self.pict_type == picture_type::B && self.mb_x == 8 && self.mb_y == 3 {
+                    eprintln!("I4x4 i={} nnz={} mb={:?}", i, nnz, &self.mb[i * 16..i * 16 + 16]);
+                }
                 if nnz != 0 {
                     svq3_add_idct_c(
                         &mut self.frames[cur].data[0],
@@ -2502,8 +2607,17 @@ impl Svq3Context {
         if !is_intra4x4(mb_type) {
             for i in 0..16usize {
                 if self.non_zero_count_cache[SCAN8[i] as usize] != 0 || self.mb[i * 16] != 0 {
+                    if self.pict_type == picture_type::B && self.mb_x == 8 && self.mb_y == 3 {
+                        eprintln!("IDCT16 i={} off={} mb={:?}", i, self.block_offset[i], &self.mb[i * 16..i * 16 + 16]);
+                    }
                     let off = dest_y + self.block_offset[i].max(0) as usize;
                     let dc = if is_intra(mb_type) { 1 } else { 0 };
+                    if self.pict_type == picture_type::B && self.mb_x == 8 && self.mb_y == 4 && i == 0 {
+                        let mut s = String::new();
+                        for yy in 0..4i64 { for xx in 0..4i64 { s.push_str(&format!("{} ", get_u8(&self.frames[cur].data[0], off as i64 + yy*linesize as i64 + xx))); } s.push('\n'); }
+                        eprint!("PREIDCT {s}");
+                        eprintln!("PREIDCT mb={:?}", &self.mb[0..16]);
+                    }
                     svq3_add_idct_c(
                         &mut self.frames[cur].data[0],
                         off as i64,
@@ -2512,6 +2626,11 @@ impl Svq3Context {
                         self.qscale,
                         dc,
                     );
+                    if self.pict_type == picture_type::B && self.mb_x == 8 && self.mb_y == 4 && i < 2 {
+                        let mut s = String::new();
+                        for yy in 0..4i64 { for xx in 0..4i64 { s.push_str(&format!("{} ", get_u8(&self.frames[cur].data[0], off as i64 + yy*linesize as i64 + xx))); } s.push('\n'); }
+                        eprint!("IDCT{} off={} q={} {s}", i, self.block_offset[i], self.qscale);
+                    }
                 }
             }
         }
@@ -2524,6 +2643,17 @@ impl Svq3Context {
             .get(self.mb_xy as usize)
             .copied()
             .unwrap_or(0) as u32;
+        if self.slice_num == 3 && self.mb_y == 4 && self.mb_x >= 7 && self.mb_x <= 11 {
+            let ls = self.frames[cur].linesize[1] as i64;
+            let px = get_u8(&self.frames[cur].data[1], 32 * ls + 60);
+            eprintln!("HLSTART x={} y={} px32_60={}", self.mb_x, self.mb_y, px);
+        }
+        if self.pict_type == picture_type::B && self.mb_x == 7 && self.mb_y == 3 {
+            let ls = self.frames[cur].linesize[0] as i64;
+            let mut blk = Vec::new();
+            for y in 0..4i64 { for x in 0..4i64 { blk.push(get_u8(&self.frames[cur].data[0], (48+y)*ls + 124 + x)); } }
+            eprintln!("MB73BLK5 {:?}", blk);
+        }
         let linesize = self.frames[cur].linesize[0] as usize;
         let uvlinesize = self.frames[cur].linesize[1] as usize;
         let mb_x = self.mb_x as usize;
@@ -2543,13 +2673,33 @@ impl Svq3Context {
         self.hl_decode_mb_idct_luma(mb_type, linesize, dest_y);
         if (self.cbp & 0x30) != 0 {
             let qmul = self.dequant4_coeff[4][0] as i32;
+            if self.slice_num == 3 && self.mb_x == 7 && self.mb_y == 4 {
+                for j in 0..4 {
+                    let b = 16 + j;
+                    eprintln!("CBLK1 {}: {:?}", b, &self.mb[b * 16..b * 16 + 16]);
+                }
+                for j in 0..4 {
+                    let b = 32 + j;
+                    eprintln!("CBLK2 {}: {:?}", b, &self.mb[b * 16..b * 16 + 16]);
+                }
+                eprintln!("CQP qscale={} qp={} qmul={}", self.qscale, H264_CHROMA_QP0[(self.qscale + 12).clamp(0, 51) as usize] as i32 - 12, qmul);
+            }
             svq3_chroma_dc_dequant_idct(&mut self.mb, 16 * 16 * 1, qmul);
             svq3_chroma_dc_dequant_idct(&mut self.mb, 16 * 16 * 2, qmul);
+            if self.slice_num == 3 && self.mb_x == 7 && self.mb_y == 4 {
+                for j in 0..4 {
+                    let b = 16 + j;
+                    eprintln!("CBLK1D {}: {:?}", b, &self.mb[b * 16..b * 16 + 16]);
+                }
+            }
             for j in 1..3usize {
                 for i in (j * 16)..(j * 16 + 4) {
                     if self.non_zero_count_cache[SCAN8[i] as usize] != 0 || self.mb[i * 16] != 0 {
                         let off = dest_c + self.block_offset[i].max(0) as usize;
                         let qp = H264_CHROMA_QP0[(self.qscale + 12).clamp(0, 51) as usize] as i32 - 12;
+                        if self.slice_num == 3 && self.mb_x == 7 && self.mb_y == 4 {
+                            eprintln!("CIDCT j={} i={} off={} b0={} qp={} nnz={}", j, i, off, self.mb[i * 16], qp, self.non_zero_count_cache[SCAN8[i] as usize]);
+                        }
                         svq3_add_idct_c(
                             &mut self.frames[cur].data[j],
                             off as i64,
@@ -2558,6 +2708,11 @@ impl Svq3Context {
                             qp,
                             2,
                         );
+                        if self.slice_num == 3 && self.mb_x == 7 && self.mb_y == 4 {
+                            let ls = uvlinesize as i64;
+                            let px = get_u8(&self.frames[cur].data[j], off as i64);
+                            eprintln!("CIDCT after j={} i={} px={}", j, i, px);
+                        }
                     }
                 }
             }
@@ -2702,7 +2857,7 @@ impl Svq3Context {
                 } else if self.pict_type == picture_type::B && mb_type >= 4 {
                     mb_type = mb_type.wrapping_add(4);
                 }
-                let dbg = std::env::var("SVQ3_DEBUG").is_ok() && self.pict_type == picture_type::P && self.slice_num == 2;
+                let dbg = std::env::var("SVQ3_DEBUG").is_ok() && self.slice_num == 3;
                 if dbg {
                     eprintln!("P2 MB({},{}) bitpos={} raw_mb_type={} mb_type={}", mb_x, mb_y, bitpos_before, raw_mb_type, mb_type);
                 }
@@ -2735,6 +2890,11 @@ impl Svq3Context {
         }
 
         let left = (buf.len() as i32) * 8 - self.gb_slice.bits_count();
+        if self.slice_num == 3 {
+            let ls = self.frames[self.cur_pic].linesize[0] as i64;
+            let v = get_u8(&self.frames[self.cur_pic].data[0], 51 * ls + 127);
+            eprintln!("P2END left51col127={} cur={}", v, self.cur_pic);
+        }
         if left < 0 {
             return Err(AVERROR_INVALIDDATA);
         }
@@ -2861,3 +3021,9 @@ impl Decoder for Svq3Decoder {
         "svq3"
     }
 }
+
+
+
+
+
+

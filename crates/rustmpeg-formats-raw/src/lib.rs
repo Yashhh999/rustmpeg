@@ -81,6 +81,7 @@
 
 pub mod aa3;
 pub mod ace;
+pub mod ac4;
 pub mod acm;
 pub mod act;
 pub mod adp;
@@ -100,6 +101,7 @@ pub mod argo_asf;
 pub mod afc;
 pub mod aea;
 pub mod ast;
+pub mod astc;
 pub mod avr;
 pub mod avs2;
 pub mod avs3;
@@ -162,6 +164,7 @@ pub mod iv8;pub mod jv;
 pub mod kvag;
 pub mod ktx;
 pub mod laf;
+pub mod lc3;
 pub mod lrc;
 pub mod lmlm4;
 pub mod luodat;
@@ -169,6 +172,7 @@ pub mod lvf;
 pub mod mca;
 pub mod mgsts;
 pub mod mm;
+pub mod mlp;
 pub mod mods;
 mod muxio;
 pub mod mpjpeg;
@@ -201,6 +205,7 @@ pub mod qoa;
 pub mod rawvideo;
 pub mod rcwt;
 pub mod redspark;
+pub mod r3d;
 pub mod rka;
 pub mod rl2;
 pub mod rsd;
@@ -224,6 +229,7 @@ pub mod sup;
 pub mod svag;
 pub mod svs;
 pub mod tak;
+pub mod tedcaptions;
 pub mod thp;
 pub mod threedostr;
 pub mod tmv;
@@ -247,10 +253,35 @@ pub mod wve;
 pub mod xmd;
 pub mod yop;
 pub mod yuv4mpeg;
+pub mod rm;
+pub mod rmdec;
+pub mod rmenc;
+pub mod swf;
+pub mod swfdec;
+pub mod swfenc;
+pub mod ty;
+pub mod xmv;
+pub mod dhav;
+pub mod electronicarts;
+pub mod ffmetadec;
+pub mod ifv;
+pub mod ipmovie;
+pub mod luodatdec;
+pub mod lxfdec;
+pub mod mlvdec;
+pub mod mvdec;
+pub mod mvrdec;
+pub mod rdt;
+pub mod rtc;
+pub mod sapdec;
+pub mod cinedec;
+pub mod concatdec;
+pub mod vividas;
 
 pub use aa3::Aa3Demuxer;
 pub use ace::AceDemuxer;
 pub use acm::AcmDemuxer;
+pub use ac4::Ac4Demuxer;
 pub use apac::ApacDemuxer;
 pub use act::ActDemuxer;
 pub use adp::AdpDemuxer;
@@ -269,6 +300,7 @@ pub use argo_asf::{ArgoAsfDemuxer, ArgoAsfMuxer};
 pub use afc::AfcDemuxer;
 pub use aea::{AeaDemuxer, AeaMuxer};
 pub use ast::{AstDemuxer, AstMuxer};
+pub use astc::AstcDemuxer;
 pub use avr::AvrDemuxer;
 pub use avs2::Avs2Demuxer;
 pub use avs3::Avs3Demuxer;
@@ -331,6 +363,7 @@ pub use jv::JvDemuxer;
 pub use kvag::KvagDemuxer;
 pub use ktx::{KtxDemuxer, KtxMuxer, KtxOrientation};
 pub use laf::LafDemuxer;
+pub use lc3::{Lc3Demuxer, Lc3Muxer};
 pub use lrc::{LrcDemuxer, LrcMuxer};
 pub use lmlm4::Lmlm4Demuxer;
 pub use luodat::LuodatDemuxer;
@@ -338,6 +371,7 @@ pub use lvf::LvfDemuxer;
 pub use mca::McaDemuxer;
 pub use mgsts::MgstsDemuxer;
 pub use mm::MmDemuxer;
+pub use mlp::{MlpDemuxer, TruehdDemuxer};
 pub use mods::ModsDemuxer;
 pub use msf::MsfDemuxer;
 pub use msp::MspDemuxer;
@@ -364,6 +398,7 @@ pub use pvf::PvfDemuxer;
 pub use qcp::QcpDemuxer;
 pub use qoa::QoaDemuxer;
 pub use redspark::RedSparkDemuxer;
+pub use r3d::R3dDemuxer;
 pub use rka::RkaDemuxer;
 pub use rl2::Rl2Demuxer;
 pub use rsd::RsdDemuxer;
@@ -387,6 +422,7 @@ pub use sup::{SupDemuxer, SupMuxer};
 pub use svag::SvagDemuxer;
 pub use svs::SvsDemuxer;
 pub use tak::TakDemuxer;
+pub use tedcaptions::TedCaptionsDemuxer;
 pub use thp::ThpDemuxer;
 pub use threedostr::ThreeDoStrDemuxer;
 pub use tmv::TmvDemuxer;
@@ -415,3 +451,73 @@ pub use pva::PvaDemuxer;
 pub use rawvideo::{RawvideoDemuxer, RawvideoMuxer};
 pub use rcwt::{RcwtDemuxer, RcwtMuxer};
 pub use yuv4mpeg::{Yuv4mpegDemuxer, Yuv4mpegHeader, Yuv4mpegMuxer};
+
+pub mod a64;
+
+pub mod aaxdec;
+
+pub mod apngdec;
+
+pub mod apngenc;
+
+pub mod bink;
+
+pub mod bintext;
+
+pub mod bluray;
+
+pub mod bonk;
+
+pub mod avisynth;
+
+pub mod avs;
+
+pub mod argo_brp;
+
+pub mod astcdec;
+
+pub mod astcenc;
+
+pub mod av1dec;
+
+pub mod avc;
+
+pub mod chromaprint;
+
+pub mod codec2;
+
+pub mod concat;
+
+pub mod crypto;
+
+pub mod dash;
+
+pub mod dashdec;
+
+pub mod dashenc;
+
+pub mod demux_utils;
+
+pub mod dtsdec;
+
+pub mod allformats;
+
+pub mod amvenc;
+
+pub mod ac4dec;
+
+pub mod ac4enc;
+
+pub mod aadec;
+
+pub mod apvenc;
+
+pub mod async;
+
+pub mod cache;
+
+pub mod cbs;
+
+pub mod cbs_apv;
+
+pub mod cbs_av1;

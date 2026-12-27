@@ -549,3 +549,35 @@ pub use threadmessage::{
 pub use time::{
     av_gettime, av_gettime_relative, av_gettime_relative_is_monotonic, av_usleep,
 };
+
+pub mod hwcontext;
+
+pub mod hwcontext_cuda;
+
+pub mod hwcontext_d3d11va;
+
+pub mod hwcontext_d3d12va;
+
+pub mod hwcontext_drm;
+
+pub mod hwcontext_dxva2;
+
+pub mod hwcontext_mediacodec;
+
+pub mod hwcontext_oh;
+
+pub mod hwcontext_opencl;
+
+pub mod hwcontext_qsv;
+
+pub mod hwcontext_stub;
+
+pub mod hwcontext_vaapi;
+
+pub mod hwcontext_vdpau;
+
+pub mod hwcontext_videotoolbox;
+
+pub mod hwcontext_vulkan;
+
+pub mod hwcontext_amf;

@@ -452,3 +452,81 @@ pub use snow::SnowDecoder;
 
 pub mod svq3;
 pub use svq3::Svq3Decoder;
+
+pub mod vp9block;
+
+pub mod vp9lpf;
+
+pub mod vp9mvs;
+
+pub mod vp9prob;
+
+pub mod vp9recon;
+
+pub mod mpegvideo;
+
+pub mod mpegvideo_dec;
+
+pub mod mpegvideo_enc;
+
+pub mod mpegvideo_motion;
+
+pub mod mpeg_er;
+
+pub mod mpeg4video_parser;
+
+pub mod mpeg4videodsp;
+
+pub mod mpeg4videoenc;
+
+pub mod mpegpicture;
+
+pub mod mpegutils;
+
+pub mod mpegvideo_parser;
+
+pub mod mpegvideo_unquantize;
+
+pub mod mpegvideodata;
+
+pub mod proresenc_kostya;
+
+pub mod opus_enc;
+
+pub mod opus_enc_psy;
+
+pub mod flacdsp_lpc_template;
+
+pub mod flacdsp_template;
+
+pub mod dca_lbr;
+
+pub mod dca_xll;
+
+pub mod ac3dec_data;
+
+pub mod ac3dec_float;
+
+pub mod g728_template;
+
+pub mod vp3_parser;
+
+pub mod av1_parser;
+
+pub mod apv_parser;
+
+pub mod avs2_parser;
+
+pub mod avs3_parser;
+
+pub mod bgmc;
+
+pub mod cbs;
+
+pub mod cbs_bsf;
+
+pub mod cbs_h264;
+
+pub mod cbs_h2645;
+
+pub mod cbs_h265;
