@@ -349,8 +349,8 @@ fn cmp_direct_inline(
         && y >= s.me.ymin
         && hy <= s.me.ymax << (qpel + 1)
     {
-        let time_pp = s.c.pp_time;
-        let time_pb = s.c.pb_time;
+        let time_pp = s.c.pp_time as i32;
+        let time_pb = s.c.pb_time as i32;
         let mask = 2 * qpel + 1;
         if s.c.mv_type == MV_TYPE_8X8 {
             for i in 0..4 {

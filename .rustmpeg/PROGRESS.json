@@ -9105,9 +9105,9 @@
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
    "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": " wave-338 (Ling): motion_est_template.rs (re-verified). oracle_video_motion_est_template tests; crate exit 0."
   },
   {
    "c_file": "libavcodec/motionpixels.c",
@@ -11967,9 +11967,9 @@
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
    "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": " wave-338 (Ling): rv30.rs (re-verified). oracle_video_rv30 tests; crate exit 0."
   },
   {
    "c_file": "libavcodec/rv30dsp.c",

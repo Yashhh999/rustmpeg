@@ -1492,7 +1492,11 @@ mod tests {
     }
 
     /// Build a 1-row picture with the given plane bytes and per-MB tables.
-    #[allow(clippy::too_many_arguments, clippy::field_reassign_with_default)]
+    #[allow(
+        clippy::too_many_arguments,
+        clippy::field_reassign_with_default,
+        clippy::needless_pass_by_value
+    )]
     fn loop_filter_ctx(
         mb_w: i32,
         mb_h: i32,
