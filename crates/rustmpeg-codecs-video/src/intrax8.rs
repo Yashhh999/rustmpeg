@@ -86,6 +86,22 @@
 //! * `lowdelay` only affects the `ff_draw_horiz_band` call, which is a
 //!   no-op here.
 
+#![allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_sign_loss,
+    clippy::doc_markdown,
+    clippy::erasing_op,
+    clippy::identity_op,
+    clippy::many_single_char_names,
+    clippy::missing_panics_doc,
+    clippy::module_name_repetitions,
+    clippy::redundant_closure_for_method_calls,
+    clippy::similar_names,
+    clippy::too_many_lines,
+    clippy::unnested_or_patterns
+)]
+
 use rustmpeg_bitstream::vlc::{ff_vlc_init_from_lengths, get_vlc2, VlcTable};
 use rustmpeg_bitstream::GetBitContext;
 use rustmpeg_codec_core::blockdsp::{ff_blockdsp_init, BlockDSPContext};
@@ -919,20 +935,24 @@ fn x8_vlc_init() -> StaticVlcs {
         dc.push(select);
     }
 
+    // j_orient_vlc[quant < 13][select]: row 0 (quant >= 13) is the 2-entry
+    // highquant set, row 1 (quant < 13) the 4-entry lowquant set.
     let mut orient = Vec::with_capacity(2);
-    for i in 0..2 {
-        let mut select = Vec::with_capacity(4);
-        for j in 0..4 {
-            select.push(build(&X8_ORIENT_LOWQUANT_TABLE[i][j], OR_VLC_BITS));
-        }
-        orient.push(select);
+    let mut high = Vec::with_capacity(4);
+    for j in 0..2 {
+        high.push(build(&X8_ORIENT_HIGHQUANT_TABLE[j], OR_VLC_BITS));
     }
-    // highquant orient tables overwrite select 0..=1 of the quant>=13 row.
-    for i in 0..2 {
-        for j in 0..2 {
-            orient[0][j] = build(&X8_ORIENT_HIGHQUANT_TABLE[i][j], OR_VLC_BITS);
-        }
+    // j_orient_vlc[0][2..3] are NULL upstream (never read: quant >= 13 only
+    // decodes a 1-bit select); pad with a clone so the row is indexable.
+    for _ in 2..4 {
+        high.push(high[0].clone());
     }
+    orient.push(high);
+    let mut low = Vec::with_capacity(4);
+    for j in 0..4 {
+        low.push(build(&X8_ORIENT_LOWQUANT_TABLE[j], OR_VLC_BITS));
+    }
+    orient.push(low);
 
     StaticVlcs { ac, dc, orient }
 }
@@ -1005,7 +1025,7 @@ pub struct IntraX8Context {
 
 impl Default for IntraX8Context {
     fn default() -> Self {
-        let mut idsp = IDCTDSPContext::default();
+        let idsp = IDCTDSPContext::default();
         let mut dsp = IntraX8DSPContext::default();
         let mut bdsp = BlockDSPContext::default();
         ff_intrax8dsp_init(&mut dsp);
@@ -1067,7 +1087,7 @@ fn x8_select_ac_table(w: &mut IntraX8Context, gb: &mut GetBitContext, mode: i32)
     // 2 modes use same tables
     let tables = static_vlcs();
     let q = usize::from(w.quant < 13);
-    let m = usize::from(mode >> 1);
+    let m = usize::try_from(mode >> 1).unwrap();
     w.j_ac_vlc_table[mode as usize] = Some(&tables.ac[q][m][table_index as usize]);
 }
 
@@ -1118,7 +1138,7 @@ fn x8_get_ac_rlf(
          */
         let mut t = i32::from(i > 22);
         *final_ = t;
-        let mut i = i - 23 * t;
+        let i = i - 23 * t;
 
         /* l = lut_l[i / 2] = { 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 2, 3 }[i >> 1];
          *     11 10'01 01'00 00'00 00'00 00'00 00 => 0xE50000 */
@@ -1183,7 +1203,7 @@ fn x8_get_dc_rlf(
     /* (i >= 17) { i -= 17; final =1; } */
     let c = i32::from(i > 16);
     *final_ = c;
-    let mut i = i - 17 * c;
+    let i = i - 17 * c;
 
     if i <= 0 {
         *level = 0;
@@ -1193,7 +1213,7 @@ fn x8_get_dc_rlf(
     c -= i32::from(c > 1);
 
     let e = gb.get_bits(c); // get the extra bits
-    let mut i = DC_INDEX_OFFSET[i as usize] + ((e >> 1) as i32);
+    let i = DC_INDEX_OFFSET[i as usize] + ((e >> 1) as i32);
 
     let e = -((e & 1) as i32); // 0, 0xffffff
     *level = (i ^ e) - e; // (i ^ 0) - 0, (i ^ 0xff) - (-1)
@@ -1332,9 +1352,9 @@ fn x8_get_prediction(w: &mut IntraX8Context) {
         }
     }
     // no edge cases
-    b = w.prediction_table[(2 * w.mb_x + usize::from((w.mb_y & 1) == 0)) as usize] as i32; // block[x    ][y - 1]
-    a = w.prediction_table[(2 * w.mb_x - 2 + usize::from(w.mb_y & 1)) as usize] as i32; // block[x - 1][y    ]
-    c = w.prediction_table[(2 * w.mb_x - 2 + usize::from((w.mb_y & 1) == 0)) as usize] as i32; // block[x - 1][y - 1]
+    b = w.prediction_table[(2 * w.mb_x + i32::from((w.mb_y & 1) == 0)) as usize] as i32; // block[x    ][y - 1]
+    a = w.prediction_table[(2 * w.mb_x - 2 + i32::from(w.mb_y & 1)) as usize] as i32; // block[x - 1][y    ]
+    c = w.prediction_table[(2 * w.mb_x - 2 + i32::from((w.mb_y & 1) == 0)) as usize] as i32; // block[x - 1][y - 1]
 
     w.est_run = b.min(a);
     /* This condition has nothing to do with w->edges, even if it looks
@@ -1389,7 +1409,7 @@ fn x8_ac_compensation(w: &mut IntraX8Context, direction: i32, dc_level: i32) {
     /// `T(x) = ((x) * dc_level + 0x8000) >> 16`.
     macro_rules! t {
         ($x:expr) => {
-            ($x).wrapping_mul(dc_level).wrapping_add(0x8000) >> 16
+            i32::wrapping_mul($x, dc_level).wrapping_add(0x8000) >> 16
         };
     }
     /// `B(x,y) -= t` (C compound assignment truncates back to int16_t).
@@ -1772,70 +1792,74 @@ pub fn ff_intrax8_decode_picture(
     }
     x8_reset_vlc_tables(w);
 
-    'decode: {
-        for mb_y in 0..w.mb_height * 2 {
-            w.mb_y = mb_y;
-            x8_init_block_index(w, &pict.f);
-            let mut mb_xy = (w.mb_y >> 1) * (w.mb_width + 1);
-            if gb.bits_left() < 1 {
+    // C `for (w->mb_y = 0; w->mb_y < mb_height*2; w->mb_y++)` leaves
+    // w->mb_y == mb_height*2 on normal exit (the increment runs past the
+    // condition); the same holds for mb_x. Use while loops so the reported
+    // *mb_x/*mb_y match the C `error:` / fall-through state exactly.
+    w.mb_y = 0;
+    'decode: while w.mb_y < w.mb_height * 2 {
+        x8_init_block_index(w, &pict.f);
+        let mut mb_xy = (w.mb_y >> 1) * (w.mb_width + 1);
+        if gb.bits_left() < 1 {
+            break 'decode;
+        }
+        w.mb_x = 0;
+        while w.mb_x < w.mb_width * 2 {
+            x8_get_prediction(w);
+            if x8_setup_spatial_predictor(w, &pict.f, gb, 0) != 0 {
                 break 'decode;
             }
-            for mb_x in 0..w.mb_width * 2 {
-                w.mb_x = mb_x;
-                x8_get_prediction(w);
-                if x8_setup_spatial_predictor(w, &pict.f, gb, 0) != 0 {
+            if x8_decode_intra_mb(w, &mut pict.f, gb, 0) != 0 {
+                break 'decode;
+            }
+
+            if (w.mb_x & w.mb_y & 1) != 0 {
+                x8_get_prediction_chroma(w);
+
+                /* when setting up chroma, no vlc is read,
+                 * so no error condition can be reached */
+                x8_setup_spatial_predictor(w, &pict.f, gb, 1);
+                if x8_decode_intra_mb(w, &mut pict.f, gb, 1) != 0 {
                     break 'decode;
                 }
-                if x8_decode_intra_mb(w, &mut pict.f, gb, 0) != 0 {
+
+                x8_setup_spatial_predictor(w, &pict.f, gb, 2);
+                if x8_decode_intra_mb(w, &mut pict.f, gb, 2) != 0 {
                     break 'decode;
                 }
 
-                if (w.mb_x & w.mb_y & 1) != 0 {
-                    x8_get_prediction_chroma(w);
+                w.dest[1] += 8;
+                w.dest[2] += 8;
 
-                    /* when setting up chroma, no vlc is read,
-                     * so no error condition can be reached */
-                    x8_setup_spatial_predictor(w, &pict.f, gb, 1);
-                    if x8_decode_intra_mb(w, &mut pict.f, gb, 1) != 0 {
-                        break 'decode;
-                    }
-
-                    x8_setup_spatial_predictor(w, &pict.f, gb, 2);
-                    if x8_decode_intra_mb(w, &mut pict.f, gb, 2) != 0 {
-                        break 'decode;
-                    }
-
-                    w.dest[1] += 8;
-                    w.dest[2] += 8;
-
-                    if let (Some(mut base), Some(off)) =
-                        (pict.qscale_table_base.as_mut(), pict.qscale_table)
-                    {
-                        if let Some(data) = base.data_mut() {
-                            let idx = off.wrapping_add(mb_xy as usize);
-                            if idx < data.len() {
-                                data[idx] = w.quant as i8;
-                            }
+                if let (Some(base), Some(off)) =
+                    (pict.qscale_table_base.as_mut(), pict.qscale_table)
+                {
+                    if let Some(data) = base.data_mut() {
+                        let idx = off.wrapping_add(mb_xy as usize);
+                        if idx < data.len() {
+                            data[idx] = w.quant as i8;
                         }
                     }
-                    mb_xy += 1;
                 }
-                w.dest[0] += 8;
+                mb_xy += 1;
             }
-            if (w.mb_y & 1) != 0 {
-                ff_draw_horiz_band(
-                    avctx,
-                    &pict.f,
-                    Some(&pict.f),
-                    (w.mb_y - 1) * 8,
-                    16,
-                    PICT_FRAME,
-                    0,
-                    lowdelay,
-                    None::<DrawHorizBandFn>,
-                );
-            }
+            w.dest[0] += 8;
+            w.mb_x += 1;
         }
+        if (w.mb_y & 1) != 0 {
+            ff_draw_horiz_band(
+                avctx,
+                &pict.f,
+                Some(&pict.f),
+                (w.mb_y - 1) * 8,
+                16,
+                PICT_FRAME,
+                0,
+                lowdelay,
+                None::<DrawHorizBandFn>,
+            );
+        }
+        w.mb_y += 1;
     }
 
     *mb_x = w.mb_x;
@@ -1844,4 +1868,405 @@ pub fn ff_intrax8_decode_picture(
     0
 }
 
-// @@TESTS@@
+// ============================================================================
+// Unit tests (known-answer vectors). The full differential against the
+// compiled FFmpeg 9.1 C oracle lives in tests/oracle_video_intrax8.rs.
+// ============================================================================
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rustmpeg_codec_core::avcodec::avcodec_alloc_context3;
+    use rustmpeg_util::refstruct::av_refstruct_alloc_ext;
+    use rustmpeg_util::{AVBuffer, AVFrame};
+
+    use crate::mpegpicture::MPVPicture;
+
+    fn unhex(s: &str) -> Vec<u8> {
+        (0..s.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap())
+            .collect()
+    }
+
+    /// Minimal MSB-first bit writer for known-answer VLC tests.
+    struct BitWriter {
+        bytes: Vec<u8>,
+        nbits: usize,
+    }
+    impl BitWriter {
+        fn new() -> Self {
+            Self { bytes: Vec::new(), nbits: 0 }
+        }
+        fn put(&mut self, val: u32, n: i32) {
+            for i in (0..n).rev() {
+                let bit = ((val >> i) & 1) as u8;
+                if self.nbits % 8 == 0 {
+                    self.bytes.push(0);
+                }
+                let last = self.bytes.len() - 1;
+                self.bytes[last] |= bit << (7 - (self.nbits % 8));
+                self.nbits += 1;
+            }
+        }
+        fn finish(self) -> Vec<u8> {
+            self.bytes
+        }
+    }
+
+    /// Canonical `(sym, code, len)` in input order — the same assignment
+    /// `ff_vlc_init_from_lengths` (and the C oracle) use.
+    fn canonical(lens_syms: &[[u8; 2]]) -> Vec<(i32, u32, i32)> {
+        let mut out = Vec::new();
+        let mut code: u32 = 0;
+        let mut prev = 0i32;
+        for e in lens_syms {
+            let l = e[1] as i32;
+            if l == 0 {
+                continue;
+            }
+            if l > prev {
+                code <<= (l - prev) as u32;
+            } else if l < prev {
+                code >>= (prev - l) as u32;
+            }
+            out.push((e[0] as i32, code, l));
+            code += 1;
+            prev = l;
+        }
+        out
+    }
+
+    fn decode_symbol(tab: &VlcTable, code: u32, len: i32) -> i32 {
+        let mut bw = BitWriter::new();
+        bw.put(code, len);
+        let bytes = bw.finish();
+        let mut gb = GetBitContext::init_get_bits(&bytes);
+        get_vlc2(tab, &mut gb, 2)
+    }
+
+    #[test]
+    fn static_vlc_tables_built() {
+        let v = static_vlcs();
+        assert_eq!(v.ac.len(), 2);
+        for q in 0..2 {
+            assert_eq!(v.ac[q].len(), 2);
+            for g in 0..2 {
+                assert_eq!(v.ac[q][g].len(), 8);
+                for t in 0..8 {
+                    assert!(v.ac[q][g][t].table_size() > 0);
+                    assert!(v.ac[q][g][t].max_len() >= 1);
+                }
+            }
+            assert_eq!(v.dc[q].len(), 8);
+            for t in 0..8 {
+                assert!(v.dc[q][t].table_size() > 0);
+            }
+        }
+        // orient row 0 (quant >= 13) is the 2-entry highquant set padded to 4,
+        // row 1 (quant < 13) the 4-entry lowquant set.
+        assert_eq!(v.orient.len(), 2);
+        assert_eq!(v.orient[0].len(), 4);
+        assert_eq!(v.orient[1].len(), 4);
+        for t in 0..4 {
+            assert!(v.orient[1][t].table_size() > 0);
+        }
+    }
+
+    #[test]
+    fn ac_vlc_decodes_known_symbols() {
+        // Round-trip representative symbols (0, 23, 46, 73, 75) through every
+        // AC table: canonical code -> get_vlc2 must return the symbol.
+        let v = static_vlcs();
+        for q in 0..2 {
+            for g in 0..2 {
+                for t in 0..8 {
+                    let tab = &v.ac[q][g][t];
+                    for (sym, code, len) in canonical(&X8_AC_QUANT_TABLE[q][g][t]) {
+                        if ![0, 23, 46, 73, 75].contains(&sym) {
+                            continue;
+                        }
+                        assert_eq!(
+                            decode_symbol(tab, code, len),
+                            sym,
+                            "ac q{q} g{g} t{t} sym{sym}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn dc_vlc_decodes_known_symbols() {
+        let v = static_vlcs();
+        for q in 0..2 {
+            for t in 0..8 {
+                let tab = &v.dc[q][t];
+                for (sym, code, len) in canonical(&X8_DC_QUANT_TABLE[q][t]) {
+                    if ![0, 17, 33].contains(&sym) {
+                        continue;
+                    }
+                    assert_eq!(
+                        decode_symbol(tab, code, len),
+                        sym,
+                        "dc q{q} t{t} sym{sym}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn orient_vlc_decodes_known_symbols() {
+        let v = static_vlcs();
+        for t in 0..4 {
+            let tab = &v.orient[1][t];
+            for (sym, code, len) in canonical(&X8_ORIENT_LOWQUANT_TABLE[t]) {
+                if sym != 0 && sym != 11 {
+                    continue;
+                }
+                assert_eq!(
+                    decode_symbol(tab, code, len),
+                    sym,
+                    "orient low t{t} sym{sym}"
+                );
+            }
+        }
+        for t in 0..2 {
+            let tab = &v.orient[0][t];
+            for (sym, code, len) in canonical(&X8_ORIENT_HIGHQUANT_TABLE[t]) {
+                if sym != 0 && sym != 11 {
+                    continue;
+                }
+                assert_eq!(
+                    decode_symbol(tab, code, len),
+                    sym,
+                    "orient high t{t} sym{sym}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn ac_compensation_direction0_known_answer() {
+        // block[0] = 256, identity permutation. T(x) = (x*256 + 0x8000) >> 16.
+        let mut w = IntraX8Context::default();
+        w.block[0] = 256;
+        x8_ac_compensation(&mut w, 0, 256);
+        let mut want = [0i16; 64];
+        want[0] = 256;
+        want[1] = -15; // B(1,0) -= T(3811)=15
+        want[8] = -15; // B(0,1)
+        want[2] = -2; // T(487)=2
+        want[16] = -2;
+        want[3] = -2; // T(506)=2
+        want[24] = -2;
+        want[4] = -1; // T(135)=1
+        want[32] = -1;
+        want[10] = 1; // B(2,1) += 1
+        want[17] = 1; // B(1,2)
+        want[11] = 1; // B(3,1)
+        want[25] = 1; // B(1,3)
+        want[5] = -1; // T(173)=1
+        want[40] = -1;
+        want[9] = 4; // B(1,1) += T(1084)=4
+        assert_eq!(w.block, want, "direction 0");
+    }
+
+    #[test]
+    fn ac_compensation_direction12_known_answer() {
+        let mut w = IntraX8Context::default();
+        w.block[0] = 256;
+        x8_ac_compensation(&mut w, 1, 256);
+        let mut want = [0i16; 64];
+        want[0] = 256;
+        want[8] = -24; // B(0,1) -= T(6269)=24
+        want[24] = -3; // B(0,3) -= T(708)=3
+        want[40] = -1; // B(0,5) -= T(172)=1
+        want[56] = 0; // B(0,7) -= T(73)=0
+        assert_eq!(w.block, want, "direction 1");
+
+        let mut w = IntraX8Context::default();
+        w.block[0] = 256;
+        x8_ac_compensation(&mut w, 2, 256);
+        let mut want = [0i16; 64];
+        want[0] = 256;
+        want[1] = -24; // B(1,0)
+        want[3] = -3; // B(3,0)
+        want[5] = -1; // B(5,0)
+        want[7] = 0; // B(7,0)
+        assert_eq!(w.block, want, "direction 2");
+    }
+
+    #[test]
+    fn update_predictions_known_answer() {
+        let mut w = IntraX8Context::default();
+        w.mb_width = 4;
+        w.prediction_table = vec![0u8; 16];
+        // (est_run << 2) + (orient==4) + 2*(orient==8), truncated to u8.
+        w.mb_x = 2;
+        w.mb_y = 1;
+        x8_update_predictions(&mut w, 4, 5);
+        assert_eq!(w.prediction_table[2 * 2 + 1], 21);
+        w.mb_x = 1;
+        w.mb_y = 0;
+        x8_update_predictions(&mut w, 8, 64);
+        assert_eq!(w.prediction_table[1 * 2 + 0], 2); // (256+2) as u8 = 2
+        x8_update_predictions(&mut w, 0, 0);
+        assert_eq!(w.prediction_table[2], 0);
+    }
+
+    #[test]
+    fn get_prediction_edge_cases() {
+        let mut w = IntraX8Context::default();
+        w.mb_width = 1;
+        w.mb_height = 1;
+        w.prediction_table = vec![0u8; 4];
+
+        // mb_x = mb_y = 0 -> edges = 3, est_run = 16, orient = 0.
+        w.mb_x = 0;
+        w.mb_y = 0;
+        x8_get_prediction(&mut w);
+        assert_eq!((w.edges, w.est_run, w.orient), (3, 16, 0));
+
+        // mb_x = 0, mb_y = 1 -> edges = 1, est_run = pt[0] >> 2, orient = 1.
+        w.prediction_table[0] = 8;
+        w.mb_x = 0;
+        w.mb_y = 1;
+        x8_get_prediction(&mut w);
+        assert_eq!((w.edges, w.est_run, w.orient), (1, 2, 1));
+
+        // mb_x = 1, mb_y = 0 (mb_width=1) -> edges = 6, est_run = pt[0] >> 2,
+        // orient = 2.
+        w.mb_x = 1;
+        w.mb_y = 0;
+        x8_get_prediction(&mut w);
+        assert_eq!((w.edges, w.est_run, w.orient), (6, 2, 2));
+
+        // mb_x = mb_y = 3 (mb_width = 2) -> edges = 4 (mb_x >= 2*mb_width-1),
+        // edges & 3 == 0 -> the no-edge branch; all-zero prediction_table gives
+        // est_run = 0, orient = 0.
+        w.mb_width = 2;
+        w.prediction_table = vec![0u8; 8];
+        w.mb_x = 3;
+        w.mb_y = 3;
+        x8_get_prediction(&mut w);
+        assert_eq!((w.edges, w.est_run, w.orient), (4, 0, 0));
+    }
+
+    #[test]
+    fn get_prediction_lut_known_answer() {
+        // No-edge case: mb_x = mb_y = 1, mb_width = 2.
+        // b = pt[2], a = pt[1], c = pt[0]; est_run = min(min(b,a),c) >> 2.
+        let mut w = IntraX8Context::default();
+        w.mb_width = 2;
+        w.quant = 1;
+        w.prediction_table = vec![1, 2, 3, 0, 0, 0, 0, 0];
+        w.mb_x = 1;
+        w.mb_y = 1;
+        x8_get_prediction(&mut w);
+        // a=2&3=2, b=3&3=3, c=1&3=1 -> lut1 index (2*3+8*2)=22 -> 3 ->
+        // lut2 (2*1+8*0)=2 -> 2.
+        assert_eq!(w.est_run, 0);
+        assert_eq!(w.orient, 2);
+        assert_eq!(w.edges, 0);
+    }
+
+    #[test]
+    fn get_prediction_chroma_known_answer() {
+        let mut w = IntraX8Context::default();
+        w.mb_width = 2;
+        w.prediction_table = vec![0u8; 8];
+
+        // mb_x = mb_y = 0 -> edges = 3 -> chroma_orient = 4 << ((0xCC>>3)&1) = 8.
+        w.mb_x = 0;
+        w.mb_y = 0;
+        x8_get_prediction_chroma(&mut w);
+        assert_eq!(w.edges, 3);
+        assert_eq!(w.chroma_orient, 8);
+
+        // mb_x = mb_y = 2 -> edges = 0 -> chroma_orient = (pt[2] & 3) << 2.
+        w.prediction_table[2] = 0x05;
+        w.mb_x = 2;
+        w.mb_y = 2;
+        x8_get_prediction_chroma(&mut w);
+        assert_eq!(w.edges, 0);
+        assert_eq!(w.chroma_orient, 4);
+    }
+
+    #[test]
+    fn decode_smoke_dc_only() {
+        // dc_1x1_q2: 3-byte bitstream, flat gray (0x80) 16x16 Y + 8x8 U/V.
+        const BS: &str = "085428";
+        let bs = unhex(BS);
+        let mut ctx = IntraX8Context::default();
+        assert_eq!(ff_intrax8_common_init(&mut ctx, 1, 1), 0);
+        let mut pict = MPVPicture::default();
+        let mut frame = AVFrame::new();
+        frame.buf[0] = Some(AVBuffer::new(16 * 16));
+        frame.linesize[0] = 16;
+        frame.buf[1] = Some(AVBuffer::new(8 * 8));
+        frame.linesize[1] = 8;
+        frame.buf[2] = Some(AVBuffer::new(8 * 8));
+        frame.linesize[2] = 8;
+        pict.f = frame;
+        pict.qscale_table_base =
+            Some(av_refstruct_alloc_ext(vec![0i8; 4], 0, None, None).expect("qs"));
+        pict.qscale_table = Some(0);
+        let avctx = avcodec_alloc_context3(None);
+        let mut gb = GetBitContext::init_get_bits(&bs);
+        let mut mb_x = 0i32;
+        let mut mb_y = 0i32;
+        assert_eq!(
+            ff_intrax8_decode_picture(
+                &mut ctx, &avctx, &mut pict, &mut gb, &mut mb_x, &mut mb_y,
+                2, 0, 0, 0,
+            ),
+            0
+        );
+        ff_intrax8_common_end(&mut ctx);
+        assert_eq!((mb_x, mb_y), (2, 2));
+        for pl in 0..3 {
+            let (pw, ph) = if pl == 0 { (16, 16) } else { (8, 8) };
+            let plane = pict.f.plane(pl);
+            for y in 0..ph {
+                for x in 0..pw {
+                    assert_eq!(plane[y * pw + x], 0x80, "pl{pl} y{y} x{x}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn quant_guard_no_panic() {
+        // dquant 0 / 1 -> quant 0 (C: division by zero, UB); the port guards.
+        let bs = unhex("085428");
+        for dquant in [0, 1] {
+            let mut ctx = IntraX8Context::default();
+            assert_eq!(ff_intrax8_common_init(&mut ctx, 1, 1), 0);
+            let mut pict = MPVPicture::default();
+            let mut frame = AVFrame::new();
+            frame.buf[0] = Some(AVBuffer::new(16 * 16));
+            frame.linesize[0] = 16;
+            frame.buf[1] = Some(AVBuffer::new(8 * 8));
+            frame.linesize[1] = 8;
+            frame.buf[2] = Some(AVBuffer::new(8 * 8));
+            frame.linesize[2] = 8;
+            pict.f = frame;
+            pict.qscale_table_base =
+                Some(av_refstruct_alloc_ext(vec![0i8; 4], 0, None, None).expect("qs"));
+            pict.qscale_table = Some(0);
+            let avctx = avcodec_alloc_context3(None);
+            let mut gb = GetBitContext::init_get_bits(&bs);
+            let mut mb_x = 0i32;
+            let mut mb_y = 0i32;
+            let r = ff_intrax8_decode_picture(
+                &mut ctx, &avctx, &mut pict, &mut gb, &mut mb_x, &mut mb_y,
+                dquant, 0, 0, 0,
+            );
+            assert_eq!(r, 0);
+            ff_intrax8_common_end(&mut ctx);
+        }
+    }
+}

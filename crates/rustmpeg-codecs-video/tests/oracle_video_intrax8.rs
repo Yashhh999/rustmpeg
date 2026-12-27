@@ -216,7 +216,11 @@ fn decode(c: &Case) -> (Vec<u8>, i32, i32) {
     let mut out = Vec::with_capacity((w * h + 2 * cw * ch) as usize);
     for pl in 0..3 {
         let plane = pict.f.plane(pl);
-        let (pw, ph) = if pl == 0 { (w, h) } else { (cw, ch) };
+        let (pw, ph) = if pl == 0 {
+            (w as usize, h as usize)
+        } else {
+            (cw as usize, ch as usize)
+        };
         let ls = pict.f.linesize[pl] as usize;
         for y in 0..ph {
             out.extend_from_slice(&plane[y * ls..y * ls + pw]);

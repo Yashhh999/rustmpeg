@@ -99,7 +99,6 @@ impl CmsContext {
 }
 
 /// lcms2 `cmsUInt32Number` error codes (only the ones the wrapper can observe).
-const CMS_ERROR_UNKNOWN_EXTENSION: u32 = 4;
 
 
 // ---------------------------------------------------------------------
@@ -151,12 +150,12 @@ fn quick_saturate_word(d: f64) -> u16 {
     quick_floor_word(d)
 }
 
-/// `FROM_8_TO_16(rgb)` = `(rgb << 8) | rgb`.
+/// `FROM_16_TO_8(rgb)` = `((rgb * 65281 + 8388608) >> 24) & 0xFF`.
 #[inline]
-fn from_8_to_16(rgb: u8) -> u16 {
-    ((rgb as u16) << 8) | rgb as u16
-}
 #[allow(dead_code)]
+fn from_16_to_8(rgb: u16) -> u8 {
+    (((rgb as u32) * 65281 + 8_388_608) >> 24) as u8
+}
 
 
 // ---------------------------------------------------------------------

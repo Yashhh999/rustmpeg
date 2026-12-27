@@ -85,10 +85,13 @@
     clippy::unreadable_literal,
     clippy::needless_pass_by_value,
     clippy::too_many_arguments,
+    clippy::too_many_lines,
     clippy::field_reassign_with_default,
     clippy::missing_const_for_thread_local,
     clippy::unnecessary_cast,
-    clippy::collapsible_if
+    clippy::collapsible_if,
+    clippy::explicit_iter_loop,
+    clippy::borrow_as_ptr
 )]
 
 use std::cell::RefCell;
