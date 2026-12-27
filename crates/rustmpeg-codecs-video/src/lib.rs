@@ -530,3 +530,20 @@ pub mod cbs_h264;
 pub mod cbs_h2645;
 
 pub mod cbs_h265;
+
+pub mod error_resilience;
+pub mod motion_est;
+pub mod h264_parse;
+pub mod h264_parser;
+pub mod h264_ps;
+pub mod h264_refs;
+pub mod h264_sei;
+pub mod h264_direct;
+pub mod h264_picture;
+pub mod h2645_parse;
+pub mod h2645_sei;
+pub mod h2645_vui;
+pub mod wrapped_avframe;
+pub mod tak;
+pub mod takdsp;
+pub mod vc1_loopfilter;
