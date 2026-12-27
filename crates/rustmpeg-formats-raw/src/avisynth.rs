@@ -1380,7 +1380,7 @@ impl AviSynthDemuxer {
         let samplerate = AVRational::new(vi.audio_samples_per_second, 1);
 
         // C: int samples; the int64_t expressions truncate at assignment.
-        let mut samples = if avs_has_video(&vi) {
+        let samples = if avs_has_video(&vi) {
             if self.curr_frame < vi.num_frames {
                 av_rescale_q(i64::from(self.curr_frame), samplerate, fps) - self.curr_sample
             } else {
@@ -1389,7 +1389,7 @@ impl AviSynthDemuxer {
         } else {
             1000
         };
-        let samples = samples as i32;
+        let mut samples = samples as i32;
 
         /* After seeking, audio may catch up with video. */
         if samples <= 0 {
