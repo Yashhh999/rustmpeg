@@ -27899,7 +27899,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-338 (Ling): hwcontext_oh.rs (oh_device_create, FF_HWCONTEXT_TYPE_OH, AVOHCodecDeviceContext). oracle_util_hwcontext_oh 11 tests + 4 unit tests; crate exit 0."
   },
   {
    "c_file": "libavutil/hwcontext_opencl.c",
