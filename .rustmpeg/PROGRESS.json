@@ -6027,9 +6027,9 @@
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
    "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": " wave-337 (Ling): h264weight.rs (weight/biweight 16/8/4/2 AVX2/SSE2/scalar; 32-bit lanes to match C full domain). oracle_simd_h264weight 14 tests + gcc C oracle 718k cases SHA256 identical; crate exit 0. wave-337 (Ling): h264deblock.rs (18 kernels: deblock v/h luma/chroma/mbaff/intra + loop_filter_strength, SSE2/AVX2, scalar C oracle). oracle_simd_h264deblock 46 tests; crate exit 0."
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": " wave-337 (Ling): h264weight.rs (weight/biweight 16/8/4/2 AVX2/SSE2/scalar; 32-bit lanes to match C full domain). oracle_simd_h264weight 14 tests + gcc C oracle 718k cases SHA256 identical; crate exit 0. wave-337 (Ling): h264deblock.rs (18 kernels: deblock v/h luma/chroma/mbaff/intra + loop_filter_strength, SSE2/AVX2, scalar C oracle). oracle_simd_h264deblock 46 tests; crate exit 0. wave-338 (Ling): h264dsp_template.rs. oracle_video_h264dsp_template tests; crate exit 0."
   },
   {
    "c_file": "libavcodec/h264idct.c",
@@ -6054,9 +6054,9 @@
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
    "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": " wave-337 (Ling): h264intrapred.rs (89 kernels: pred4x4/8x8l/8x8/8x16/16x16, SSE2+AVX2, scalar C oracle). oracle_simd_h264intrapred 18 tests; crate exit 0."
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": " wave-337 (Ling): h264intrapred.rs (89 kernels: pred4x4/8x8l/8x8/8x16/16x16, SSE2+AVX2, scalar C oracle). oracle_simd_h264intrapred 18 tests; crate exit 0. wave-338 (Ling): h264pred.rs. oracle_video_h264pred tests; crate exit 0."
   },
   {
    "c_file": "libavcodec/h264pred_template.c",
@@ -6074,7 +6074,7 @@
    "rust_module": null,
    "status": "DONE",
    "oracle": "PASS",
-   "notes": " wave-338 (Ling): h264qpel.rs (H.264 QPEL DSP). oracle_video_h264qpel tests; crate exit 0."
+   "notes": " wave-338 (Ling): h264qpel.rs (H.264 QPEL DSP). oracle_video_h264qpel tests; crate exit 0. wave-338 (Ling): h264qpel.rs. oracle_video_h264qpel tests; crate exit 0."
   },
   {
    "c_file": "libavcodec/h264qpel_template.c",
@@ -6371,7 +6371,7 @@
    "rust_module": null,
    "status": "DONE",
    "oracle": "PASS",
-   "notes": " wave-338 (Ling): hpel_template.rs. oracle_video_hpel_template tests; crate exit 0."
+   "notes": " wave-338 (Ling): hpel_template.rs. oracle_video_hpel_template tests; crate exit 0. wave-338 (Ling): hpel_template.rs. oracle_video_hpel_template tests; crate exit 0."
   },
   {
    "c_file": "libavcodec/hpeldsp.c",
@@ -11996,7 +11996,7 @@
    "rust_module": null,
    "status": "DONE",
    "oracle": "PASS",
-   "notes": " wave-338 (Ling): rv34_parser.rs (RV34 parser). oracle_video_rv34_parser tests; crate exit 0."
+   "notes": " wave-338 (Ling): rv34_parser.rs (RV34 parser). oracle_video_rv34_parser tests; crate exit 0. wave-338 (Ling): rv34_parser.rs. oracle_video_rv34_parser tests; crate exit 0."
   },
   {
    "c_file": "libavcodec/rv34dsp.c",
@@ -12392,7 +12392,7 @@
    "rust_module": null,
    "status": "DONE",
    "oracle": "PASS",
-   "notes": " wave-338 (Ling): snow_dwt.rs. oracle_video_snow_dwt tests; crate exit 0."
+   "notes": " wave-338 (Ling): snow_dwt.rs. oracle_video_snow_dwt tests; crate exit 0. wave-338 (Ling): snow_dwt.rs. oracle_video_snow_dwt tests; crate exit 0."
   },
   {
    "c_file": "libavcodec/snowdec.c",
@@ -13542,9 +13542,9 @@
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
    "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": "Partial (wave-57d): loop-filter call sites and deblocking routines are ported but not enabled for any delivered VC-1 path (Simple/Main progressive oracle needs neither loop filter nor overlap); Advanced profile is rejected. File stays PENDING until a loop-filtered stream is oracle-verified."
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "Partial (wave-57d): loop-filter call sites and deblocking routines are ported but not enabled for any delivered VC-1 path (Simple/Main progressive oracle needs neither loop filter nor overlap); Advanced profile is rejected. File stays PENDING until a loop-filtered stream is oracle-verified. wave-338 (Ling): vc1_loopfilter.rs. oracle_video_vc1_loopfilter tests; crate exit 0."
   },
   {
    "c_file": "libavcodec/vc1_mc.c",

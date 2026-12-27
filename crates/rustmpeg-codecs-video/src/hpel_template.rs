@@ -250,9 +250,12 @@ fn pixels2_l2_8_core<const AVG: bool>(
         let d = row_off(i, dst_stride);
         let a = row_off(i, src_stride1);
         let b = row_off(i, src_stride2);
-        let n = rnd_avg32(av_rn16(&src1[a..a + 2]) as u32, av_rn16(&src2[b..b + 2]) as u32);
+        let n = rnd_avg32(
+            u32::from(av_rn16(&src1[a..a + 2])),
+            u32::from(av_rn16(&src2[b..b + 2])),
+        );
         if AVG {
-            let old = av_rn16(&dst[d..d + 2]) as u32;
+            let old = u32::from(av_rn16(&dst[d..d + 2]));
             av_wn16(&mut dst[d..d + 2], rnd_avg32(n, old) as u16);
         } else {
             av_wn16(&mut dst[d..d + 2], n as u16);
@@ -412,9 +415,12 @@ fn pixels2_l2_16_core<const AVG: bool>(
         let d = row_off(i, dst_stride);
         let a = row_off(i, src_stride1);
         let b = row_off(i, src_stride2);
-        let n = rnd_avg64(av_rn32(&src1[a..a + 4]) as u64, av_rn32(&src2[b..b + 4]) as u64);
+        let n = rnd_avg64(
+            u64::from(av_rn32(&src1[a..a + 4])),
+            u64::from(av_rn32(&src2[b..b + 4])),
+        );
         if AVG {
-            let old = av_rn32(&dst[d..d + 4]) as u64;
+            let old = u64::from(av_rn32(&dst[d..d + 4]));
             av_wn32(&mut dst[d..d + 4], rnd_avg64(n, old) as u32);
         } else {
             av_wn32(&mut dst[d..d + 4], n as u32);
@@ -449,3 +455,113 @@ def_hpel_l2!(put_pixels2_l2_16, avg_pixels2_l2_16, pixels2_l2_16_core);
 def_hpel_l2!(put_pixels4_l2_16, avg_pixels4_l2_16, pixels4_l2_16_core);
 def_hpel_l2!(put_pixels8_l2_16, avg_pixels8_l2_16, pixels8_l2_16_core);
 def_hpel_l2!(put_pixels16_l2_16, avg_pixels16_l2_16, pixels16_l2_16_core);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    // `(a + b + 1) >> 1` is the C rounding average; clippy's `midpoint`
+    // suggestion would floor it, so keep the explicit form.
+    #[allow(clippy::manual_midpoint)]
+    fn rnd_avg_matches_per_lane() {
+        let v32 = [
+            0u32,
+            1,
+            0x0101_0101,
+            0xFEFE_FEFE,
+            0x8080_8080,
+            0x1234_5678,
+            0xFFFF_FFFF,
+            0xDEAD_BEEF,
+        ];
+        for &a in &v32 {
+            for &b in &v32 {
+                let mut r = 0u32;
+                let mut n = 0u32;
+                for k in 0..4 {
+                    let xa = ((a >> (8 * k)) & 0xFF) as u8;
+                    let ya = ((b >> (8 * k)) & 0xFF) as u8;
+                    r |= u32::from(((u32::from(xa) + u32::from(ya) + 1) >> 1) as u8) << (8 * k);
+                    n |= u32::from(((u32::from(xa) + u32::from(ya)) >> 1) as u8) << (8 * k);
+                }
+                assert_eq!(rnd_avg32(a, b), r, "rnd_avg32 {a:x} {b:x}");
+                assert_eq!(no_rnd_avg32(a, b), n, "no_rnd_avg32 {a:x} {b:x}");
+            }
+        }
+        let v64 = [
+            0u64,
+            1,
+            0x0001_0001_0001_0001,
+            0xFFFE_FFFE_FFFE_FFFE,
+            0x8000_8000_8000_8000,
+            0x1234_5678_9ABC_DEF0,
+            0xFFFF_FFFF_FFFF_FFFF,
+        ];
+        for &a in &v64 {
+            for &b in &v64 {
+                let mut r = 0u64;
+                let mut n = 0u64;
+                for k in 0..4 {
+                    let xa = ((a >> (16 * k)) & 0xFFFF) as u16;
+                    let ya = ((b >> (16 * k)) & 0xFFFF) as u16;
+                    r |= u64::from(((u32::from(xa) + u32::from(ya) + 1) >> 1) as u16) << (16 * k);
+                    n |= u64::from(((u32::from(xa) + u32::from(ya)) >> 1) as u16) << (16 * k);
+                }
+                assert_eq!(rnd_avg64(a, b), r, "rnd_avg64 {a:x} {b:x}");
+                assert_eq!(no_rnd_avg64(a, b), n, "no_rnd_avg64 {a:x} {b:x}");
+            }
+        }
+    }
+
+    #[test]
+    fn l2_put_avg_basic() {
+        // put_pixels8_l2_8: 0x00 vs 0xFF -> 0x80.
+        let s1 = [0u8; 8];
+        let s2 = [0xFFu8; 8];
+        let mut d = [0u8; 8];
+        put_pixels8_l2_8(&mut d, &s1, &s2, 8, 8, 8, 1);
+        assert_eq!(d, [0x80u8; 8]);
+        // avg_pixels8_l2_8: v = 0x80, dst = 0 -> 0x40.
+        let mut d = [0u8; 8];
+        avg_pixels8_l2_8(&mut d, &s1, &s2, 8, 8, 8, 1);
+        assert_eq!(d, [0x40u8; 8]);
+        // pixels16_l2 = two pixels8 passes.
+        let s1 = [0u8; 16];
+        let s2 = [0xFFu8; 16];
+        let mut d = [0u8; 16];
+        put_pixels16_l2_8(&mut d, &s1, &s2, 16, 16, 16, 1);
+        assert_eq!(d, [0x80u8; 16]);
+        // pixels2_l2_8 (u16 word), 2 rows of 2 pixels: 0x00 vs 0xFF -> 0x80.
+        let s1 = [0u8, 0, 0, 0];
+        let s2 = [0xFFu8, 0xFF, 0xFF, 0xFF];
+        let mut d = [0u8; 4];
+        put_pixels2_l2_8(&mut d, &s1, &s2, 2, 2, 2, 2);
+        assert_eq!(d, [0x80u8; 4]);
+        // 16-bit pixels2_l2_16 (2 u16 pixels): 0 vs 0xFFFF -> 0x8000.
+        let s1 = [0u8; 4];
+        let s2 = [0xFFu8; 4];
+        let mut d = [0u8; 4];
+        put_pixels2_l2_16(&mut d, &s1, &s2, 4, 4, 4, 1);
+        assert_eq!(d, [0x00, 0x80, 0x00, 0x80]);
+    }
+
+    #[test]
+    fn h_non_positive_is_noop() {
+        let s = [0x5Au8; 64];
+        let mut d = [0xA5u8; 64];
+        put_pixels16_l2_8(&mut d, &s, &s, 16, 16, 16, 0);
+        avg_pixels8_l2_16(&mut d, &s, &s, 16, 16, 16, -2);
+        ff_put_pixels8_l2_8(&mut d, &s, &s, 16, 16, 16, 0);
+        assert!(d.iter().all(|&v| v == 0xA5));
+    }
+
+    #[test]
+    #[should_panic(expected = "negative stride")]
+    fn negative_stride_panics() {
+        let s = [0u8; 64];
+        let mut d = [0u8; 64];
+        // h = 2 so row 1 computes offset 1 * (-8) < 0.
+        put_pixels8_l2_8(&mut d, &s, &s, -8, 8, 8, 2);
+    }
+}

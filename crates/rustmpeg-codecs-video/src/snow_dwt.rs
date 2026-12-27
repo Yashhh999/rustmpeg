@@ -604,7 +604,7 @@ fn spatial_decompose53i(buffer: &mut [i32], temp: &mut [i32], width: i32, height
 // ============================================================================
 
 /// `horizontal_decompose97i`.
-fn horizontal_decompose97i(b: &mut [i32], temp: &mut [i32], width: i32) {
+pub fn horizontal_decompose97i(b: &mut [i32], temp: &mut [i32], width: i32) {
     let w2 = (width + 1) >> 1;
     // lift(temp + w2, b + 1, b,         1, 2, 2, width, W_AM, W_AO, W_AS, 1, 1);
     {
@@ -631,7 +631,7 @@ fn horizontal_decompose97i(b: &mut [i32], temp: &mut [i32], width: i32) {
 }
 
 /// `vertical_decompose97iH0`.
-fn vertical_decompose97i_h0(buf: &mut [i32], b0: i32, b1: i32, b2: i32, width: i32) {
+pub fn vertical_decompose97i_h0(buf: &mut [i32], b0: i32, b1: i32, b2: i32, width: i32) {
     let (b0, b1, b2) = (b0 as usize, b1 as usize, b2 as usize);
     for i in 0..width as usize {
         let v = buf[b1 + i]
@@ -641,7 +641,7 @@ fn vertical_decompose97i_h0(buf: &mut [i32], b0: i32, b1: i32, b2: i32, width: i
 }
 
 /// `vertical_decompose97iH1`.
-fn vertical_decompose97i_h1(buf: &mut [i32], b0: i32, b1: i32, b2: i32, width: i32) {
+pub fn vertical_decompose97i_h1(buf: &mut [i32], b0: i32, b1: i32, b2: i32, width: i32) {
     let (b0, b1, b2) = (b0 as usize, b1 as usize, b2 as usize);
     for i in 0..width as usize {
         let v = buf[b1 + i]
@@ -651,7 +651,7 @@ fn vertical_decompose97i_h1(buf: &mut [i32], b0: i32, b1: i32, b2: i32, width: i
 }
 
 /// `vertical_decompose97iL0`.
-fn vertical_decompose97i_l0(buf: &mut [i32], b0: i32, b1: i32, b2: i32, width: i32) {
+pub fn vertical_decompose97i_l0(buf: &mut [i32], b0: i32, b1: i32, b2: i32, width: i32) {
     let (b0, b1, b2) = (b0 as usize, b1 as usize, b2 as usize);
     for i in 0..width as usize {
         let num = (16i32 * 4)
@@ -665,7 +665,7 @@ fn vertical_decompose97i_l0(buf: &mut [i32], b0: i32, b1: i32, b2: i32, width: i
 }
 
 /// `vertical_decompose97iL1`.
-fn vertical_decompose97i_l1(buf: &mut [i32], b0: i32, b1: i32, b2: i32, width: i32) {
+pub fn vertical_decompose97i_l1(buf: &mut [i32], b0: i32, b1: i32, b2: i32, width: i32) {
     let (b0, b1, b2) = (b0 as usize, b1 as usize, b2 as usize);
     for i in 0..width as usize {
         let v = buf[b1 + i]
@@ -840,8 +840,8 @@ fn spatial_compose53i_dy_buffered(
     let y = cs.y;
     let b0 = cs.b0;
     let b1 = cs.b1;
-    let b2 = sb.load_line(avpriv_mirror(y + 1, height - 1).wrapping_mul(stride_line));
-    let b3 = sb.load_line(avpriv_mirror(y + 2, height - 1).wrapping_mul(stride_line));
+    let b2 = sb.get_line(avpriv_mirror(y + 1, height - 1).wrapping_mul(stride_line));
+    let b3 = sb.get_line(avpriv_mirror(y + 2, height - 1).wrapping_mul(stride_line));
     let o0 = sb.line_off(b0);
     let o1 = sb.line_off(b1);
     let o2 = sb.line_off(b2);
@@ -1102,8 +1102,8 @@ fn spatial_compose97i_dy_buffered(
     let b1 = cs.b1;
     let b2 = cs.b2;
     let b3 = cs.b3;
-    let b4 = sb.load_line(avpriv_mirror(y + 3, height - 1).wrapping_mul(stride_line));
-    let b5 = sb.load_line(avpriv_mirror(y + 4, height - 1).wrapping_mul(stride_line));
+    let b4 = sb.get_line(avpriv_mirror(y + 3, height - 1).wrapping_mul(stride_line));
+    let b5 = sb.get_line(avpriv_mirror(y + 4, height - 1).wrapping_mul(stride_line));
     let o0 = sb.line_off(b0);
     let o1 = sb.line_off(b1);
     let o2 = sb.line_off(b2);

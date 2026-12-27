@@ -566,7 +566,6 @@ fn qpel_mc<P: Pixel, const N: usize>(
     src: &[u8],
     stride: isize,
 ) {
-    let ps = P::PIXELSIZE as isize;
     let ss = stride >> (P::PIXELSIZE - 1);
     let base = 2 * ss + 2;
     // `SIZE*sizeof(pixel)` byte stride of the N*N half / scratch buffers.
@@ -597,9 +596,9 @@ fn qpel_mc<P: Pixel, const N: usize>(
             h_lowpass::<P, N>(op, dst, src, stride, stride, 0, base);
         }
         3 => {
-            // mc30: l2 with src+sizeof(pixel)
+            // mc30: l2 with src+sizeof(pixel) (one pixel to the right)
             h_lowpass::<P, N>(Op::Put, &mut half, src, sp, stride, 0, base);
-            pixels_l2::<P, N>(op, dst, src, &half, stride, stride, sp, N as isize, 0, base + ps, 0);
+            pixels_l2::<P, N>(op, dst, src, &half, stride, stride, sp, N as isize, 0, base + 1, 0);
         }
         4 => {
             // mc01
@@ -621,9 +620,9 @@ fn qpel_mc<P: Pixel, const N: usize>(
             pixels_l2::<P, N>(op, dst, &half_h, &half_hv, stride, sp, sp, N as isize, 0, 0, 0);
         }
         7 => {
-            // mc31: copy from src - 2*stride + sizeof(pixel)
+            // mc31: copy from src - 2*stride + sizeof(pixel) (one pixel right)
             h_lowpass::<P, N>(Op::Put, &mut half_h, src, sp, stride, 0, base);
-            copy_block::<P, N>(&mut full, src, sp, stride, n5, 0, base - 2 * ss + ps);
+            copy_block::<P, N>(&mut full, src, sp, stride, n5, 0, base - 2 * ss + 1);
             v_lowpass::<P, N>(Op::Put, &mut half_v, &full, sp, sp, 0, full_mid);
             pixels_l2::<P, N>(op, dst, &half_h, &half_v, stride, sp, sp, N as isize, 0, 0, 0);
         }
@@ -644,8 +643,8 @@ fn qpel_mc<P: Pixel, const N: usize>(
             hv_lowpass::<P, N>(op, dst, src, stride, sp, stride, 0, base);
         }
         11 => {
-            // mc32
-            copy_block::<P, N>(&mut full, src, sp, stride, n5, 0, base - 2 * ss + ps);
+            // mc32: copy from src - 2*stride + sizeof(pixel) (one pixel right)
+            copy_block::<P, N>(&mut full, src, sp, stride, n5, 0, base - 2 * ss + 1);
             v_lowpass::<P, N>(Op::Put, &mut half_v, &full, sp, sp, 0, full_mid);
             hv_lowpass::<P, N>(Op::Put, &mut half_hv, src, sp, sp, stride, 0, base);
             pixels_l2::<P, N>(op, dst, &half_v, &half_hv, stride, sp, sp, N as isize, 0, 0, 0);
@@ -670,9 +669,10 @@ fn qpel_mc<P: Pixel, const N: usize>(
             pixels_l2::<P, N>(op, dst, &half_h, &half_hv, stride, sp, sp, N as isize, 0, 0, 0);
         }
         _ => {
-            // mc33: h_lowpass from src + stride, copy from src - 2*stride + sizeof(pixel)
+            // mc33: h_lowpass from src + stride, copy from src - 2*stride
+            // + sizeof(pixel) (one pixel right)
             h_lowpass::<P, N>(Op::Put, &mut half_h, src, sp, stride, 0, base + ss);
-            copy_block::<P, N>(&mut full, src, sp, stride, n5, 0, base - 2 * ss + ps);
+            copy_block::<P, N>(&mut full, src, sp, stride, n5, 0, base - 2 * ss + 1);
             v_lowpass::<P, N>(Op::Put, &mut half_v, &full, sp, sp, 0, full_mid);
             pixels_l2::<P, N>(op, dst, &half_h, &half_v, stride, sp, sp, N as isize, 0, 0, 0);
         }
@@ -1330,7 +1330,16 @@ mod tests {
         };
         let ps = if depth <= 8 { 1 } else { 2 };
         let block_byte = 8 * stride + 8 * ps as isize;
-        let shift = 2 * stride + 2 * ps as isize;
+        // The shifted origin follows the *kernel's* pixel size (probe
+        // depths dispatch to a different pixel size than psize(depth)).
+        let kernel_ps: isize = if mc == 0 {
+            if depth <= 8 { 1 } else { 2 }
+        } else if matches!(depth, 9 | 10 | 12 | 14) {
+            2
+        } else {
+            1
+        };
+        let shift = 2 * stride + 2 * kernel_ps;
         let src_slice = &src[(block_byte - shift) as usize..];
         f(dst, src_slice, stride);
     }

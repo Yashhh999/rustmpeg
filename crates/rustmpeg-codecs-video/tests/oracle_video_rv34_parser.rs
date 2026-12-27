@@ -744,10 +744,10 @@ fn c_semantics_pts_reconstruction() {
         assert_eq!(s_pts, 10 - 8190);
         assert_eq!(pt, AV_PICTURE_TYPE_B);
 
-        // B frame with a header PTS above key_pts: (5 - 9) & 0x1FFF = 8190.
+        // B frame with a header PTS above key_pts: (5 - 9) & 0x1FFF = 8188.
         let b = packet(codec, 3, 9, 0);
         rv34_parse(&mut pc, codec, &mut s_pts, &mut pt, &b);
-        assert_eq!(s_pts, 10 - 8190);
+        assert_eq!(s_pts, 10 - 8188);
 
         // Non-B frame with no demuxer PTS: s->pts = key_dts + delta.
         let b = packet(codec, 0, 3, 0);
@@ -861,14 +861,9 @@ fn framework_passthrough_and_state() {
         avctx.codec_type = AVMEDIA_TYPE_VIDEO;
         avctx.codec_id = codec;
 
-        // Empty EOF flush: no packet, no state change.
-        let (consumed, pkt) = av_parser_parse2(&mut s, &mut avctx, &[], 0, 0, 0).expect("flush");
-        assert_eq!(consumed, 0);
-        assert!(pkt.is_none());
-        assert_eq!(s.pict_type, AV_PICTURE_TYPE_I);
-        assert_eq!(s.pts, AV_NOPTS_VALUE);
-
-        // A P frame with a demuxer PTS.
+        // A P frame with a demuxer PTS: the first call fetches the
+        // timestamp from the freshly-added descriptor, so the parser
+        // records key_dts/key_pts and keeps the demuxer PTS.
         let buf = packet(codec, 2, 7, 0);
         let (consumed, pkt) = av_parser_parse2(&mut s, &mut avctx, &buf, 100, 90, 0).expect("parse2");
         assert_eq!(consumed, buf.len() as i32);
@@ -888,6 +883,12 @@ fn framework_passthrough_and_state() {
         // key_dts = 100, key_pts = 7 -> 100 - ((7 - 9) & 0x1FFF).
         assert_eq!(s.pts, 100 - 8190);
         assert_eq!(s.dts, 190);
+
+        // Empty EOF flush: no packet, timestamps reset to AV_NOPTS_VALUE.
+        let (consumed, pkt) = av_parser_parse2(&mut s, &mut avctx, &[], 0, 0, 0).expect("flush");
+        assert_eq!(consumed, 0);
+        assert!(pkt.is_none());
+        assert_eq!(s.pts, AV_NOPTS_VALUE);
     }
 }
 
@@ -1139,9 +1140,15 @@ fn ffprobe_stream(ffprobe: &Path, file: &Path) -> Option<Vec<(String, String)>> 
     )
 }
 
-/// Live ffprobe 9.1 oracle: mux crafted RV30/RV40 frames into a minimal AVI,
+/// Live ffprobe 9.1 oracle: mux crafted RV40 frames into a minimal AVI,
 /// demux them with the real ffprobe, and verify the fourcc -> codec-id mapping
 /// and packet framing.  Skipped when no non-rustmpeg ffprobe is on PATH.
+///
+/// Only `RV40` is used: `libavformat/riff.c`'s BMP fourcc table maps
+/// `MKTAG('R','V','4','0')` -> `AV_CODEC_ID_RV40` but has no `RV30` entry
+/// (RealVideo 3.0 lives in RealMedia, not AVI).  RV30 is exercised by the
+/// golden transcript (the real C parser is driven with `AV_CODEC_ID_RV30`
+/// directly).
 #[test]
 fn live_ffprobe_avi_demux() {
     let Some(ffprobe) = system_oracle("ffprobe") else {
@@ -1150,17 +1157,10 @@ fn live_ffprobe_avi_demux() {
     };
     let mut frames: Vec<Vec<u8>> = Vec::new();
     // I, P, B, B, P, I with realistic slice headers (buf[0] = 0).
-    for (codec, type_, pts) in [
-        (AV_CODEC_ID_RV30, 0, 0),
-        (AV_CODEC_ID_RV30, 2, 5),
-        (AV_CODEC_ID_RV30, 3, 7),
-        (AV_CODEC_ID_RV30, 3, 3),
-        (AV_CODEC_ID_RV30, 2, 9),
-        (AV_CODEC_ID_RV30, 0, 0),
-    ] {
-        frames.push(packet(codec, type_, pts, 0));
+    for (type_, pts) in [(0, 0), (2, 5), (3, 7), (3, 3), (2, 9), (0, 0)] {
+        frames.push(packet(AV_CODEC_ID_RV40, type_, pts, 0));
     }
-    let fourcc = *b"RV30";
+    let fourcc = *b"RV40";
     let avi = make_avi(&frames.iter().map(Vec::as_slice).collect::<Vec<_>>(), 16, 16, fourcc, 25);
 
     let tmp = std::env::temp_dir().join(format!("rustmpeg_rv34_parser_live_{}.avi", std::process::id()));
@@ -1173,8 +1173,8 @@ fn live_ffprobe_avi_demux() {
         return;
     };
     let get = |k: &str| stream.iter().find(|(a, _)| a == k).map(|(_, v)| v.as_str());
-    assert_eq!(get("codec_name"), Some("rv30"), "ffprobe codec_name: {stream:?}");
-    assert_eq!(get("codec_tag_string"), Some("RV30"), "ffprobe codec_tag: {stream:?}");
+    assert_eq!(get("codec_name"), Some("rv40"), "ffprobe codec_name: {stream:?}");
+    assert_eq!(get("codec_tag_string"), Some("RV40"), "ffprobe codec_tag: {stream:?}");
 
     assert_eq!(packets.len(), frames.len(), "one AVI 00dc chunk per frame");
     let mut reg = ParserRegistry::new();
@@ -1183,13 +1183,13 @@ fn live_ffprobe_avi_demux() {
         assert_eq!(pkt, &frames[i], "demuxed packet {i} bytes");
         // Feed the demuxed packet back through the parser: the real
         // demuxer's bytes must produce the same pict_type as the raw one.
-        let mut s = av_parser_init(&reg, AV_CODEC_ID_RV30).expect("init");
+        let mut s = av_parser_init(&reg, AV_CODEC_ID_RV40).expect("init");
         let mut avctx = avcodec_alloc_context3(None);
         avctx.codec_type = AVMEDIA_TYPE_VIDEO;
-        avctx.codec_id = AV_CODEC_ID_RV30;
+        avctx.codec_id = AV_CODEC_ID_RV40;
         let (consumed, got) = av_parser_parse2(&mut s, &mut avctx, pkt, 0, 0, 0).expect("parse2");
         assert_eq!(consumed, pkt.len() as i32);
         assert_eq!(got.expect("packet").data(), pkt.as_slice());
     }
-    eprintln!("live FFmpeg 9.1 ffprobe AVI oracle: {} packets, RV30 fourcc -> AV_CODEC_ID_RV30", frames.len());
+    eprintln!("live FFmpeg 9.1 ffprobe AVI oracle: {} packets, RV40 fourcc -> AV_CODEC_ID_RV40", frames.len());
 }

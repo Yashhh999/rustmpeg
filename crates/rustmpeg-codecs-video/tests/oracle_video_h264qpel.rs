@@ -141,7 +141,7 @@ fn psize(depth: i32) -> usize {
 
 /// `mask_pixels` from harness.c: mask u16 lanes to `(1<<depth)-1`.
 fn mask_pixels(p: &mut [u8], depth: i32) {
-    let m = (1u16 << depth) - 1;
+    let m = ((1u32 << depth) - 1) as u16;
     for chunk in p.chunks_exact_mut(2) {
         let v = u16::from_ne_bytes([chunk[0], chunk[1]]) & m;
         let b = v.to_ne_bytes();
@@ -195,7 +195,17 @@ fn replay(
     };
     let ps = psize(depth) as isize;
     let block_byte = BY * stride + BX * ps;
-    let shift = 2 * stride + 2 * ps;
+    // The shifted origin is driven by the *kernel's* pixel size, which for
+    // the probe depths (0/7/11/16) differs from psize(depth): mc00 follows
+    // the <=8 / >8 split, mc10..33 follow the switch default (8-bit).
+    let kernel_ps: isize = if mc == 0 {
+        if depth <= 8 { 1 } else { 2 }
+    } else if matches!(depth, 9 | 10 | 12 | 14) {
+        2
+    } else {
+        1
+    };
+    let shift = 2 * stride + 2 * kernel_ps;
     let src_slice = &src[(block_byte - shift) as usize..];
     f(dst, src_slice, stride);
 }
@@ -316,9 +326,11 @@ fn fixtures_are_non_trivial() {
         changed > 700,
         "only {changed} of 864 cases changed the destination"
     );
+    // Every avg case must depend on the initial dst fill (the C harness
+    // uses distinct src/dst LCG seeds), so averaging is really exercised.
     assert!(
-        avg_changed > 300 && avg_changed < avg_total,
-        "avg cases changed {avg_changed}/{avg_total} (mc00 avg is a no-op only for equal fills)"
+        avg_changed > 300 && avg_changed <= avg_total,
+        "avg cases changed {avg_changed}/{avg_total}"
     );
 }
 

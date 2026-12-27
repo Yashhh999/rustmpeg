@@ -479,10 +479,10 @@ mod tests {
             assert_eq!(s_pts, 10 - 8190);
             assert_eq!(pt, AV_PICTURE_TYPE_B);
 
-            // B frame with a header PTS above key_pts: (5 - 9) & 0x1FFF = 8190.
+            // B frame with a header PTS above key_pts: (5 - 9) & 0x1FFF = 8188.
             let b = packet(codec, 3, 9, 0);
             rv34_parse(&mut pc, codec, &mut s_pts, &mut pt, &b);
-            assert_eq!(s_pts, 10 - 8190);
+            assert_eq!(s_pts, 10 - 8188);
 
             // Non-B frame with no demuxer PTS: s->pts = key_dts + delta.
             let b = packet(codec, 0, 3, 0);
@@ -595,15 +595,9 @@ mod tests {
             avctx.codec_type = AVMEDIA_TYPE_VIDEO;
             avctx.codec_id = codec;
 
-            // Empty EOF flush: no packet, no state change.
-            let (consumed, pkt) =
-                av_parser_parse2(&mut s, &mut avctx, &[], 0, 0, 0).expect("flush");
-            assert_eq!(consumed, 0);
-            assert!(pkt.is_none());
-            assert_eq!(s.pict_type, AV_PICTURE_TYPE_I);
-            assert_eq!(s.pts, AV_NOPTS_VALUE);
-
-            // A P frame with a demuxer PTS.
+            // A P frame with a demuxer PTS: the first call fetches the
+            // timestamp from the freshly-added descriptor, so the parser
+            // records key_dts/key_pts and keeps the demuxer PTS.
             let buf = packet(codec, 2, 7, 0);
             let (consumed, pkt) =
                 av_parser_parse2(&mut s, &mut avctx, &buf, 100, 90, 0).expect("parse2");
@@ -625,6 +619,13 @@ mod tests {
             // key_dts = 100, key_pts = 7 -> 100 - ((7 - 9) & 0x1FFF).
             assert_eq!(s.pts, 100 - 8190);
             assert_eq!(s.dts, 190);
+
+            // Empty EOF flush: no packet, timestamps reset to AV_NOPTS_VALUE.
+            let (consumed, pkt) =
+                av_parser_parse2(&mut s, &mut avctx, &[], 0, 0, 0).expect("flush");
+            assert_eq!(consumed, 0);
+            assert!(pkt.is_none());
+            assert_eq!(s.pts, AV_NOPTS_VALUE);
         }
     }
 }

@@ -49,15 +49,22 @@
     clippy::cast_possible_truncation,
     clippy::cast_possible_wrap,
     clippy::cast_sign_loss,
+    clippy::cast_lossless,
     clippy::similar_names,
     clippy::too_many_lines,
+    clippy::too_many_arguments,
     clippy::needless_range_loop,
     clippy::many_single_char_names,
     clippy::unreadable_literal,
-    clippy::missing_panics_doc
+    clippy::missing_panics_doc,
+    clippy::doc_markdown,
+    clippy::manual_midpoint,
+    clippy::useless_conversion,
+    clippy::collapsible_if,
+    clippy::unnecessary_cast
 )]
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use rustmpeg_codecs_video::hpel_template::{
@@ -226,28 +233,28 @@ fn matches_c_oracle() {
             let mut got = din.clone();
             match name {
                 "put_pixels2_l2_8" => {
-                    put_pixels2_l2_8(&mut got[PAD..], &src1[PAD..], &src2[PAD..], ds, s1s, s2s, h)
+                    put_pixels2_l2_8(&mut got[PAD..], &src1[PAD..], &src2[PAD..], ds, s1s, s2s, h);
                 }
                 "put_pixels4_l2_8" => {
-                    put_pixels4_l2_8(&mut got[PAD..], &src1[PAD..], &src2[PAD..], ds, s1s, s2s, h)
+                    put_pixels4_l2_8(&mut got[PAD..], &src1[PAD..], &src2[PAD..], ds, s1s, s2s, h);
                 }
                 "put_pixels8_l2_8" => {
-                    put_pixels8_l2_8(&mut got[PAD..], &src1[PAD..], &src2[PAD..], ds, s1s, s2s, h)
+                    put_pixels8_l2_8(&mut got[PAD..], &src1[PAD..], &src2[PAD..], ds, s1s, s2s, h);
                 }
                 "put_pixels16_l2_8" => {
-                    put_pixels16_l2_8(&mut got[PAD..], &src1[PAD..], &src2[PAD..], ds, s1s, s2s, h)
+                    put_pixels16_l2_8(&mut got[PAD..], &src1[PAD..], &src2[PAD..], ds, s1s, s2s, h);
                 }
                 "avg_pixels2_l2_8" => {
-                    avg_pixels2_l2_8(&mut got[PAD..], &src1[PAD..], &src2[PAD..], ds, s1s, s2s, h)
+                    avg_pixels2_l2_8(&mut got[PAD..], &src1[PAD..], &src2[PAD..], ds, s1s, s2s, h);
                 }
                 "avg_pixels4_l2_8" => {
-                    avg_pixels4_l2_8(&mut got[PAD..], &src1[PAD..], &src2[PAD..], ds, s1s, s2s, h)
+                    avg_pixels4_l2_8(&mut got[PAD..], &src1[PAD..], &src2[PAD..], ds, s1s, s2s, h);
                 }
                 "avg_pixels8_l2_8" => {
-                    avg_pixels8_l2_8(&mut got[PAD..], &src1[PAD..], &src2[PAD..], ds, s1s, s2s, h)
+                    avg_pixels8_l2_8(&mut got[PAD..], &src1[PAD..], &src2[PAD..], ds, s1s, s2s, h);
                 }
                 "avg_pixels16_l2_8" => {
-                    avg_pixels16_l2_8(&mut got[PAD..], &src1[PAD..], &src2[PAD..], ds, s1s, s2s, h)
+                    avg_pixels16_l2_8(&mut got[PAD..], &src1[PAD..], &src2[PAD..], ds, s1s, s2s, h);
                 }
                 other => panic!("unknown C case {other}"),
             }
@@ -609,7 +616,7 @@ fn negative_src_stride_rejected() {
 // ---------------------------------------------------------------------------
 
 /// Run `<bin> -version` and return stdout (empty on failure).
-fn version_output(bin: &PathBuf) -> Option<String> {
+fn version_output(bin: &Path) -> Option<String> {
     Command::new(bin)
         .arg("-version")
         .output()
@@ -648,8 +655,8 @@ fn find_system_oracle(name: &str) -> Option<(PathBuf, String)> {
 
 /// Encode + decode a clip with the real 9.1 binary; return the decoded
 /// raw yuv420p bytes.
-fn roundtrip(ffmpeg: &PathBuf, dir: &PathBuf, codec: &str, tag: &str) -> Vec<u8> {
-    let bin = dir.join(format!("{tag}.bin"));
+fn roundtrip(ffmpeg: &Path, dir: &Path, codec: &str, fmt: &str, tag: &str) -> Vec<u8> {
+    let bin = dir.join(format!("{tag}.{fmt}"));
     let yuv = dir.join(format!("{tag}.yuv"));
     let enc = Command::new(ffmpeg)
         .args([
@@ -666,6 +673,8 @@ fn roundtrip(ffmpeg: &PathBuf, dir: &PathBuf, codec: &str, tag: &str) -> Vec<u8>
             codec,
             "-q:v",
             "2",
+            "-f",
+            fmt,
             "-y",
         ])
         .arg(&bin)
@@ -708,8 +717,8 @@ fn system_oracle() {
     let dir = std::env::temp_dir().join(format!("rustmpeg_hpel_oracle_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     // 64x64 yuv420p = 64*64 + 2*32*32 = 6144 bytes per frame.
-    for codec in ["wmv2", "mpeg4"] {
-        let bytes = roundtrip(&ffmpeg, &dir, codec, codec);
+    for (codec, fmt) in [("wmv2", "asf"), ("mpeg4", "mp4")] {
+        let bytes = roundtrip(&ffmpeg, &dir, codec, fmt, codec);
         assert_eq!(bytes.len(), 3 * 6144, "{codec} decoded frame count");
         assert!(
             bytes.iter().any(|&b| b != 0),
