@@ -6056,7 +6056,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337 (Ling): h264intrapred.rs (89 kernels: pred4x4/8x8l/8x8/8x16/16x16, SSE2+AVX2, scalar C oracle). oracle_simd_h264intrapred 18 tests; crate exit 0."
   },
   {
    "c_file": "libavcodec/h264pred_template.c",
@@ -6065,7 +6065,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337 (Ling): h264intrapred.rs (89 kernels: pred4x4/8x8l/8x8/8x16/16x16, SSE2+AVX2, scalar C oracle). oracle_simd_h264intrapred 18 tests; crate exit 0."
   },
   {
    "c_file": "libavcodec/h264qpel.c",
@@ -14966,7 +14966,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337 (Ling): h264intrapred.rs (89 kernels: pred4x4/8x8l/8x8/8x16/16x16, SSE2+AVX2, scalar C oracle). oracle_simd_h264intrapred 18 tests; crate exit 0."
   },
   {
    "c_file": "libavcodec/x86/h264_qpel.c",
