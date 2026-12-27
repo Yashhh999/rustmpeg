@@ -21716,7 +21716,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337 (Ling): formats-raw batch4 (ac4/mlp/astc/lc3/r3d/tedcaptions). oracle_raw_batch 22 tests; crate exit 0."
   },
   {
    "c_file": "libavformat/ac4enc.c",
@@ -22112,7 +22112,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337 (Ling): formats-raw batch4 (ac4/mlp/astc/lc3/r3d/tedcaptions). oracle_raw_batch 22 tests; crate exit 0."
   },
   {
    "c_file": "libavformat/astcenc.c",
@@ -23876,7 +23876,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337 (Ling): formats-raw batch4 (ac4/mlp/astc/lc3/r3d/tedcaptions). oracle_raw_batch 22 tests; crate exit 0."
   },
   {
    "c_file": "libavformat/lcevc.c",
@@ -24218,7 +24218,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337 (Ling): formats-raw batch4 (ac4/mlp/astc/lc3/r3d/tedcaptions). oracle_raw_batch 22 tests; crate exit 0."
   },
   {
    "c_file": "libavformat/mlvdec.c",
@@ -25109,7 +25109,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337 (Ling): formats-raw batch4 (ac4/mlp/astc/lc3/r3d/tedcaptions). oracle_raw_batch 22 tests; crate exit 0."
   },
   {
    "c_file": "libavformat/rangecoder_dec.c",
@@ -26396,7 +26396,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-337 (Ling): formats-raw batch4 (ac4/mlp/astc/lc3/r3d/tedcaptions). oracle_raw_batch 22 tests; crate exit 0."
   },
   {
    "c_file": "libavformat/tee.c",
