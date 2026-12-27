@@ -9458,7 +9458,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": " wave-337 codec-core 11: PARTIAL - mpegutils.rs portable constants/macros (PICT_*, MAX_MB_BYTES, MB_TYPE_*, is_/has_* helpers). ff_draw_horiz_band/ff_print_debug_info2 not ported (need draw_horiz_band callback/av_log/AVBPrint/frame side-data infra). Stays PENDING. wave-337 codec-core 13: added MV_DIR_FORWARD/BACKWARD + mb_type_mv_2_mv_dir. draw_horiz_band/print_debug_info2 still not ported (missing infra)."
+   "notes": " wave-337 codec-core 11: PARTIAL - mpegutils.rs portable constants/macros (PICT_*, MAX_MB_BYTES, MB_TYPE_*, is_/has_* helpers). ff_draw_horiz_band/ff_print_debug_info2 not ported (need draw_horiz_band callback/av_log/AVBPrint/frame side-data infra). Stays PENDING. wave-337 codec-core 13: added MV_DIR_FORWARD/BACKWARD + mb_type_mv_2_mv_dir. draw_horiz_band/print_debug_info2 still not ported (missing infra). wave-338 (Ling): mpegutils.rs (AVMotionVector, add_mb, ff_draw_horiz_band, ff_print_debug_info2). oracle_video_mpegutils 8 tests + 6 unit tests + gcc C oracle 47 cases; crate exit 0."
   },
   {
    "c_file": "libavcodec/mpegvideo.c",
@@ -22031,7 +22031,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-338 (Ling): argo_cvg.rs (ArgoCvgDemuxer/Muxer, read_checksum short-seek window fix, set_pts_info validity fix). oracle_raw_argo_cvg 6 tests + 7 unit tests; crate exit 0."
   },
   {
    "c_file": "libavformat/asf.c",
@@ -27827,7 +27827,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": "wave-284: registry reconciliation - NOT FEASIBLE in the safe-Rust clean-room port: generic hardware-context lifecycle over AVBufferRef/AVClass plus backend callbacks; every backend is out of scope and the C ownership model needs unsafe."
+   "notes": "wave-284: registry reconciliation - NOT FEASIBLE in the safe-Rust clean-room port: generic hardware-context lifecycle over AVBufferRef/AVClass plus backend callbacks; every backend is out of scope and the C ownership model needs unsafe. wave-338 (Ling): hwcontext.rs (29 functions, registry-based safe-Rust model). oracle_util_hwcontext 11 tests + 16 unit tests; crate exit 0."
   },
   {
    "c_file": "libavutil/hwcontext_amf.c",
