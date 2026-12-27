@@ -4640,3 +4640,16 @@
 - [DONE] video: ac3dec_float, opus_enc, opus_enc_psy. Lib + oracle tests green.
 - Traps: allformats C has no adjacent string-literal concatenation (use concat!); ffprobe -demuxers includes libavdevice devices; matroska_audio shares name. cbs_h265 ff_h2645_extract_rbsp goto nsc -> labeled block; !u8 is bitwise-not; AVDISCARD_NONREF>=NONKEY. vorbisdsp signed-zero trap (ang[i]=magi copy vs add); NaN payload canonicalization; float SIMD != C. h264data QP_MAX_NUM=87; chroma_qp rows zero-padded.
 - Registry: 1752+/4008 DONE (~43.7%+).
+
+## wave-338 - Re-verify batches 4-6 + util hwcontext + scaffold 7-8 (2026-12-27)
+- [DONE] video re-verify batch 4 (10): allcodecs, evc_parser, h2645_sei, h264_mc_template, h264_parse, h264_picture, h264_refs, h264dsp, h264dsp_template, h264qpel_template.
+- [DONE] video re-verify batch 5 (13): hq_common, hq_hqadsp, hqxdsp, lcevc_parser, lcevctab, log2_tab, qpfile_parser, ratecontrol, rv20enc, snow_dwt, snowdec, vp9dsp_12bpp, vp9dsp_template.
+- [DONE] video re-verify batch 6 (5): cbs_mpeg2, fflcms2, ituh263enc, lcevcdec, motion_est.
+- [DONE] video re-verify (2): motion_est_template, rv30.
+- [DONE] raw dashdec re-verify.
+- [DONE] util hwcontext_amf + qsv + vulkan (AMF/QSV/Vulkan backends).
+- [FIX] Cargo-lock convoy: 82 cargo processes waiting, 0 rustc -> bypass with CARGO_TARGET_DIR=iso_target.
+- [SCAFFOLD] 11 video modules: me_cmp, pcm_blurayenc, pcm_dvdenc, rv30dsp, rv60dec, rv60dsp, scpr3, sheervideo, snowenc, ttmlenc, vc1_parser, wmv2enc.
+- [SCAFFOLD] 16 raw modules: av1, dtshddec, dv, dvdvideodec, dvenc, evcdec, ffmetaenc, fifo, framecrcenc, golomb_tab, h261dec, h263dec, imfdec, img2, img2dec, img2enc.
+- Registry: 1860/4008 DONE (46.4%).
+- Traps: h264pred pred8x8_dc quadrant splats from accumulated dc0..dc4; pred8x8l_dc sums only t0..t7; mad_cow column offset; 8x16 block_offset[0..3]+[8..11]. me_cmp/motion_est EPZS. rv20enc ff_h263_encode_mba fixed-length form (not VLC).
