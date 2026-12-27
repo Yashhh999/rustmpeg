@@ -27890,7 +27890,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-338 (Ling): hwcontext_mediacodec.rs (mc_device_create/init/uninit, ff_hwcontext_type_mediacodec, safe-Rust dlopen hooks). oracle_util_hwcontext_mediacodec 13 tests + 12 unit tests + gcc C differential; crate exit 0."
   },
   {
    "c_file": "libavutil/hwcontext_oh.c",
