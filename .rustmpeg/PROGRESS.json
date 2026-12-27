@@ -13886,7 +13886,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-338 (Ling): vp3_parser.rs (Vp3Parser, FF_VP3_PARSER, stateless). oracle_video_vp3_parser 7 tests + 6 unit tests; crate exit 0."
   },
   {
    "c_file": "libavcodec/vp3dsp.c",
@@ -14084,7 +14084,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-338 (Ling): vp9lpf.rs (ff_vp9_loopfilter_sb, filter_plane_cols/rows, vp9dsp loop_filter kernels). oracle_video_vp9lpf 5 tests + 7 unit tests + gcc C oracle; crate exit 0."
   },
   {
    "c_file": "libavcodec/vp9mvs.c",
