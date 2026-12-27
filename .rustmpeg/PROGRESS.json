@@ -2600,7 +2600,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-338 (Ling): avs3_parser.rs (avs3_find_frame_end/parse_avs3_nal_units/avs3_parse, Avs3Parser). oracle_video_avs3_parser 7 tests + 12 unit tests + 13 fixtures; crate exit 0."
   },
   {
    "c_file": "libavcodec/avuidec.c",
@@ -22175,7 +22175,7 @@
    "rust_module": null,
    "status": "PENDING",
    "oracle": "PENDING",
-   "notes": ""
+   "notes": " wave-338 (Ling): av1dec.rs (Av1Demuxer/ObuDemuxer + inlined av1_frame_merge BSF + CbsAv1 read path). oracle_raw_av1dec 8 tests + 18 unit tests + 4 fixtures; crate exit 0."
   },
   {
    "c_file": "libavformat/avc.c",
