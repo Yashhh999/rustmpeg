@@ -9465,9 +9465,9 @@
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
    "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": " wave-338 (Ling): mpegvideo.rs (all 17 functions, full MpegEncContext). oracle_video_mpegvideo 14 tests + 22 unit tests + gcc C oracle 856 lines; crate exit 0."
   },
   {
    "c_file": "libavcodec/mpegvideo_dec.c",
