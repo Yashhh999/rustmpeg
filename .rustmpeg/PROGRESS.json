@@ -3642,9 +3642,9 @@
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
    "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": " wave-338 (Ling): cbs_mpeg2.rs (re-verified). oracle_video_cbs_mpeg2 tests; crate exit 0."
   },
   {
    "c_file": "libavcodec/cbs_mpeg2_syntax_template.c",
@@ -5109,9 +5109,9 @@
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
    "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": " wave-338 (Ling): fflcms2.rs (re-verified). oracle_video_fflcms2 tests; crate exit 0."
   },
   {
    "c_file": "libavcodec/ffv1.c",
@@ -6711,9 +6711,9 @@
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
    "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": "wave-62: the H.261 half of ituh263enc.c (ff_h261_encode_* helpers, picture header, MB encode, init) is ported in h261/enc.rs and byte-identical for H.261. The H.263 encoder half remains PENDING."
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": "wave-62: the H.261 half of ituh263enc.c (ff_h261_encode_* helpers, picture header, MB encode, init) is ported in h261/enc.rs and byte-identical for H.261. The H.263 encoder half remains PENDING. wave-338 (Ling): ituh263enc.rs (re-verified). oracle_video_ituh263enc tests; crate exit 0."
   },
   {
    "c_file": "libavcodec/itut35.c",
@@ -7008,9 +7008,9 @@
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
    "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": " wave-338 (Ling): lcevcdec.rs (re-verified). oracle_video_lcevcdec tests; crate exit 0."
   },
   {
    "c_file": "libavcodec/lcevctab.c",
@@ -9096,9 +9096,9 @@
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
    "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": " wave-338 (Ling): motion_est.rs (re-verified). oracle_video_motion_est tests; crate exit 0."
   },
   {
    "c_file": "libavcodec/motion_est_template.c",

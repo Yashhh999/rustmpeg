@@ -111,6 +111,15 @@
 //!   next bit is 0 (or the unit ends), rewinds, then re-reads.  The write
 //!   side emits exactly `extra_information_length` / `user_data_length`
 //!   pairs plus the terminating 0 marker.
+//! * The first bit after `quantiser_scale_code` is peeked as
+//!   `slice_extension_flag`, so `extra_information_slice` pairs are only
+//!   reachable once the slice extension (`slice_extension_flag` +
+//!   `intra_slice` + `slice_picture_id_enable` + `slice_picture_id`) has
+//!   been consumed — a slice whose first extra bit is 1 is a slice
+//!   extension, not an extra-information pair.
+//! * MPEG-2 has no emulation prevention: a `00 00 01` sequence inside user
+//!   data or an extension payload is split as a new start code by
+//!   `cbs_mpeg2_split_fragment` (exactly like C).  Fixtures must avoid it.
 
 #![allow(
     clippy::cast_possible_truncation,

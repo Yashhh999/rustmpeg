@@ -286,8 +286,8 @@ impl CmsToneCurve {
 /// `type_` is the ICC parametric type (negative = analytical inverse).
 fn eval_parametric_fn(type_: i32, p: &[f64; 10], r: f64) -> f64 {
     let e;
-    let val;
-    let disc;
+    let mut val;
+    let mut disc;
     match type_ {
         // X = Y ^ Gamma
         1 => {
@@ -1069,13 +1069,15 @@ pub fn cms_write_tag(p: &mut CmsProfile, sig: u32, value: TagValue) {
     }
 }
 
-/// `cmsLinkTag`: make `sig` an alias of `dest`.
+/// `cmsLinkTag`: make `sig` an alias of `dest`.  The C code keeps a tag
+/// directory entry for the link (it points at the target's offset/size), so
+/// the entry stays in `tags` with a placeholder payload.
 pub fn cms_link_tag(p: &mut CmsProfile, sig: u32, dest: u32) {
-    if let Some(idx) = find_tag(p, sig) {
-        p.tags.remove(idx);
-    }
     p.links.retain(|(s, _)| *s != sig);
     p.links.push((sig, dest));
+    if find_tag(p, sig).is_none() {
+        p.tags.push((sig, TagValue::Raw(Vec::new())));
+    }
 }
 
 /// `cmsCreateProfilePlaceholder` defaults.

@@ -1041,17 +1041,20 @@ pub fn ff_lcevc_flush(lcevc: &mut FFLCEVCContext) {
         return;
     }
 
+    // C: if (LCEVC_FlushDecoder(...) != LCEVC_Success ||
+    //        LCEVC_SynchronizeDecoder(...) != LCEVC_Success ||
+    //        lcevc_flush_pictures(lcevc) < 0)
+    //    av_log(...); — the || short-circuits.
     let mut failed = false;
     {
         let decoder = lcevc.decoder.as_mut().expect("decoder");
         if decoder.flush_decoder() != LCEVC_Success {
             failed = true;
-        }
-        if decoder.synchronize_decoder(false) != LCEVC_Success {
+        } else if decoder.synchronize_decoder(false) != LCEVC_Success {
             failed = true;
         }
     }
-    if lcevc_flush_pictures(lcevc) < 0 {
+    if !failed && lcevc_flush_pictures(lcevc) < 0 {
         failed = true;
     }
     if failed {

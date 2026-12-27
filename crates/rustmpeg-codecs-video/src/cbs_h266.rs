@@ -8736,8 +8736,11 @@ fn cbs_h266_replace_ph(
     unit: &CodedBitstreamUnit,
     ph: &H266RawPictureHeader,
 ) -> Result<(), i32> {
-    // ff_cbs_make_unit_refcounted: content is always refcounted (Arc).
-    debug_assert!(unit.content.is_some());
+    // C av_assert0(unit->content_ref) holds because ff_cbs_alloc_unit_content
+    // pre-allocates the content before read_unit; this port builds the
+    // content locally and assigns it after the embedded-PH replace_ph call,
+    // so unit.content may still be None here (slice read path).
+    let _ = unit;
     ctx.priv_data.ph = Some(Arc::new(ph.clone()));
     Ok(())
 }

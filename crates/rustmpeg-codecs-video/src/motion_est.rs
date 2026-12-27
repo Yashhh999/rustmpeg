@@ -465,7 +465,7 @@ pub fn cmp_direct_inline(
     let hx = subx + x * (1 << (1 + qpel));
     let hy = suby + y * (1 << (1 + qpel));
     let mut temp = std::mem::take(&mut s.me.temp);
-    let mut d;
+    let d;
     if x >= s.me.xmin && hx <= s.me.xmax << (qpel + 1) && y >= s.me.ymin && hy <= s.me.ymax << (qpel + 1) {
         let time_pp = s.c.pp_time;
         let time_pb = s.c.pb_time;
@@ -906,6 +906,7 @@ pub fn ff_me_init_pic(s: &mut MPVEncContext) {
 /// Only reads `s.me` (the `pix_abs` / `score_map` / `mv_penalty` tables and
 /// the src/ref planes), so it borrows `s.me` immutably; `mx_ptr` / `my_ptr`
 /// are the only mutable outputs.
+#[allow(unused_assignments)]
 pub fn sad_hpel_motion_search(
     s: &mut MPVEncContext,
     mx_ptr: &mut i32,
@@ -1491,10 +1492,10 @@ pub fn ff_estimate_p_frame_motion(s: &mut MPVEncContext, mb_x: i32, mb_y: i32) {
             p_left[0] = s.me.xmax << shift;
         }
         if s.c.first_slice_line == 0 {
-            let p_top = cur_mv(s, mot_xy as isize - mot_stride as isize);
-            let mut p_topright = cur_mv(s, mot_xy as isize - mot_stride as isize + 2);
-            let mut p_top = [p_top[0] as i32, p_top[1] as i32];
-            let mut p_topright = [p_topright[0] as i32, p_topright[1] as i32];
+            let p_top_raw = cur_mv(s, mot_xy as isize - mot_stride as isize);
+            let p_topright_raw = cur_mv(s, mot_xy as isize - mot_stride as isize + 2);
+            let mut p_top = [p_top_raw[0] as i32, p_top_raw[1] as i32];
+            let mut p_topright = [p_topright_raw[0] as i32, p_topright_raw[1] as i32];
             if p_top[1] > s.me.ymax << shift {
                 p_top[1] = s.me.ymax << shift;
             }
@@ -1551,7 +1552,8 @@ pub fn ff_estimate_p_frame_motion(s: &mut MPVEncContext, mb_x: i32, mb_y: i32) {
         if varc * 2 + 200 * 256 > vard || s.c.qscale > 24 {
             mb_type |= CANDIDATE_MB_TYPE_INTER;
             let sub = s.me.sub_motion_search.unwrap();
-            dmin = sub(s, &mut mx, &mut my, dmin, 0, 0, 0, 16);
+            // C discards the return value here (dmin is passed by value).
+            let _ = sub(s, &mut mx, &mut my, dmin, 0, 0, 0, 16);
             if s.mpv_flags & FF_MPV_FLAG_MV0 != 0 && (mx != 0 || my != 0) {
                 mb_type |= CANDIDATE_MB_TYPE_SKIPPED;
             }
@@ -2567,6 +2569,7 @@ impl DiaCtx {
 
 /// `hpel_motion_search` (motion_est_template.c).
 #[allow(clippy::too_many_arguments)]
+#[allow(unused_assignments)]
 pub fn hpel_motion_search(
     s: &mut MPVEncContext,
     mx_ptr: &mut i32,
@@ -3222,6 +3225,7 @@ fn sab_check_mv(
 
 /// `sab_diamond_search` (motion_est_template.c).
 #[allow(clippy::too_many_arguments)]
+#[allow(unused_assignments)]
 pub fn sab_diamond_search(
     s: &mut MPVEncContext,
     best: &mut [i32; 2],

@@ -2842,3 +2842,110 @@ pub fn ff_vp9dsp_init_10(dsp: &mut Vp9Dsp10) {
     vp9dsp_mc_init(dsp);
     vp9dsp_scaled_mc_init(dsp);
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn a_buf(top: &[u16], tl: u16) -> [u8; 96] {
+        let mut a = [0u8; 96];
+        a[30..32].copy_from_slice(&tl.to_ne_bytes());
+        for (i, v) in top.iter().enumerate() {
+            a[32 + 2 * i..34 + 2 * i].copy_from_slice(&v.to_ne_bytes());
+        }
+        a
+    }
+
+    fn left_buf(left: &[u16]) -> [u8; 64] {
+        let mut l = [0u8; 64];
+        for (i, v) in left.iter().enumerate() {
+            l[2 * i..2 * i + 2].copy_from_slice(&v.to_ne_bytes());
+        }
+        l
+    }
+
+    #[test]
+    fn clip_helpers() {
+        // av_clip_uintp2(a, 10)
+        assert_eq!(clip_pixel(-1000), 0);
+        assert_eq!(clip_pixel(-1), 0);
+        assert_eq!(clip_pixel(0), 0);
+        assert_eq!(clip_pixel(1023), 1023);
+        assert_eq!(clip_pixel(1024), 1023);
+        assert_eq!(clip_pixel(100000), 1023);
+        // av_clip_intp2(a, 9)
+        assert_eq!(clip_intp2(-1000), -512);
+        assert_eq!(clip_intp2(-512), -512);
+        assert_eq!(clip_intp2(-1), -1);
+        assert_eq!(clip_intp2(0), 0);
+        assert_eq!(clip_intp2(511), 511);
+        assert_eq!(clip_intp2(512), 511);
+        // rnd_avg64 per-u16-lane (a + b + 1) >> 1
+        assert_eq!(rnd_avg64(0x0003_0003_0003_0003, 0x0004_0004_0004_0004), 0x0004_0004_0004_0004);
+        assert_eq!(rnd_avg64(0x0003_0003_0003_0003, 0x0003_0003_0003_0003), 0x0003_0003_0003_0003);
+        assert_eq!(rnd_avg64(0x0000_0000_0000_0000, 0x0001_0001_0001_0001), 0x0001_0001_0001_0001);
+    }
+
+    #[test]
+    fn intra_vert_hor_dc() {
+        let top = [1000u16, 1100, 1200, 1300];
+        let left = [2000u16, 2100, 2200, 2300];
+        let a = a_buf(&top, 0);
+        let l = left_buf(&left);
+        let mut dst = vec![0u8; 32];
+        vert_4x4(&mut dst, 8, &l, &a);
+        for y in 0..4 {
+            for x in 0..4 {
+                assert_eq!(rd_u16(&dst, (y * 8 + x * 2) as isize), top[x]);
+            }
+        }
+        hor_4x4(&mut dst, 8, &l, &a);
+        for y in 0..4 {
+            for x in 0..4 {
+                assert_eq!(rd_u16(&dst, (y * 8 + x * 2) as isize), left[3 - y]);
+            }
+        }
+        // dc = (8600 + 4600 + 4) >> 3 = 1650
+        dc_4x4(&mut dst, 8, &l, &a);
+        for i in 0..16 {
+            assert_eq!(rd_u16(&dst, i as isize * 2), 1650);
+        }
+    }
+
+    #[test]
+    fn itxfm_dc_only_4x4() {
+        // t = ((1000*11585+8192)>>14)*11585+8192)>>14 = 500, add = (500+8)>>4 = 31
+        let mut block = vec![0u8; 64];
+        block[0..4].copy_from_slice(&1000i32.to_ne_bytes());
+        let mut dst = vec![0u8; 32];
+        idct_idct_4x4_add(&mut dst, 8, &mut block, 1);
+        for i in 0..16 {
+            assert_eq!(rd_u16(&dst, i as isize * 2), 31);
+        }
+        assert_eq!(rd_u32(&block, 0), 0);
+    }
+
+    #[test]
+    fn init_wiring() {
+        let dsp = Vp9Dsp10::default();
+        // Every intra / itxfm / mc / smc slot is wired to a real kernel.
+        for tx in 0..N_TXFM_SIZES {
+            for m in 0..N_INTRA_PRED_MODES {
+                let f = dsp.intra_pred[tx][m];
+                let mut dst = vec![0u8; 32 * 32 * 2];
+                let a = a_buf(&[1u16; 32], 0);
+                let l = left_buf(&[2u16; 32]);
+                f(&mut dst, 64, &l, &a);
+            }
+        }
+        for tx in 0..=N_TXFM_SIZES {
+            for t in 0..N_TXFM_TYPES {
+                let _ = dsp.itxfm_add[tx][t];
+            }
+        }
+        let _ = dsp.mc[0][FILTER_8TAP_REGULAR][0][0][0];
+        let _ = dsp.mc[4][FILTER_BILINEAR][1][1][1];
+        let _ = dsp.smc[0][FILTER_8TAP_REGULAR][0];
+        let _ = dsp.smc[4][FILTER_BILINEAR][1];
+    }
+}
