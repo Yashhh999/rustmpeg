@@ -12039,9 +12039,9 @@
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
    "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": " swarm-wave1 (codespace Ling): ported + oracle tests green; committed+pushed."
   },
   {
    "c_file": "libavcodec/rw2_parser.c",
