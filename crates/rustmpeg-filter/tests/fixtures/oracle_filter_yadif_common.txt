@@ -1,0 +1,1077 @@
+=== options ===
+opt[0] name=mode help=specify the interlacing mode field=0 type=2 def=0 min=0 max=3 flags=65552 unit=mode
+opt[1] name=send_frame help=send one frame for each frame field=-1 type=11 def=0 min=-2147483648 max=2147483647 flags=65552 unit=mode
+opt[2] name=send_field help=send one frame for each field field=-1 type=11 def=1 min=-2147483648 max=2147483647 flags=65552 unit=mode
+opt[3] name=send_frame_nospatial help=send one frame for each frame, but skip spatial interlacing check field=-1 type=11 def=2 min=-2147483648 max=2147483647 flags=65552 unit=mode
+opt[4] name=send_field_nospatial help=send one frame for each field, but skip spatial interlacing check field=-1 type=11 def=3 min=-2147483648 max=2147483647 flags=65552 unit=mode
+opt[5] name=parity help=specify the assumed picture field parity field=1 type=2 def=-1 min=-1 max=1 flags=65552 unit=parity
+opt[6] name=tff help=assume top field first field=-1 type=11 def=0 min=-2147483648 max=2147483647 flags=65552 unit=parity
+opt[7] name=bff help=assume bottom field first field=-1 type=11 def=1 min=-2147483648 max=2147483647 flags=65552 unit=parity
+opt[8] name=auto help=auto detect parity field=-1 type=11 def=-1 min=-2147483648 max=2147483647 flags=65552 unit=parity
+opt[9] name=deint help=specify which frames to deinterlace field=2 type=2 def=0 min=0 max=1 flags=65552 unit=deint
+opt[10] name=all help=deinterlace all frames field=-1 type=11 def=0 min=-2147483648 max=2147483647 flags=65552 unit=deint
+opt[11] name=interlaced help=only deinterlace frames marked as interlaced field=-1 type=11 def=1 min=-2147483648 max=2147483647 flags=65552 unit=deint
+=== config_matrix ===
+cfg tb=1/25 mode=0 ret=0
+cfg in_tb=1/25 out_tb=1/50 in_w=8 out_w=8 in_h=4 out_h=4 in_fr=25/1 out_fr=25/1
+cfg state mode=0 parity=-1 deint=0 pending=0 eof=0 field=1 mult=2 cc_tb=25/1
+  prev=null
+  cur=null
+  next=null
+cfg tb=1/25 mode=1 ret=0
+cfg in_tb=1/25 out_tb=1/50 in_w=8 out_w=8 in_h=4 out_h=4 in_fr=25/1 out_fr=50/1
+cfg state mode=1 parity=-1 deint=0 pending=0 eof=0 field=1 mult=2 cc_tb=50/1
+  prev=null
+  cur=null
+  next=null
+cfg tb=1/25 mode=2 ret=0
+cfg in_tb=1/25 out_tb=1/50 in_w=8 out_w=8 in_h=4 out_h=4 in_fr=25/1 out_fr=25/1
+cfg state mode=2 parity=-1 deint=0 pending=0 eof=0 field=1 mult=2 cc_tb=25/1
+  prev=null
+  cur=null
+  next=null
+cfg tb=1/25 mode=3 ret=0
+cfg in_tb=1/25 out_tb=1/50 in_w=8 out_w=8 in_h=4 out_h=4 in_fr=25/1 out_fr=50/1
+cfg state mode=3 parity=-1 deint=0 pending=0 eof=0 field=1 mult=2 cc_tb=50/1
+  prev=null
+  cur=null
+  next=null
+cfg tb=1/30 mode=0 ret=0
+cfg in_tb=1/30 out_tb=1/60 in_w=8 out_w=8 in_h=4 out_h=4 in_fr=25/1 out_fr=25/1
+cfg state mode=0 parity=-1 deint=0 pending=0 eof=0 field=1 mult=2 cc_tb=25/1
+  prev=null
+  cur=null
+  next=null
+cfg tb=1/30 mode=1 ret=0
+cfg in_tb=1/30 out_tb=1/60 in_w=8 out_w=8 in_h=4 out_h=4 in_fr=25/1 out_fr=50/1
+cfg state mode=1 parity=-1 deint=0 pending=0 eof=0 field=1 mult=2 cc_tb=50/1
+  prev=null
+  cur=null
+  next=null
+cfg tb=1/30 mode=2 ret=0
+cfg in_tb=1/30 out_tb=1/60 in_w=8 out_w=8 in_h=4 out_h=4 in_fr=25/1 out_fr=25/1
+cfg state mode=2 parity=-1 deint=0 pending=0 eof=0 field=1 mult=2 cc_tb=25/1
+  prev=null
+  cur=null
+  next=null
+cfg tb=1/30 mode=3 ret=0
+cfg in_tb=1/30 out_tb=1/60 in_w=8 out_w=8 in_h=4 out_h=4 in_fr=25/1 out_fr=50/1
+cfg state mode=3 parity=-1 deint=0 pending=0 eof=0 field=1 mult=2 cc_tb=50/1
+  prev=null
+  cur=null
+  next=null
+cfg tb=1001/30000 mode=0 ret=0
+cfg in_tb=1001/30000 out_tb=1001/60000 in_w=8 out_w=8 in_h=4 out_h=4 in_fr=25/1 out_fr=25/1
+cfg state mode=0 parity=-1 deint=0 pending=0 eof=0 field=1 mult=2 cc_tb=25/1
+  prev=null
+  cur=null
+  next=null
+cfg tb=1001/30000 mode=1 ret=0
+cfg in_tb=1001/30000 out_tb=1001/60000 in_w=8 out_w=8 in_h=4 out_h=4 in_fr=25/1 out_fr=50/1
+cfg state mode=1 parity=-1 deint=0 pending=0 eof=0 field=1 mult=2 cc_tb=50/1
+  prev=null
+  cur=null
+  next=null
+cfg tb=1001/30000 mode=2 ret=0
+cfg in_tb=1001/30000 out_tb=1001/60000 in_w=8 out_w=8 in_h=4 out_h=4 in_fr=25/1 out_fr=25/1
+cfg state mode=2 parity=-1 deint=0 pending=0 eof=0 field=1 mult=2 cc_tb=25/1
+  prev=null
+  cur=null
+  next=null
+cfg tb=1001/30000 mode=3 ret=0
+cfg in_tb=1001/30000 out_tb=1001/60000 in_w=8 out_w=8 in_h=4 out_h=4 in_fr=25/1 out_fr=50/1
+cfg state mode=3 parity=-1 deint=0 pending=0 eof=0 field=1 mult=2 cc_tb=50/1
+  prev=null
+  cur=null
+  next=null
+cfg tb=1/60 mode=0 ret=0
+cfg in_tb=1/60 out_tb=1/120 in_w=8 out_w=8 in_h=4 out_h=4 in_fr=25/1 out_fr=25/1
+cfg state mode=0 parity=-1 deint=0 pending=0 eof=0 field=1 mult=2 cc_tb=25/1
+  prev=null
+  cur=null
+  next=null
+cfg tb=1/60 mode=1 ret=0
+cfg in_tb=1/60 out_tb=1/120 in_w=8 out_w=8 in_h=4 out_h=4 in_fr=25/1 out_fr=50/1
+cfg state mode=1 parity=-1 deint=0 pending=0 eof=0 field=1 mult=2 cc_tb=50/1
+  prev=null
+  cur=null
+  next=null
+cfg tb=1/60 mode=2 ret=0
+cfg in_tb=1/60 out_tb=1/120 in_w=8 out_w=8 in_h=4 out_h=4 in_fr=25/1 out_fr=25/1
+cfg state mode=2 parity=-1 deint=0 pending=0 eof=0 field=1 mult=2 cc_tb=25/1
+  prev=null
+  cur=null
+  next=null
+cfg tb=1/60 mode=3 ret=0
+cfg in_tb=1/60 out_tb=1/120 in_w=8 out_w=8 in_h=4 out_h=4 in_fr=25/1 out_fr=50/1
+cfg state mode=3 parity=-1 deint=0 pending=0 eof=0 field=1 mult=2 cc_tb=50/1
+  prev=null
+  cur=null
+  next=null
+LOG[24] Cannot use exact output timebase
+cfg tb=1/2000000000 mode=0 ret=0
+cfg in_tb=1/2000000000 out_tb=1/2000000000 in_w=8 out_w=8 in_h=4 out_h=4 in_fr=25/1 out_fr=25/1
+cfg state mode=0 parity=-1 deint=0 pending=0 eof=0 field=1 mult=1 cc_tb=25/1
+  prev=null
+  cur=null
+  next=null
+LOG[24] Cannot use exact output timebase
+cfg tb=1/2000000000 mode=1 ret=0
+cfg in_tb=1/2000000000 out_tb=1/2000000000 in_w=8 out_w=8 in_h=4 out_h=4 in_fr=25/1 out_fr=50/1
+cfg state mode=1 parity=-1 deint=0 pending=0 eof=0 field=1 mult=1 cc_tb=50/1
+  prev=null
+  cur=null
+  next=null
+LOG[24] Cannot use exact output timebase
+cfg tb=1/2000000000 mode=2 ret=0
+cfg in_tb=1/2000000000 out_tb=1/2000000000 in_w=8 out_w=8 in_h=4 out_h=4 in_fr=25/1 out_fr=25/1
+cfg state mode=2 parity=-1 deint=0 pending=0 eof=0 field=1 mult=1 cc_tb=25/1
+  prev=null
+  cur=null
+  next=null
+LOG[24] Cannot use exact output timebase
+cfg tb=1/2000000000 mode=3 ret=0
+cfg in_tb=1/2000000000 out_tb=1/2000000000 in_w=8 out_w=8 in_h=4 out_h=4 in_fr=25/1 out_fr=50/1
+cfg state mode=3 parity=-1 deint=0 pending=0 eof=0 field=1 mult=1 cc_tb=50/1
+  prev=null
+  cur=null
+  next=null
+cfg tb=0/0 mode=0 ret=0
+cfg in_tb=0/0 out_tb=0/0 in_w=8 out_w=8 in_h=4 out_h=4 in_fr=25/1 out_fr=25/1
+cfg state mode=0 parity=-1 deint=0 pending=0 eof=0 field=1 mult=2 cc_tb=25/1
+  prev=null
+  cur=null
+  next=null
+cfg tb=0/0 mode=1 ret=0
+cfg in_tb=0/0 out_tb=0/0 in_w=8 out_w=8 in_h=4 out_h=4 in_fr=25/1 out_fr=50/1
+cfg state mode=1 parity=-1 deint=0 pending=0 eof=0 field=1 mult=2 cc_tb=50/1
+  prev=null
+  cur=null
+  next=null
+cfg tb=0/0 mode=2 ret=0
+cfg in_tb=0/0 out_tb=0/0 in_w=8 out_w=8 in_h=4 out_h=4 in_fr=25/1 out_fr=25/1
+cfg state mode=2 parity=-1 deint=0 pending=0 eof=0 field=1 mult=2 cc_tb=25/1
+  prev=null
+  cur=null
+  next=null
+cfg tb=0/0 mode=3 ret=0
+cfg in_tb=0/0 out_tb=0/0 in_w=8 out_w=8 in_h=4 out_h=4 in_fr=25/1 out_fr=50/1
+cfg state mode=3 parity=-1 deint=0 pending=0 eof=0 field=1 mult=2 cc_tb=50/1
+  prev=null
+  cur=null
+  next=null
+cfg tb=-1/30 mode=0 ret=0
+cfg in_tb=-1/30 out_tb=-1/60 in_w=8 out_w=8 in_h=4 out_h=4 in_fr=25/1 out_fr=25/1
+cfg state mode=0 parity=-1 deint=0 pending=0 eof=0 field=1 mult=2 cc_tb=25/1
+  prev=null
+  cur=null
+  next=null
+cfg tb=-1/30 mode=1 ret=0
+cfg in_tb=-1/30 out_tb=-1/60 in_w=8 out_w=8 in_h=4 out_h=4 in_fr=25/1 out_fr=50/1
+cfg state mode=1 parity=-1 deint=0 pending=0 eof=0 field=1 mult=2 cc_tb=50/1
+  prev=null
+  cur=null
+  next=null
+cfg tb=-1/30 mode=2 ret=0
+cfg in_tb=-1/30 out_tb=-1/60 in_w=8 out_w=8 in_h=4 out_h=4 in_fr=25/1 out_fr=25/1
+cfg state mode=2 parity=-1 deint=0 pending=0 eof=0 field=1 mult=2 cc_tb=25/1
+  prev=null
+  cur=null
+  next=null
+cfg tb=-1/30 mode=3 ret=0
+cfg in_tb=-1/30 out_tb=-1/60 in_w=8 out_w=8 in_h=4 out_h=4 in_fr=25/1 out_fr=50/1
+cfg state mode=3 parity=-1 deint=0 pending=0 eof=0 field=1 mult=2 cc_tb=50/1
+  prev=null
+  cur=null
+  next=null
+LOG[16] Video of less than 3 columns or lines is not supported
+cfg_bad wh=0 ret=-22
+cfg_bad in_tb=1/25 out_tb=1/50 in_w=2 out_w=2 in_h=4 out_h=4 in_fr=25/1 out_fr=25/1
+LOG[16] Video of less than 3 columns or lines is not supported
+cfg_bad wh=1 ret=-22
+cfg_bad in_tb=1/25 out_tb=1/50 in_w=8 out_w=8 in_h=2 out_h=2 in_fr=25/1 out_fr=25/1
+=== mode0_basic ===
+init state mode=0 parity=-1 deint=0 pending=0 eof=0 field=1 mult=1 cc_tb=0/0
+  prev=null
+  cur=null
+  next=null
+config ret=0
+config in_tb=1/25 out_tb=1/50 in_w=8 out_w=8 in_h=4 out_h=4 in_fr=25/1 out_fr=25/1
+config state mode=0 parity=-1 deint=0 pending=0 eof=0 field=1 mult=2 cc_tb=25/1
+  prev=null
+  cur=null
+  next=null
+feed[0] ret=0
+feed state mode=0 parity=-1 deint=0 pending=0 eof=0 field=0 mult=2 cc_tb=25/1
+  prev=null
+  cur pts=0 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=9dc8978adedd1b7b p1=79e962ebbc5b1833 p2=5539f2fb7baca917
+  next pts=0 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=9dc8978adedd1b7b p1=79e962ebbc5b1833 p2=5539f2fb7baca917
+FILTER parity=0 tff=1
+OUT pts=0 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[64,64,64,0] p0=9de10104cb525f0b p1=acbe9e32ac88bcff p2=4fa0a68e19bf739b
+feed[1] ret=0
+feed state mode=0 parity=-1 deint=0 pending=0 eof=0 field=0 mult=2 cc_tb=25/1
+  prev pts=0 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=9dc8978adedd1b7b p1=79e962ebbc5b1833 p2=5539f2fb7baca917
+  cur pts=0 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=9dc8978adedd1b7b p1=79e962ebbc5b1833 p2=5539f2fb7baca917
+  next pts=1 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=f5a2b8c62aea70eb p1=07c6c06b530f29b7 p2=91f2bae1e831eeab
+FILTER parity=0 tff=1
+OUT pts=2 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[64,64,64,0] p0=9de10104cb525f0b p1=acbe9e32ac88bcff p2=4fa0a68e19bf739b
+feed[2] ret=0
+feed state mode=0 parity=-1 deint=0 pending=0 eof=0 field=0 mult=2 cc_tb=25/1
+  prev pts=0 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=9dc8978adedd1b7b p1=79e962ebbc5b1833 p2=5539f2fb7baca917
+  cur pts=1 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=f5a2b8c62aea70eb p1=07c6c06b530f29b7 p2=91f2bae1e831eeab
+  next pts=2 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=69ab7b164a0e3e6b p1=f01b105eb322e50b p2=1b10b7dc73c667cf
+FILTER parity=0 tff=1
+OUT pts=4 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[64,64,64,0] p0=9de10104cb525f0b p1=acbe9e32ac88bcff p2=4fa0a68e19bf739b
+req[0] ret=0
+req state mode=0 parity=-1 deint=0 pending=0 eof=1 field=-1 mult=2 cc_tb=25/1
+  prev pts=1 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=f5a2b8c62aea70eb p1=07c6c06b530f29b7 p2=91f2bae1e831eeab
+  cur pts=2 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=69ab7b164a0e3e6b p1=f01b105eb322e50b p2=1b10b7dc73c667cf
+  next pts=3 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=69ab7b164a0e3e6b p1=f01b105eb322e50b p2=1b10b7dc73c667cf
+req[1] ret=-541478725
+req state mode=0 parity=-1 deint=0 pending=0 eof=1 field=-1 mult=2 cc_tb=25/1
+  prev pts=1 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=f5a2b8c62aea70eb p1=07c6c06b530f29b7 p2=91f2bae1e831eeab
+  cur pts=2 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=69ab7b164a0e3e6b p1=f01b105eb322e50b p2=1b10b7dc73c667cf
+  next pts=3 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=69ab7b164a0e3e6b p1=f01b105eb322e50b p2=1b10b7dc73c667cf
+uninit state mode=0 parity=-1 deint=0 pending=0 eof=1 field=-1 mult=2 cc_tb=0/0
+  prev=null
+  cur=null
+  next=null
+=== mode1_fields ===
+init state mode=1 parity=-1 deint=0 pending=0 eof=0 field=1 mult=1 cc_tb=0/0
+  prev=null
+  cur=null
+  next=null
+config ret=0
+config in_tb=1/25 out_tb=1/50 in_w=8 out_w=8 in_h=4 out_h=4 in_fr=25/1 out_fr=50/1
+config state mode=1 parity=-1 deint=0 pending=0 eof=0 field=1 mult=2 cc_tb=50/1
+  prev=null
+  cur=null
+  next=null
+feed[0] ret=0
+feed state mode=1 parity=-1 deint=0 pending=0 eof=0 field=0 mult=2 cc_tb=50/1
+  prev=null
+  cur pts=0 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=9dc8978adedd1b7b p1=79e962ebbc5b1833 p2=5539f2fb7baca917
+  next pts=0 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=9dc8978adedd1b7b p1=79e962ebbc5b1833 p2=5539f2fb7baca917
+FILTER parity=0 tff=1
+OUT pts=0 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[64,64,64,0] p0=9de10104cb525f0b p1=acbe9e32ac88bcff p2=4fa0a68e19bf739b
+feed[1] ret=0
+feed state mode=1 parity=-1 deint=0 pending=1 eof=0 field=0 mult=2 cc_tb=50/1
+  prev pts=0 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=9dc8978adedd1b7b p1=79e962ebbc5b1833 p2=5539f2fb7baca917
+  cur pts=0 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=9dc8978adedd1b7b p1=79e962ebbc5b1833 p2=5539f2fb7baca917
+  next pts=1 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=f5a2b8c62aea70eb p1=07c6c06b530f29b7 p2=91f2bae1e831eeab
+FILTER parity=1 tff=1
+OUT pts=1 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[64,64,64,0] p0=1c368d629e4c541b p1=74bf92de9e5cd25b p2=05987658ce4daf47
+FILTER parity=0 tff=1
+OUT pts=2 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[64,64,64,0] p0=9de10104cb525f0b p1=acbe9e32ac88bcff p2=4fa0a68e19bf739b
+feed[2] ret=0
+feed state mode=1 parity=-1 deint=0 pending=1 eof=0 field=0 mult=2 cc_tb=50/1
+  prev pts=0 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=9dc8978adedd1b7b p1=79e962ebbc5b1833 p2=5539f2fb7baca917
+  cur pts=1 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=f5a2b8c62aea70eb p1=07c6c06b530f29b7 p2=91f2bae1e831eeab
+  next pts=2 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=69ab7b164a0e3e6b p1=f01b105eb322e50b p2=1b10b7dc73c667cf
+FILTER parity=1 tff=1
+OUT pts=3 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[64,64,64,0] p0=1c368d629e4c541b p1=74bf92de9e5cd25b p2=05987658ce4daf47
+req[0] ret=0
+req state mode=1 parity=-1 deint=0 pending=0 eof=0 field=0 mult=2 cc_tb=50/1
+  prev pts=0 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=9dc8978adedd1b7b p1=79e962ebbc5b1833 p2=5539f2fb7baca917
+  cur pts=1 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=f5a2b8c62aea70eb p1=07c6c06b530f29b7 p2=91f2bae1e831eeab
+  next pts=2 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=69ab7b164a0e3e6b p1=f01b105eb322e50b p2=1b10b7dc73c667cf
+FILTER parity=0 tff=1
+OUT pts=4 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[64,64,64,0] p0=9de10104cb525f0b p1=acbe9e32ac88bcff p2=4fa0a68e19bf739b
+req[1] ret=0
+req state mode=1 parity=-1 deint=0 pending=1 eof=1 field=-1 mult=2 cc_tb=50/1
+  prev pts=1 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=f5a2b8c62aea70eb p1=07c6c06b530f29b7 p2=91f2bae1e831eeab
+  cur pts=2 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=69ab7b164a0e3e6b p1=f01b105eb322e50b p2=1b10b7dc73c667cf
+  next pts=3 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=69ab7b164a0e3e6b p1=f01b105eb322e50b p2=1b10b7dc73c667cf
+FILTER parity=1 tff=1
+OUT pts=5 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[64,64,64,0] p0=1c368d629e4c541b p1=74bf92de9e5cd25b p2=05987658ce4daf47
+req[2] ret=0
+req state mode=1 parity=-1 deint=0 pending=0 eof=1 field=0 mult=2 cc_tb=50/1
+  prev pts=1 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=f5a2b8c62aea70eb p1=07c6c06b530f29b7 p2=91f2bae1e831eeab
+  cur pts=2 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=69ab7b164a0e3e6b p1=f01b105eb322e50b p2=1b10b7dc73c667cf
+  next pts=3 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=69ab7b164a0e3e6b p1=f01b105eb322e50b p2=1b10b7dc73c667cf
+req[3] ret=-541478725
+req state mode=1 parity=-1 deint=0 pending=0 eof=1 field=0 mult=2 cc_tb=50/1
+  prev pts=1 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=f5a2b8c62aea70eb p1=07c6c06b530f29b7 p2=91f2bae1e831eeab
+  cur pts=2 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=69ab7b164a0e3e6b p1=f01b105eb322e50b p2=1b10b7dc73c667cf
+  next pts=3 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=69ab7b164a0e3e6b p1=f01b105eb322e50b p2=1b10b7dc73c667cf
+uninit state mode=1 parity=-1 deint=0 pending=0 eof=1 field=0 mult=2 cc_tb=0/0
+  prev=null
+  cur=null
+  next=null
+=== mode2_nospatial ===
+init state mode=2 parity=-1 deint=0 pending=0 eof=0 field=1 mult=1 cc_tb=0/0
+  prev=null
+  cur=null
+  next=null
+config ret=0
+config in_tb=1/25 out_tb=1/50 in_w=8 out_w=8 in_h=4 out_h=4 in_fr=25/1 out_fr=25/1
+config state mode=2 parity=-1 deint=0 pending=0 eof=0 field=1 mult=2 cc_tb=25/1
+  prev=null
+  cur=null
+  next=null
+feed[0] ret=0
+feed state mode=2 parity=-1 deint=0 pending=0 eof=0 field=0 mult=2 cc_tb=25/1
+  prev=null
+  cur pts=0 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=9dc8978adedd1b7b p1=79e962ebbc5b1833 p2=5539f2fb7baca917
+  next pts=0 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=9dc8978adedd1b7b p1=79e962ebbc5b1833 p2=5539f2fb7baca917
+FILTER parity=0 tff=1
+OUT pts=0 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[64,64,64,0] p0=9de10104cb525f0b p1=acbe9e32ac88bcff p2=4fa0a68e19bf739b
+feed[1] ret=0
+feed state mode=2 parity=-1 deint=0 pending=0 eof=0 field=0 mult=2 cc_tb=25/1
+  prev pts=0 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=9dc8978adedd1b7b p1=79e962ebbc5b1833 p2=5539f2fb7baca917
+  cur pts=0 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=9dc8978adedd1b7b p1=79e962ebbc5b1833 p2=5539f2fb7baca917
+  next pts=1 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=f5a2b8c62aea70eb p1=07c6c06b530f29b7 p2=91f2bae1e831eeab
+FILTER parity=0 tff=1
+OUT pts=2 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[64,64,64,0] p0=9de10104cb525f0b p1=acbe9e32ac88bcff p2=4fa0a68e19bf739b
+feed[2] ret=0
+feed state mode=2 parity=-1 deint=0 pending=0 eof=0 field=0 mult=2 cc_tb=25/1
+  prev pts=0 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=9dc8978adedd1b7b p1=79e962ebbc5b1833 p2=5539f2fb7baca917
+  cur pts=1 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=f5a2b8c62aea70eb p1=07c6c06b530f29b7 p2=91f2bae1e831eeab
+  next pts=2 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=69ab7b164a0e3e6b p1=f01b105eb322e50b p2=1b10b7dc73c667cf
+FILTER parity=0 tff=1
+OUT pts=4 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[64,64,64,0] p0=9de10104cb525f0b p1=acbe9e32ac88bcff p2=4fa0a68e19bf739b
+req[0] ret=0
+req state mode=2 parity=-1 deint=0 pending=0 eof=1 field=-1 mult=2 cc_tb=25/1
+  prev pts=1 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=f5a2b8c62aea70eb p1=07c6c06b530f29b7 p2=91f2bae1e831eeab
+  cur pts=2 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=69ab7b164a0e3e6b p1=f01b105eb322e50b p2=1b10b7dc73c667cf
+  next pts=3 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=69ab7b164a0e3e6b p1=f01b105eb322e50b p2=1b10b7dc73c667cf
+req[1] ret=-541478725
+req state mode=2 parity=-1 deint=0 pending=0 eof=1 field=-1 mult=2 cc_tb=25/1
+  prev pts=1 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=f5a2b8c62aea70eb p1=07c6c06b530f29b7 p2=91f2bae1e831eeab
+  cur pts=2 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=69ab7b164a0e3e6b p1=f01b105eb322e50b p2=1b10b7dc73c667cf
+  next pts=3 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=69ab7b164a0e3e6b p1=f01b105eb322e50b p2=1b10b7dc73c667cf
+uninit state mode=2 parity=-1 deint=0 pending=0 eof=1 field=-1 mult=2 cc_tb=0/0
+  prev=null
+  cur=null
+  next=null
+=== mode3_nospatial ===
+init state mode=3 parity=-1 deint=0 pending=0 eof=0 field=1 mult=1 cc_tb=0/0
+  prev=null
+  cur=null
+  next=null
+config ret=0
+config in_tb=1/25 out_tb=1/50 in_w=8 out_w=8 in_h=4 out_h=4 in_fr=25/1 out_fr=50/1
+config state mode=3 parity=-1 deint=0 pending=0 eof=0 field=1 mult=2 cc_tb=50/1
+  prev=null
+  cur=null
+  next=null
+feed[0] ret=0
+feed state mode=3 parity=-1 deint=0 pending=0 eof=0 field=0 mult=2 cc_tb=50/1
+  prev=null
+  cur pts=0 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=9dc8978adedd1b7b p1=79e962ebbc5b1833 p2=5539f2fb7baca917
+  next pts=0 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=9dc8978adedd1b7b p1=79e962ebbc5b1833 p2=5539f2fb7baca917
+FILTER parity=0 tff=1
+OUT pts=0 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[64,64,64,0] p0=9de10104cb525f0b p1=acbe9e32ac88bcff p2=4fa0a68e19bf739b
+feed[1] ret=0
+feed state mode=3 parity=-1 deint=0 pending=1 eof=0 field=0 mult=2 cc_tb=50/1
+  prev pts=0 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=9dc8978adedd1b7b p1=79e962ebbc5b1833 p2=5539f2fb7baca917
+  cur pts=0 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=9dc8978adedd1b7b p1=79e962ebbc5b1833 p2=5539f2fb7baca917
+  next pts=1 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=f5a2b8c62aea70eb p1=07c6c06b530f29b7 p2=91f2bae1e831eeab
+FILTER parity=1 tff=1
+OUT pts=1 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[64,64,64,0] p0=1c368d629e4c541b p1=74bf92de9e5cd25b p2=05987658ce4daf47
+FILTER parity=0 tff=1
+OUT pts=2 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[64,64,64,0] p0=9de10104cb525f0b p1=acbe9e32ac88bcff p2=4fa0a68e19bf739b
+feed[2] ret=0
+feed state mode=3 parity=-1 deint=0 pending=1 eof=0 field=0 mult=2 cc_tb=50/1
+  prev pts=0 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=9dc8978adedd1b7b p1=79e962ebbc5b1833 p2=5539f2fb7baca917
+  cur pts=1 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=f5a2b8c62aea70eb p1=07c6c06b530f29b7 p2=91f2bae1e831eeab
+  next pts=2 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=69ab7b164a0e3e6b p1=f01b105eb322e50b p2=1b10b7dc73c667cf
+FILTER parity=1 tff=1
+OUT pts=3 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[64,64,64,0] p0=1c368d629e4c541b p1=74bf92de9e5cd25b p2=05987658ce4daf47
+req[0] ret=0
+req state mode=3 parity=-1 deint=0 pending=0 eof=0 field=0 mult=2 cc_tb=50/1
+  prev pts=0 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=9dc8978adedd1b7b p1=79e962ebbc5b1833 p2=5539f2fb7baca917
+  cur pts=1 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=f5a2b8c62aea70eb p1=07c6c06b530f29b7 p2=91f2bae1e831eeab
+  next pts=2 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=69ab7b164a0e3e6b p1=f01b105eb322e50b p2=1b10b7dc73c667cf
+FILTER parity=0 tff=1
+OUT pts=4 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[64,64,64,0] p0=9de10104cb525f0b p1=acbe9e32ac88bcff p2=4fa0a68e19bf739b
+req[1] ret=0
+req state mode=3 parity=-1 deint=0 pending=1 eof=1 field=-1 mult=2 cc_tb=50/1
+  prev pts=1 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=f5a2b8c62aea70eb p1=07c6c06b530f29b7 p2=91f2bae1e831eeab
+  cur pts=2 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=69ab7b164a0e3e6b p1=f01b105eb322e50b p2=1b10b7dc73c667cf
+  next pts=3 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=69ab7b164a0e3e6b p1=f01b105eb322e50b p2=1b10b7dc73c667cf
+FILTER parity=1 tff=1
+OUT pts=5 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[64,64,64,0] p0=1c368d629e4c541b p1=74bf92de9e5cd25b p2=05987658ce4daf47
+req[2] ret=0
+req state mode=3 parity=-1 deint=0 pending=0 eof=1 field=0 mult=2 cc_tb=50/1
+  prev pts=1 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=f5a2b8c62aea70eb p1=07c6c06b530f29b7 p2=91f2bae1e831eeab
+  cur pts=2 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=69ab7b164a0e3e6b p1=f01b105eb322e50b p2=1b10b7dc73c667cf
+  next pts=3 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=69ab7b164a0e3e6b p1=f01b105eb322e50b p2=1b10b7dc73c667cf
+req[3] ret=-541478725
+req state mode=3 parity=-1 deint=0 pending=0 eof=1 field=0 mult=2 cc_tb=50/1
+  prev pts=1 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=f5a2b8c62aea70eb p1=07c6c06b530f29b7 p2=91f2bae1e831eeab
+  cur pts=2 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=69ab7b164a0e3e6b p1=f01b105eb322e50b p2=1b10b7dc73c667cf
+  next pts=3 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=69ab7b164a0e3e6b p1=f01b105eb322e50b p2=1b10b7dc73c667cf
+uninit state mode=3 parity=-1 deint=0 pending=0 eof=1 field=0 mult=2 cc_tb=0/0
+  prev=null
+  cur=null
+  next=null
+=== parity_tff ===
+init state mode=0 parity=0 deint=0 pending=0 eof=0 field=1 mult=1 cc_tb=0/0
+  prev=null
+  cur=null
+  next=null
+config ret=0
+config in_tb=1/25 out_tb=1/50 in_w=8 out_w=8 in_h=4 out_h=4 in_fr=25/1 out_fr=25/1
+config state mode=0 parity=0 deint=0 pending=0 eof=0 field=1 mult=2 cc_tb=25/1
+  prev=null
+  cur=null
+  next=null
+feed[0] ret=0
+feed state mode=0 parity=0 deint=0 pending=0 eof=0 field=0 mult=2 cc_tb=25/1
+  prev=null
+  cur pts=0 dur=0 flags=8 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=9dc8978adedd1b7b p1=79e962ebbc5b1833 p2=5539f2fb7baca917
+  next pts=0 dur=0 flags=8 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=9dc8978adedd1b7b p1=79e962ebbc5b1833 p2=5539f2fb7baca917
+FILTER parity=0 tff=1
+OUT pts=0 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[64,64,64,0] p0=9de10104cb525f0b p1=acbe9e32ac88bcff p2=4fa0a68e19bf739b
+feed[1] ret=0
+feed state mode=0 parity=0 deint=0 pending=0 eof=0 field=0 mult=2 cc_tb=25/1
+  prev pts=0 dur=0 flags=8 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=9dc8978adedd1b7b p1=79e962ebbc5b1833 p2=5539f2fb7baca917
+  cur pts=0 dur=0 flags=8 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=9dc8978adedd1b7b p1=79e962ebbc5b1833 p2=5539f2fb7baca917
+  next pts=1 dur=0 flags=8 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=f5a2b8c62aea70eb p1=07c6c06b530f29b7 p2=91f2bae1e831eeab
+FILTER parity=0 tff=1
+OUT pts=2 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[64,64,64,0] p0=9de10104cb525f0b p1=acbe9e32ac88bcff p2=4fa0a68e19bf739b
+feed[2] ret=0
+feed state mode=0 parity=0 deint=0 pending=0 eof=0 field=0 mult=2 cc_tb=25/1
+  prev pts=0 dur=0 flags=8 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=9dc8978adedd1b7b p1=79e962ebbc5b1833 p2=5539f2fb7baca917
+  cur pts=1 dur=0 flags=8 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=f5a2b8c62aea70eb p1=07c6c06b530f29b7 p2=91f2bae1e831eeab
+  next pts=2 dur=0 flags=8 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=69ab7b164a0e3e6b p1=f01b105eb322e50b p2=1b10b7dc73c667cf
+FILTER parity=0 tff=1
+OUT pts=4 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[64,64,64,0] p0=9de10104cb525f0b p1=acbe9e32ac88bcff p2=4fa0a68e19bf739b
+req[0] ret=0
+req state mode=0 parity=0 deint=0 pending=0 eof=1 field=-1 mult=2 cc_tb=25/1
+  prev pts=1 dur=0 flags=8 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=f5a2b8c62aea70eb p1=07c6c06b530f29b7 p2=91f2bae1e831eeab
+  cur pts=2 dur=0 flags=8 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=69ab7b164a0e3e6b p1=f01b105eb322e50b p2=1b10b7dc73c667cf
+  next pts=3 dur=0 flags=8 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=69ab7b164a0e3e6b p1=f01b105eb322e50b p2=1b10b7dc73c667cf
+req[1] ret=-541478725
+req state mode=0 parity=0 deint=0 pending=0 eof=1 field=-1 mult=2 cc_tb=25/1
+  prev pts=1 dur=0 flags=8 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=f5a2b8c62aea70eb p1=07c6c06b530f29b7 p2=91f2bae1e831eeab
+  cur pts=2 dur=0 flags=8 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=69ab7b164a0e3e6b p1=f01b105eb322e50b p2=1b10b7dc73c667cf
+  next pts=3 dur=0 flags=8 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=69ab7b164a0e3e6b p1=f01b105eb322e50b p2=1b10b7dc73c667cf
+uninit state mode=0 parity=0 deint=0 pending=0 eof=1 field=-1 mult=2 cc_tb=0/0
+  prev=null
+  cur=null
+  next=null
+=== parity_bff ===
+init state mode=0 parity=1 deint=0 pending=0 eof=0 field=1 mult=1 cc_tb=0/0
+  prev=null
+  cur=null
+  next=null
+config ret=0
+config in_tb=1/25 out_tb=1/50 in_w=8 out_w=8 in_h=4 out_h=4 in_fr=25/1 out_fr=25/1
+config state mode=0 parity=1 deint=0 pending=0 eof=0 field=1 mult=2 cc_tb=25/1
+  prev=null
+  cur=null
+  next=null
+feed[0] ret=0
+feed state mode=0 parity=1 deint=0 pending=0 eof=0 field=0 mult=2 cc_tb=25/1
+  prev=null
+  cur pts=0 dur=0 flags=8 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=9dc8978adedd1b7b p1=79e962ebbc5b1833 p2=5539f2fb7baca917
+  next pts=0 dur=0 flags=8 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=9dc8978adedd1b7b p1=79e962ebbc5b1833 p2=5539f2fb7baca917
+FILTER parity=1 tff=0
+OUT pts=0 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[64,64,64,0] p0=20cb0b78034404cb p1=0c6295eafafc8307 p2=20b29fa4da2498bb
+feed[1] ret=0
+feed state mode=0 parity=1 deint=0 pending=0 eof=0 field=0 mult=2 cc_tb=25/1
+  prev pts=0 dur=0 flags=8 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=9dc8978adedd1b7b p1=79e962ebbc5b1833 p2=5539f2fb7baca917
+  cur pts=0 dur=0 flags=8 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=9dc8978adedd1b7b p1=79e962ebbc5b1833 p2=5539f2fb7baca917
+  next pts=1 dur=0 flags=8 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=f5a2b8c62aea70eb p1=07c6c06b530f29b7 p2=91f2bae1e831eeab
+FILTER parity=1 tff=0
+OUT pts=2 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[64,64,64,0] p0=20cb0b78034404cb p1=0c6295eafafc8307 p2=20b29fa4da2498bb
+feed[2] ret=0
+feed state mode=0 parity=1 deint=0 pending=0 eof=0 field=0 mult=2 cc_tb=25/1
+  prev pts=0 dur=0 flags=8 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=9dc8978adedd1b7b p1=79e962ebbc5b1833 p2=5539f2fb7baca917
+  cur pts=1 dur=0 flags=8 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=f5a2b8c62aea70eb p1=07c6c06b530f29b7 p2=91f2bae1e831eeab
+  next pts=2 dur=0 flags=8 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=69ab7b164a0e3e6b p1=f01b105eb322e50b p2=1b10b7dc73c667cf
+FILTER parity=1 tff=0
+OUT pts=4 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[64,64,64,0] p0=20cb0b78034404cb p1=0c6295eafafc8307 p2=20b29fa4da2498bb
+req[0] ret=0
+req state mode=0 parity=1 deint=0 pending=0 eof=1 field=-1 mult=2 cc_tb=25/1
+  prev pts=1 dur=0 flags=8 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=f5a2b8c62aea70eb p1=07c6c06b530f29b7 p2=91f2bae1e831eeab
+  cur pts=2 dur=0 flags=8 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=69ab7b164a0e3e6b p1=f01b105eb322e50b p2=1b10b7dc73c667cf
+  next pts=3 dur=0 flags=8 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=69ab7b164a0e3e6b p1=f01b105eb322e50b p2=1b10b7dc73c667cf
+req[1] ret=-541478725
+req state mode=0 parity=1 deint=0 pending=0 eof=1 field=-1 mult=2 cc_tb=25/1
+  prev pts=1 dur=0 flags=8 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=f5a2b8c62aea70eb p1=07c6c06b530f29b7 p2=91f2bae1e831eeab
+  cur pts=2 dur=0 flags=8 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=69ab7b164a0e3e6b p1=f01b105eb322e50b p2=1b10b7dc73c667cf
+  next pts=3 dur=0 flags=8 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=69ab7b164a0e3e6b p1=f01b105eb322e50b p2=1b10b7dc73c667cf
+uninit state mode=0 parity=1 deint=0 pending=0 eof=1 field=-1 mult=2 cc_tb=0/0
+  prev=null
+  cur=null
+  next=null
+=== parity_auto_tff ===
+init state mode=0 parity=-1 deint=0 pending=0 eof=0 field=1 mult=1 cc_tb=0/0
+  prev=null
+  cur=null
+  next=null
+config ret=0
+config in_tb=1/25 out_tb=1/50 in_w=8 out_w=8 in_h=4 out_h=4 in_fr=25/1 out_fr=25/1
+config state mode=0 parity=-1 deint=0 pending=0 eof=0 field=1 mult=2 cc_tb=25/1
+  prev=null
+  cur=null
+  next=null
+feed[0] ret=0
+feed state mode=0 parity=-1 deint=0 pending=0 eof=0 field=0 mult=2 cc_tb=25/1
+  prev=null
+  cur pts=0 dur=0 flags=24 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=9dc8978adedd1b7b p1=79e962ebbc5b1833 p2=5539f2fb7baca917
+  next pts=0 dur=0 flags=24 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=9dc8978adedd1b7b p1=79e962ebbc5b1833 p2=5539f2fb7baca917
+FILTER parity=0 tff=1
+OUT pts=0 dur=0 flags=16 rp=0 fmt=0 w=8 h=4 ls=[64,64,64,0] p0=9de10104cb525f0b p1=acbe9e32ac88bcff p2=4fa0a68e19bf739b
+feed[1] ret=0
+feed state mode=0 parity=-1 deint=0 pending=0 eof=0 field=0 mult=2 cc_tb=25/1
+  prev pts=0 dur=0 flags=24 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=9dc8978adedd1b7b p1=79e962ebbc5b1833 p2=5539f2fb7baca917
+  cur pts=0 dur=0 flags=24 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=9dc8978adedd1b7b p1=79e962ebbc5b1833 p2=5539f2fb7baca917
+  next pts=1 dur=0 flags=24 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=f5a2b8c62aea70eb p1=07c6c06b530f29b7 p2=91f2bae1e831eeab
+FILTER parity=0 tff=1
+OUT pts=2 dur=0 flags=16 rp=0 fmt=0 w=8 h=4 ls=[64,64,64,0] p0=9de10104cb525f0b p1=acbe9e32ac88bcff p2=4fa0a68e19bf739b
+feed[2] ret=0
+feed state mode=0 parity=-1 deint=0 pending=0 eof=0 field=0 mult=2 cc_tb=25/1
+  prev pts=0 dur=0 flags=24 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=9dc8978adedd1b7b p1=79e962ebbc5b1833 p2=5539f2fb7baca917
+  cur pts=1 dur=0 flags=24 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=f5a2b8c62aea70eb p1=07c6c06b530f29b7 p2=91f2bae1e831eeab
+  next pts=2 dur=0 flags=24 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=69ab7b164a0e3e6b p1=f01b105eb322e50b p2=1b10b7dc73c667cf
+FILTER parity=0 tff=1
+OUT pts=4 dur=0 flags=16 rp=0 fmt=0 w=8 h=4 ls=[64,64,64,0] p0=9de10104cb525f0b p1=acbe9e32ac88bcff p2=4fa0a68e19bf739b
+req[0] ret=0
+req state mode=0 parity=-1 deint=0 pending=0 eof=1 field=-1 mult=2 cc_tb=25/1
+  prev pts=1 dur=0 flags=24 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=f5a2b8c62aea70eb p1=07c6c06b530f29b7 p2=91f2bae1e831eeab
+  cur pts=2 dur=0 flags=24 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=69ab7b164a0e3e6b p1=f01b105eb322e50b p2=1b10b7dc73c667cf
+  next pts=3 dur=0 flags=24 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=69ab7b164a0e3e6b p1=f01b105eb322e50b p2=1b10b7dc73c667cf
+req[1] ret=-541478725
+req state mode=0 parity=-1 deint=0 pending=0 eof=1 field=-1 mult=2 cc_tb=25/1
+  prev pts=1 dur=0 flags=24 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=f5a2b8c62aea70eb p1=07c6c06b530f29b7 p2=91f2bae1e831eeab
+  cur pts=2 dur=0 flags=24 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=69ab7b164a0e3e6b p1=f01b105eb322e50b p2=1b10b7dc73c667cf
+  next pts=3 dur=0 flags=24 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=69ab7b164a0e3e6b p1=f01b105eb322e50b p2=1b10b7dc73c667cf
+uninit state mode=0 parity=-1 deint=0 pending=0 eof=1 field=-1 mult=2 cc_tb=0/0
+  prev=null
+  cur=null
+  next=null
+=== parity_auto_notop ===
+init state mode=0 parity=-1 deint=0 pending=0 eof=0 field=1 mult=1 cc_tb=0/0
+  prev=null
+  cur=null
+  next=null
+config ret=0
+config in_tb=1/25 out_tb=1/50 in_w=8 out_w=8 in_h=4 out_h=4 in_fr=25/1 out_fr=25/1
+config state mode=0 parity=-1 deint=0 pending=0 eof=0 field=1 mult=2 cc_tb=25/1
+  prev=null
+  cur=null
+  next=null
+feed[0] ret=0
+feed state mode=0 parity=-1 deint=0 pending=0 eof=0 field=0 mult=2 cc_tb=25/1
+  prev=null
+  cur pts=0 dur=0 flags=8 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=9dc8978adedd1b7b p1=79e962ebbc5b1833 p2=5539f2fb7baca917
+  next pts=0 dur=0 flags=8 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=9dc8978adedd1b7b p1=79e962ebbc5b1833 p2=5539f2fb7baca917
+FILTER parity=1 tff=0
+OUT pts=0 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[64,64,64,0] p0=20cb0b78034404cb p1=0c6295eafafc8307 p2=20b29fa4da2498bb
+feed[1] ret=0
+feed state mode=0 parity=-1 deint=0 pending=0 eof=0 field=0 mult=2 cc_tb=25/1
+  prev pts=0 dur=0 flags=8 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=9dc8978adedd1b7b p1=79e962ebbc5b1833 p2=5539f2fb7baca917
+  cur pts=0 dur=0 flags=8 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=9dc8978adedd1b7b p1=79e962ebbc5b1833 p2=5539f2fb7baca917
+  next pts=1 dur=0 flags=8 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=f5a2b8c62aea70eb p1=07c6c06b530f29b7 p2=91f2bae1e831eeab
+FILTER parity=1 tff=0
+OUT pts=2 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[64,64,64,0] p0=20cb0b78034404cb p1=0c6295eafafc8307 p2=20b29fa4da2498bb
+feed[2] ret=0
+feed state mode=0 parity=-1 deint=0 pending=0 eof=0 field=0 mult=2 cc_tb=25/1
+  prev pts=0 dur=0 flags=8 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=9dc8978adedd1b7b p1=79e962ebbc5b1833 p2=5539f2fb7baca917
+  cur pts=1 dur=0 flags=8 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=f5a2b8c62aea70eb p1=07c6c06b530f29b7 p2=91f2bae1e831eeab
+  next pts=2 dur=0 flags=8 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=69ab7b164a0e3e6b p1=f01b105eb322e50b p2=1b10b7dc73c667cf
+FILTER parity=1 tff=0
+OUT pts=4 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[64,64,64,0] p0=20cb0b78034404cb p1=0c6295eafafc8307 p2=20b29fa4da2498bb
+req[0] ret=0
+req state mode=0 parity=-1 deint=0 pending=0 eof=1 field=-1 mult=2 cc_tb=25/1
+  prev pts=1 dur=0 flags=8 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=f5a2b8c62aea70eb p1=07c6c06b530f29b7 p2=91f2bae1e831eeab
+  cur pts=2 dur=0 flags=8 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=69ab7b164a0e3e6b p1=f01b105eb322e50b p2=1b10b7dc73c667cf
+  next pts=3 dur=0 flags=8 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=69ab7b164a0e3e6b p1=f01b105eb322e50b p2=1b10b7dc73c667cf
+req[1] ret=-541478725
+req state mode=0 parity=-1 deint=0 pending=0 eof=1 field=-1 mult=2 cc_tb=25/1
+  prev pts=1 dur=0 flags=8 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=f5a2b8c62aea70eb p1=07c6c06b530f29b7 p2=91f2bae1e831eeab
+  cur pts=2 dur=0 flags=8 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=69ab7b164a0e3e6b p1=f01b105eb322e50b p2=1b10b7dc73c667cf
+  next pts=3 dur=0 flags=8 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=69ab7b164a0e3e6b p1=f01b105eb322e50b p2=1b10b7dc73c667cf
+uninit state mode=0 parity=-1 deint=0 pending=0 eof=1 field=-1 mult=2 cc_tb=0/0
+  prev=null
+  cur=null
+  next=null
+=== deint_passthrough ===
+init state mode=0 parity=-1 deint=1 pending=0 eof=0 field=1 mult=1 cc_tb=0/0
+  prev=null
+  cur=null
+  next=null
+config ret=0
+config in_tb=1/25 out_tb=1/50 in_w=8 out_w=8 in_h=4 out_h=4 in_fr=25/1 out_fr=25/1
+config state mode=0 parity=-1 deint=1 pending=0 eof=0 field=1 mult=2 cc_tb=25/1
+  prev=null
+  cur=null
+  next=null
+feed[0] ret=0
+feed state mode=0 parity=-1 deint=1 pending=0 eof=0 field=0 mult=2 cc_tb=25/1
+  prev=null
+  cur pts=0 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=9dc8978adedd1b7b p1=79e962ebbc5b1833 p2=5539f2fb7baca917
+  next pts=0 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=9dc8978adedd1b7b p1=79e962ebbc5b1833 p2=5539f2fb7baca917
+OUT pts=0 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=9dc8978adedd1b7b p1=79e962ebbc5b1833 p2=5539f2fb7baca917
+feed[1] ret=0
+feed state mode=0 parity=-1 deint=1 pending=0 eof=0 field=0 mult=2 cc_tb=25/1
+  prev=null
+  cur pts=0 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=9dc8978adedd1b7b p1=79e962ebbc5b1833 p2=5539f2fb7baca917
+  next pts=1 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=f5a2b8c62aea70eb p1=07c6c06b530f29b7 p2=91f2bae1e831eeab
+OUT pts=2 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=f5a2b8c62aea70eb p1=07c6c06b530f29b7 p2=91f2bae1e831eeab
+feed[2] ret=0
+feed state mode=0 parity=-1 deint=1 pending=0 eof=0 field=0 mult=2 cc_tb=25/1
+  prev=null
+  cur pts=1 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=f5a2b8c62aea70eb p1=07c6c06b530f29b7 p2=91f2bae1e831eeab
+  next pts=2 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=69ab7b164a0e3e6b p1=f01b105eb322e50b p2=1b10b7dc73c667cf
+OUT pts=4 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=69ab7b164a0e3e6b p1=f01b105eb322e50b p2=1b10b7dc73c667cf
+req[0] ret=0
+req state mode=0 parity=-1 deint=1 pending=0 eof=1 field=-1 mult=2 cc_tb=25/1
+  prev=null
+  cur pts=2 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=69ab7b164a0e3e6b p1=f01b105eb322e50b p2=1b10b7dc73c667cf
+  next pts=3 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=69ab7b164a0e3e6b p1=f01b105eb322e50b p2=1b10b7dc73c667cf
+req[1] ret=-541478725
+req state mode=0 parity=-1 deint=1 pending=0 eof=1 field=-1 mult=2 cc_tb=25/1
+  prev=null
+  cur pts=2 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=69ab7b164a0e3e6b p1=f01b105eb322e50b p2=1b10b7dc73c667cf
+  next pts=3 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=69ab7b164a0e3e6b p1=f01b105eb322e50b p2=1b10b7dc73c667cf
+uninit state mode=0 parity=-1 deint=1 pending=0 eof=1 field=-1 mult=2 cc_tb=0/0
+  prev=null
+  cur=null
+  next=null
+=== deint_repeat_pict ===
+init state mode=0 parity=-1 deint=1 pending=0 eof=0 field=1 mult=1 cc_tb=0/0
+  prev=null
+  cur=null
+  next=null
+config ret=0
+config in_tb=1/25 out_tb=1/50 in_w=8 out_w=8 in_h=4 out_h=4 in_fr=25/1 out_fr=25/1
+config state mode=0 parity=-1 deint=1 pending=0 eof=0 field=1 mult=2 cc_tb=25/1
+  prev=null
+  cur=null
+  next=null
+feed[0] ret=0
+feed state mode=0 parity=-1 deint=1 pending=0 eof=0 field=0 mult=2 cc_tb=25/1
+  prev=null
+  cur pts=0 dur=0 flags=8 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=9dc8978adedd1b7b p1=79e962ebbc5b1833 p2=5539f2fb7baca917
+  next pts=0 dur=0 flags=8 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=9dc8978adedd1b7b p1=79e962ebbc5b1833 p2=5539f2fb7baca917
+OUT pts=0 dur=0 flags=8 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=9dc8978adedd1b7b p1=79e962ebbc5b1833 p2=5539f2fb7baca917
+feed[1] ret=0
+feed state mode=0 parity=-1 deint=1 pending=0 eof=0 field=0 mult=2 cc_tb=25/1
+  prev=null
+  cur pts=0 dur=0 flags=8 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=9dc8978adedd1b7b p1=79e962ebbc5b1833 p2=5539f2fb7baca917
+  next pts=1 dur=0 flags=0 rp=1 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=f5a2b8c62aea70eb p1=07c6c06b530f29b7 p2=91f2bae1e831eeab
+OUT pts=2 dur=0 flags=0 rp=1 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=f5a2b8c62aea70eb p1=07c6c06b530f29b7 p2=91f2bae1e831eeab
+feed[2] ret=0
+feed state mode=0 parity=-1 deint=1 pending=0 eof=0 field=0 mult=2 cc_tb=25/1
+  prev=null
+  cur pts=1 dur=0 flags=0 rp=1 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=f5a2b8c62aea70eb p1=07c6c06b530f29b7 p2=91f2bae1e831eeab
+  next pts=2 dur=0 flags=8 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=69ab7b164a0e3e6b p1=f01b105eb322e50b p2=1b10b7dc73c667cf
+OUT pts=4 dur=0 flags=8 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=69ab7b164a0e3e6b p1=f01b105eb322e50b p2=1b10b7dc73c667cf
+req[0] ret=0
+req state mode=0 parity=-1 deint=1 pending=0 eof=1 field=-1 mult=2 cc_tb=25/1
+  prev=null
+  cur pts=2 dur=0 flags=8 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=69ab7b164a0e3e6b p1=f01b105eb322e50b p2=1b10b7dc73c667cf
+  next pts=3 dur=0 flags=8 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=69ab7b164a0e3e6b p1=f01b105eb322e50b p2=1b10b7dc73c667cf
+req[1] ret=-541478725
+req state mode=0 parity=-1 deint=1 pending=0 eof=1 field=-1 mult=2 cc_tb=25/1
+  prev=null
+  cur pts=2 dur=0 flags=8 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=69ab7b164a0e3e6b p1=f01b105eb322e50b p2=1b10b7dc73c667cf
+  next pts=3 dur=0 flags=8 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=69ab7b164a0e3e6b p1=f01b105eb322e50b p2=1b10b7dc73c667cf
+uninit state mode=0 parity=-1 deint=1 pending=0 eof=1 field=-1 mult=2 cc_tb=0/0
+  prev=null
+  cur=null
+  next=null
+=== disabled ===
+init state mode=0 parity=-1 deint=0 pending=0 eof=0 field=1 mult=1 cc_tb=0/0
+  prev=null
+  cur=null
+  next=null
+config ret=0
+config in_tb=1/25 out_tb=1/50 in_w=8 out_w=8 in_h=4 out_h=4 in_fr=25/1 out_fr=25/1
+config state mode=0 parity=-1 deint=0 pending=0 eof=0 field=1 mult=2 cc_tb=25/1
+  prev=null
+  cur=null
+  next=null
+feed[0] ret=0
+feed state mode=0 parity=-1 deint=0 pending=0 eof=0 field=0 mult=2 cc_tb=25/1
+  prev=null
+  cur pts=0 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=9dc8978adedd1b7b p1=79e962ebbc5b1833 p2=5539f2fb7baca917
+  next pts=0 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=9dc8978adedd1b7b p1=79e962ebbc5b1833 p2=5539f2fb7baca917
+OUT pts=0 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=9dc8978adedd1b7b p1=79e962ebbc5b1833 p2=5539f2fb7baca917
+feed[1] ret=0
+feed state mode=0 parity=-1 deint=0 pending=0 eof=0 field=0 mult=2 cc_tb=25/1
+  prev=null
+  cur pts=0 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=9dc8978adedd1b7b p1=79e962ebbc5b1833 p2=5539f2fb7baca917
+  next pts=1 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=f5a2b8c62aea70eb p1=07c6c06b530f29b7 p2=91f2bae1e831eeab
+OUT pts=2 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=f5a2b8c62aea70eb p1=07c6c06b530f29b7 p2=91f2bae1e831eeab
+feed[2] ret=0
+feed state mode=0 parity=-1 deint=0 pending=0 eof=0 field=0 mult=2 cc_tb=25/1
+  prev=null
+  cur pts=1 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=f5a2b8c62aea70eb p1=07c6c06b530f29b7 p2=91f2bae1e831eeab
+  next pts=2 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=69ab7b164a0e3e6b p1=f01b105eb322e50b p2=1b10b7dc73c667cf
+OUT pts=4 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=69ab7b164a0e3e6b p1=f01b105eb322e50b p2=1b10b7dc73c667cf
+req[0] ret=0
+req state mode=0 parity=-1 deint=0 pending=0 eof=1 field=-1 mult=2 cc_tb=25/1
+  prev=null
+  cur pts=2 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=69ab7b164a0e3e6b p1=f01b105eb322e50b p2=1b10b7dc73c667cf
+  next pts=3 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=69ab7b164a0e3e6b p1=f01b105eb322e50b p2=1b10b7dc73c667cf
+req[1] ret=-541478725
+req state mode=0 parity=-1 deint=0 pending=0 eof=1 field=-1 mult=2 cc_tb=25/1
+  prev=null
+  cur pts=2 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=69ab7b164a0e3e6b p1=f01b105eb322e50b p2=1b10b7dc73c667cf
+  next pts=3 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=69ab7b164a0e3e6b p1=f01b105eb322e50b p2=1b10b7dc73c667cf
+uninit state mode=0 parity=-1 deint=0 pending=0 eof=1 field=-1 mult=2 cc_tb=0/0
+  prev=null
+  cur=null
+  next=null
+=== mult2_mode0 ===
+init state mode=0 parity=-1 deint=0 pending=0 eof=0 field=1 mult=2 cc_tb=0/0
+  prev=null
+  cur=null
+  next=null
+config ret=0
+config in_tb=1/25 out_tb=1/50 in_w=8 out_w=8 in_h=4 out_h=4 in_fr=25/1 out_fr=25/1
+config state mode=0 parity=-1 deint=0 pending=0 eof=0 field=1 mult=2 cc_tb=25/1
+  prev=null
+  cur=null
+  next=null
+feed[0] ret=0
+feed state mode=0 parity=-1 deint=0 pending=0 eof=0 field=0 mult=2 cc_tb=25/1
+  prev=null
+  cur pts=0 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=9dc8978adedd1b7b p1=79e962ebbc5b1833 p2=5539f2fb7baca917
+  next pts=0 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=9dc8978adedd1b7b p1=79e962ebbc5b1833 p2=5539f2fb7baca917
+FILTER parity=0 tff=1
+OUT pts=0 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[64,64,64,0] p0=9de10104cb525f0b p1=acbe9e32ac88bcff p2=4fa0a68e19bf739b
+feed[1] ret=0
+feed state mode=0 parity=-1 deint=0 pending=0 eof=0 field=0 mult=2 cc_tb=25/1
+  prev pts=0 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=9dc8978adedd1b7b p1=79e962ebbc5b1833 p2=5539f2fb7baca917
+  cur pts=0 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=9dc8978adedd1b7b p1=79e962ebbc5b1833 p2=5539f2fb7baca917
+  next pts=1 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=f5a2b8c62aea70eb p1=07c6c06b530f29b7 p2=91f2bae1e831eeab
+FILTER parity=0 tff=1
+OUT pts=2 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[64,64,64,0] p0=9de10104cb525f0b p1=acbe9e32ac88bcff p2=4fa0a68e19bf739b
+feed[2] ret=0
+feed state mode=0 parity=-1 deint=0 pending=0 eof=0 field=0 mult=2 cc_tb=25/1
+  prev pts=0 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=9dc8978adedd1b7b p1=79e962ebbc5b1833 p2=5539f2fb7baca917
+  cur pts=1 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=f5a2b8c62aea70eb p1=07c6c06b530f29b7 p2=91f2bae1e831eeab
+  next pts=2 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=69ab7b164a0e3e6b p1=f01b105eb322e50b p2=1b10b7dc73c667cf
+FILTER parity=0 tff=1
+OUT pts=4 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[64,64,64,0] p0=9de10104cb525f0b p1=acbe9e32ac88bcff p2=4fa0a68e19bf739b
+req[0] ret=0
+req state mode=0 parity=-1 deint=0 pending=0 eof=1 field=-1 mult=2 cc_tb=25/1
+  prev pts=1 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=f5a2b8c62aea70eb p1=07c6c06b530f29b7 p2=91f2bae1e831eeab
+  cur pts=2 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=69ab7b164a0e3e6b p1=f01b105eb322e50b p2=1b10b7dc73c667cf
+  next pts=3 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=69ab7b164a0e3e6b p1=f01b105eb322e50b p2=1b10b7dc73c667cf
+req[1] ret=-541478725
+req state mode=0 parity=-1 deint=0 pending=0 eof=1 field=-1 mult=2 cc_tb=25/1
+  prev pts=1 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=f5a2b8c62aea70eb p1=07c6c06b530f29b7 p2=91f2bae1e831eeab
+  cur pts=2 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=69ab7b164a0e3e6b p1=f01b105eb322e50b p2=1b10b7dc73c667cf
+  next pts=3 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=69ab7b164a0e3e6b p1=f01b105eb322e50b p2=1b10b7dc73c667cf
+uninit state mode=0 parity=-1 deint=0 pending=0 eof=1 field=-1 mult=2 cc_tb=0/0
+  prev=null
+  cur=null
+  next=null
+=== mult1_mode1 ===
+init state mode=1 parity=-1 deint=0 pending=0 eof=0 field=1 mult=1 cc_tb=0/0
+  prev=null
+  cur=null
+  next=null
+config ret=0
+config in_tb=1/25 out_tb=1/50 in_w=8 out_w=8 in_h=4 out_h=4 in_fr=25/1 out_fr=50/1
+config state mode=1 parity=-1 deint=0 pending=0 eof=0 field=1 mult=2 cc_tb=50/1
+  prev=null
+  cur=null
+  next=null
+feed[0] ret=0
+feed state mode=1 parity=-1 deint=0 pending=0 eof=0 field=0 mult=2 cc_tb=50/1
+  prev=null
+  cur pts=0 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=9dc8978adedd1b7b p1=79e962ebbc5b1833 p2=5539f2fb7baca917
+  next pts=0 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=9dc8978adedd1b7b p1=79e962ebbc5b1833 p2=5539f2fb7baca917
+FILTER parity=0 tff=1
+OUT pts=0 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[64,64,64,0] p0=9de10104cb525f0b p1=acbe9e32ac88bcff p2=4fa0a68e19bf739b
+feed[1] ret=0
+feed state mode=1 parity=-1 deint=0 pending=1 eof=0 field=0 mult=2 cc_tb=50/1
+  prev pts=0 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=9dc8978adedd1b7b p1=79e962ebbc5b1833 p2=5539f2fb7baca917
+  cur pts=0 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=9dc8978adedd1b7b p1=79e962ebbc5b1833 p2=5539f2fb7baca917
+  next pts=1 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=f5a2b8c62aea70eb p1=07c6c06b530f29b7 p2=91f2bae1e831eeab
+FILTER parity=1 tff=1
+OUT pts=1 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[64,64,64,0] p0=1c368d629e4c541b p1=74bf92de9e5cd25b p2=05987658ce4daf47
+FILTER parity=0 tff=1
+OUT pts=2 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[64,64,64,0] p0=9de10104cb525f0b p1=acbe9e32ac88bcff p2=4fa0a68e19bf739b
+feed[2] ret=0
+feed state mode=1 parity=-1 deint=0 pending=1 eof=0 field=0 mult=2 cc_tb=50/1
+  prev pts=0 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=9dc8978adedd1b7b p1=79e962ebbc5b1833 p2=5539f2fb7baca917
+  cur pts=1 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=f5a2b8c62aea70eb p1=07c6c06b530f29b7 p2=91f2bae1e831eeab
+  next pts=2 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=69ab7b164a0e3e6b p1=f01b105eb322e50b p2=1b10b7dc73c667cf
+FILTER parity=1 tff=1
+OUT pts=3 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[64,64,64,0] p0=1c368d629e4c541b p1=74bf92de9e5cd25b p2=05987658ce4daf47
+req[0] ret=0
+req state mode=1 parity=-1 deint=0 pending=0 eof=0 field=0 mult=2 cc_tb=50/1
+  prev pts=0 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=9dc8978adedd1b7b p1=79e962ebbc5b1833 p2=5539f2fb7baca917
+  cur pts=1 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=f5a2b8c62aea70eb p1=07c6c06b530f29b7 p2=91f2bae1e831eeab
+  next pts=2 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=69ab7b164a0e3e6b p1=f01b105eb322e50b p2=1b10b7dc73c667cf
+FILTER parity=0 tff=1
+OUT pts=4 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[64,64,64,0] p0=9de10104cb525f0b p1=acbe9e32ac88bcff p2=4fa0a68e19bf739b
+req[1] ret=0
+req state mode=1 parity=-1 deint=0 pending=1 eof=1 field=-1 mult=2 cc_tb=50/1
+  prev pts=1 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=f5a2b8c62aea70eb p1=07c6c06b530f29b7 p2=91f2bae1e831eeab
+  cur pts=2 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=69ab7b164a0e3e6b p1=f01b105eb322e50b p2=1b10b7dc73c667cf
+  next pts=3 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=69ab7b164a0e3e6b p1=f01b105eb322e50b p2=1b10b7dc73c667cf
+FILTER parity=1 tff=1
+OUT pts=5 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[64,64,64,0] p0=1c368d629e4c541b p1=74bf92de9e5cd25b p2=05987658ce4daf47
+req[2] ret=0
+req state mode=1 parity=-1 deint=0 pending=0 eof=1 field=0 mult=2 cc_tb=50/1
+  prev pts=1 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=f5a2b8c62aea70eb p1=07c6c06b530f29b7 p2=91f2bae1e831eeab
+  cur pts=2 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=69ab7b164a0e3e6b p1=f01b105eb322e50b p2=1b10b7dc73c667cf
+  next pts=3 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=69ab7b164a0e3e6b p1=f01b105eb322e50b p2=1b10b7dc73c667cf
+req[3] ret=-541478725
+req state mode=1 parity=-1 deint=0 pending=0 eof=1 field=0 mult=2 cc_tb=50/1
+  prev pts=1 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=f5a2b8c62aea70eb p1=07c6c06b530f29b7 p2=91f2bae1e831eeab
+  cur pts=2 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=69ab7b164a0e3e6b p1=f01b105eb322e50b p2=1b10b7dc73c667cf
+  next pts=3 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=69ab7b164a0e3e6b p1=f01b105eb322e50b p2=1b10b7dc73c667cf
+uninit state mode=1 parity=-1 deint=0 pending=0 eof=1 field=0 mult=2 cc_tb=0/0
+  prev=null
+  cur=null
+  next=null
+=== nopts ===
+init state mode=0 parity=-1 deint=0 pending=0 eof=0 field=1 mult=1 cc_tb=0/0
+  prev=null
+  cur=null
+  next=null
+config ret=0
+config in_tb=1/25 out_tb=1/50 in_w=8 out_w=8 in_h=4 out_h=4 in_fr=25/1 out_fr=25/1
+config state mode=0 parity=-1 deint=0 pending=0 eof=0 field=1 mult=2 cc_tb=25/1
+  prev=null
+  cur=null
+  next=null
+feed[0] ret=0
+feed state mode=0 parity=-1 deint=0 pending=0 eof=0 field=0 mult=2 cc_tb=25/1
+  prev=null
+  cur pts=-9223372036854775808 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=9dc8978adedd1b7b p1=79e962ebbc5b1833 p2=5539f2fb7baca917
+  next pts=-9223372036854775808 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=9dc8978adedd1b7b p1=79e962ebbc5b1833 p2=5539f2fb7baca917
+FILTER parity=0 tff=1
+OUT pts=-9223372036854775808 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[64,64,64,0] p0=9de10104cb525f0b p1=acbe9e32ac88bcff p2=4fa0a68e19bf739b
+feed[1] ret=0
+feed state mode=0 parity=-1 deint=0 pending=0 eof=0 field=0 mult=2 cc_tb=25/1
+  prev pts=-9223372036854775808 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=9dc8978adedd1b7b p1=79e962ebbc5b1833 p2=5539f2fb7baca917
+  cur pts=-9223372036854775808 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=9dc8978adedd1b7b p1=79e962ebbc5b1833 p2=5539f2fb7baca917
+  next pts=-9223372036854775808 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=f5a2b8c62aea70eb p1=07c6c06b530f29b7 p2=91f2bae1e831eeab
+FILTER parity=0 tff=1
+OUT pts=-9223372036854775808 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[64,64,64,0] p0=9de10104cb525f0b p1=acbe9e32ac88bcff p2=4fa0a68e19bf739b
+feed[2] ret=0
+feed state mode=0 parity=-1 deint=0 pending=0 eof=0 field=0 mult=2 cc_tb=25/1
+  prev pts=-9223372036854775808 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=9dc8978adedd1b7b p1=79e962ebbc5b1833 p2=5539f2fb7baca917
+  cur pts=-9223372036854775808 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=f5a2b8c62aea70eb p1=07c6c06b530f29b7 p2=91f2bae1e831eeab
+  next pts=-9223372036854775808 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=69ab7b164a0e3e6b p1=f01b105eb322e50b p2=1b10b7dc73c667cf
+FILTER parity=0 tff=1
+OUT pts=-9223372036854775808 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[64,64,64,0] p0=9de10104cb525f0b p1=acbe9e32ac88bcff p2=4fa0a68e19bf739b
+req[0] ret=0
+req state mode=0 parity=-1 deint=0 pending=0 eof=1 field=-1 mult=2 cc_tb=25/1
+  prev pts=-9223372036854775808 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=f5a2b8c62aea70eb p1=07c6c06b530f29b7 p2=91f2bae1e831eeab
+  cur pts=-9223372036854775808 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=69ab7b164a0e3e6b p1=f01b105eb322e50b p2=1b10b7dc73c667cf
+  next pts=-9223372036854775808 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=69ab7b164a0e3e6b p1=f01b105eb322e50b p2=1b10b7dc73c667cf
+req[1] ret=-541478725
+req state mode=0 parity=-1 deint=0 pending=0 eof=1 field=-1 mult=2 cc_tb=25/1
+  prev pts=-9223372036854775808 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=f5a2b8c62aea70eb p1=07c6c06b530f29b7 p2=91f2bae1e831eeab
+  cur pts=-9223372036854775808 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=69ab7b164a0e3e6b p1=f01b105eb322e50b p2=1b10b7dc73c667cf
+  next pts=-9223372036854775808 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=69ab7b164a0e3e6b p1=f01b105eb322e50b p2=1b10b7dc73c667cf
+uninit state mode=0 parity=-1 deint=0 pending=0 eof=1 field=-1 mult=2 cc_tb=0/0
+  prev=null
+  cur=null
+  next=null
+=== stride ===
+init state mode=0 parity=-1 deint=0 pending=0 eof=0 field=1 mult=1 cc_tb=0/0
+  prev=null
+  cur=null
+  next=null
+config ret=0
+config in_tb=1/25 out_tb=1/50 in_w=8 out_w=8 in_h=4 out_h=4 in_fr=25/1 out_fr=25/1
+config state mode=0 parity=-1 deint=0 pending=0 eof=0 field=1 mult=2 cc_tb=25/1
+  prev=null
+  cur=null
+  next=null
+feed[0] ret=0
+feed state mode=0 parity=-1 deint=0 pending=0 eof=0 field=0 mult=2 cc_tb=25/1
+  prev=null
+  cur pts=0 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=9dc8978adedd1b7b p1=79e962ebbc5b1833 p2=5539f2fb7baca917
+  next pts=0 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=9dc8978adedd1b7b p1=79e962ebbc5b1833 p2=5539f2fb7baca917
+LOG[40] Reallocating frame due to differing stride
+FILTER parity=0 tff=1
+OUT pts=0 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[64,64,64,0] p0=9de10104cb525f0b p1=acbe9e32ac88bcff p2=4fa0a68e19bf739b
+feed[1] ret=0
+feed state mode=0 parity=-1 deint=0 pending=0 eof=0 field=0 mult=2 cc_tb=25/1
+  prev pts=0 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[64,64,64,0] p0=9dc8978adedd1b7b p1=79e962ebbc5b1833 p2=5539f2fb7baca917
+  cur pts=0 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[64,64,64,0] p0=9dc8978adedd1b7b p1=79e962ebbc5b1833 p2=5539f2fb7baca917
+  next pts=1 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[64,64,64,0] p0=f5a2b8c62aea70eb p1=07c6c06b530f29b7 p2=91f2bae1e831eeab
+FILTER parity=0 tff=1
+OUT pts=2 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[64,64,64,0] p0=9de10104cb525f0b p1=acbe9e32ac88bcff p2=4fa0a68e19bf739b
+feed[2] ret=0
+feed state mode=0 parity=-1 deint=0 pending=0 eof=0 field=0 mult=2 cc_tb=25/1
+  prev pts=0 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[64,64,64,0] p0=9dc8978adedd1b7b p1=79e962ebbc5b1833 p2=5539f2fb7baca917
+  cur pts=1 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[64,64,64,0] p0=f5a2b8c62aea70eb p1=07c6c06b530f29b7 p2=91f2bae1e831eeab
+  next pts=2 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[64,64,64,0] p0=69ab7b164a0e3e6b p1=f01b105eb322e50b p2=1b10b7dc73c667cf
+FILTER parity=0 tff=1
+OUT pts=4 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[64,64,64,0] p0=9de10104cb525f0b p1=acbe9e32ac88bcff p2=4fa0a68e19bf739b
+req[0] ret=0
+req state mode=0 parity=-1 deint=0 pending=0 eof=1 field=-1 mult=2 cc_tb=25/1
+  prev pts=1 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[64,64,64,0] p0=f5a2b8c62aea70eb p1=07c6c06b530f29b7 p2=91f2bae1e831eeab
+  cur pts=2 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[64,64,64,0] p0=69ab7b164a0e3e6b p1=f01b105eb322e50b p2=1b10b7dc73c667cf
+  next pts=3 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[64,64,64,0] p0=69ab7b164a0e3e6b p1=f01b105eb322e50b p2=1b10b7dc73c667cf
+req[1] ret=-541478725
+req state mode=0 parity=-1 deint=0 pending=0 eof=1 field=-1 mult=2 cc_tb=25/1
+  prev pts=1 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[64,64,64,0] p0=f5a2b8c62aea70eb p1=07c6c06b530f29b7 p2=91f2bae1e831eeab
+  cur pts=2 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[64,64,64,0] p0=69ab7b164a0e3e6b p1=f01b105eb322e50b p2=1b10b7dc73c667cf
+  next pts=3 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[64,64,64,0] p0=69ab7b164a0e3e6b p1=f01b105eb322e50b p2=1b10b7dc73c667cf
+uninit state mode=0 parity=-1 deint=0 pending=0 eof=1 field=-1 mult=2 cc_tb=0/0
+  prev=null
+  cur=null
+  next=null
+=== single_frame ===
+init state mode=0 parity=-1 deint=0 pending=0 eof=0 field=1 mult=1 cc_tb=0/0
+  prev=null
+  cur=null
+  next=null
+config ret=0
+config in_tb=1/25 out_tb=1/50 in_w=8 out_w=8 in_h=4 out_h=4 in_fr=25/1 out_fr=25/1
+config state mode=0 parity=-1 deint=0 pending=0 eof=0 field=1 mult=2 cc_tb=25/1
+  prev=null
+  cur=null
+  next=null
+feed[0] ret=0
+feed state mode=0 parity=-1 deint=0 pending=0 eof=0 field=0 mult=2 cc_tb=25/1
+  prev=null
+  cur pts=0 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=9dc8978adedd1b7b p1=79e962ebbc5b1833 p2=5539f2fb7baca917
+  next pts=0 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=9dc8978adedd1b7b p1=79e962ebbc5b1833 p2=5539f2fb7baca917
+uninit state mode=0 parity=-1 deint=0 pending=0 eof=0 field=0 mult=2 cc_tb=0/0
+  prev=null
+  cur=null
+  next=null
+=== gray ===
+init state mode=0 parity=-1 deint=0 pending=0 eof=0 field=1 mult=1 cc_tb=0/0
+  prev=null
+  cur=null
+  next=null
+config ret=0
+config in_tb=1/25 out_tb=1/50 in_w=8 out_w=8 in_h=4 out_h=4 in_fr=25/1 out_fr=25/1
+config state mode=0 parity=-1 deint=0 pending=0 eof=0 field=1 mult=2 cc_tb=25/1
+  prev=null
+  cur=null
+  next=null
+feed[0] ret=0
+feed state mode=0 parity=-1 deint=0 pending=0 eof=0 field=0 mult=2 cc_tb=25/1
+  prev=null
+  cur pts=0 dur=0 flags=0 rp=0 fmt=8 w=8 h=4 ls=[32,0,0,0] p0=9dc8978adedd1b7b
+  next pts=0 dur=0 flags=0 rp=0 fmt=8 w=8 h=4 ls=[32,0,0,0] p0=9dc8978adedd1b7b
+FILTER parity=0 tff=1
+OUT pts=0 dur=0 flags=0 rp=0 fmt=8 w=8 h=4 ls=[64,0,0,0] p0=9de10104cb525f0b
+feed[1] ret=0
+feed state mode=0 parity=-1 deint=0 pending=0 eof=0 field=0 mult=2 cc_tb=25/1
+  prev pts=0 dur=0 flags=0 rp=0 fmt=8 w=8 h=4 ls=[32,0,0,0] p0=9dc8978adedd1b7b
+  cur pts=0 dur=0 flags=0 rp=0 fmt=8 w=8 h=4 ls=[32,0,0,0] p0=9dc8978adedd1b7b
+  next pts=1 dur=0 flags=0 rp=0 fmt=8 w=8 h=4 ls=[32,0,0,0] p0=f5a2b8c62aea70eb
+FILTER parity=0 tff=1
+OUT pts=2 dur=0 flags=0 rp=0 fmt=8 w=8 h=4 ls=[64,0,0,0] p0=9de10104cb525f0b
+feed[2] ret=0
+feed state mode=0 parity=-1 deint=0 pending=0 eof=0 field=0 mult=2 cc_tb=25/1
+  prev pts=0 dur=0 flags=0 rp=0 fmt=8 w=8 h=4 ls=[32,0,0,0] p0=9dc8978adedd1b7b
+  cur pts=1 dur=0 flags=0 rp=0 fmt=8 w=8 h=4 ls=[32,0,0,0] p0=f5a2b8c62aea70eb
+  next pts=2 dur=0 flags=0 rp=0 fmt=8 w=8 h=4 ls=[32,0,0,0] p0=69ab7b164a0e3e6b
+FILTER parity=0 tff=1
+OUT pts=4 dur=0 flags=0 rp=0 fmt=8 w=8 h=4 ls=[64,0,0,0] p0=9de10104cb525f0b
+req[0] ret=0
+req state mode=0 parity=-1 deint=0 pending=0 eof=1 field=-1 mult=2 cc_tb=25/1
+  prev pts=1 dur=0 flags=0 rp=0 fmt=8 w=8 h=4 ls=[32,0,0,0] p0=f5a2b8c62aea70eb
+  cur pts=2 dur=0 flags=0 rp=0 fmt=8 w=8 h=4 ls=[32,0,0,0] p0=69ab7b164a0e3e6b
+  next pts=3 dur=0 flags=0 rp=0 fmt=8 w=8 h=4 ls=[32,0,0,0] p0=69ab7b164a0e3e6b
+req[1] ret=-541478725
+req state mode=0 parity=-1 deint=0 pending=0 eof=1 field=-1 mult=2 cc_tb=25/1
+  prev pts=1 dur=0 flags=0 rp=0 fmt=8 w=8 h=4 ls=[32,0,0,0] p0=f5a2b8c62aea70eb
+  cur pts=2 dur=0 flags=0 rp=0 fmt=8 w=8 h=4 ls=[32,0,0,0] p0=69ab7b164a0e3e6b
+  next pts=3 dur=0 flags=0 rp=0 fmt=8 w=8 h=4 ls=[32,0,0,0] p0=69ab7b164a0e3e6b
+uninit state mode=0 parity=-1 deint=0 pending=0 eof=1 field=-1 mult=2 cc_tb=0/0
+  prev=null
+  cur=null
+  next=null
+=== yuv444p ===
+init state mode=0 parity=-1 deint=0 pending=0 eof=0 field=1 mult=1 cc_tb=0/0
+  prev=null
+  cur=null
+  next=null
+config ret=0
+config in_tb=1/25 out_tb=1/50 in_w=8 out_w=8 in_h=4 out_h=4 in_fr=25/1 out_fr=25/1
+config state mode=0 parity=-1 deint=0 pending=0 eof=0 field=1 mult=2 cc_tb=25/1
+  prev=null
+  cur=null
+  next=null
+feed[0] ret=0
+feed state mode=0 parity=-1 deint=0 pending=0 eof=0 field=0 mult=2 cc_tb=25/1
+  prev=null
+  cur pts=0 dur=0 flags=0 rp=0 fmt=5 w=8 h=4 ls=[32,32,32,0] p0=9dc8978adedd1b7b p1=1977cc276800456b p2=276945ebb16402ab
+  next pts=0 dur=0 flags=0 rp=0 fmt=5 w=8 h=4 ls=[32,32,32,0] p0=9dc8978adedd1b7b p1=1977cc276800456b p2=276945ebb16402ab
+FILTER parity=0 tff=1
+OUT pts=0 dur=0 flags=0 rp=0 fmt=5 w=8 h=4 ls=[64,64,64,0] p0=9de10104cb525f0b p1=c78892ae47a0a6fb p2=9c79dc94c959c37b
+feed[1] ret=0
+feed state mode=0 parity=-1 deint=0 pending=0 eof=0 field=0 mult=2 cc_tb=25/1
+  prev pts=0 dur=0 flags=0 rp=0 fmt=5 w=8 h=4 ls=[32,32,32,0] p0=9dc8978adedd1b7b p1=1977cc276800456b p2=276945ebb16402ab
+  cur pts=0 dur=0 flags=0 rp=0 fmt=5 w=8 h=4 ls=[32,32,32,0] p0=9dc8978adedd1b7b p1=1977cc276800456b p2=276945ebb16402ab
+  next pts=1 dur=0 flags=0 rp=0 fmt=5 w=8 h=4 ls=[32,32,32,0] p0=f5a2b8c62aea70eb p1=7187e99d48f46dcb p2=703772cddf1d289b
+FILTER parity=0 tff=1
+OUT pts=2 dur=0 flags=0 rp=0 fmt=5 w=8 h=4 ls=[64,64,64,0] p0=9de10104cb525f0b p1=c78892ae47a0a6fb p2=9c79dc94c959c37b
+feed[2] ret=0
+feed state mode=0 parity=-1 deint=0 pending=0 eof=0 field=0 mult=2 cc_tb=25/1
+  prev pts=0 dur=0 flags=0 rp=0 fmt=5 w=8 h=4 ls=[32,32,32,0] p0=9dc8978adedd1b7b p1=1977cc276800456b p2=276945ebb16402ab
+  cur pts=1 dur=0 flags=0 rp=0 fmt=5 w=8 h=4 ls=[32,32,32,0] p0=f5a2b8c62aea70eb p1=7187e99d48f46dcb p2=703772cddf1d289b
+  next pts=2 dur=0 flags=0 rp=0 fmt=5 w=8 h=4 ls=[32,32,32,0] p0=69ab7b164a0e3e6b p1=c67047701ff7ae3b p2=4cfe0d8f5f9a300b
+FILTER parity=0 tff=1
+OUT pts=4 dur=0 flags=0 rp=0 fmt=5 w=8 h=4 ls=[64,64,64,0] p0=9de10104cb525f0b p1=c78892ae47a0a6fb p2=9c79dc94c959c37b
+req[0] ret=0
+req state mode=0 parity=-1 deint=0 pending=0 eof=1 field=-1 mult=2 cc_tb=25/1
+  prev pts=1 dur=0 flags=0 rp=0 fmt=5 w=8 h=4 ls=[32,32,32,0] p0=f5a2b8c62aea70eb p1=7187e99d48f46dcb p2=703772cddf1d289b
+  cur pts=2 dur=0 flags=0 rp=0 fmt=5 w=8 h=4 ls=[32,32,32,0] p0=69ab7b164a0e3e6b p1=c67047701ff7ae3b p2=4cfe0d8f5f9a300b
+  next pts=3 dur=0 flags=0 rp=0 fmt=5 w=8 h=4 ls=[32,32,32,0] p0=69ab7b164a0e3e6b p1=c67047701ff7ae3b p2=4cfe0d8f5f9a300b
+req[1] ret=-541478725
+req state mode=0 parity=-1 deint=0 pending=0 eof=1 field=-1 mult=2 cc_tb=25/1
+  prev pts=1 dur=0 flags=0 rp=0 fmt=5 w=8 h=4 ls=[32,32,32,0] p0=f5a2b8c62aea70eb p1=7187e99d48f46dcb p2=703772cddf1d289b
+  cur pts=2 dur=0 flags=0 rp=0 fmt=5 w=8 h=4 ls=[32,32,32,0] p0=69ab7b164a0e3e6b p1=c67047701ff7ae3b p2=4cfe0d8f5f9a300b
+  next pts=3 dur=0 flags=0 rp=0 fmt=5 w=8 h=4 ls=[32,32,32,0] p0=69ab7b164a0e3e6b p1=c67047701ff7ae3b p2=4cfe0d8f5f9a300b
+uninit state mode=0 parity=-1 deint=0 pending=0 eof=1 field=-1 mult=2 cc_tb=0/0
+  prev=null
+  cur=null
+  next=null
+=== filter_error ===
+init state mode=0 parity=-1 deint=0 pending=0 eof=0 field=1 mult=1 cc_tb=0/0
+  prev=null
+  cur=null
+  next=null
+config ret=0
+config in_tb=1/25 out_tb=1/50 in_w=8 out_w=8 in_h=4 out_h=4 in_fr=25/1 out_fr=25/1
+config state mode=0 parity=-1 deint=0 pending=0 eof=0 field=1 mult=2 cc_tb=25/1
+  prev=null
+  cur=null
+  next=null
+feed[0] ret=0
+feed state mode=0 parity=-1 deint=0 pending=0 eof=0 field=0 mult=2 cc_tb=25/1
+  prev=null
+  cur pts=0 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=9dc8978adedd1b7b p1=79e962ebbc5b1833 p2=5539f2fb7baca917
+  next pts=0 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=9dc8978adedd1b7b p1=79e962ebbc5b1833 p2=5539f2fb7baca917
+FILTER parity=0 tff=1
+feed[1] ret=-5
+feed state mode=0 parity=-1 deint=0 pending=0 eof=0 field=0 mult=2 cc_tb=25/1
+  prev pts=0 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=9dc8978adedd1b7b p1=79e962ebbc5b1833 p2=5539f2fb7baca917
+  cur pts=0 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=9dc8978adedd1b7b p1=79e962ebbc5b1833 p2=5539f2fb7baca917
+  next pts=1 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=f5a2b8c62aea70eb p1=07c6c06b530f29b7 p2=91f2bae1e831eeab
+FILTER parity=0 tff=1
+feed[2] ret=-5
+feed state mode=0 parity=-1 deint=0 pending=0 eof=0 field=0 mult=2 cc_tb=25/1
+  prev pts=0 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=9dc8978adedd1b7b p1=79e962ebbc5b1833 p2=5539f2fb7baca917
+  cur pts=1 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=f5a2b8c62aea70eb p1=07c6c06b530f29b7 p2=91f2bae1e831eeab
+  next pts=2 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=69ab7b164a0e3e6b p1=f01b105eb322e50b p2=1b10b7dc73c667cf
+FILTER parity=0 tff=1
+req[0] ret=-5
+req state mode=0 parity=-1 deint=0 pending=0 eof=1 field=-1 mult=2 cc_tb=25/1
+  prev pts=1 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=f5a2b8c62aea70eb p1=07c6c06b530f29b7 p2=91f2bae1e831eeab
+  cur pts=2 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=69ab7b164a0e3e6b p1=f01b105eb322e50b p2=1b10b7dc73c667cf
+  next pts=3 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=69ab7b164a0e3e6b p1=f01b105eb322e50b p2=1b10b7dc73c667cf
+req[1] ret=-541478725
+req state mode=0 parity=-1 deint=0 pending=0 eof=1 field=-1 mult=2 cc_tb=25/1
+  prev pts=1 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=f5a2b8c62aea70eb p1=07c6c06b530f29b7 p2=91f2bae1e831eeab
+  cur pts=2 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=69ab7b164a0e3e6b p1=f01b105eb322e50b p2=1b10b7dc73c667cf
+  next pts=3 dur=0 flags=0 rp=0 fmt=0 w=8 h=4 ls=[32,32,32,0] p0=69ab7b164a0e3e6b p1=f01b105eb322e50b p2=1b10b7dc73c667cf
+uninit state mode=0 parity=-1 deint=0 pending=0 eof=1 field=-1 mult=2 cc_tb=0/0
+  prev=null
+  cur=null
+  next=null
