@@ -1,0 +1,961 @@
+== G1 audio=0 commands="0-5 fake cmd arg;5-10 fake cmd2 arg2" n=10 tb=1/1
+push0 ret=0
+CMD inst=fake cmd=cmd arg=arg flags=3 res_len=1024
+FRAME pts=0
+get0 pts=0 ret=0
+   priv nb=2
+   iv0 start=0 end=5000000 index=0 enabled=1 nb=1
+   iv1 start=5000000 end=10000000 index=1 enabled=0 nb=1
+push1 ret=0
+FRAME pts=1
+get1 pts=1 ret=0
+   priv nb=2
+   iv0 start=0 end=5000000 index=0 enabled=1 nb=1
+   iv1 start=5000000 end=10000000 index=1 enabled=0 nb=1
+push2 ret=0
+FRAME pts=2
+get2 pts=2 ret=0
+   priv nb=2
+   iv0 start=0 end=5000000 index=0 enabled=1 nb=1
+   iv1 start=5000000 end=10000000 index=1 enabled=0 nb=1
+push3 ret=0
+FRAME pts=3
+get3 pts=3 ret=0
+   priv nb=2
+   iv0 start=0 end=5000000 index=0 enabled=1 nb=1
+   iv1 start=5000000 end=10000000 index=1 enabled=0 nb=1
+push4 ret=0
+FRAME pts=4
+get4 pts=4 ret=0
+   priv nb=2
+   iv0 start=0 end=5000000 index=0 enabled=1 nb=1
+   iv1 start=5000000 end=10000000 index=1 enabled=0 nb=1
+push5 ret=0
+CMD inst=fake cmd=cmd2 arg=arg2 flags=3 res_len=1024
+FRAME pts=5
+get5 pts=5 ret=0
+   priv nb=2
+   iv0 start=0 end=5000000 index=0 enabled=0 nb=1
+   iv1 start=5000000 end=10000000 index=1 enabled=1 nb=1
+push6 ret=0
+FRAME pts=6
+get6 pts=6 ret=0
+   priv nb=2
+   iv0 start=0 end=5000000 index=0 enabled=0 nb=1
+   iv1 start=5000000 end=10000000 index=1 enabled=1 nb=1
+push7 ret=0
+FRAME pts=7
+get7 pts=7 ret=0
+   priv nb=2
+   iv0 start=0 end=5000000 index=0 enabled=0 nb=1
+   iv1 start=5000000 end=10000000 index=1 enabled=1 nb=1
+push8 ret=0
+FRAME pts=8
+get8 pts=8 ret=0
+   priv nb=2
+   iv0 start=0 end=5000000 index=0 enabled=0 nb=1
+   iv1 start=5000000 end=10000000 index=1 enabled=1 nb=1
+push9 ret=0
+FRAME pts=9
+get9 pts=9 ret=0
+   priv nb=2
+   iv0 start=0 end=5000000 index=0 enabled=0 nb=1
+   iv1 start=5000000 end=10000000 index=1 enabled=1 nb=1
+eof_get ret=-541478725
+   priv nb=2
+   iv0 start=0 end=5000000 index=0 enabled=0 nb=1
+   iv1 start=5000000 end=10000000 index=1 enabled=1 nb=1
+== G2 audio=0 commands="0-5 [enter] fake cmd arg;5-10 [leave] fake cmd2 arg2" n=10 tb=1/1
+push0 ret=0
+CMD inst=fake cmd=cmd arg=arg flags=3 res_len=1024
+FRAME pts=0
+get0 pts=0 ret=0
+   priv nb=2
+   iv0 start=0 end=5000000 index=0 enabled=1 nb=1
+   iv1 start=5000000 end=10000000 index=1 enabled=0 nb=1
+push1 ret=0
+FRAME pts=1
+get1 pts=1 ret=0
+   priv nb=2
+   iv0 start=0 end=5000000 index=0 enabled=1 nb=1
+   iv1 start=5000000 end=10000000 index=1 enabled=0 nb=1
+push2 ret=0
+FRAME pts=2
+get2 pts=2 ret=0
+   priv nb=2
+   iv0 start=0 end=5000000 index=0 enabled=1 nb=1
+   iv1 start=5000000 end=10000000 index=1 enabled=0 nb=1
+push3 ret=0
+FRAME pts=3
+get3 pts=3 ret=0
+   priv nb=2
+   iv0 start=0 end=5000000 index=0 enabled=1 nb=1
+   iv1 start=5000000 end=10000000 index=1 enabled=0 nb=1
+push4 ret=0
+FRAME pts=4
+get4 pts=4 ret=0
+   priv nb=2
+   iv0 start=0 end=5000000 index=0 enabled=1 nb=1
+   iv1 start=5000000 end=10000000 index=1 enabled=0 nb=1
+push5 ret=0
+FRAME pts=5
+get5 pts=5 ret=0
+   priv nb=2
+   iv0 start=0 end=5000000 index=0 enabled=0 nb=1
+   iv1 start=5000000 end=10000000 index=1 enabled=1 nb=1
+push6 ret=0
+FRAME pts=6
+get6 pts=6 ret=0
+   priv nb=2
+   iv0 start=0 end=5000000 index=0 enabled=0 nb=1
+   iv1 start=5000000 end=10000000 index=1 enabled=1 nb=1
+push7 ret=0
+FRAME pts=7
+get7 pts=7 ret=0
+   priv nb=2
+   iv0 start=0 end=5000000 index=0 enabled=0 nb=1
+   iv1 start=5000000 end=10000000 index=1 enabled=1 nb=1
+push8 ret=0
+FRAME pts=8
+get8 pts=8 ret=0
+   priv nb=2
+   iv0 start=0 end=5000000 index=0 enabled=0 nb=1
+   iv1 start=5000000 end=10000000 index=1 enabled=1 nb=1
+push9 ret=0
+FRAME pts=9
+get9 pts=9 ret=0
+   priv nb=2
+   iv0 start=0 end=5000000 index=0 enabled=0 nb=1
+   iv1 start=5000000 end=10000000 index=1 enabled=1 nb=1
+eof_get ret=-541478725
+   priv nb=2
+   iv0 start=0 end=5000000 index=0 enabled=0 nb=1
+   iv1 start=5000000 end=10000000 index=1 enabled=1 nb=1
+== G3 audio=0 commands="0-5 [expr] fake cmd N;5-10 [expr] fake cmd2 T" n=10 tb=1/1
+push0 ret=0
+CMD inst=fake cmd=cmd arg=1 flags=3 res_len=1024
+FRAME pts=0
+get0 pts=0 ret=0
+   priv nb=2
+   iv0 start=0 end=5000000 index=0 enabled=1 nb=1
+   iv1 start=5000000 end=10000000 index=1 enabled=0 nb=1
+push1 ret=0
+CMD inst=fake cmd=cmd arg=2 flags=3 res_len=1024
+FRAME pts=1
+get1 pts=1 ret=0
+   priv nb=2
+   iv0 start=0 end=5000000 index=0 enabled=1 nb=1
+   iv1 start=5000000 end=10000000 index=1 enabled=0 nb=1
+push2 ret=0
+CMD inst=fake cmd=cmd arg=3 flags=3 res_len=1024
+FRAME pts=2
+get2 pts=2 ret=0
+   priv nb=2
+   iv0 start=0 end=5000000 index=0 enabled=1 nb=1
+   iv1 start=5000000 end=10000000 index=1 enabled=0 nb=1
+push3 ret=0
+CMD inst=fake cmd=cmd arg=4 flags=3 res_len=1024
+FRAME pts=3
+get3 pts=3 ret=0
+   priv nb=2
+   iv0 start=0 end=5000000 index=0 enabled=1 nb=1
+   iv1 start=5000000 end=10000000 index=1 enabled=0 nb=1
+push4 ret=0
+CMD inst=fake cmd=cmd arg=5 flags=3 res_len=1024
+FRAME pts=4
+get4 pts=4 ret=0
+   priv nb=2
+   iv0 start=0 end=5000000 index=0 enabled=1 nb=1
+   iv1 start=5000000 end=10000000 index=1 enabled=0 nb=1
+push5 ret=0
+CMD inst=fake cmd=cmd2 arg=5 flags=3 res_len=1024
+FRAME pts=5
+get5 pts=5 ret=0
+   priv nb=2
+   iv0 start=0 end=5000000 index=0 enabled=0 nb=1
+   iv1 start=5000000 end=10000000 index=1 enabled=1 nb=1
+push6 ret=0
+CMD inst=fake cmd=cmd2 arg=6 flags=3 res_len=1024
+FRAME pts=6
+get6 pts=6 ret=0
+   priv nb=2
+   iv0 start=0 end=5000000 index=0 enabled=0 nb=1
+   iv1 start=5000000 end=10000000 index=1 enabled=1 nb=1
+push7 ret=0
+CMD inst=fake cmd=cmd2 arg=7 flags=3 res_len=1024
+FRAME pts=7
+get7 pts=7 ret=0
+   priv nb=2
+   iv0 start=0 end=5000000 index=0 enabled=0 nb=1
+   iv1 start=5000000 end=10000000 index=1 enabled=1 nb=1
+push8 ret=0
+CMD inst=fake cmd=cmd2 arg=8 flags=3 res_len=1024
+FRAME pts=8
+get8 pts=8 ret=0
+   priv nb=2
+   iv0 start=0 end=5000000 index=0 enabled=0 nb=1
+   iv1 start=5000000 end=10000000 index=1 enabled=1 nb=1
+push9 ret=0
+CMD inst=fake cmd=cmd2 arg=9 flags=3 res_len=1024
+FRAME pts=9
+get9 pts=9 ret=0
+   priv nb=2
+   iv0 start=0 end=5000000 index=0 enabled=0 nb=1
+   iv1 start=5000000 end=10000000 index=1 enabled=1 nb=1
+eof_get ret=-541478725
+   priv nb=2
+   iv0 start=0 end=5000000 index=0 enabled=0 nb=1
+   iv1 start=5000000 end=10000000 index=1 enabled=1 nb=1
+== G4 audio=0 commands="0-5 [enter+expr] fake cmd N+PTS;5-10 [leave+expr] fake cmd2 W*H" n=10 tb=1/1
+push0 ret=0
+CMD inst=fake cmd=cmd arg=1 flags=3 res_len=1024
+FRAME pts=0
+get0 pts=0 ret=0
+   priv nb=2
+   iv0 start=0 end=5000000 index=0 enabled=1 nb=1
+   iv1 start=5000000 end=10000000 index=1 enabled=0 nb=1
+push1 ret=0
+CMD inst=fake cmd=cmd arg=3 flags=3 res_len=1024
+FRAME pts=1
+get1 pts=1 ret=0
+   priv nb=2
+   iv0 start=0 end=5000000 index=0 enabled=1 nb=1
+   iv1 start=5000000 end=10000000 index=1 enabled=0 nb=1
+push2 ret=0
+CMD inst=fake cmd=cmd arg=5 flags=3 res_len=1024
+FRAME pts=2
+get2 pts=2 ret=0
+   priv nb=2
+   iv0 start=0 end=5000000 index=0 enabled=1 nb=1
+   iv1 start=5000000 end=10000000 index=1 enabled=0 nb=1
+push3 ret=0
+CMD inst=fake cmd=cmd arg=7 flags=3 res_len=1024
+FRAME pts=3
+get3 pts=3 ret=0
+   priv nb=2
+   iv0 start=0 end=5000000 index=0 enabled=1 nb=1
+   iv1 start=5000000 end=10000000 index=1 enabled=0 nb=1
+push4 ret=0
+CMD inst=fake cmd=cmd arg=9 flags=3 res_len=1024
+FRAME pts=4
+get4 pts=4 ret=0
+   priv nb=2
+   iv0 start=0 end=5000000 index=0 enabled=1 nb=1
+   iv1 start=5000000 end=10000000 index=1 enabled=0 nb=1
+push5 ret=0
+CMD inst=fake cmd=cmd2 arg=256 flags=3 res_len=1024
+FRAME pts=5
+get5 pts=5 ret=0
+   priv nb=2
+   iv0 start=0 end=5000000 index=0 enabled=0 nb=1
+   iv1 start=5000000 end=10000000 index=1 enabled=1 nb=1
+push6 ret=0
+CMD inst=fake cmd=cmd2 arg=256 flags=3 res_len=1024
+FRAME pts=6
+get6 pts=6 ret=0
+   priv nb=2
+   iv0 start=0 end=5000000 index=0 enabled=0 nb=1
+   iv1 start=5000000 end=10000000 index=1 enabled=1 nb=1
+push7 ret=0
+CMD inst=fake cmd=cmd2 arg=256 flags=3 res_len=1024
+FRAME pts=7
+get7 pts=7 ret=0
+   priv nb=2
+   iv0 start=0 end=5000000 index=0 enabled=0 nb=1
+   iv1 start=5000000 end=10000000 index=1 enabled=1 nb=1
+push8 ret=0
+CMD inst=fake cmd=cmd2 arg=256 flags=3 res_len=1024
+FRAME pts=8
+get8 pts=8 ret=0
+   priv nb=2
+   iv0 start=0 end=5000000 index=0 enabled=0 nb=1
+   iv1 start=5000000 end=10000000 index=1 enabled=1 nb=1
+push9 ret=0
+CMD inst=fake cmd=cmd2 arg=256 flags=3 res_len=1024
+FRAME pts=9
+get9 pts=9 ret=0
+   priv nb=2
+   iv0 start=0 end=5000000 index=0 enabled=0 nb=1
+   iv1 start=5000000 end=10000000 index=1 enabled=1 nb=1
+eof_get ret=-541478725
+   priv nb=2
+   iv0 start=0 end=5000000 index=0 enabled=0 nb=1
+   iv1 start=5000000 end=10000000 index=1 enabled=1 nb=1
+== G5 audio=0 commands="0-4 fake cmd arg;6-10 fake cmd2 arg2" n=10 tb=1/1
+push0 ret=0
+CMD inst=fake cmd=cmd arg=arg flags=3 res_len=1024
+FRAME pts=0
+get0 pts=0 ret=0
+   priv nb=2
+   iv0 start=0 end=4000000 index=0 enabled=1 nb=1
+   iv1 start=6000000 end=10000000 index=1 enabled=0 nb=1
+push1 ret=0
+FRAME pts=1
+get1 pts=1 ret=0
+   priv nb=2
+   iv0 start=0 end=4000000 index=0 enabled=1 nb=1
+   iv1 start=6000000 end=10000000 index=1 enabled=0 nb=1
+push2 ret=0
+FRAME pts=2
+get2 pts=2 ret=0
+   priv nb=2
+   iv0 start=0 end=4000000 index=0 enabled=1 nb=1
+   iv1 start=6000000 end=10000000 index=1 enabled=0 nb=1
+push3 ret=0
+FRAME pts=3
+get3 pts=3 ret=0
+   priv nb=2
+   iv0 start=0 end=4000000 index=0 enabled=1 nb=1
+   iv1 start=6000000 end=10000000 index=1 enabled=0 nb=1
+push4 ret=0
+FRAME pts=4
+get4 pts=4 ret=0
+   priv nb=2
+   iv0 start=0 end=4000000 index=0 enabled=0 nb=1
+   iv1 start=6000000 end=10000000 index=1 enabled=0 nb=1
+push5 ret=0
+FRAME pts=5
+get5 pts=5 ret=0
+   priv nb=2
+   iv0 start=0 end=4000000 index=0 enabled=0 nb=1
+   iv1 start=6000000 end=10000000 index=1 enabled=0 nb=1
+push6 ret=0
+CMD inst=fake cmd=cmd2 arg=arg2 flags=3 res_len=1024
+FRAME pts=6
+get6 pts=6 ret=0
+   priv nb=2
+   iv0 start=0 end=4000000 index=0 enabled=0 nb=1
+   iv1 start=6000000 end=10000000 index=1 enabled=1 nb=1
+push7 ret=0
+FRAME pts=7
+get7 pts=7 ret=0
+   priv nb=2
+   iv0 start=0 end=4000000 index=0 enabled=0 nb=1
+   iv1 start=6000000 end=10000000 index=1 enabled=1 nb=1
+push8 ret=0
+FRAME pts=8
+get8 pts=8 ret=0
+   priv nb=2
+   iv0 start=0 end=4000000 index=0 enabled=0 nb=1
+   iv1 start=6000000 end=10000000 index=1 enabled=1 nb=1
+push9 ret=0
+FRAME pts=9
+get9 pts=9 ret=0
+   priv nb=2
+   iv0 start=0 end=4000000 index=0 enabled=0 nb=1
+   iv1 start=6000000 end=10000000 index=1 enabled=1 nb=1
+eof_get ret=-541478725
+   priv nb=2
+   iv0 start=0 end=4000000 index=0 enabled=0 nb=1
+   iv1 start=6000000 end=10000000 index=1 enabled=1 nb=1
+== G6 audio=0 commands="0-10 fake cmd arg" n=5 tb=1/1
+push0 ret=0
+CMD inst=fake cmd=cmd arg=arg flags=3 res_len=1024
+FRAME pts=0
+get0 pts=0 ret=0
+   priv nb=1
+   iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+push1 ret=0
+FRAME pts=-9223372036854775808
+get1 pts=-9223372036854775808 ret=0
+   priv nb=1
+   iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+push2 ret=0
+FRAME pts=2
+get2 pts=2 ret=0
+   priv nb=1
+   iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+push3 ret=0
+FRAME pts=3
+get3 pts=3 ret=0
+   priv nb=1
+   iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+push4 ret=0
+FRAME pts=4
+get4 pts=4 ret=0
+   priv nb=1
+   iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+eof_get ret=-541478725
+   priv nb=1
+   iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+== G7 audio=0 commands="0-10 fake cmd arg" n=6 tb=1/1
+push0 ret=0
+CMD inst=fake cmd=cmd arg=arg flags=3 res_len=1024
+FRAME pts=0
+get0 pts=0 ret=0
+   priv nb=1
+   iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+push1 ret=0
+FRAME pts=5
+get1 pts=5 ret=0
+   priv nb=1
+   iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+push2 ret=0
+FRAME pts=10
+get2 pts=10 ret=0
+   priv nb=1
+   iv0 start=0 end=10000000 index=0 enabled=0 nb=1
+push3 ret=0
+FRAME pts=15
+get3 pts=15 ret=0
+   priv nb=1
+   iv0 start=0 end=10000000 index=0 enabled=0 nb=1
+push4 ret=0
+FRAME pts=20
+get4 pts=20 ret=0
+   priv nb=1
+   iv0 start=0 end=10000000 index=0 enabled=0 nb=1
+push5 ret=0
+FRAME pts=25
+get5 pts=25 ret=0
+   priv nb=1
+   iv0 start=0 end=10000000 index=0 enabled=0 nb=1
+eof_get ret=-541478725
+   priv nb=1
+   iv0 start=0 end=10000000 index=0 enabled=0 nb=1
+== G8 audio=0 commands="0-10 fake cmd arg" n=5 tb=1/1
+push0 ret=0
+FRAME pts=-5
+get0 pts=-5 ret=0
+   priv nb=1
+   iv0 start=0 end=10000000 index=0 enabled=0 nb=1
+push1 ret=0
+CMD inst=fake cmd=cmd arg=arg flags=3 res_len=1024
+FRAME pts=0
+get1 pts=0 ret=0
+   priv nb=1
+   iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+push2 ret=0
+FRAME pts=5
+get2 pts=5 ret=0
+   priv nb=1
+   iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+push3 ret=0
+FRAME pts=10
+get3 pts=10 ret=0
+   priv nb=1
+   iv0 start=0 end=10000000 index=0 enabled=0 nb=1
+push4 ret=0
+FRAME pts=15
+get4 pts=15 ret=0
+   priv nb=1
+   iv0 start=0 end=10000000 index=0 enabled=0 nb=1
+eof_get ret=-541478725
+   priv nb=1
+   iv0 start=0 end=10000000 index=0 enabled=0 nb=1
+== G9 audio=0 commands="0-10 fake cmd badexpr" n=3 tb=1/1
+push0 ret=0
+CMD inst=fake cmd=cmd arg=badexpr flags=3 res_len=1024
+FRAME pts=0
+get0 pts=0 ret=0
+   priv nb=1
+   iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+push1 ret=0
+FRAME pts=1
+get1 pts=1 ret=0
+   priv nb=1
+   iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+push2 ret=0
+FRAME pts=2
+get2 pts=2 ret=0
+   priv nb=1
+   iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+eof_get ret=-541478725
+   priv nb=1
+   iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+== G10 audio=0 commands="0-10 fake cmd N;0-10 fake2 cmd2 T" n=4 tb=1/1
+push0 ret=0
+CMD inst=fake cmd=cmd arg=N flags=3 res_len=1024
+FRAME pts=0
+get0 pts=0 ret=0
+   priv nb=2
+   iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+   iv1 start=0 end=10000000 index=1 enabled=1 nb=1
+push1 ret=0
+FRAME pts=1
+get1 pts=1 ret=0
+   priv nb=2
+   iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+   iv1 start=0 end=10000000 index=1 enabled=1 nb=1
+push2 ret=0
+FRAME pts=2
+get2 pts=2 ret=0
+   priv nb=2
+   iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+   iv1 start=0 end=10000000 index=1 enabled=1 nb=1
+push3 ret=0
+FRAME pts=3
+get3 pts=3 ret=0
+   priv nb=2
+   iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+   iv1 start=0 end=10000000 index=1 enabled=1 nb=1
+eof_get ret=-541478725
+   priv nb=2
+   iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+   iv1 start=0 end=10000000 index=1 enabled=1 nb=1
+== G11 audio=0 commands="0-10 fake cmd TI;0-5 fake2 cmd2 TS" n=6 tb=1/25
+push0 ret=0
+CMD inst=fake cmd=cmd arg=TI flags=3 res_len=1024
+FRAME pts=0
+get0 pts=0 ret=0
+   priv nb=2
+   iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+   iv1 start=0 end=5000000 index=1 enabled=1 nb=1
+push1 ret=0
+FRAME pts=1
+get1 pts=1 ret=0
+   priv nb=2
+   iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+   iv1 start=0 end=5000000 index=1 enabled=1 nb=1
+push2 ret=0
+FRAME pts=2
+get2 pts=2 ret=0
+   priv nb=2
+   iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+   iv1 start=0 end=5000000 index=1 enabled=1 nb=1
+push3 ret=0
+FRAME pts=3
+get3 pts=3 ret=0
+   priv nb=2
+   iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+   iv1 start=0 end=5000000 index=1 enabled=1 nb=1
+push4 ret=0
+FRAME pts=4
+get4 pts=4 ret=0
+   priv nb=2
+   iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+   iv1 start=0 end=5000000 index=1 enabled=1 nb=1
+push5 ret=0
+FRAME pts=5
+get5 pts=5 ret=0
+   priv nb=2
+   iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+   iv1 start=0 end=5000000 index=1 enabled=1 nb=1
+eof_get ret=-541478725
+   priv nb=2
+   iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+   iv1 start=0 end=5000000 index=1 enabled=1 nb=1
+== G12 audio=0 commands="0-5 tgt cmd;5-10" n=6 tb=1/1
+push0 ret=0
+FRAME pts=0
+get0 pts=0 ret=0
+   priv nb=2
+   iv0 start=0 end=5000000 index=0 enabled=1 nb=1
+   iv1 start=5000000 end=10000000 index=1 enabled=0 nb=0
+push1 ret=0
+FRAME pts=1
+get1 pts=1 ret=0
+   priv nb=2
+   iv0 start=0 end=5000000 index=0 enabled=1 nb=1
+   iv1 start=5000000 end=10000000 index=1 enabled=0 nb=0
+push2 ret=0
+FRAME pts=2
+get2 pts=2 ret=0
+   priv nb=2
+   iv0 start=0 end=5000000 index=0 enabled=1 nb=1
+   iv1 start=5000000 end=10000000 index=1 enabled=0 nb=0
+push3 ret=0
+FRAME pts=3
+get3 pts=3 ret=0
+   priv nb=2
+   iv0 start=0 end=5000000 index=0 enabled=1 nb=1
+   iv1 start=5000000 end=10000000 index=1 enabled=0 nb=0
+push4 ret=0
+FRAME pts=4
+get4 pts=4 ret=0
+   priv nb=2
+   iv0 start=0 end=5000000 index=0 enabled=1 nb=1
+   iv1 start=5000000 end=10000000 index=1 enabled=0 nb=0
+push5 ret=0
+FRAME pts=5
+get5 pts=5 ret=0
+   priv nb=2
+   iv0 start=0 end=5000000 index=0 enabled=0 nb=1
+   iv1 start=5000000 end=10000000 index=1 enabled=1 nb=0
+eof_get ret=-541478725
+   priv nb=2
+   iv0 start=0 end=5000000 index=0 enabled=0 nb=1
+   iv1 start=5000000 end=10000000 index=1 enabled=1 nb=0
+== G13 audio=0 commands="0-10 fake cmd a;0-10 fake cmd b" n=3 tb=1/1
+push0 ret=0
+CMD inst=fake cmd=cmd arg=a flags=3 res_len=1024
+CMD inst=fake cmd=cmd arg=b flags=3 res_len=1024
+FRAME pts=0
+get0 pts=0 ret=0
+   priv nb=2
+   iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+   iv1 start=0 end=10000000 index=1 enabled=1 nb=1
+push1 ret=0
+FRAME pts=1
+get1 pts=1 ret=0
+   priv nb=2
+   iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+   iv1 start=0 end=10000000 index=1 enabled=1 nb=1
+push2 ret=0
+FRAME pts=2
+get2 pts=2 ret=0
+   priv nb=2
+   iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+   iv1 start=0 end=10000000 index=1 enabled=1 nb=1
+eof_get ret=-541478725
+   priv nb=2
+   iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+   iv1 start=0 end=10000000 index=1 enabled=1 nb=1
+== G14 audio=0 commands="0-10 fake ping;0-10 fake nosys;0-10 fake err" n=4 tb=1/1
+push0 ret=0
+CMD inst=fake cmd=nosys arg= flags=3 res_len=1024
+CMD inst=fake cmd=nosys arg= flags=1 res_len=1024
+CMD inst=fake cmd=err arg= flags=3 res_len=1024
+FRAME pts=0
+get0 pts=0 ret=0
+   priv nb=3
+   iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+   iv1 start=0 end=10000000 index=1 enabled=1 nb=1
+   iv2 start=0 end=10000000 index=2 enabled=1 nb=1
+push1 ret=0
+FRAME pts=1
+get1 pts=1 ret=0
+   priv nb=3
+   iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+   iv1 start=0 end=10000000 index=1 enabled=1 nb=1
+   iv2 start=0 end=10000000 index=2 enabled=1 nb=1
+push2 ret=0
+FRAME pts=2
+get2 pts=2 ret=0
+   priv nb=3
+   iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+   iv1 start=0 end=10000000 index=1 enabled=1 nb=1
+   iv2 start=0 end=10000000 index=2 enabled=1 nb=1
+push3 ret=0
+FRAME pts=3
+get3 pts=3 ret=0
+   priv nb=3
+   iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+   iv1 start=0 end=10000000 index=1 enabled=1 nb=1
+   iv2 start=0 end=10000000 index=2 enabled=1 nb=1
+eof_get ret=-541478725
+   priv nb=3
+   iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+   iv1 start=0 end=10000000 index=1 enabled=1 nb=1
+   iv2 start=0 end=10000000 index=2 enabled=1 nb=1
+== G15 audio=0 commands="0-10 all custom x" n=3 tb=1/1
+push0 ret=0
+CMD inst=fake cmd=custom arg=x flags=3 res_len=1024
+FRAME pts=0
+get0 pts=0 ret=0
+   priv nb=1
+   iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+push1 ret=0
+FRAME pts=1
+get1 pts=1 ret=0
+   priv nb=1
+   iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+push2 ret=0
+FRAME pts=2
+get2 pts=2 ret=0
+   priv nb=1
+   iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+eof_get ret=-541478725
+   priv nb=1
+   iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+== G16 audio=1 commands="0-5 fake cmd arg;5-10 fake cmd2 arg2" n=10 tb=1/44100
+push0 ret=0
+CMD inst=fake cmd=cmd arg=arg flags=3 res_len=1024
+FRAME pts=0
+get0 pts=0 ret=0
+   priv nb=2
+   iv0 start=0 end=5000000 index=0 enabled=1 nb=1
+   iv1 start=5000000 end=10000000 index=1 enabled=0 nb=1
+push1 ret=0
+FRAME pts=1
+get1 pts=1 ret=0
+   priv nb=2
+   iv0 start=0 end=5000000 index=0 enabled=1 nb=1
+   iv1 start=5000000 end=10000000 index=1 enabled=0 nb=1
+push2 ret=0
+FRAME pts=2
+get2 pts=2 ret=0
+   priv nb=2
+   iv0 start=0 end=5000000 index=0 enabled=1 nb=1
+   iv1 start=5000000 end=10000000 index=1 enabled=0 nb=1
+push3 ret=0
+FRAME pts=3
+get3 pts=3 ret=0
+   priv nb=2
+   iv0 start=0 end=5000000 index=0 enabled=1 nb=1
+   iv1 start=5000000 end=10000000 index=1 enabled=0 nb=1
+push4 ret=0
+FRAME pts=4
+get4 pts=4 ret=0
+   priv nb=2
+   iv0 start=0 end=5000000 index=0 enabled=1 nb=1
+   iv1 start=5000000 end=10000000 index=1 enabled=0 nb=1
+push5 ret=0
+FRAME pts=5
+get5 pts=5 ret=0
+   priv nb=2
+   iv0 start=0 end=5000000 index=0 enabled=1 nb=1
+   iv1 start=5000000 end=10000000 index=1 enabled=0 nb=1
+push6 ret=0
+FRAME pts=6
+get6 pts=6 ret=0
+   priv nb=2
+   iv0 start=0 end=5000000 index=0 enabled=1 nb=1
+   iv1 start=5000000 end=10000000 index=1 enabled=0 nb=1
+push7 ret=0
+FRAME pts=7
+get7 pts=7 ret=0
+   priv nb=2
+   iv0 start=0 end=5000000 index=0 enabled=1 nb=1
+   iv1 start=5000000 end=10000000 index=1 enabled=0 nb=1
+push8 ret=0
+FRAME pts=8
+get8 pts=8 ret=0
+   priv nb=2
+   iv0 start=0 end=5000000 index=0 enabled=1 nb=1
+   iv1 start=5000000 end=10000000 index=1 enabled=0 nb=1
+push9 ret=0
+FRAME pts=9
+get9 pts=9 ret=0
+   priv nb=2
+   iv0 start=0 end=5000000 index=0 enabled=1 nb=1
+   iv1 start=5000000 end=10000000 index=1 enabled=0 nb=1
+eof_get ret=-541478725
+   priv nb=2
+   iv0 start=0 end=5000000 index=0 enabled=1 nb=1
+   iv1 start=5000000 end=10000000 index=1 enabled=0 nb=1
+== G17 audio=1 commands="0-10 [expr] fake cmd N+PTS" n=5 tb=1/44100
+push0 ret=0
+CMD inst=fake cmd=cmd arg=1 flags=3 res_len=1024
+FRAME pts=0
+get0 pts=0 ret=0
+   priv nb=1
+   iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+push1 ret=0
+CMD inst=fake cmd=cmd arg=3 flags=3 res_len=1024
+FRAME pts=1
+get1 pts=1 ret=0
+   priv nb=1
+   iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+push2 ret=0
+CMD inst=fake cmd=cmd arg=5 flags=3 res_len=1024
+FRAME pts=2
+get2 pts=2 ret=0
+   priv nb=1
+   iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+push3 ret=0
+CMD inst=fake cmd=cmd arg=7 flags=3 res_len=1024
+FRAME pts=3
+get3 pts=3 ret=0
+   priv nb=1
+   iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+push4 ret=0
+CMD inst=fake cmd=cmd arg=9 flags=3 res_len=1024
+FRAME pts=4
+get4 pts=4 ret=0
+   priv nb=1
+   iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+eof_get ret=-541478725
+   priv nb=1
+   iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+== G18 audio=1 commands="0-10 fake cmd arg" n=6 tb=1/44100
+push0 ret=0
+CMD inst=fake cmd=cmd arg=arg flags=3 res_len=1024
+FRAME pts=0
+get0 pts=0 ret=0
+   priv nb=1
+   iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+push1 ret=0
+FRAME pts=5
+get1 pts=5 ret=0
+   priv nb=1
+   iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+push2 ret=0
+FRAME pts=10
+get2 pts=10 ret=0
+   priv nb=1
+   iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+push3 ret=0
+FRAME pts=15
+get3 pts=15 ret=0
+   priv nb=1
+   iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+push4 ret=0
+FRAME pts=20
+get4 pts=20 ret=0
+   priv nb=1
+   iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+push5 ret=0
+FRAME pts=25
+get5 pts=25 ret=0
+   priv nb=1
+   iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+eof_get ret=-541478725
+   priv nb=1
+   iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+== G19 audio=0 commands="0-10 fake cmd arg" n=10 tb=1/90000
+push0 ret=0
+CMD inst=fake cmd=cmd arg=arg flags=3 res_len=1024
+FRAME pts=0
+get0 pts=0 ret=0
+   priv nb=1
+   iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+push1 ret=0
+FRAME pts=1
+get1 pts=1 ret=0
+   priv nb=1
+   iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+push2 ret=0
+FRAME pts=2
+get2 pts=2 ret=0
+   priv nb=1
+   iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+push3 ret=0
+FRAME pts=3
+get3 pts=3 ret=0
+   priv nb=1
+   iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+push4 ret=0
+FRAME pts=4
+get4 pts=4 ret=0
+   priv nb=1
+   iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+push5 ret=0
+FRAME pts=5
+get5 pts=5 ret=0
+   priv nb=1
+   iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+push6 ret=0
+FRAME pts=6
+get6 pts=6 ret=0
+   priv nb=1
+   iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+push7 ret=0
+FRAME pts=7
+get7 pts=7 ret=0
+   priv nb=1
+   iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+push8 ret=0
+FRAME pts=8
+get8 pts=8 ret=0
+   priv nb=1
+   iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+push9 ret=0
+FRAME pts=9
+get9 pts=9 ret=0
+   priv nb=1
+   iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+eof_get ret=-541478725
+   priv nb=1
+   iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+== G20 audio=0 commands="0-10 fake cmd arg" n=10 tb=1/1000
+push0 ret=0
+CMD inst=fake cmd=cmd arg=arg flags=3 res_len=1024
+FRAME pts=0
+get0 pts=0 ret=0
+   priv nb=1
+   iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+push1 ret=0
+FRAME pts=1
+get1 pts=1 ret=0
+   priv nb=1
+   iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+push2 ret=0
+FRAME pts=2
+get2 pts=2 ret=0
+   priv nb=1
+   iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+push3 ret=0
+FRAME pts=3
+get3 pts=3 ret=0
+   priv nb=1
+   iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+push4 ret=0
+FRAME pts=4
+get4 pts=4 ret=0
+   priv nb=1
+   iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+push5 ret=0
+FRAME pts=5
+get5 pts=5 ret=0
+   priv nb=1
+   iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+push6 ret=0
+FRAME pts=6
+get6 pts=6 ret=0
+   priv nb=1
+   iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+push7 ret=0
+FRAME pts=7
+get7 pts=7 ret=0
+   priv nb=1
+   iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+push8 ret=0
+FRAME pts=8
+get8 pts=8 ret=0
+   priv nb=1
+   iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+push9 ret=0
+FRAME pts=9
+get9 pts=9 ret=0
+   priv nb=1
+   iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+eof_get ret=-541478725
+   priv nb=1
+   iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+== G21 audio=0 commands="0-10 fake cmd arg" n=10 tb=1/30000
+push0 ret=0
+CMD inst=fake cmd=cmd arg=arg flags=3 res_len=1024
+FRAME pts=0
+get0 pts=0 ret=0
+   priv nb=1
+   iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+push1 ret=0
+FRAME pts=1
+get1 pts=1 ret=0
+   priv nb=1
+   iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+push2 ret=0
+FRAME pts=2
+get2 pts=2 ret=0
+   priv nb=1
+   iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+push3 ret=0
+FRAME pts=3
+get3 pts=3 ret=0
+   priv nb=1
+   iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+push4 ret=0
+FRAME pts=4
+get4 pts=4 ret=0
+   priv nb=1
+   iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+push5 ret=0
+FRAME pts=5
+get5 pts=5 ret=0
+   priv nb=1
+   iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+push6 ret=0
+FRAME pts=6
+get6 pts=6 ret=0
+   priv nb=1
+   iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+push7 ret=0
+FRAME pts=7
+get7 pts=7 ret=0
+   priv nb=1
+   iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+push8 ret=0
+FRAME pts=8
+get8 pts=8 ret=0
+   priv nb=1
+   iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+push9 ret=0
+FRAME pts=9
+get9 pts=9 ret=0
+   priv nb=1
+   iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+eof_get ret=-541478725
+   priv nb=1
+   iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+## done

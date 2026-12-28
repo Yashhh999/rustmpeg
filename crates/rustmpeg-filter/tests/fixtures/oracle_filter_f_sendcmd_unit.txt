@@ -1,0 +1,1031 @@
+## metadata
+vf name=sendcmd desc=Send commands to filters. flags=0x8 flags_internal=0x6
+vf in0 name=default type=0 filter_frame=1 config_props=0
+vf out0 name=default type=0
+vf class class_name=(a)sendcmd item_name_is_default=1 category=7 version=0x3d1364 nopts=4
+vf opt0 name=commands help=set commands type=6 min=0 max=0 flags=0x10018 def=(null)
+vf opt1 name=c help=set commands type=6 min=0 max=0 flags=0x10018 def=(null)
+vf opt2 name=filename help=set commands file type=6 min=0 max=0 flags=0x10018 def=(null)
+vf opt3 name=f help=set commands file type=6 min=0 max=0 flags=0x10018 def=(null)
+af name=asendcmd desc=Send commands to filters. flags=0x8 flags_internal=0x0
+af in0 name=default type=1 filter_frame=1 config_props=0
+af out0 name=default type=1
+af class class_name=(a)sendcmd item_name_is_default=1 category=7 version=0x3d1364 nopts=4
+af opt0 name=commands help=set commands type=6 min=0 max=0 flags=0x10018 def=(null)
+af opt1 name=c help=set commands type=6 min=0 max=0 flags=0x10018 def=(null)
+af opt2 name=filename help=set commands file type=6 min=0 max=0 flags=0x10018 def=(null)
+af opt3 name=f help=set commands file type=6 min=0 max=0 flags=0x10018 def=(null)
+## make_command_flags_str
+flags(0)=[]
+flags(1)=[enter]
+flags(2)=[leave]
+flags(3)=[enter+leave]
+flags(4)=[expr]
+flags(5)=[enter+expr]
+flags(6)=[leave+expr]
+flags(7)=[enter+leave+expr]
+flags(8)=[]
+flags(9)=[enter]
+flags(10)=[leave]
+flags(11)=[enter+leave]
+flags(12)=[expr]
+flags(13)=[enter+expr]
+flags(14)=[leave+expr]
+flags(15)=[enter+leave+expr]
+## skip_comments
+skip() -> "" pos=0
+skip(   ) -> "" pos=3
+skip(# hello) -> "" pos=7
+skip(# hello
+) -> "" pos=8
+skip(# a
+# b
+) -> "" pos=8
+skip(  # a
+  foo) -> "foo" pos=8
+skip(# a
+foo) -> "foo" pos=4
+skip(# a
+# b
+foo bar) -> "foo bar" pos=8
+skip(# a) -> "" pos=3
+skip(# a
+# b) -> "" pos=7
+skip(foo # not a comment) -> "foo # not a comment" pos=0
+skip(#
+#
+#
+x) -> "x" pos=6
+skip(#no newline) -> "" pos=11
+skip(	# c
+foo) -> "foo" pos=6
+skip(# a
+
+# b
+foo) -> "foo" pos=9
+## parse_command
+pcmd("tgt cmd arg",0,7) ret=1 flags=1 index=0 target=tgt command=cmd arg=arg pos=11 rest=""
+pcmd("tgt cmd",1,7) ret=1 flags=1 index=1 target=tgt command=cmd arg= pos=7 rest=""
+pcmd("tgt",2,7) ret=-22 flags=0 index=0 target=(null) command=(null) arg=(null) pos=3 rest=""
+pcmd("   ",3,7) ret=-22 flags=0 index=0 target=(null) command=(null) arg=(null) pos=3 rest=""
+pcmd("",4,7) ret=-22 flags=0 index=0 target=(null) command=(null) arg=(null) pos=0 rest=""
+pcmd("[enter] tgt cmd arg",5,7) ret=1 flags=1 index=5 target=tgt command=cmd arg=arg pos=19 rest=""
+pcmd("[leave] tgt cmd arg",6,7) ret=1 flags=2 index=6 target=tgt command=cmd arg=arg pos=19 rest=""
+pcmd("[expr] tgt cmd arg",7,7) ret=1 flags=4 index=7 target=tgt command=cmd arg=arg pos=18 rest=""
+pcmd("[enter+leave] tgt cmd arg",8,7) ret=1 flags=3 index=8 target=tgt command=cmd arg=arg pos=25 rest=""
+pcmd("[enter|leave] tgt cmd arg",9,7) ret=1 flags=3 index=9 target=tgt command=cmd arg=arg pos=25 rest=""
+pcmd("[enter+leave+expr] tgt cmd arg",10,7) ret=1 flags=7 index=10 target=tgt command=cmd arg=arg pos=30 rest=""
+pcmd("[expr+enter] tgt cmd arg",11,7) ret=1 flags=5 index=11 target=tgt command=cmd arg=arg pos=24 rest=""
+pcmd("[enterX] tgt cmd",12,7) ret=1 flags=1 index=12 target=tgt command=cmd arg= pos=16 rest=""
+pcmd("[exprX] tgt cmd",13,7) ret=1 flags=4 index=13 target=tgt command=cmd arg= pos=15 rest=""
+pcmd("[foo] tgt cmd",14,7) ret=-22 flags=0 index=14 target=(null) command=(null) arg=(null) pos=1 rest="foo] tgt cmd"
+pcmd("[enter*leave] tgt cmd",15,7) ret=1 flags=1 index=15 target=tgt command=cmd arg= pos=21 rest=""
+pcmd("[enter+",16,7) ret=-22 flags=1 index=16 target=(null) command=(null) arg=(null) pos=7 rest=""
+pcmd("[enter",17,7) ret=-22 flags=1 index=17 target=(null) command=(null) arg=(null) pos=6 rest=""
+pcmd("[] tgt cmd",18,7) ret=-22 flags=0 index=18 target=(null) command=(null) arg=(null) pos=1 rest="] tgt cmd"
+pcmd("[+] tgt cmd",19,7) ret=-22 flags=0 index=19 target=(null) command=(null) arg=(null) pos=1 rest="+] tgt cmd"
+pcmd("[enter+] tgt cmd",20,7) ret=-22 flags=1 index=20 target=(null) command=(null) arg=(null) pos=7 rest="] tgt cmd"
+pcmd("[enter+leave+] tgt cmd",21,7) ret=-22 flags=3 index=21 target=(null) command=(null) arg=(null) pos=13 rest="] tgt cmd"
+pcmd(" [enter] tgt cmd arg",22,7) ret=1 flags=1 index=22 target=tgt command=cmd arg=arg pos=20 rest=""
+pcmd("	[enter]	tgt	cmd	arg",23,7) ret=1 flags=1 index=23 target=tgt command=cmd arg=arg pos=20 rest=""
+pcmd("'tar get' cmd a\,b",24,7) ret=1 flags=1 index=24 target=tar get command=cmd arg=a,b pos=18 rest=""
+pcmd("tgt 'cm d' arg",25,7) ret=1 flags=1 index=25 target=tgt command=cm d arg=arg pos=14 rest=""
+pcmd("tgt cmd 'a b c'",26,7) ret=1 flags=1 index=26 target=tgt command=cmd arg=a b c pos=15 rest=""
+pcmd("tgt cmd a\;b",27,7) ret=1 flags=1 index=27 target=tgt command=cmd arg=a;b pos=12 rest=""
+pcmd("tgt cmd a\+b",28,7) ret=1 flags=1 index=28 target=tgt command=cmd arg=a+b pos=12 rest=""
+pcmd("tgt cmd a\]b",29,7) ret=1 flags=1 index=29 target=tgt command=cmd arg=a]b pos=12 rest=""
+pcmd("tgt cmd a\\b",30,7) ret=1 flags=1 index=30 target=tgt command=cmd arg=a\b pos=12 rest=""
+pcmd("tgt cmd 'a\'b'",31,7) ret=1 flags=1 index=31 target=tgt command=cmd arg=a\b pos=14 rest=""
+pcmd("tgt cmd arg extra",32,7) ret=1 flags=1 index=32 target=tgt command=cmd arg=arg pos=11 rest=" extra"
+pcmd("[enter][leave] tgt cmd",33,7) ret=1 flags=1 index=33 target=[leave] command=tgt arg=cmd pos=22 rest=""
+pcmd("tgt cmd arg;",34,7) ret=1 flags=1 index=34 target=tgt command=cmd arg=arg pos=11 rest=";"
+pcmd("tgt cmd arg,",35,7) ret=1 flags=1 index=35 target=tgt command=cmd arg=arg pos=11 rest=","
+## parse_commands
+pcmds("a b c,d e f;g h i",0) ret=0 nb=2 pos=11 rest=";g h i"
+  cmd0 flags=1 index=0 target=a command=b arg=c
+  cmd1 flags=1 index=1 target=d command=e arg=f
+pcmds("a b c;d e f",1) ret=0 nb=1 pos=5 rest=";d e f"
+  cmd0 flags=1 index=0 target=a command=b arg=c
+pcmds("a b c",2) ret=0 nb=1 pos=5 rest=""
+  cmd0 flags=1 index=0 target=a command=b arg=c
+pcmds("a b c,",3) ret=0 nb=1 pos=6 rest=""
+  cmd0 flags=1 index=0 target=a command=b arg=c
+pcmds("a b c;",4) ret=0 nb=1 pos=5 rest=";"
+  cmd0 flags=1 index=0 target=a command=b arg=c
+pcmds("a b c;;",5) ret=0 nb=1 pos=5 rest=";;"
+  cmd0 flags=1 index=0 target=a command=b arg=c
+pcmds("a b c,;",6) ret=-22 nb=1 pos=6 rest=";"
+  cmd0 flags=1 index=0 target=a command=b arg=c
+pcmds("a b c extra;",7) ret=-22 nb=1 pos=6 rest="extra;"
+  cmd0 flags=1 index=0 target=a command=b arg=c
+pcmds("a b c extra more;",8) ret=-22 nb=1 pos=6 rest="extra more;"
+  cmd0 flags=1 index=0 target=a command=b arg=c
+pcmds("[enter]a b c,[leave]d e f",9) ret=0 nb=2 pos=25 rest=""
+  cmd0 flags=1 index=0 target=a command=b arg=c
+  cmd1 flags=2 index=1 target=d command=e arg=f
+pcmds("a b c ; d e f",10) ret=0 nb=1 pos=6 rest="; d e f"
+  cmd0 flags=1 index=0 target=a command=b arg=c
+pcmds("a b c
+,
+d e f",11) ret=0 nb=2 pos=13 rest=""
+  cmd0 flags=1 index=0 target=a command=b arg=c
+  cmd1 flags=1 index=1 target=d command=e arg=f
+## parse_interval
+pint("10 tgt cmd;",0) ret=0 pos=10 rest=";"
+  iv start=10000000 end=9223372036854775807 index=0 enabled=0 nb=1
+  iv  cmd0 flags=1 index=0 target=tgt command=cmd arg=
+pint("0-10 tgt cmd",1) ret=0 pos=12 rest=""
+  iv start=0 end=10000000 index=1 enabled=0 nb=1
+  iv  cmd0 flags=1 index=0 target=tgt command=cmd arg=
+pint("00:00:01-00:00:02 tgt cmd",2) ret=0 pos=25 rest=""
+  iv start=1000000 end=2000000 index=2 enabled=0 nb=1
+  iv  cmd0 flags=1 index=0 target=tgt command=cmd arg=
+pint("1.5-2.5 tgt cmd",3) ret=0 pos=15 rest=""
+  iv start=1500000 end=2500000 index=3 enabled=0 nb=1
+  iv  cmd0 flags=1 index=0 target=tgt command=cmd arg=
+pint("-5 tgt cmd",4) ret=0 pos=10 rest=""
+  iv start=5000000 end=9223372036854775807 index=4 enabled=0 nb=1
+  iv  cmd0 flags=1 index=0 target=tgt command=cmd arg=
+pint("--5 tgt cmd",5) ret=0 pos=11 rest=""
+  iv start=5000000 end=9223372036854775807 index=5 enabled=0 nb=1
+  iv  cmd0 flags=1 index=0 target=tgt command=cmd arg=
+pint("5- tgt cmd",6) ret=-22 pos=2 rest=" tgt cmd"
+pint("10-5 tgt cmd",7) ret=-22 pos=4 rest=" tgt cmd"
+pint("abc tgt cmd",8) ret=-22 pos=3 rest=" tgt cmd"
+pint(" tgt cmd",9) ret=-22 pos=4 rest=" cmd"
+pint("",10) ret=0 pos=0 rest=""
+  iv start=0 end=0 index=0 enabled=0 nb=0
+pint("   ",11) ret=0 pos=3 rest=""
+  iv start=0 end=0 index=0 enabled=0 nb=0
+pint("--- tgt cmd",12) ret=-22 pos=3 rest=" tgt cmd"
+pint("0-10 [enter] tgt cmd arg;10-20 [leave+expr] tgt2 cmd2 arg2",13) ret=0 pos=24 rest=";10-20 [leave+expr] tgt2 cmd2 arg2"
+  iv start=0 end=10000000 index=13 enabled=0 nb=1
+  iv  cmd0 flags=1 index=0 target=tgt command=cmd arg=arg
+pint("0-10 tgt cmd, tgt2 cmd2",14) ret=0 pos=23 rest=""
+  iv start=0 end=10000000 index=14 enabled=0 nb=2
+  iv  cmd0 flags=1 index=0 target=tgt command=cmd arg=
+  iv  cmd1 flags=1 index=1 target=tgt2 command=cmd2 arg=
+pint("1:2:3 tgt cmd",15) ret=0 pos=13 rest=""
+  iv start=3723000000 end=9223372036854775807 index=15 enabled=0 nb=1
+  iv  cmd0 flags=1 index=0 target=tgt command=cmd arg=
+pint("0:00:00.5-1:00:00 tgt cmd",16) ret=0 pos=25 rest=""
+  iv start=500000 end=3600000000 index=16 enabled=0 nb=1
+  iv  cmd0 flags=1 index=0 target=tgt command=cmd arg=
+pint("10-20 tgt cmd extra",17) ret=0 pos=19 rest=""
+  iv start=10000000 end=20000000 index=17 enabled=0 nb=1
+  iv  cmd0 flags=1 index=0 target=tgt command=cmd arg=extra
+pint("10-20",18) ret=0 pos=5 rest=""
+  iv start=10000000 end=20000000 index=18 enabled=0 nb=0
+pint("10-20;",19) ret=-22 pos=5 rest=";"
+pint("10-20;;",20) ret=-22 pos=5 rest=";;"
+## parse_intervals
+pivs("0-10 tgt cmd;10-20 tgt cmd2") ret=0 nb=2
+  iv0 start=0 end=10000000 index=0 enabled=0 nb=1
+  iv0  cmd0 flags=1 index=0 target=tgt command=cmd arg=
+  iv1 start=10000000 end=20000000 index=1 enabled=0 nb=1
+  iv1  cmd0 flags=1 index=0 target=tgt command=cmd2 arg=
+pivs("0-10 tgt cmd") ret=0 nb=1
+  iv0 start=0 end=10000000 index=0 enabled=0 nb=1
+  iv0  cmd0 flags=1 index=0 target=tgt command=cmd arg=
+pivs("# comment
+0-10 tgt cmd; # comment2
+10-20 tgt cmd2;") ret=0 nb=2
+  iv0 start=0 end=10000000 index=0 enabled=0 nb=1
+  iv0  cmd0 flags=1 index=0 target=tgt command=cmd arg=
+  iv1 start=10000000 end=20000000 index=1 enabled=0 nb=1
+  iv1  cmd0 flags=1 index=0 target=tgt command=cmd2 arg=
+pivs("# only a comment") ret=0 nb=0
+pivs("") ret=0 nb=0
+pivs("   ") ret=0 nb=0
+pivs("0-10 tgt cmd 10-20 tgt cmd2") ret=-22 nb=0
+pivs("0-10 tgt cmd;garbage") ret=-22 nb=1
+  iv0 start=0 end=10000000 index=0 enabled=0 nb=1
+  iv0  cmd0 flags=1 index=0 target=tgt command=cmd arg=
+pivs("0-10 tgt cmd;;") ret=-22 nb=1
+  iv0 start=0 end=10000000 index=0 enabled=0 nb=1
+  iv0  cmd0 flags=1 index=0 target=tgt command=cmd arg=
+pivs("20-30 a b;10-20 c d;10-15 e f") ret=0 nb=3
+  iv0 start=20000000 end=30000000 index=0 enabled=0 nb=1
+  iv0  cmd0 flags=1 index=0 target=a command=b arg=
+  iv1 start=10000000 end=20000000 index=1 enabled=0 nb=1
+  iv1  cmd0 flags=1 index=0 target=c command=d arg=
+  iv2 start=10000000 end=15000000 index=2 enabled=0 nb=1
+  iv2  cmd0 flags=1 index=0 target=e command=f arg=
+pivs("0-10") ret=0 nb=1
+  iv0 start=0 end=10000000 index=0 enabled=0 nb=0
+pivs("0-10;") ret=-22 nb=0
+pivs(";") ret=-22 nb=0
+pivs("0-10 tgt cmd;
+") ret=0 nb=1
+  iv0 start=0 end=10000000 index=0 enabled=0 nb=1
+  iv0  cmd0 flags=1 index=0 target=tgt command=cmd arg=
+pivs("
+
+0-10 tgt cmd;
+
+") ret=0 nb=1
+  iv0 start=0 end=10000000 index=0 enabled=0 nb=1
+  iv0  cmd0 flags=1 index=0 target=tgt command=cmd arg=
+pivs("0-10 tgt cmd;") ret=0 nb=1
+  iv0 start=0 end=10000000 index=0 enabled=0 nb=1
+  iv0  cmd0 flags=1 index=0 target=tgt command=cmd arg=
+pivs("0-10 'tgt with space' cmd arg;") ret=0 nb=1
+  iv0 start=0 end=10000000 index=0 enabled=0 nb=1
+  iv0  cmd0 flags=1 index=0 target=tgt with space command=cmd arg=arg
+pivs("0-10 tgt cmd with\ space arg;") ret=-22 nb=0
+pivs(NULL) ret=0 nb=0
+## cmp_intervals
+sorted0 start=10 index=0
+sorted1 start=10 index=1
+sorted2 start=10 index=2
+sorted3 start=20 index=0
+sorted4 start=30 index=0
+sorted5 start=30 index=5
+cmp(1,2)=-2
+cmp(2,1)=2
+cmp(1,1)=0
+cmp(idx0,idx1)=-1
+cmp(idx1,idx0)=1
+cmp(same)=0
+## init
+init(commands="0-10 tgt cmd") ret=0
+   priv nb_intervals=1 commands_str=0-10 tgt cmd commands_filename=(null)
+   iv0 start=0 end=10000000 index=0 enabled=0 nb=1
+   iv0  cmd0 flags=1 index=0 target=tgt command=cmd arg=
+init(commands="0-10 tgt cmd;10-20 tgt cmd2") ret=0
+   priv nb_intervals=2 commands_str=0-10 tgt cmd;10-20 tgt cmd2 commands_filename=(null)
+   iv0 start=0 end=10000000 index=0 enabled=0 nb=1
+   iv0  cmd0 flags=1 index=0 target=tgt command=cmd arg=
+   iv1 start=10000000 end=20000000 index=1 enabled=0 nb=1
+   iv1  cmd0 flags=1 index=0 target=tgt command=cmd2 arg=
+init(commands="20-30 a b;10-20 c d;10-15 e f") ret=0
+   priv nb_intervals=3 commands_str=20-30 a b;10-20 c d;10-15 e f commands_filename=(null)
+   iv0 start=10000000 end=20000000 index=1 enabled=0 nb=1
+   iv0  cmd0 flags=1 index=0 target=c command=d arg=
+   iv1 start=10000000 end=15000000 index=2 enabled=0 nb=1
+   iv1  cmd0 flags=1 index=0 target=e command=f arg=
+   iv2 start=20000000 end=30000000 index=0 enabled=0 nb=1
+   iv2  cmd0 flags=1 index=0 target=a command=b arg=
+init(commands="# c
+0-10 tgt cmd;") ret=0
+   priv nb_intervals=1 commands_str=# c
+0-10 tgt cmd; commands_filename=(null)
+   iv0 start=0 end=10000000 index=0 enabled=0 nb=1
+   iv0  cmd0 flags=1 index=0 target=tgt command=cmd arg=
+init(commands="") ret=-22
+   priv nb_intervals=0 commands_str= commands_filename=(null)
+init(commands="   ") ret=-22
+   priv nb_intervals=0 commands_str=    commands_filename=(null)
+init(commands="0-10") ret=0
+   priv nb_intervals=1 commands_str=0-10 commands_filename=(null)
+   iv0 start=0 end=10000000 index=0 enabled=0 nb=0
+init(commands="bad") ret=-22
+   priv nb_intervals=0 commands_str=bad commands_filename=(null)
+init(commands="0-10 tgt cmd 10-20 tgt cmd2") ret=-22
+   priv nb_intervals=0 commands_str=0-10 tgt cmd 10-20 tgt cmd2 commands_filename=(null)
+init(commands="0-10 tgt cmd;;") ret=-22
+   priv nb_intervals=1 commands_str=0-10 tgt cmd;; commands_filename=(null)
+   iv0 start=0 end=10000000 index=0 enabled=0 nb=1
+   iv0  cmd0 flags=1 index=0 target=tgt command=cmd arg=
+init(filename="/tmp/opencode/sendcmd_oracle/cmds_test.txt") ret=0
+   priv nb_intervals=2 commands_str=00:00:01-00:00:02 tgt cmd;
+# trailing
+5-10 tgt2 cmd2; commands_filename=/tmp/opencode/sendcmd_oracle/cmds_test.txt
+   iv0 start=1000000 end=2000000 index=0 enabled=0 nb=1
+   iv0  cmd0 flags=1 index=0 target=tgt command=cmd arg=
+   iv1 start=5000000 end=10000000 index=1 enabled=0 nb=1
+   iv1  cmd0 flags=1 index=0 target=tgt2 command=cmd2 arg=
+init(filename="/tmp/opencode/sendcmd_oracle/cmds_empty.txt") ret=-22
+   priv nb_intervals=0 commands_str= commands_filename=/tmp/opencode/sendcmd_oracle/cmds_empty.txt
+init(filename="/nonexistent/sendcmd_oracle_file.txt") ret=-2
+   priv nb_intervals=0 commands_str=(null) commands_filename=/nonexistent/sendcmd_oracle_file.txt
+init(neither) ret=-22
+init(both) ret=-22
+inits("commands=0-10 tgt cmd") ret=0
+   priv nb_intervals=1 commands_str=0-10 tgt cmd commands_filename=(null)
+   iv0 start=0 end=10000000 index=0 enabled=0 nb=1
+   iv0  cmd0 flags=1 index=0 target=tgt command=cmd arg=
+inits("c=0-10 tgt cmd") ret=0
+   priv nb_intervals=1 commands_str=0-10 tgt cmd commands_filename=(null)
+   iv0 start=0 end=10000000 index=0 enabled=0 nb=1
+   iv0  cmd0 flags=1 index=0 target=tgt command=cmd arg=
+inits("0-10 tgt cmd") ret=0
+   priv nb_intervals=1 commands_str=0-10 tgt cmd commands_filename=(null)
+   iv0 start=0 end=10000000 index=0 enabled=0 nb=1
+   iv0  cmd0 flags=1 index=0 target=tgt command=cmd arg=
+inits("commands=") ret=-22
+   priv nb_intervals=0 commands_str= commands_filename=(null)
+inits("commands=0\:00\:01-0\:00\:02 tgt cmd") ret=0
+   priv nb_intervals=1 commands_str=0:00:01-0:00:02 tgt cmd commands_filename=(null)
+   iv0 start=1000000 end=2000000 index=0 enabled=0 nb=1
+   iv0  cmd0 flags=1 index=0 target=tgt command=cmd arg=
+inits("commands=0-10 tgt cmd:bogus=1") ret=-1414549496
+   priv nb_intervals=1 commands_str=0-10 tgt cmd commands_filename=(null)
+   iv0 start=0 end=10000000 index=0 enabled=0 nb=1
+   iv0  cmd0 flags=1 index=0 target=tgt command=cmd arg=
+inits("commands=0-10 tgt cmd:filename=/nonexistent") ret=-22
+   priv nb_intervals=0 commands_str=0-10 tgt cmd commands_filename=/nonexistent
+inits("filename=") ret=-2
+   priv nb_intervals=0 commands_str=(null) commands_filename=
+inits("bogus=1") ret=-22
+   priv nb_intervals=0 commands_str=(null) commands_filename=(null)
+inits("") ret=-22
+   priv nb_intervals=0 commands_str=(null) commands_filename=(null)
+inits(double) first=0
+inits(double) second=-22
+uninit: before nb=2 intervals=nonnull
+uninit: after nb=2 intervals=nil
+## avfilter_graph_send_command
+gsc(target=all cmd=ping arg= flags=1 res_len=256) ret=0 res="pong from:fake a
+"
+CMD inst=a cmd=custom arg=x flags=3 res_len=256
+gsc(target=all cmd=custom arg=x flags=1 res_len=256) ret=0 res="fake:custom:x"
+CMD inst=a cmd=nosys arg= flags=3 res_len=256
+CMD inst=b cmd=nosys arg= flags=3 res_len=256
+CMD inst=c cmd=nosys arg= flags=3 res_len=256
+CMD inst=a cmd=nosys arg= flags=1 res_len=256
+CMD inst=b cmd=nosys arg= flags=1 res_len=256
+CMD inst=c cmd=nosys arg= flags=1 res_len=256
+gsc(target=all cmd=nosys arg= flags=1 res_len=256) ret=-38 res="fake:nosys:fake:nosys:fake:nosys:"
+CMD inst=a cmd=err arg= flags=3 res_len=256
+gsc(target=all cmd=err arg= flags=1 res_len=256) ret=-22 res="fake:err:"
+CMD inst=b cmd=custom arg=y flags=3 res_len=256
+gsc(target=b cmd=custom arg=y flags=1 res_len=256) ret=0 res="fake:custom:y"
+CMD inst=a cmd=custom arg=y flags=3 res_len=256
+gsc(target=a cmd=custom arg=y flags=1 res_len=256) ret=0 res="fake:custom:y"
+gsc(target=nosuch cmd=custom arg= flags=1 res_len=256) ret=-38 res=""
+CMD inst=a cmd=custom arg=z flags=0 res_len=256
+CMD inst=b cmd=custom arg=z flags=0 res_len=256
+CMD inst=c cmd=custom arg=z flags=0 res_len=256
+gsc(target=all cmd=custom arg=z flags=0 res_len=256) ret=0 res="fake:custom:zfake:custom:zfake:custom:z"
+CMD inst=a cmd=nosys arg= flags=0 res_len=256
+CMD inst=b cmd=nosys arg= flags=0 res_len=256
+CMD inst=c cmd=nosys arg= flags=0 res_len=256
+gsc(target=all cmd=nosys arg= flags=0 res_len=256) ret=-38 res="fake:nosys:fake:nosys:fake:nosys:"
+CMD inst=a cmd=err arg= flags=0 res_len=256
+gsc(target=all cmd=err arg= flags=0 res_len=256) ret=-22 res="fake:err:"
+CMD inst=a cmd=custom arg=w flags=2 res_len=256
+CMD inst=b cmd=custom arg=w flags=2 res_len=256
+CMD inst=c cmd=custom arg=w flags=2 res_len=256
+gsc(target=all cmd=custom arg=w flags=2 res_len=256) ret=0 res="fake:custom:wfake:custom:wfake:custom:w"
+gsc(target=all cmd=ping arg= flags=1 res_len=5) ret=0 res="pong"
+CMD inst=a cmd=custom arg=q flags=3 res_len=0
+gsc(target=all cmd=custom arg=q flags=1 res_len=0) ret=0 res="(null)"
+CMD inst=a cmd=custom arg=q flags=3 res_len=256
+gsc(target=all cmd=custom arg=q flags=3 res_len=256) ret=0 res="fake:custom:q"
+CMD inst=a cmd=custom arg=r flags=3 res_len=256
+gsc(target=fake cmd=custom arg=r flags=1 res_len=256) ret=0 res="fake:custom:r"
+CMD inst=a cmd=err2 arg= flags=3 res_len=256
+gsc(target=all cmd=err2 arg= flags=1 res_len=256) ret=-22 res="fake:err2:"
+gsc(nullgraph) ret=-38
+## filter_frame
+== ff V1 audio=0 commands="0-5 fake cmd arg;5-10 fake cmd2 arg2" n=10 tb=1/1
+CMD inst=fake cmd=cmd arg=arg flags=3 res_len=1024
+ff0 pts=0 ret=0
+  out frame0 pts=0 duration=0
+  out n=1
+  priv nb=2
+  iv0 start=0 end=5000000 index=0 enabled=1 nb=1
+  iv1 start=5000000 end=10000000 index=1 enabled=0 nb=1
+ff1 pts=1 ret=0
+  out frame0 pts=1 duration=0
+  out n=1
+  priv nb=2
+  iv0 start=0 end=5000000 index=0 enabled=1 nb=1
+  iv1 start=5000000 end=10000000 index=1 enabled=0 nb=1
+ff2 pts=2 ret=0
+  out frame0 pts=2 duration=0
+  out n=1
+  priv nb=2
+  iv0 start=0 end=5000000 index=0 enabled=1 nb=1
+  iv1 start=5000000 end=10000000 index=1 enabled=0 nb=1
+ff3 pts=3 ret=0
+  out frame0 pts=3 duration=0
+  out n=1
+  priv nb=2
+  iv0 start=0 end=5000000 index=0 enabled=1 nb=1
+  iv1 start=5000000 end=10000000 index=1 enabled=0 nb=1
+ff4 pts=4 ret=0
+  out frame0 pts=4 duration=0
+  out n=1
+  priv nb=2
+  iv0 start=0 end=5000000 index=0 enabled=1 nb=1
+  iv1 start=5000000 end=10000000 index=1 enabled=0 nb=1
+CMD inst=fake cmd=cmd2 arg=arg2 flags=3 res_len=1024
+ff5 pts=5 ret=0
+  out frame0 pts=5 duration=0
+  out n=1
+  priv nb=2
+  iv0 start=0 end=5000000 index=0 enabled=0 nb=1
+  iv1 start=5000000 end=10000000 index=1 enabled=1 nb=1
+ff6 pts=6 ret=0
+  out frame0 pts=6 duration=0
+  out n=1
+  priv nb=2
+  iv0 start=0 end=5000000 index=0 enabled=0 nb=1
+  iv1 start=5000000 end=10000000 index=1 enabled=1 nb=1
+ff7 pts=7 ret=0
+  out frame0 pts=7 duration=0
+  out n=1
+  priv nb=2
+  iv0 start=0 end=5000000 index=0 enabled=0 nb=1
+  iv1 start=5000000 end=10000000 index=1 enabled=1 nb=1
+ff8 pts=8 ret=0
+  out frame0 pts=8 duration=0
+  out n=1
+  priv nb=2
+  iv0 start=0 end=5000000 index=0 enabled=0 nb=1
+  iv1 start=5000000 end=10000000 index=1 enabled=1 nb=1
+ff9 pts=9 ret=0
+  out frame0 pts=9 duration=0
+  out n=1
+  priv nb=2
+  iv0 start=0 end=5000000 index=0 enabled=0 nb=1
+  iv1 start=5000000 end=10000000 index=1 enabled=1 nb=1
+== ff V2 audio=0 commands="0-5 [enter] fake cmd arg;5-10 [leave] fake cmd2 arg2" n=10 tb=1/1
+CMD inst=fake cmd=cmd arg=arg flags=3 res_len=1024
+ff0 pts=0 ret=0
+  out frame0 pts=0 duration=0
+  out n=1
+  priv nb=2
+  iv0 start=0 end=5000000 index=0 enabled=1 nb=1
+  iv1 start=5000000 end=10000000 index=1 enabled=0 nb=1
+ff1 pts=1 ret=0
+  out frame0 pts=1 duration=0
+  out n=1
+  priv nb=2
+  iv0 start=0 end=5000000 index=0 enabled=1 nb=1
+  iv1 start=5000000 end=10000000 index=1 enabled=0 nb=1
+ff2 pts=2 ret=0
+  out frame0 pts=2 duration=0
+  out n=1
+  priv nb=2
+  iv0 start=0 end=5000000 index=0 enabled=1 nb=1
+  iv1 start=5000000 end=10000000 index=1 enabled=0 nb=1
+ff3 pts=3 ret=0
+  out frame0 pts=3 duration=0
+  out n=1
+  priv nb=2
+  iv0 start=0 end=5000000 index=0 enabled=1 nb=1
+  iv1 start=5000000 end=10000000 index=1 enabled=0 nb=1
+ff4 pts=4 ret=0
+  out frame0 pts=4 duration=0
+  out n=1
+  priv nb=2
+  iv0 start=0 end=5000000 index=0 enabled=1 nb=1
+  iv1 start=5000000 end=10000000 index=1 enabled=0 nb=1
+ff5 pts=5 ret=0
+  out frame0 pts=5 duration=0
+  out n=1
+  priv nb=2
+  iv0 start=0 end=5000000 index=0 enabled=0 nb=1
+  iv1 start=5000000 end=10000000 index=1 enabled=1 nb=1
+ff6 pts=6 ret=0
+  out frame0 pts=6 duration=0
+  out n=1
+  priv nb=2
+  iv0 start=0 end=5000000 index=0 enabled=0 nb=1
+  iv1 start=5000000 end=10000000 index=1 enabled=1 nb=1
+ff7 pts=7 ret=0
+  out frame0 pts=7 duration=0
+  out n=1
+  priv nb=2
+  iv0 start=0 end=5000000 index=0 enabled=0 nb=1
+  iv1 start=5000000 end=10000000 index=1 enabled=1 nb=1
+ff8 pts=8 ret=0
+  out frame0 pts=8 duration=0
+  out n=1
+  priv nb=2
+  iv0 start=0 end=5000000 index=0 enabled=0 nb=1
+  iv1 start=5000000 end=10000000 index=1 enabled=1 nb=1
+ff9 pts=9 ret=0
+  out frame0 pts=9 duration=0
+  out n=1
+  priv nb=2
+  iv0 start=0 end=5000000 index=0 enabled=0 nb=1
+  iv1 start=5000000 end=10000000 index=1 enabled=1 nb=1
+== ff V3 audio=0 commands="0-5 [expr] fake cmd N;5-10 [expr] fake cmd2 T" n=10 tb=1/1
+CMD inst=fake cmd=cmd arg=1 flags=3 res_len=1024
+ff0 pts=0 ret=0
+  out frame0 pts=0 duration=0
+  out n=1
+  priv nb=2
+  iv0 start=0 end=5000000 index=0 enabled=1 nb=1
+  iv1 start=5000000 end=10000000 index=1 enabled=0 nb=1
+CMD inst=fake cmd=cmd arg=2 flags=3 res_len=1024
+ff1 pts=1 ret=0
+  out frame0 pts=1 duration=0
+  out n=1
+  priv nb=2
+  iv0 start=0 end=5000000 index=0 enabled=1 nb=1
+  iv1 start=5000000 end=10000000 index=1 enabled=0 nb=1
+CMD inst=fake cmd=cmd arg=3 flags=3 res_len=1024
+ff2 pts=2 ret=0
+  out frame0 pts=2 duration=0
+  out n=1
+  priv nb=2
+  iv0 start=0 end=5000000 index=0 enabled=1 nb=1
+  iv1 start=5000000 end=10000000 index=1 enabled=0 nb=1
+CMD inst=fake cmd=cmd arg=4 flags=3 res_len=1024
+ff3 pts=3 ret=0
+  out frame0 pts=3 duration=0
+  out n=1
+  priv nb=2
+  iv0 start=0 end=5000000 index=0 enabled=1 nb=1
+  iv1 start=5000000 end=10000000 index=1 enabled=0 nb=1
+CMD inst=fake cmd=cmd arg=5 flags=3 res_len=1024
+ff4 pts=4 ret=0
+  out frame0 pts=4 duration=0
+  out n=1
+  priv nb=2
+  iv0 start=0 end=5000000 index=0 enabled=1 nb=1
+  iv1 start=5000000 end=10000000 index=1 enabled=0 nb=1
+CMD inst=fake cmd=cmd2 arg=5 flags=3 res_len=1024
+ff5 pts=5 ret=0
+  out frame0 pts=5 duration=0
+  out n=1
+  priv nb=2
+  iv0 start=0 end=5000000 index=0 enabled=0 nb=1
+  iv1 start=5000000 end=10000000 index=1 enabled=1 nb=1
+CMD inst=fake cmd=cmd2 arg=6 flags=3 res_len=1024
+ff6 pts=6 ret=0
+  out frame0 pts=6 duration=0
+  out n=1
+  priv nb=2
+  iv0 start=0 end=5000000 index=0 enabled=0 nb=1
+  iv1 start=5000000 end=10000000 index=1 enabled=1 nb=1
+CMD inst=fake cmd=cmd2 arg=7 flags=3 res_len=1024
+ff7 pts=7 ret=0
+  out frame0 pts=7 duration=0
+  out n=1
+  priv nb=2
+  iv0 start=0 end=5000000 index=0 enabled=0 nb=1
+  iv1 start=5000000 end=10000000 index=1 enabled=1 nb=1
+CMD inst=fake cmd=cmd2 arg=8 flags=3 res_len=1024
+ff8 pts=8 ret=0
+  out frame0 pts=8 duration=0
+  out n=1
+  priv nb=2
+  iv0 start=0 end=5000000 index=0 enabled=0 nb=1
+  iv1 start=5000000 end=10000000 index=1 enabled=1 nb=1
+CMD inst=fake cmd=cmd2 arg=9 flags=3 res_len=1024
+ff9 pts=9 ret=0
+  out frame0 pts=9 duration=0
+  out n=1
+  priv nb=2
+  iv0 start=0 end=5000000 index=0 enabled=0 nb=1
+  iv1 start=5000000 end=10000000 index=1 enabled=1 nb=1
+== ff V4 audio=0 commands="0-5 [enter+expr] fake cmd N+PTS;5-10 [leave+expr] fake cmd2 W*H" n=10 tb=1/1
+CMD inst=fake cmd=cmd arg=1 flags=3 res_len=1024
+ff0 pts=0 ret=0
+  out frame0 pts=0 duration=0
+  out n=1
+  priv nb=2
+  iv0 start=0 end=5000000 index=0 enabled=1 nb=1
+  iv1 start=5000000 end=10000000 index=1 enabled=0 nb=1
+CMD inst=fake cmd=cmd arg=3 flags=3 res_len=1024
+ff1 pts=1 ret=0
+  out frame0 pts=1 duration=0
+  out n=1
+  priv nb=2
+  iv0 start=0 end=5000000 index=0 enabled=1 nb=1
+  iv1 start=5000000 end=10000000 index=1 enabled=0 nb=1
+CMD inst=fake cmd=cmd arg=5 flags=3 res_len=1024
+ff2 pts=2 ret=0
+  out frame0 pts=2 duration=0
+  out n=1
+  priv nb=2
+  iv0 start=0 end=5000000 index=0 enabled=1 nb=1
+  iv1 start=5000000 end=10000000 index=1 enabled=0 nb=1
+CMD inst=fake cmd=cmd arg=7 flags=3 res_len=1024
+ff3 pts=3 ret=0
+  out frame0 pts=3 duration=0
+  out n=1
+  priv nb=2
+  iv0 start=0 end=5000000 index=0 enabled=1 nb=1
+  iv1 start=5000000 end=10000000 index=1 enabled=0 nb=1
+CMD inst=fake cmd=cmd arg=9 flags=3 res_len=1024
+ff4 pts=4 ret=0
+  out frame0 pts=4 duration=0
+  out n=1
+  priv nb=2
+  iv0 start=0 end=5000000 index=0 enabled=1 nb=1
+  iv1 start=5000000 end=10000000 index=1 enabled=0 nb=1
+CMD inst=fake cmd=cmd2 arg=256 flags=3 res_len=1024
+ff5 pts=5 ret=0
+  out frame0 pts=5 duration=0
+  out n=1
+  priv nb=2
+  iv0 start=0 end=5000000 index=0 enabled=0 nb=1
+  iv1 start=5000000 end=10000000 index=1 enabled=1 nb=1
+CMD inst=fake cmd=cmd2 arg=256 flags=3 res_len=1024
+ff6 pts=6 ret=0
+  out frame0 pts=6 duration=0
+  out n=1
+  priv nb=2
+  iv0 start=0 end=5000000 index=0 enabled=0 nb=1
+  iv1 start=5000000 end=10000000 index=1 enabled=1 nb=1
+CMD inst=fake cmd=cmd2 arg=256 flags=3 res_len=1024
+ff7 pts=7 ret=0
+  out frame0 pts=7 duration=0
+  out n=1
+  priv nb=2
+  iv0 start=0 end=5000000 index=0 enabled=0 nb=1
+  iv1 start=5000000 end=10000000 index=1 enabled=1 nb=1
+CMD inst=fake cmd=cmd2 arg=256 flags=3 res_len=1024
+ff8 pts=8 ret=0
+  out frame0 pts=8 duration=0
+  out n=1
+  priv nb=2
+  iv0 start=0 end=5000000 index=0 enabled=0 nb=1
+  iv1 start=5000000 end=10000000 index=1 enabled=1 nb=1
+CMD inst=fake cmd=cmd2 arg=256 flags=3 res_len=1024
+ff9 pts=9 ret=0
+  out frame0 pts=9 duration=0
+  out n=1
+  priv nb=2
+  iv0 start=0 end=5000000 index=0 enabled=0 nb=1
+  iv1 start=5000000 end=10000000 index=1 enabled=1 nb=1
+== ff V5 audio=0 commands="0-4 fake cmd arg;6-10 fake cmd2 arg2" n=10 tb=1/1
+CMD inst=fake cmd=cmd arg=arg flags=3 res_len=1024
+ff0 pts=0 ret=0
+  out frame0 pts=0 duration=0
+  out n=1
+  priv nb=2
+  iv0 start=0 end=4000000 index=0 enabled=1 nb=1
+  iv1 start=6000000 end=10000000 index=1 enabled=0 nb=1
+ff1 pts=1 ret=0
+  out frame0 pts=1 duration=0
+  out n=1
+  priv nb=2
+  iv0 start=0 end=4000000 index=0 enabled=1 nb=1
+  iv1 start=6000000 end=10000000 index=1 enabled=0 nb=1
+ff2 pts=2 ret=0
+  out frame0 pts=2 duration=0
+  out n=1
+  priv nb=2
+  iv0 start=0 end=4000000 index=0 enabled=1 nb=1
+  iv1 start=6000000 end=10000000 index=1 enabled=0 nb=1
+ff3 pts=3 ret=0
+  out frame0 pts=3 duration=0
+  out n=1
+  priv nb=2
+  iv0 start=0 end=4000000 index=0 enabled=1 nb=1
+  iv1 start=6000000 end=10000000 index=1 enabled=0 nb=1
+ff4 pts=4 ret=0
+  out frame0 pts=4 duration=0
+  out n=1
+  priv nb=2
+  iv0 start=0 end=4000000 index=0 enabled=0 nb=1
+  iv1 start=6000000 end=10000000 index=1 enabled=0 nb=1
+ff5 pts=5 ret=0
+  out frame0 pts=5 duration=0
+  out n=1
+  priv nb=2
+  iv0 start=0 end=4000000 index=0 enabled=0 nb=1
+  iv1 start=6000000 end=10000000 index=1 enabled=0 nb=1
+CMD inst=fake cmd=cmd2 arg=arg2 flags=3 res_len=1024
+ff6 pts=6 ret=0
+  out frame0 pts=6 duration=0
+  out n=1
+  priv nb=2
+  iv0 start=0 end=4000000 index=0 enabled=0 nb=1
+  iv1 start=6000000 end=10000000 index=1 enabled=1 nb=1
+ff7 pts=7 ret=0
+  out frame0 pts=7 duration=0
+  out n=1
+  priv nb=2
+  iv0 start=0 end=4000000 index=0 enabled=0 nb=1
+  iv1 start=6000000 end=10000000 index=1 enabled=1 nb=1
+ff8 pts=8 ret=0
+  out frame0 pts=8 duration=0
+  out n=1
+  priv nb=2
+  iv0 start=0 end=4000000 index=0 enabled=0 nb=1
+  iv1 start=6000000 end=10000000 index=1 enabled=1 nb=1
+ff9 pts=9 ret=0
+  out frame0 pts=9 duration=0
+  out n=1
+  priv nb=2
+  iv0 start=0 end=4000000 index=0 enabled=0 nb=1
+  iv1 start=6000000 end=10000000 index=1 enabled=1 nb=1
+== ff V6 audio=0 commands="0-10 fake cmd arg" n=5 tb=1/1
+CMD inst=fake cmd=cmd arg=arg flags=3 res_len=1024
+ff0 pts=0 ret=0
+  out frame0 pts=0 duration=0
+  out n=1
+  priv nb=1
+  iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+ff1 pts=-9223372036854775808 ret=0
+  out frame0 pts=-9223372036854775808 duration=0
+  out n=1
+  priv nb=1
+  iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+ff2 pts=2 ret=0
+  out frame0 pts=2 duration=0
+  out n=1
+  priv nb=1
+  iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+ff3 pts=3 ret=0
+  out frame0 pts=3 duration=0
+  out n=1
+  priv nb=1
+  iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+ff4 pts=4 ret=0
+  out frame0 pts=4 duration=0
+  out n=1
+  priv nb=1
+  iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+== ff V7 audio=0 commands="0-10 fake cmd arg" n=6 tb=1/1
+CMD inst=fake cmd=cmd arg=arg flags=3 res_len=1024
+ff0 pts=0 ret=0
+  out frame0 pts=0 duration=0
+  out n=1
+  priv nb=1
+  iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+ff1 pts=5 ret=0
+  out frame0 pts=5 duration=0
+  out n=1
+  priv nb=1
+  iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+ff2 pts=10 ret=0
+  out frame0 pts=10 duration=0
+  out n=1
+  priv nb=1
+  iv0 start=0 end=10000000 index=0 enabled=0 nb=1
+ff3 pts=15 ret=0
+  out frame0 pts=15 duration=0
+  out n=1
+  priv nb=1
+  iv0 start=0 end=10000000 index=0 enabled=0 nb=1
+ff4 pts=20 ret=0
+  out frame0 pts=20 duration=0
+  out n=1
+  priv nb=1
+  iv0 start=0 end=10000000 index=0 enabled=0 nb=1
+ff5 pts=25 ret=0
+  out frame0 pts=25 duration=0
+  out n=1
+  priv nb=1
+  iv0 start=0 end=10000000 index=0 enabled=0 nb=1
+== ff V8 audio=0 commands="0-10 fake cmd arg" n=5 tb=1/1
+ff0 pts=-5 ret=0
+  out frame0 pts=-5 duration=0
+  out n=1
+  priv nb=1
+  iv0 start=0 end=10000000 index=0 enabled=0 nb=1
+CMD inst=fake cmd=cmd arg=arg flags=3 res_len=1024
+ff1 pts=0 ret=0
+  out frame0 pts=0 duration=0
+  out n=1
+  priv nb=1
+  iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+ff2 pts=5 ret=0
+  out frame0 pts=5 duration=0
+  out n=1
+  priv nb=1
+  iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+ff3 pts=10 ret=0
+  out frame0 pts=10 duration=0
+  out n=1
+  priv nb=1
+  iv0 start=0 end=10000000 index=0 enabled=0 nb=1
+ff4 pts=15 ret=0
+  out frame0 pts=15 duration=0
+  out n=1
+  priv nb=1
+  iv0 start=0 end=10000000 index=0 enabled=0 nb=1
+== ff V9 audio=0 commands="0-10 [expr] fake cmd badexpr" n=3 tb=1/1
+ff0 pts=0 ret=-22
+  out n=0
+  priv nb=1
+  iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+ff1 pts=1 ret=-22
+  out n=0
+  priv nb=1
+  iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+ff2 pts=2 ret=-22
+  out n=0
+  priv nb=1
+  iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+== ff V10 audio=0 commands="0-10 fake cmd N;0-10 fake2 cmd2 T" n=4 tb=1/1
+CMD inst=fake cmd=cmd arg=N flags=3 res_len=1024
+ff0 pts=0 ret=0
+  out frame0 pts=0 duration=0
+  out n=1
+  priv nb=2
+  iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+  iv1 start=0 end=10000000 index=1 enabled=1 nb=1
+ff1 pts=1 ret=0
+  out frame0 pts=1 duration=0
+  out n=1
+  priv nb=2
+  iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+  iv1 start=0 end=10000000 index=1 enabled=1 nb=1
+ff2 pts=2 ret=0
+  out frame0 pts=2 duration=0
+  out n=1
+  priv nb=2
+  iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+  iv1 start=0 end=10000000 index=1 enabled=1 nb=1
+ff3 pts=3 ret=0
+  out frame0 pts=3 duration=0
+  out n=1
+  priv nb=2
+  iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+  iv1 start=0 end=10000000 index=1 enabled=1 nb=1
+== ff V11 audio=0 commands="0-10 [expr] fake cmd TI;0-5 [expr] fake2 cmd2 TS" n=6 tb=1/25
+CMD inst=fake cmd=cmd arg=0 flags=3 res_len=1024
+ff0 pts=0 ret=0
+  out frame0 pts=0 duration=0
+  out n=1
+  priv nb=2
+  iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+  iv1 start=0 end=5000000 index=1 enabled=1 nb=1
+CMD inst=fake cmd=cmd arg=0.004 flags=3 res_len=1024
+ff1 pts=1 ret=0
+  out frame0 pts=1 duration=0
+  out n=1
+  priv nb=2
+  iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+  iv1 start=0 end=5000000 index=1 enabled=1 nb=1
+CMD inst=fake cmd=cmd arg=0.008 flags=3 res_len=1024
+ff2 pts=2 ret=0
+  out frame0 pts=2 duration=0
+  out n=1
+  priv nb=2
+  iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+  iv1 start=0 end=5000000 index=1 enabled=1 nb=1
+CMD inst=fake cmd=cmd arg=0.012 flags=3 res_len=1024
+ff3 pts=3 ret=0
+  out frame0 pts=3 duration=0
+  out n=1
+  priv nb=2
+  iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+  iv1 start=0 end=5000000 index=1 enabled=1 nb=1
+CMD inst=fake cmd=cmd arg=0.016 flags=3 res_len=1024
+ff4 pts=4 ret=0
+  out frame0 pts=4 duration=0
+  out n=1
+  priv nb=2
+  iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+  iv1 start=0 end=5000000 index=1 enabled=1 nb=1
+CMD inst=fake cmd=cmd arg=0.02 flags=3 res_len=1024
+ff5 pts=5 ret=0
+  out frame0 pts=5 duration=0
+  out n=1
+  priv nb=2
+  iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+  iv1 start=0 end=5000000 index=1 enabled=1 nb=1
+== ff A1 audio=1 commands="0-5 fake cmd arg;5-10 fake cmd2 arg2" n=10 tb=1/44100
+CMD inst=fake cmd=cmd arg=arg flags=3 res_len=1024
+ff0 pts=0 ret=0
+  out frame0 pts=0 duration=100
+  out n=1
+  priv nb=2
+  iv0 start=0 end=5000000 index=0 enabled=1 nb=1
+  iv1 start=5000000 end=10000000 index=1 enabled=0 nb=1
+ff1 pts=1 ret=0
+  out frame0 pts=1 duration=100
+  out n=1
+  priv nb=2
+  iv0 start=0 end=5000000 index=0 enabled=1 nb=1
+  iv1 start=5000000 end=10000000 index=1 enabled=0 nb=1
+ff2 pts=2 ret=0
+  out frame0 pts=2 duration=100
+  out n=1
+  priv nb=2
+  iv0 start=0 end=5000000 index=0 enabled=1 nb=1
+  iv1 start=5000000 end=10000000 index=1 enabled=0 nb=1
+ff3 pts=3 ret=0
+  out frame0 pts=3 duration=100
+  out n=1
+  priv nb=2
+  iv0 start=0 end=5000000 index=0 enabled=1 nb=1
+  iv1 start=5000000 end=10000000 index=1 enabled=0 nb=1
+ff4 pts=4 ret=0
+  out frame0 pts=4 duration=100
+  out n=1
+  priv nb=2
+  iv0 start=0 end=5000000 index=0 enabled=1 nb=1
+  iv1 start=5000000 end=10000000 index=1 enabled=0 nb=1
+ff5 pts=5 ret=0
+  out frame0 pts=5 duration=100
+  out n=1
+  priv nb=2
+  iv0 start=0 end=5000000 index=0 enabled=1 nb=1
+  iv1 start=5000000 end=10000000 index=1 enabled=0 nb=1
+ff6 pts=6 ret=0
+  out frame0 pts=6 duration=100
+  out n=1
+  priv nb=2
+  iv0 start=0 end=5000000 index=0 enabled=1 nb=1
+  iv1 start=5000000 end=10000000 index=1 enabled=0 nb=1
+ff7 pts=7 ret=0
+  out frame0 pts=7 duration=100
+  out n=1
+  priv nb=2
+  iv0 start=0 end=5000000 index=0 enabled=1 nb=1
+  iv1 start=5000000 end=10000000 index=1 enabled=0 nb=1
+ff8 pts=8 ret=0
+  out frame0 pts=8 duration=100
+  out n=1
+  priv nb=2
+  iv0 start=0 end=5000000 index=0 enabled=1 nb=1
+  iv1 start=5000000 end=10000000 index=1 enabled=0 nb=1
+ff9 pts=9 ret=0
+  out frame0 pts=9 duration=100
+  out n=1
+  priv nb=2
+  iv0 start=0 end=5000000 index=0 enabled=1 nb=1
+  iv1 start=5000000 end=10000000 index=1 enabled=0 nb=1
+== ff A2 audio=1 commands="0-10 [expr] fake cmd N+PTS" n=5 tb=1/44100
+CMD inst=fake cmd=cmd arg=1 flags=3 res_len=1024
+ff0 pts=0 ret=0
+  out frame0 pts=0 duration=100
+  out n=1
+  priv nb=1
+  iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+CMD inst=fake cmd=cmd arg=3 flags=3 res_len=1024
+ff1 pts=1 ret=0
+  out frame0 pts=1 duration=100
+  out n=1
+  priv nb=1
+  iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+CMD inst=fake cmd=cmd arg=5 flags=3 res_len=1024
+ff2 pts=2 ret=0
+  out frame0 pts=2 duration=100
+  out n=1
+  priv nb=1
+  iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+CMD inst=fake cmd=cmd arg=7 flags=3 res_len=1024
+ff3 pts=3 ret=0
+  out frame0 pts=3 duration=100
+  out n=1
+  priv nb=1
+  iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+CMD inst=fake cmd=cmd arg=9 flags=3 res_len=1024
+ff4 pts=4 ret=0
+  out frame0 pts=4 duration=100
+  out n=1
+  priv nb=1
+  iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+== ff V12 audio=0 commands="0-5 tgt cmd;5-10" n=6 tb=1/1
+ff0 pts=0 ret=0
+  out frame0 pts=0 duration=0
+  out n=1
+  priv nb=2
+  iv0 start=0 end=5000000 index=0 enabled=1 nb=1
+  iv1 start=5000000 end=10000000 index=1 enabled=0 nb=0
+ff1 pts=1 ret=0
+  out frame0 pts=1 duration=0
+  out n=1
+  priv nb=2
+  iv0 start=0 end=5000000 index=0 enabled=1 nb=1
+  iv1 start=5000000 end=10000000 index=1 enabled=0 nb=0
+ff2 pts=2 ret=0
+  out frame0 pts=2 duration=0
+  out n=1
+  priv nb=2
+  iv0 start=0 end=5000000 index=0 enabled=1 nb=1
+  iv1 start=5000000 end=10000000 index=1 enabled=0 nb=0
+ff3 pts=3 ret=0
+  out frame0 pts=3 duration=0
+  out n=1
+  priv nb=2
+  iv0 start=0 end=5000000 index=0 enabled=1 nb=1
+  iv1 start=5000000 end=10000000 index=1 enabled=0 nb=0
+ff4 pts=4 ret=0
+  out frame0 pts=4 duration=0
+  out n=1
+  priv nb=2
+  iv0 start=0 end=5000000 index=0 enabled=1 nb=1
+  iv1 start=5000000 end=10000000 index=1 enabled=0 nb=0
+ff5 pts=5 ret=0
+  out frame0 pts=5 duration=0
+  out n=1
+  priv nb=2
+  iv0 start=0 end=5000000 index=0 enabled=0 nb=1
+  iv1 start=5000000 end=10000000 index=1 enabled=1 nb=0
+== ff V13 audio=0 commands="0-10 fake cmd a;0-10 fake cmd b" n=3 tb=1/1
+CMD inst=fake cmd=cmd arg=a flags=3 res_len=1024
+CMD inst=fake cmd=cmd arg=b flags=3 res_len=1024
+ff0 pts=0 ret=0
+  out frame0 pts=0 duration=0
+  out n=1
+  priv nb=2
+  iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+  iv1 start=0 end=10000000 index=1 enabled=1 nb=1
+ff1 pts=1 ret=0
+  out frame0 pts=1 duration=0
+  out n=1
+  priv nb=2
+  iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+  iv1 start=0 end=10000000 index=1 enabled=1 nb=1
+ff2 pts=2 ret=0
+  out frame0 pts=2 duration=0
+  out n=1
+  priv nb=2
+  iv0 start=0 end=10000000 index=0 enabled=1 nb=1
+  iv1 start=0 end=10000000 index=1 enabled=1 nb=1
+## done

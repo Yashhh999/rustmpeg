@@ -1,0 +1,5 @@
+# The f_sendcmd oracle transcripts embed raw CR bytes (e.g. the CRLF
+# skip_comments case); keep them byte-exact instead of git's CRLF->LF
+# text normalization.
+oracle_filter_f_sendcmd_unit.txt binary
+oracle_filter_f_sendcmd_graph.txt binary
