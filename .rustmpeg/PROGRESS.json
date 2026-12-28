@@ -23604,9 +23604,9 @@
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
    "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": " swarm-wave2 (codespace Ling): ported + oracle tests green; committed+pushed."
   },
   {
    "c_file": "libavformat/imx.c",
