@@ -1,0 +1,28 @@
+#software: Lavf63.16.100
+#tb 0: 1/25
+#media_type 0: video
+#codec_id 0: rawvideo
+#dimensions 0: 16x8
+#sar 0: 1/1
+0,          0,          0,        1,        4, 0x0014000a, S=1, Palette,        4, 0x0014000a
+0,          1,          1,        1,        4, 0x0014000a, S=1, Replay Gain,        8, 0x0294009c
+0,          2,          2,        1,        4, 0x0014000a, S=1, Display Matrix,       36, 0x00000000
+0,          3,          3,        1,        4, 0x0014000a, S=1, Stereo 3D,        4, 0x00010001
+0,          4,          4,        1,        4, 0x0014000a, S=1, Audio Service Type,        1, 0x00020002
+0,          5,          5,        1,        4, 0x0014000a, S=1, Fallback track,        4, 0x09f603fc
+0,          6,          6,        1,        4, 0x0014000a, S=1, CPB properties,       24, 0x00180001
+0,          7,          7,        1,        4, 0x0014000a, S=1, Mastering display metadata,       24, 0x00300002
+0,          8,          8,        1,        4, 0x0014000a, S=1, Spherical Mapping,       20, 0x003c0003
+0,          9,          9,        1,        4, 0x0014000a, S=1, Content light level metadata,        8, 0x00200004
+0,         10,         10,        1,        4, 0x0014000a, S=1, SMPTE ST 12-1:2014 timecode,        8, 0x00280005
+0,         11,         11,        1,        4, 0x0014000a, S=1, HDR10+ Dynamic Metadata (SMPTE 2094-40),      100, 0x02580006
+0,         12,         12,        1,        4, 0x0014000a, S=1, Producer Reference Time,       16, 0x00700007
+0,         13,         13,        1,        4, 0x0014000a, S=1, IAMF Mix Gain Parameter Data,       10, 0x00000000
+0,         14,         14,        1,        4, 0x0014000a, S=1, IAMF Demixing Info Parameter Data,        0, 0x00000000
+0,         15,         15,        1,        4, 0x0014000a, S=1, IAMF Recon Gain Info Parameter Data,        5, 0x00000000
+0,         16,         16,        1,        4, 0x0014000a, S=1, (null),        3, 0x001b0009
+0,         17,         17,        1,        4, 0x0014000a, S=1, Palette,        0, 0x00000000
+0,         18,         18,        1,        4, 0x0014000a, S=1, New Extradata,        8, 0x0294009c
+0,         19,         19,        1,        4, 0x0014000a, S=1, Skip Samples,       36, 0x00000000
+0,        100,        100,        1,        4, 0x0014000a, S=3, Palette,        4, 0x0014000a, Replay Gain,        8, 0x0294009c, IAMF Mix Gain Parameter Data,        2, 0x00000000
+0,        101,        101,        1,        4, 0x0014000a, F=0x0

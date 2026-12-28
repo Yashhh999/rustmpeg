@@ -1,0 +1,22 @@
+#software: Lavf63.16.100
+#tb 0: 1/25
+#media_type 0: video
+#codec_id 0: rawvideo
+#dimensions 0: 16x8
+#sar 0: 1/1
+#tb 1: 1/25
+#media_type 1: video
+#codec_id 1: rawvideo
+#dimensions 1: 16x8
+#sar 1: 1/1
+#tb 2: 1/25
+#media_type 2: video
+#codec_id 2: rawvideo
+#dimensions 2: 16x8
+#sar 2: 1/1
+0,          0,          0,        1,        2, 0x014f00dc
+1,          1,          1,        1,        2, 0x014f00dc
+2,          2,          2,        1,        2, 0x014f00dc
+100,          3,          3,        1,        2, 0x014f00dc
+-1,          4,          4,        1,        2, 0x014f00dc
+2147483647,          5,          5,        1,        2, 0x014f00dc

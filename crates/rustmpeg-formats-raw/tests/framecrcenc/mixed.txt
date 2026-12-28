@@ -1,0 +1,31 @@
+#extradata 0:        4, 0x0014000a
+#software: Lavf63.16.100
+#tb 0: 1/25
+#media_type 0: video
+#codec_id 0: rawvideo
+#dimensions 0: 16x8
+#sar 0: 1/1
+#tb 1: 1/44100
+#media_type 1: audio
+#codec_id 1: pcm_s16le
+#sample_rate 1: 44100
+#channel_layout_name 1: stereo
+#tb 2: 1/1000
+#media_type 2: data
+#codec_id 2: none
+#tb 3: 1/1000
+#media_type 3: subtitle
+#codec_id 3: none
+#tb 4: 1/1000
+#media_type 4: attachment
+#codec_id 4: none
+#tb 5: 1/1000
+#media_type 5: (null)
+#codec_id 5: none
+0,          0,          0,        1,        6, 0x0863023b, S=1, Palette,        4, 0x0014000a
+1,          0,          0,        1,        5, 0x061a01e1
+2,          0,          0,        1,        5, 0x05c601ca, F=0x0
+3,          0,          0,        1,        4, 0x041f017a
+4,          0,          0,        1,        4, 0x03f80179, F=0x0
+5,          0,          0,        1,        4, 0x0424017e, F=0x0
+0,          1,          1,        1,        6, 0x0864023c, F=0x0

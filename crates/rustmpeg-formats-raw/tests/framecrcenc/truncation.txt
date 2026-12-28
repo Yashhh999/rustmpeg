@@ -1,0 +1,10 @@
+#software: Lavf63.16.100
+#tb 0: 1/25
+#media_type 0: video
+#codec_id 0: rawvideo
+#dimensions 0: 16x8
+#sar 0: 1/1
+0,          0,          0,        1,        1, 0x00780078, S=10, IAMF Demixing Info Parameter Data,        0, 0x00000000, IAMF Demixing Info Parameter Data,        0, 0x00000000, IAMF Demixing Info Parameter Data,        0, 0x00000000, IAMF Demixing Info 0,          1,          1,        1,        1, 0x00780078, S=4, HDR10+ Dynamic Metadata (SMPTE 2094-40),        0, 0x00000000, HDR10+ Dynamic Metadata (SMPTE 2094-40),        0, 0x00000000, HDR10+ Dynamic Metadata (SMPTE 2094-40),        0, 0x00000000, HD0,          2,          2,        1,        1, 0x00780078, S=3, HDR10+ Dynamic Metadata (SMPTE 2094-40),        0, 0x00000000, HDR10+ Dynamic Metadata (SMPTE 2094-40),        0, 0x00000000, HDR10+ Dynamic Metadata (SMPTE 2094-40),        0, 0x00000000
+0,          3,          3,        1,        1, 0x00780078, F=0x2, S=1, HDR10+ Dynamic Metadata (SMPTE 2094-40),        0, 0x00000000
+0,          4,          4,        1,        1, 0x00780078, S=5, (null),        0, 0x00000000, (null),        0, 0x00000000, (null),        0, 0x00000000, (null),        0, 0x00000000, (null),        0, 0x00000000
+0,          5,          5,        1,        1, 0x00780078, S=9, (null),        0, 0x00000000, (null),        0, 0x00000000, (null),        0, 0x00000000, (null),        0, 0x00000000, (null),        0, 0x00000000, (null),        0, 0x00000000, (null),    

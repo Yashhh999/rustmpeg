@@ -1,0 +1,26 @@
+#extradata 0:        1, 0x00420042
+#extradata 1:      100, 0x8b181356
+#extradata 2:        4, 0x07ea0338
+#software: Lavf63.16.100
+#tb 0: 1/25
+#media_type 0: video
+#codec_id 0: rawvideo
+#dimensions 0: 16x8
+#sar 0: 0/1
+#tb 1: 1/8000
+#media_type 1: audio
+#codec_id 1: pcm_s16le
+#sample_rate 1: 8000
+#channel_layout_name 1: mono
+#tb 2: 1/1000
+#media_type 2: data
+#codec_id 2: none
+#tb 3: 1/30
+#media_type 3: video
+#codec_id 3: rawvideo
+#dimensions 3: 32x16
+#sar 3: 1/1
+0,          0,          0,        1,        2, 0x011c00a6
+1,          0,          0,        1,        2, 0x00f20091
+2,          0,          0,        1,        2, 0x00f80094
+3,          0,          0,        1,        2, 0x011d00a7

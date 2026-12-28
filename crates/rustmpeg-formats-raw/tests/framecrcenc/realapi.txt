@@ -1,0 +1,8 @@
+#extradata 0:        3, 0x024a0126
+#software: Lavf63.16.100
+#tb 0: 1/25
+#media_type 0: video
+#codec_id 0: rawvideo
+#dimensions 0: 16x8
+#sar 0: 1/1
+0,          0,          0,        1,        4, 0x0014000a, S=3, Palette,        4, 0x0014000a, IAMF Mix Gain Parameter Data,       10, 0x00000000, (null),        3, 0x0036001b

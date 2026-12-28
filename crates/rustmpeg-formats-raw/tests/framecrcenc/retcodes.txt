@@ -1,0 +1,14 @@
+empty 0 0 0 0
+video 0 0 0 669
+audio 0 0 0 847
+extradata 0 0 0 697
+sidedata 0 0 0 2479
+truncation 0 0 0 1475
+bitexact 0 0 0 145
+software 0 0 0 170
+mixed 0 0 0 949
+streamidx 0 0 0 646
+flags 0 0 0 601
+realapi 0 0 0 323
+audio_api 0 0 0 709
+large 0 0 0 173

@@ -1,0 +1,25 @@
+#software: Lavf63.16.100
+#tb 0: 1/44100
+#media_type 0: audio
+#codec_id 0: pcm_s16le
+#sample_rate 0: 44100
+#channel_layout_name 0: stereo
+#tb 1: 1/48000
+#media_type 1: audio
+#codec_id 1: pcm_s16be
+#sample_rate 1: 48000
+#channel_layout_name 1: 2 channels
+#tb 2: 1/48000
+#media_type 2: audio
+#codec_id 2: pcm_s16le
+#sample_rate 2: 48000
+#channel_layout_name 2: 5.1
+#tb 3: 1/48000
+#media_type 3: audio
+#codec_id 3: pcm_s16le
+#sample_rate 3: 48000
+#channel_layout_name 3: 5.1(side)
+0,          0,          0,        1,        4, 0x03d4018a
+1,          0,          0,        2,        8, 0x0df80324
+2,          0,          0,        1,       12, 0x1eac04ce
+3,          7,          7,        1,       10, 0x0b22020d
