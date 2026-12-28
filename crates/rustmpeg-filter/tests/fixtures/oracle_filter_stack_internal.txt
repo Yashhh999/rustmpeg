@@ -1,0 +1,703 @@
+opts hstack_vaapi n=3
+opt[0] name=inputs help=Set number of inputs type=INT def=2 min=2 max=65535 flags=0x10010 unit=-
+opt[1] name=shortest help=Force termination when the shortest input terminates type=BOOL def=0 min=0 max=1 flags=0x10010 unit=-
+opt[2] name=height help=Set output height (0 to use the height of input 0) type=INT def=0 min=0 max=65535 flags=0x10010 unit=-
+opts vstack_vaapi n=3
+opt[0] name=inputs help=Set number of inputs type=INT def=2 min=2 max=65535 flags=0x10010 unit=-
+opt[1] name=shortest help=Force termination when the shortest input terminates type=BOOL def=0 min=0 max=1 flags=0x10010 unit=-
+opt[2] name=width help=Set output width (0 to use the width of input 0) type=INT def=0 min=0 max=65535 flags=0x10010 unit=-
+opts xstack_vaapi n=6
+opt[0] name=inputs help=Set number of inputs type=INT def=2 min=2 max=65535 flags=0x10010 unit=-
+opt[1] name=shortest help=Force termination when the shortest input terminates type=BOOL def=0 min=0 max=1 flags=0x10010 unit=-
+opt[2] name=layout help=Set custom layout type=STRING def=(null) min=0 max=0 flags=0x10010 unit=-
+opt[3] name=grid help=set fixed size grid layout type=IMAGE_SIZE def=(null) min=0 max=0 flags=0x10010 unit=-
+opt[4] name=grid_tile_size help=set tile size in grid layout type=IMAGE_SIZE def=(null) min=0 max=0 flags=0x10010 unit=-
+opt[5] name=fill help=Set the color for unused pixels type=STRING def=none min=0 max=0 flags=0x10010 unit=-
+== h_basic ==
+init ret=0 mode=0 nb_inputs=2 fillcolor_enable=0 fillcolor=0,0,0,0
+pads nb=2 pad0=input0 pad1=input1
+regions_null=0 grid=0,0
+LOG 40 Selected 1/25 time base
+LOG 40 Sync level 1
+config ret=0
+region0=0,0,640,480
+region1=640,0,320,480
+out w=960 h=480 fr=25/1 sar=1/1 tb=1/25
+fs nb_in=2 tb=1/25 sync_level=1 eof=0 frame_ready=0 opaque=1 on_event=1
+fsin0 before=0 after=2 sync=1 tb=1/25 state=0 have_next=0
+fsin1 before=0 after=2 sync=1 tb=1/25 state=0 have_next=0
+activate ret=0 eof=1 out_status=-541478725
+uninit regions_null=1 fsin_null=1 fs_nb_in=2
+== h_tile ==
+init ret=0 mode=0 nb_inputs=2 fillcolor_enable=0 fillcolor=0,0,0,0
+pads nb=2 pad0=input0 pad1=input1
+regions_null=0 grid=0,0
+LOG 40 Selected 1/25 time base
+LOG 40 Sync level 1
+config ret=0
+region0=0,0,320,240
+region1=320,0,160,240
+out w=480 h=240 fr=25/1 sar=1/1 tb=1/25
+fs nb_in=2 tb=1/25 sync_level=1 eof=0 frame_ready=0 opaque=1 on_event=1
+fsin0 before=0 after=2 sync=1 tb=1/25 state=0 have_next=0
+fsin1 before=0 after=2 sync=1 tb=1/25 state=0 have_next=0
+activate ret=0 eof=1 out_status=-541478725
+uninit regions_null=1 fsin_null=1 fs_nb_in=2
+== h_odd ==
+init ret=0 mode=0 nb_inputs=2 fillcolor_enable=0 fillcolor=0,0,0,0
+pads nb=2 pad0=input0 pad1=input1
+regions_null=0 grid=0,0
+LOG 40 Selected 1/25 time base
+LOG 40 Sync level 1
+config ret=0
+region0=0,0,150,100
+region1=150,0,140,100
+out w=290 h=100 fr=25/1 sar=1/1 tb=1/25
+fs nb_in=2 tb=1/25 sync_level=1 eof=0 frame_ready=0 opaque=1 on_event=1
+fsin0 before=0 after=2 sync=1 tb=1/25 state=0 have_next=0
+fsin1 before=0 after=2 sync=1 tb=1/25 state=0 have_next=0
+activate ret=0 eof=1 out_status=-541478725
+uninit regions_null=1 fsin_null=1 fs_nb_in=2
+== h_three ==
+init ret=0 mode=0 nb_inputs=3 fillcolor_enable=0 fillcolor=0,0,0,0
+pads nb=3 pad0=input0 pad1=input1 pad2=input2
+regions_null=0 grid=0,0
+LOG 40 Selected 1/25 time base
+LOG 40 Sync level 1
+config ret=0
+region0=0,0,50,50
+region1=50,0,100,50
+region2=150,0,150,50
+out w=300 h=50 fr=25/1 sar=1/1 tb=1/25
+fs nb_in=3 tb=1/25 sync_level=1 eof=0 frame_ready=0 opaque=1 on_event=1
+fsin0 before=0 after=2 sync=1 tb=1/25 state=0 have_next=0
+fsin1 before=0 after=2 sync=1 tb=1/25 state=0 have_next=0
+fsin2 before=0 after=2 sync=1 tb=1/25 state=0 have_next=0
+activate ret=0 eof=1 out_status=-541478725
+uninit regions_null=1 fsin_null=1 fs_nb_in=3
+== h_vfr ==
+init ret=0 mode=0 nb_inputs=2 fillcolor_enable=0 fillcolor=0,0,0,0
+pads nb=2 pad0=input0 pad1=input1
+regions_null=0 grid=0,0
+LOG 40 Video inputs have different frame rates, output will be VFR
+LOG 40 Selected 1/25 time base
+LOG 40 Sync level 1
+config ret=0
+region0=0,0,640,480
+region1=640,0,320,480
+out w=960 h=480 fr=1/0 sar=1/1 tb=1/25
+fs nb_in=2 tb=1/25 sync_level=1 eof=0 frame_ready=0 opaque=1 on_event=1
+fsin0 before=0 after=2 sync=1 tb=1/25 state=0 have_next=0
+fsin1 before=0 after=2 sync=1 tb=1/25 state=0 have_next=0
+activate ret=0 eof=1 out_status=-541478725
+uninit regions_null=1 fsin_null=1 fs_nb_in=2
+== h_shortest ==
+init ret=0 mode=0 nb_inputs=2 fillcolor_enable=0 fillcolor=0,0,0,0
+pads nb=2 pad0=input0 pad1=input1
+regions_null=0 grid=0,0
+LOG 40 Selected 1/25 time base
+LOG 40 Sync level 1
+config ret=0
+region0=0,0,640,480
+region1=640,0,320,480
+out w=960 h=480 fr=25/1 sar=1/1 tb=1/25
+fs nb_in=2 tb=1/25 sync_level=1 eof=0 frame_ready=0 opaque=1 on_event=1
+fsin0 before=0 after=0 sync=1 tb=1/25 state=0 have_next=0
+fsin1 before=0 after=0 sync=1 tb=1/25 state=0 have_next=0
+activate ret=0 eof=1 out_status=-541478725
+uninit regions_null=1 fsin_null=1 fs_nb_in=2
+== h_mixed_tb ==
+init ret=0 mode=0 nb_inputs=2 fillcolor_enable=0 fillcolor=0,0,0,0
+pads nb=2 pad0=input0 pad1=input1
+regions_null=0 grid=0,0
+LOG 40 Selected 1/150 time base
+LOG 40 Sync level 1
+config ret=0
+region0=0,0,640,480
+region1=640,0,320,480
+out w=960 h=480 fr=25/1 sar=1/1 tb=1/150
+fs nb_in=2 tb=1/150 sync_level=1 eof=0 frame_ready=0 opaque=1 on_event=1
+fsin0 before=0 after=2 sync=1 tb=1/25 state=0 have_next=0
+fsin1 before=0 after=2 sync=1 tb=1/30 state=0 have_next=0
+activate ret=0 eof=1 out_status=-541478725
+uninit regions_null=1 fsin_null=1 fs_nb_in=2
+== h_tb_zero ==
+init ret=0 mode=0 nb_inputs=2 fillcolor_enable=0 fillcolor=0,0,0,0
+pads nb=2 pad0=input0 pad1=input1
+regions_null=0 grid=0,0
+LOG 16 Impossible to set time base
+config ret=-22
+uninit regions_null=1 fsin_null=1 fs_nb_in=2
+== h_sar ==
+init ret=0 mode=0 nb_inputs=2 fillcolor_enable=0 fillcolor=0,0,0,0
+pads nb=2 pad0=input0 pad1=input1
+regions_null=0 grid=0,0
+LOG 40 Selected 1/25 time base
+LOG 40 Sync level 1
+config ret=0
+region0=0,0,640,480
+region1=640,0,320,480
+out w=960 h=480 fr=25/1 sar=4/3 tb=1/25
+fs nb_in=2 tb=1/25 sync_level=1 eof=0 frame_ready=0 opaque=1 on_event=1
+fsin0 before=0 after=2 sync=1 tb=1/25 state=0 have_next=0
+fsin1 before=0 after=2 sync=1 tb=1/25 state=0 have_next=0
+activate ret=0 eof=1 out_status=-541478725
+uninit regions_null=1 fsin_null=1 fs_nb_in=2
+== v_basic ==
+init ret=0 mode=1 nb_inputs=2 fillcolor_enable=0 fillcolor=0,0,0,0
+pads nb=2 pad0=input0 pad1=input1
+regions_null=0 grid=0,0
+LOG 40 Selected 1/25 time base
+LOG 40 Sync level 1
+config ret=0
+region0=0,0,640,480
+region1=0,480,640,320
+out w=640 h=800 fr=25/1 sar=1/1 tb=1/25
+fs nb_in=2 tb=1/25 sync_level=1 eof=0 frame_ready=0 opaque=1 on_event=1
+fsin0 before=0 after=2 sync=1 tb=1/25 state=0 have_next=0
+fsin1 before=0 after=2 sync=1 tb=1/25 state=0 have_next=0
+activate ret=0 eof=1 out_status=-541478725
+uninit regions_null=1 fsin_null=1 fs_nb_in=2
+== v_tile ==
+init ret=0 mode=1 nb_inputs=2 fillcolor_enable=0 fillcolor=0,0,0,0
+pads nb=2 pad0=input0 pad1=input1
+regions_null=0 grid=0,0
+LOG 40 Selected 1/25 time base
+LOG 40 Sync level 1
+config ret=0
+region0=0,0,320,240
+region1=0,240,320,160
+out w=320 h=400 fr=25/1 sar=1/1 tb=1/25
+fs nb_in=2 tb=1/25 sync_level=1 eof=0 frame_ready=0 opaque=1 on_event=1
+fsin0 before=0 after=2 sync=1 tb=1/25 state=0 have_next=0
+fsin1 before=0 after=2 sync=1 tb=1/25 state=0 have_next=0
+activate ret=0 eof=1 out_status=-541478725
+uninit regions_null=1 fsin_null=1 fs_nb_in=2
+== v_odd ==
+init ret=0 mode=1 nb_inputs=2 fillcolor_enable=0 fillcolor=0,0,0,0
+pads nb=2 pad0=input0 pad1=input1
+regions_null=0 grid=0,0
+LOG 40 Selected 1/25 time base
+LOG 40 Sync level 1
+config ret=0
+region0=0,0,100,67
+region1=0,67,100,71
+out w=100 h=138 fr=25/1 sar=1/1 tb=1/25
+fs nb_in=2 tb=1/25 sync_level=1 eof=0 frame_ready=0 opaque=1 on_event=1
+fsin0 before=0 after=2 sync=1 tb=1/25 state=0 have_next=0
+fsin1 before=0 after=2 sync=1 tb=1/25 state=0 have_next=0
+activate ret=0 eof=1 out_status=-541478725
+uninit regions_null=1 fsin_null=1 fs_nb_in=2
+== v_vfr ==
+init ret=0 mode=1 nb_inputs=2 fillcolor_enable=0 fillcolor=0,0,0,0
+pads nb=2 pad0=input0 pad1=input1
+regions_null=0 grid=0,0
+LOG 40 Video inputs have different frame rates, output will be VFR
+LOG 40 Selected 1/25 time base
+LOG 40 Sync level 1
+config ret=0
+region0=0,0,640,480
+region1=0,480,640,320
+out w=640 h=800 fr=1/0 sar=1/1 tb=1/25
+fs nb_in=2 tb=1/25 sync_level=1 eof=0 frame_ready=0 opaque=1 on_event=1
+fsin0 before=0 after=2 sync=1 tb=1/25 state=0 have_next=0
+fsin1 before=0 after=2 sync=1 tb=1/25 state=0 have_next=0
+activate ret=0 eof=1 out_status=-541478725
+uninit regions_null=1 fsin_null=1 fs_nb_in=2
+== v_shortest ==
+init ret=0 mode=1 nb_inputs=2 fillcolor_enable=0 fillcolor=0,0,0,0
+pads nb=2 pad0=input0 pad1=input1
+regions_null=0 grid=0,0
+LOG 40 Selected 1/25 time base
+LOG 40 Sync level 1
+config ret=0
+region0=0,0,640,480
+region1=0,480,640,320
+out w=640 h=800 fr=25/1 sar=1/1 tb=1/25
+fs nb_in=2 tb=1/25 sync_level=1 eof=0 frame_ready=0 opaque=1 on_event=1
+fsin0 before=0 after=0 sync=1 tb=1/25 state=0 have_next=0
+fsin1 before=0 after=0 sync=1 tb=1/25 state=0 have_next=0
+activate ret=0 eof=1 out_status=-541478725
+uninit regions_null=1 fsin_null=1 fs_nb_in=2
+== x_grid ==
+init ret=0 mode=2 nb_inputs=4 fillcolor_enable=0 fillcolor=0,0,0,0
+pads nb=4 pad0=input0 pad1=input1 pad2=input2 pad3=input3
+regions_null=0 grid=2,2
+LOG 40 Selected 1/25 time base
+LOG 40 Sync level 1
+config ret=0
+region0=0,0,100,100
+region1=0,100,100,100
+region2=100,0,100,100
+region3=100,100,100,100
+out w=200 h=200 fr=25/1 sar=1/1 tb=1/25
+fs nb_in=4 tb=1/25 sync_level=1 eof=0 frame_ready=0 opaque=1 on_event=1
+fsin0 before=0 after=2 sync=1 tb=1/25 state=0 have_next=0
+fsin1 before=0 after=2 sync=1 tb=1/25 state=0 have_next=0
+fsin2 before=0 after=2 sync=1 tb=1/25 state=0 have_next=0
+fsin3 before=0 after=2 sync=1 tb=1/25 state=0 have_next=0
+activate ret=0 eof=1 out_status=-541478725
+uninit regions_null=1 fsin_null=1 fs_nb_in=4
+== x_grid_tile ==
+init ret=0 mode=2 nb_inputs=4 fillcolor_enable=0 fillcolor=0,0,0,0
+pads nb=4 pad0=input0 pad1=input1 pad2=input2 pad3=input3
+regions_null=0 grid=2,2
+LOG 40 Selected 1/25 time base
+LOG 40 Sync level 1
+config ret=0
+region0=0,0,320,240
+region1=0,240,320,240
+region2=320,0,320,240
+region3=320,240,320,240
+out w=640 h=480 fr=25/1 sar=1/1 tb=1/25
+fs nb_in=4 tb=1/25 sync_level=1 eof=0 frame_ready=0 opaque=1 on_event=1
+fsin0 before=0 after=2 sync=1 tb=1/25 state=0 have_next=0
+fsin1 before=0 after=2 sync=1 tb=1/25 state=0 have_next=0
+fsin2 before=0 after=2 sync=1 tb=1/25 state=0 have_next=0
+fsin3 before=0 after=2 sync=1 tb=1/25 state=0 have_next=0
+activate ret=0 eof=1 out_status=-541478725
+uninit regions_null=1 fsin_null=1 fs_nb_in=4
+== x_grid_1x2 ==
+init ret=0 mode=2 nb_inputs=2 fillcolor_enable=0 fillcolor=0,0,0,0
+pads nb=2 pad0=input0 pad1=input1
+regions_null=0 grid=2,1
+LOG 40 Selected 1/25 time base
+LOG 40 Sync level 1
+config ret=0
+region0=0,0,100,100
+region1=100,0,100,100
+out w=200 h=100 fr=25/1 sar=1/1 tb=1/25
+fs nb_in=2 tb=1/25 sync_level=1 eof=0 frame_ready=0 opaque=1 on_event=1
+fsin0 before=0 after=2 sync=1 tb=1/25 state=0 have_next=0
+fsin1 before=0 after=2 sync=1 tb=1/25 state=0 have_next=0
+activate ret=0 eof=1 out_status=-541478725
+uninit regions_null=1 fsin_null=1 fs_nb_in=2
+== x_grid_vfr ==
+init ret=0 mode=2 nb_inputs=2 fillcolor_enable=0 fillcolor=0,0,0,0
+pads nb=2 pad0=input0 pad1=input1
+regions_null=0 grid=2,1
+LOG 40 Video inputs have different frame rates, output will be VFR
+LOG 40 Selected 1/25 time base
+LOG 40 Sync level 1
+config ret=0
+region0=0,0,100,100
+region1=100,0,100,100
+out w=200 h=100 fr=1/0 sar=1/1 tb=1/25
+fs nb_in=2 tb=1/25 sync_level=1 eof=0 frame_ready=0 opaque=1 on_event=1
+fsin0 before=0 after=2 sync=1 tb=1/25 state=0 have_next=0
+fsin1 before=0 after=2 sync=1 tb=1/25 state=0 have_next=0
+activate ret=0 eof=1 out_status=-541478725
+uninit regions_null=1 fsin_null=1 fs_nb_in=2
+== x_grid_shortest ==
+init ret=0 mode=2 nb_inputs=2 fillcolor_enable=0 fillcolor=0,0,0,0
+pads nb=2 pad0=input0 pad1=input1
+regions_null=0 grid=2,1
+LOG 40 Selected 1/25 time base
+LOG 40 Sync level 1
+config ret=0
+region0=0,0,100,100
+region1=100,0,100,100
+out w=200 h=100 fr=25/1 sar=1/1 tb=1/25
+fs nb_in=2 tb=1/25 sync_level=1 eof=0 frame_ready=0 opaque=1 on_event=1
+fsin0 before=0 after=0 sync=1 tb=1/25 state=0 have_next=0
+fsin1 before=0 after=0 sync=1 tb=1/25 state=0 have_next=0
+activate ret=0 eof=1 out_status=-541478725
+uninit regions_null=1 fsin_null=1 fs_nb_in=2
+== x_layout_basic ==
+init ret=0 mode=2 nb_inputs=2 fillcolor_enable=0 fillcolor=0,0,0,0
+pads nb=2 pad0=input0 pad1=input1
+regions_null=0 grid=0,0
+LOG 40 Selected 1/25 time base
+LOG 40 Sync level 1
+config ret=0
+region0=0,0,640,480
+region1=640,0,320,480
+out w=960 h=480 fr=25/1 sar=1/1 tb=1/25
+fs nb_in=2 tb=1/25 sync_level=1 eof=0 frame_ready=0 opaque=1 on_event=1
+fsin0 before=0 after=2 sync=1 tb=1/25 state=0 have_next=0
+fsin1 before=0 after=2 sync=1 tb=1/25 state=0 have_next=0
+activate ret=0 eof=1 out_status=-541478725
+uninit regions_null=1 fsin_null=1 fs_nb_in=2
+== x_layout_offset ==
+init ret=0 mode=2 nb_inputs=2 fillcolor_enable=0 fillcolor=0,0,0,0
+pads nb=2 pad0=input0 pad1=input1
+regions_null=0 grid=0,0
+LOG 40 Selected 1/25 time base
+LOG 40 Sync level 1
+config ret=0
+region0=0,0,640,480
+region1=650,500,320,480
+out w=970 h=980 fr=25/1 sar=1/1 tb=1/25
+fs nb_in=2 tb=1/25 sync_level=1 eof=0 frame_ready=0 opaque=1 on_event=1
+fsin0 before=0 after=2 sync=1 tb=1/25 state=0 have_next=0
+fsin1 before=0 after=2 sync=1 tb=1/25 state=0 have_next=0
+activate ret=0 eof=1 out_status=-541478725
+uninit regions_null=1 fsin_null=1 fs_nb_in=2
+== x_layout_href ==
+init ret=0 mode=2 nb_inputs=2 fillcolor_enable=0 fillcolor=0,0,0,0
+pads nb=2 pad0=input0 pad1=input1
+regions_null=0 grid=0,0
+LOG 40 Selected 1/25 time base
+LOG 40 Sync level 1
+config ret=0
+region0=0,0,640,480
+region1=0,480,320,480
+out w=640 h=960 fr=25/1 sar=1/1 tb=1/25
+fs nb_in=2 tb=1/25 sync_level=1 eof=0 frame_ready=0 opaque=1 on_event=1
+fsin0 before=0 after=2 sync=1 tb=1/25 state=0 have_next=0
+fsin1 before=0 after=2 sync=1 tb=1/25 state=0 have_next=0
+activate ret=0 eof=1 out_status=-541478725
+uninit regions_null=1 fsin_null=1 fs_nb_in=2
+== x_layout_three ==
+init ret=0 mode=2 nb_inputs=3 fillcolor_enable=0 fillcolor=0,0,0,0
+pads nb=3 pad0=input0 pad1=input1 pad2=input2
+regions_null=0 grid=0,0
+LOG 40 Selected 1/25 time base
+LOG 40 Sync level 1
+config ret=0
+region0=0,0,100,100
+region1=100,0,200,100
+region2=0,100,300,100
+out w=300 h=200 fr=25/1 sar=1/1 tb=1/25
+fs nb_in=3 tb=1/25 sync_level=1 eof=0 frame_ready=0 opaque=1 on_event=1
+fsin0 before=0 after=2 sync=1 tb=1/25 state=0 have_next=0
+fsin1 before=0 after=2 sync=1 tb=1/25 state=0 have_next=0
+fsin2 before=0 after=2 sync=1 tb=1/25 state=0 have_next=0
+activate ret=0 eof=1 out_status=-541478725
+uninit regions_null=1 fsin_null=1 fs_nb_in=3
+== x_layout_size ==
+init ret=0 mode=2 nb_inputs=2 fillcolor_enable=0 fillcolor=0,0,0,0
+pads nb=2 pad0=input0 pad1=input1
+regions_null=0 grid=0,0
+LOG 40 Selected 1/25 time base
+LOG 40 Sync level 1
+config ret=0
+region0=0,0,320,240
+region1=320,0,320,480
+out w=640 h=480 fr=25/1 sar=1/1 tb=1/25
+fs nb_in=2 tb=1/25 sync_level=1 eof=0 frame_ready=0 opaque=1 on_event=1
+fsin0 before=0 after=2 sync=1 tb=1/25 state=0 have_next=0
+fsin1 before=0 after=2 sync=1 tb=1/25 state=0 have_next=0
+activate ret=0 eof=1 out_status=-541478725
+uninit regions_null=1 fsin_null=1 fs_nb_in=2
+== x_layout_fwdref ==
+init ret=0 mode=2 nb_inputs=3 fillcolor_enable=0 fillcolor=0,0,0,0
+pads nb=3 pad0=input0 pad1=input1 pad2=input2
+regions_null=0 grid=0,0
+LOG 40 Selected 1/25 time base
+LOG 40 Sync level 1
+config ret=0
+region0=0,0,100,100
+region1=100,0,200,100
+region2=0,0,50,50
+out w=300 h=100 fr=25/1 sar=1/1 tb=1/25
+fs nb_in=3 tb=1/25 sync_level=1 eof=0 frame_ready=0 opaque=1 on_event=1
+fsin0 before=0 after=2 sync=1 tb=1/25 state=0 have_next=0
+fsin1 before=0 after=2 sync=1 tb=1/25 state=0 have_next=0
+fsin2 before=0 after=2 sync=1 tb=1/25 state=0 have_next=0
+activate ret=0 eof=1 out_status=-541478725
+uninit regions_null=1 fsin_null=1 fs_nb_in=3
+== x_layout_wspace ==
+init ret=0 mode=2 nb_inputs=6 fillcolor_enable=0 fillcolor=0,0,0,0
+pads nb=6 pad0=input0 pad1=input1 pad2=input2 pad3=input3 pad4=input4 pad5=input5
+regions_null=0 grid=0,0
+LOG 40 Selected 1/25 time base
+LOG 40 Sync level 1
+config ret=0
+region0=0,0,10,10
+region1=0,0,10,10
+region2=0,0,10,10
+region3=0,0,10,10
+region4=0,0,10,10
+region5=0,0,10,10
+out w=10 h=10 fr=25/1 sar=1/1 tb=1/25
+fs nb_in=6 tb=1/25 sync_level=1 eof=0 frame_ready=0 opaque=1 on_event=1
+fsin0 before=0 after=2 sync=1 tb=1/25 state=0 have_next=0
+fsin1 before=0 after=2 sync=1 tb=1/25 state=0 have_next=0
+fsin2 before=0 after=2 sync=1 tb=1/25 state=0 have_next=0
+fsin3 before=0 after=2 sync=1 tb=1/25 state=0 have_next=0
+fsin4 before=0 after=2 sync=1 tb=1/25 state=0 have_next=0
+fsin5 before=0 after=2 sync=1 tb=1/25 state=0 have_next=0
+uninit regions_null=1 fsin_null=1 fs_nb_in=6
+== x_layout_wplus ==
+init ret=0 mode=2 nb_inputs=6 fillcolor_enable=0 fillcolor=0,0,0,0
+pads nb=6 pad0=input0 pad1=input1 pad2=input2 pad3=input3 pad4=input4 pad5=input5
+regions_null=0 grid=0,0
+config ret=-22
+uninit regions_null=1 fsin_null=1 fs_nb_in=0
+== x_layout_wtrail ==
+init ret=0 mode=2 nb_inputs=6 fillcolor_enable=0 fillcolor=0,0,0,0
+pads nb=6 pad0=input0 pad1=input1 pad2=input2 pad3=input3 pad4=input4 pad5=input5
+regions_null=0 grid=0,0
+LOG 40 Selected 1/25 time base
+LOG 40 Sync level 1
+config ret=0
+region0=0,0,10,10
+region1=0,0,10,10
+region2=0,0,10,10
+region3=0,0,10,10
+region4=0,0,10,10
+region5=0,0,10,10
+out w=10 h=10 fr=25/1 sar=1/1 tb=1/25
+fs nb_in=6 tb=1/25 sync_level=1 eof=0 frame_ready=0 opaque=1 on_event=1
+fsin0 before=0 after=2 sync=1 tb=1/25 state=0 have_next=0
+fsin1 before=0 after=2 sync=1 tb=1/25 state=0 have_next=0
+fsin2 before=0 after=2 sync=1 tb=1/25 state=0 have_next=0
+fsin3 before=0 after=2 sync=1 tb=1/25 state=0 have_next=0
+fsin4 before=0 after=2 sync=1 tb=1/25 state=0 have_next=0
+fsin5 before=0 after=2 sync=1 tb=1/25 state=0 have_next=0
+uninit regions_null=1 fsin_null=1 fs_nb_in=6
+== x_layout_neg ==
+init ret=0 mode=2 nb_inputs=3 fillcolor_enable=0 fillcolor=0,0,0,0
+pads nb=3 pad0=input0 pad1=input1 pad2=input2
+regions_null=0 grid=0,0
+config ret=-22
+uninit regions_null=1 fsin_null=1 fs_nb_in=0
+== x_layout_self ==
+init ret=0 mode=2 nb_inputs=2 fillcolor_enable=0 fillcolor=0,0,0,0
+pads nb=2 pad0=input0 pad1=input1
+regions_null=0 grid=0,0
+config ret=-22
+uninit regions_null=1 fsin_null=1 fs_nb_in=0
+== x_layout_range ==
+init ret=0 mode=2 nb_inputs=2 fillcolor_enable=0 fillcolor=0,0,0,0
+pads nb=2 pad0=input0 pad1=input1
+regions_null=0 grid=0,0
+config ret=-22
+uninit regions_null=1 fsin_null=1 fs_nb_in=0
+== x_layout_badtok ==
+init ret=0 mode=2 nb_inputs=2 fillcolor_enable=0 fillcolor=0,0,0,0
+pads nb=2 pad0=input0 pad1=input1
+regions_null=0 grid=0,0
+config ret=-22
+uninit regions_null=1 fsin_null=1 fs_nb_in=0
+== x_layout_short ==
+init ret=0 mode=2 nb_inputs=2 fillcolor_enable=0 fillcolor=0,0,0,0
+pads nb=2 pad0=input0 pad1=input1
+regions_null=0 grid=0,0
+config ret=-22
+uninit regions_null=1 fsin_null=1 fs_nb_in=0
+== x_layout_empty ==
+init ret=0 mode=2 nb_inputs=2 fillcolor_enable=0 fillcolor=0,0,0,0
+pads nb=2 pad0=input0 pad1=input1
+regions_null=0 grid=0,0
+config ret=-22
+uninit regions_null=1 fsin_null=1 fs_nb_in=0
+== x_layout_missing ==
+init ret=0 mode=2 nb_inputs=2 fillcolor_enable=0 fillcolor=0,0,0,0
+pads nb=2 pad0=input0 pad1=input1
+regions_null=0 grid=0,0
+config ret=-22
+uninit regions_null=1 fsin_null=1 fs_nb_in=0
+== x_layout_badsize ==
+init ret=0 mode=2 nb_inputs=2 fillcolor_enable=0 fillcolor=0,0,0,0
+pads nb=2 pad0=input0 pad1=input1
+regions_null=0 grid=0,0
+LOG 16 Invalid size 'abc'
+config ret=-22
+uninit regions_null=1 fsin_null=1 fs_nb_in=0
+== x_layout_doublepipe ==
+init ret=0 mode=2 nb_inputs=2 fillcolor_enable=0 fillcolor=0,0,0,0
+pads nb=2 pad0=input0 pad1=input1
+regions_null=0 grid=0,0
+LOG 40 Selected 1/25 time base
+LOG 40 Sync level 1
+config ret=0
+region0=0,0,10,10
+region1=0,0,10,10
+out w=10 h=10 fr=25/1 sar=1/1 tb=1/25
+fs nb_in=2 tb=1/25 sync_level=1 eof=0 frame_ready=0 opaque=1 on_event=1
+fsin0 before=0 after=2 sync=1 tb=1/25 state=0 have_next=0
+fsin1 before=0 after=2 sync=1 tb=1/25 state=0 have_next=0
+activate ret=0 eof=1 out_status=-541478725
+uninit regions_null=1 fsin_null=1 fs_nb_in=2
+== x_layout_leadingpipe ==
+init ret=0 mode=2 nb_inputs=2 fillcolor_enable=0 fillcolor=0,0,0,0
+pads nb=2 pad0=input0 pad1=input1
+regions_null=0 grid=0,0
+LOG 40 Selected 1/25 time base
+LOG 40 Sync level 1
+config ret=0
+region0=0,0,10,10
+region1=0,0,10,10
+out w=10 h=10 fr=25/1 sar=1/1 tb=1/25
+fs nb_in=2 tb=1/25 sync_level=1 eof=0 frame_ready=0 opaque=1 on_event=1
+fsin0 before=0 after=2 sync=1 tb=1/25 state=0 have_next=0
+fsin1 before=0 after=2 sync=1 tb=1/25 state=0 have_next=0
+activate ret=0 eof=1 out_status=-541478725
+uninit regions_null=1 fsin_null=1 fs_nb_in=2
+== x_layout_trailingus ==
+init ret=0 mode=2 nb_inputs=2 fillcolor_enable=0 fillcolor=0,0,0,0
+pads nb=2 pad0=input0 pad1=input1
+regions_null=0 grid=0,0
+LOG 40 Selected 1/25 time base
+LOG 40 Sync level 1
+config ret=0
+region0=0,0,10,10
+region1=0,0,10,10
+out w=10 h=10 fr=25/1 sar=1/1 tb=1/25
+fs nb_in=2 tb=1/25 sync_level=1 eof=0 frame_ready=0 opaque=1 on_event=1
+fsin0 before=0 after=2 sync=1 tb=1/25 state=0 have_next=0
+fsin1 before=0 after=2 sync=1 tb=1/25 state=0 have_next=0
+activate ret=0 eof=1 out_status=-541478725
+uninit regions_null=1 fsin_null=1 fs_nb_in=2
+== x_layout_ovf_pos ==
+init ret=0 mode=2 nb_inputs=3 fillcolor_enable=0 fillcolor=0,0,0,0
+pads nb=3 pad0=input0 pad1=input1 pad2=input2
+regions_null=0 grid=0,0
+LOG 40 Selected 1/25 time base
+LOG 40 Sync level 1
+config ret=0
+region0=0,0,10,10
+region1=10,0,10,10
+region2=0,0,10,10
+out w=20 h=10 fr=25/1 sar=1/1 tb=1/25
+fs nb_in=3 tb=1/25 sync_level=1 eof=0 frame_ready=0 opaque=1 on_event=1
+fsin0 before=0 after=2 sync=1 tb=1/25 state=0 have_next=0
+fsin1 before=0 after=2 sync=1 tb=1/25 state=0 have_next=0
+fsin2 before=0 after=2 sync=1 tb=1/25 state=0 have_next=0
+uninit regions_null=1 fsin_null=1 fs_nb_in=3
+== x_layout_ovf_neg ==
+init ret=0 mode=2 nb_inputs=3 fillcolor_enable=0 fillcolor=0,0,0,0
+pads nb=3 pad0=input0 pad1=input1 pad2=input2
+regions_null=0 grid=0,0
+LOG 40 Selected 1/25 time base
+LOG 40 Sync level 1
+config ret=0
+region0=0,0,10,10
+region1=10,0,10,10
+region2=0,0,10,10
+out w=20 h=10 fr=25/1 sar=1/1 tb=1/25
+fs nb_in=3 tb=1/25 sync_level=1 eof=0 frame_ready=0 opaque=1 on_event=1
+fsin0 before=0 after=2 sync=1 tb=1/25 state=0 have_next=0
+fsin1 before=0 after=2 sync=1 tb=1/25 state=0 have_next=0
+fsin2 before=0 after=2 sync=1 tb=1/25 state=0 have_next=0
+uninit regions_null=1 fsin_null=1 fs_nb_in=3
+== x_layout_ovf_intmin ==
+init ret=0 mode=2 nb_inputs=3 fillcolor_enable=0 fillcolor=0,0,0,0
+pads nb=3 pad0=input0 pad1=input1 pad2=input2
+regions_null=0 grid=0,0
+config ret=-22
+uninit regions_null=1 fsin_null=1 fs_nb_in=0
+== x_layout_ovf_h ==
+init ret=0 mode=2 nb_inputs=3 fillcolor_enable=0 fillcolor=0,0,0,0
+pads nb=3 pad0=input0 pad1=input1 pad2=input2
+regions_null=0 grid=0,0
+config ret=-22
+uninit regions_null=1 fsin_null=1 fs_nb_in=0
+== x_init_both ==
+LOG 16 Both layout and grid were specified. Only one is allowed.
+init ret=-22 mode=2 nb_inputs=2 fillcolor_enable=0 fillcolor=0,0,0,0
+pads nb=0
+regions_null=1 grid=1,1
+== x_init_neither ==
+LOG 16 No layout or grid specified.
+init ret=-22 mode=2 nb_inputs=3 fillcolor_enable=0 fillcolor=0,0,0,0
+pads nb=0
+regions_null=1 grid=0,0
+== x_init_auto ==
+init ret=0 mode=2 nb_inputs=2 fillcolor_enable=0 fillcolor=0,0,0,0
+pads nb=2 pad0=input0 pad1=input1
+regions_null=0 grid=2,1
+LOG 40 Selected 1/25 time base
+LOG 40 Sync level 1
+config ret=0
+region0=0,0,100,100
+region1=100,0,100,100
+out w=200 h=100 fr=25/1 sar=1/1 tb=1/25
+fs nb_in=2 tb=1/25 sync_level=1 eof=0 frame_ready=0 opaque=1 on_event=1
+fsin0 before=0 after=2 sync=1 tb=1/25 state=0 have_next=0
+fsin1 before=0 after=2 sync=1 tb=1/25 state=0 have_next=0
+activate ret=0 eof=1 out_status=-541478725
+uninit regions_null=1 fsin_null=1 fs_nb_in=2
+== x_init_fill_none ==
+init ret=0 mode=2 nb_inputs=2 fillcolor_enable=0 fillcolor=0,0,0,0
+pads nb=2 pad0=input0 pad1=input1
+regions_null=0 grid=2,1
+LOG 40 Selected 1/25 time base
+LOG 40 Sync level 1
+config ret=0
+region0=0,0,100,100
+region1=100,0,100,100
+out w=200 h=100 fr=25/1 sar=1/1 tb=1/25
+fs nb_in=2 tb=1/25 sync_level=1 eof=0 frame_ready=0 opaque=1 on_event=1
+fsin0 before=0 after=2 sync=1 tb=1/25 state=0 have_next=0
+fsin1 before=0 after=2 sync=1 tb=1/25 state=0 have_next=0
+activate ret=0 eof=1 out_status=-541478725
+uninit regions_null=1 fsin_null=1 fs_nb_in=2
+== x_init_fill_red ==
+init ret=0 mode=2 nb_inputs=2 fillcolor_enable=1 fillcolor=255,0,0,255
+pads nb=2 pad0=input0 pad1=input1
+regions_null=0 grid=2,1
+LOG 40 Selected 1/25 time base
+LOG 40 Sync level 1
+config ret=0
+region0=0,0,100,100
+region1=100,0,100,100
+out w=200 h=100 fr=25/1 sar=1/1 tb=1/25
+fs nb_in=2 tb=1/25 sync_level=1 eof=0 frame_ready=0 opaque=1 on_event=1
+fsin0 before=0 after=2 sync=1 tb=1/25 state=0 have_next=0
+fsin1 before=0 after=2 sync=1 tb=1/25 state=0 have_next=0
+activate ret=0 eof=1 out_status=-541478725
+uninit regions_null=1 fsin_null=1 fs_nb_in=2
+== x_init_fill_hex ==
+init ret=0 mode=2 nb_inputs=2 fillcolor_enable=1 fillcolor=255,0,0,128
+pads nb=2 pad0=input0 pad1=input1
+regions_null=0 grid=2,1
+LOG 40 Selected 1/25 time base
+LOG 40 Sync level 1
+config ret=0
+region0=0,0,100,100
+region1=100,0,100,100
+out w=200 h=100 fr=25/1 sar=1/1 tb=1/25
+fs nb_in=2 tb=1/25 sync_level=1 eof=0 frame_ready=0 opaque=1 on_event=1
+fsin0 before=0 after=2 sync=1 tb=1/25 state=0 have_next=0
+fsin1 before=0 after=2 sync=1 tb=1/25 state=0 have_next=0
+activate ret=0 eof=1 out_status=-541478725
+uninit regions_null=1 fsin_null=1 fs_nb_in=2
+== x_init_fill_hex0 ==
+init ret=0 mode=2 nb_inputs=2 fillcolor_enable=1 fillcolor=0,255,0,128
+pads nb=2 pad0=input0 pad1=input1
+regions_null=0 grid=2,1
+LOG 40 Selected 1/25 time base
+LOG 40 Sync level 1
+config ret=0
+region0=0,0,100,100
+region1=100,0,100,100
+out w=200 h=100 fr=25/1 sar=1/1 tb=1/25
+fs nb_in=2 tb=1/25 sync_level=1 eof=0 frame_ready=0 opaque=1 on_event=1
+fsin0 before=0 after=2 sync=1 tb=1/25 state=0 have_next=0
+fsin1 before=0 after=2 sync=1 tb=1/25 state=0 have_next=0
+activate ret=0 eof=1 out_status=-541478725
+uninit regions_null=1 fsin_null=1 fs_nb_in=2
+== x_init_fill_alpha ==
+init ret=0 mode=2 nb_inputs=2 fillcolor_enable=1 fillcolor=255,0,0,127
+pads nb=2 pad0=input0 pad1=input1
+regions_null=0 grid=2,1
+LOG 40 Selected 1/25 time base
+LOG 40 Sync level 1
+config ret=0
+region0=0,0,100,100
+region1=100,0,100,100
+out w=200 h=100 fr=25/1 sar=1/1 tb=1/25
+fs nb_in=2 tb=1/25 sync_level=1 eof=0 frame_ready=0 opaque=1 on_event=1
+fsin0 before=0 after=2 sync=1 tb=1/25 state=0 have_next=0
+fsin1 before=0 after=2 sync=1 tb=1/25 state=0 have_next=0
+activate ret=0 eof=1 out_status=-541478725
+uninit regions_null=1 fsin_null=1 fs_nb_in=2
+== x_init_fill_alpha_hex ==
+init ret=0 mode=2 nb_inputs=2 fillcolor_enable=1 fillcolor=0,0,255,128
+pads nb=2 pad0=input0 pad1=input1
+regions_null=0 grid=2,1
+LOG 40 Selected 1/25 time base
+LOG 40 Sync level 1
+config ret=0
+region0=0,0,100,100
+region1=100,0,100,100
+out w=200 h=100 fr=25/1 sar=1/1 tb=1/25
+fs nb_in=2 tb=1/25 sync_level=1 eof=0 frame_ready=0 opaque=1 on_event=1
+fsin0 before=0 after=2 sync=1 tb=1/25 state=0 have_next=0
+fsin1 before=0 after=2 sync=1 tb=1/25 state=0 have_next=0
+activate ret=0 eof=1 out_status=-541478725
+uninit regions_null=1 fsin_null=1 fs_nb_in=2
+DONE
