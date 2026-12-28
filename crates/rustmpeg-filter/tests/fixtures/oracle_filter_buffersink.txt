@@ -1,0 +1,120 @@
+=== A video basic ===
+A01 warning_limit=100 frame_size=0 nb_pix=0 pix_null=1 nb_cs=0 nb_cr=0 nb_am=0 nb_cl=0
+A02 add[0] ret=0
+A02 add[1] ret=0
+A02 add[2] ret=0
+A03 queued=3
+A04 ret=0 pts=10 fmt=0 w=64 h=48 tb=1/25 sar=1/1 b0=10101010 sum=76032
+A05 ret=0 pts=20 fmt=0 w=64 h=48 tb=1/25 sar=1/1 b0=20202020 sum=149760
+A06 queued_after_peek=1 peeked=1
+A05b ret=0 pts=20 fmt=0 w=64 h=48 tb=1/25 sar=1/1 b0=20202020 sum=149760
+A06b queued_after_peek2=1 peeked=1
+A07 ret=0 pts=20 fmt=0 w=64 h=48 tb=1/25 sar=1/1 b0=20202020 sum=149760
+A08 peeked_after_consume=0
+A09 ret=0 pts=30 fmt=0 w=64 h=48 tb=1/25 sar=1/1 b0=30303030 sum=223488
+A10 norequest_empty ret=-11
+A11 empty ret=-11
+A11b peek_norequest ret=-11
+A12 eof ret=-541478725
+A13 eof_again ret=-541478725
+A13b eof_norequest ret=-541478725
+A14 type=0 tb=1/25 fmt=0 w=64 h=48 sar=0/1 cs=2 cr=0 am=0 cl=0
+A15 fr=0/1 sr=0 ch=0 hw=0
+A16 uninit peeked=0
+=== B activate ===
+B01 ret=0 warning_limit=1000 logs=1
+B02 log[0]=100 buffers queued in sink, something may be wrong.
+B03 warning_limit=10000
+B04 warning_limit=10000
+B05 zero_limit=0
+=== C init_video ===
+C01 init=0 warning_limit=100
+C02 pix n=2: 0 2 -1
+C03 cs n=1: 2 -1
+C04 cr n=1: 1 -1
+C05 am n=1: 1 -1
+C06 cl n=1: 2 -1
+C01b init2=0 pixlen=2 0 2 -1
+C07 query=0
+C08 in.formats n=2: 0 2
+C09 out.formats null
+C10 in.color_spaces n=1: 2
+C11 in.color_ranges n=1: 1
+C12 in.alpha_modes n=1: 1
+C13 in.chroma_locations n=1: 2
+C14 out.color_spaces null
+C15 query_preset=0
+C16 in2.formats n=1: 5
+=== D init_audio ===
+D01 init=0 warning_limit=100
+D02 sf n=2: 1 8 -1
+D03 sr n=2: 44100 48000 -1
+D04 cl n=2: 2ch 1ch 0ch
+D01b init2=0 sflen=2 1 8 -1
+D05 query=0
+D06 in.formats n=2: 1 8
+D07 out.formats null
+D08 in.samplerates n=2: 44100 48000
+D09 in.channel_layouts0 order=1 ch=2 mask=0x3
+D09b in.channel_layouts1 order=1 ch=1 mask=0x4
+D10 out.samplerates null=1
+=== E audio samples ===
+E01 frame_size=1024 min=1024 max=1024
+E02 add[0] ret=0
+E02 add[1] ret=0
+E02 add[2] ret=0
+E03 queued_frames=3 queued_samples=1500
+E04 ret=0 pts=0 nb_samples=1024 fmt=1 ch=2 sr=48000 b0=01 b1=02 b2=03 b3=04 sum=521024
+E05 after queued_frames=1 queued_samples=476
+E06 ret=-11
+E07 after queued_frames=1 queued_samples=476
+E08 ret=-11
+E09 ret=0 pts=1024 nb_samples=1024 fmt=1 ch=2 sr=48000 b0=29 b1=2a b2=2b b3=2c sum=524096
+=== F config_input_audio ===
+F01 ret=0 min=0 max=0
+F02 min=512 max=512
+F03 min=0 max=0
+=== G uninit peek ===
+G01 ret=0 peeked=1
+G02 uninit peeked=0
+=== H graph source ===
+H01 ret=0 pts=107 fmt=0 w=2 h=2 tb=1/25 sar=1/1 b0=03030303 sum=21
+H02 ret=0 pts=108 fmt=0 w=2 h=2 tb=1/25 sar=1/1 b0=02020202 sum=15
+H03 ret=0 pts=109 fmt=0 w=2 h=2 tb=1/25 sar=1/1 b0=01010101 sum=9
+H04 drained ret=-11
+H05 norequest ret=-11 pending=1
+H05b ret=0 pts=109 fmt=0 w=2 h=2 tb=1/25 sar=1/1 b0=01010101 sum=9
+H06 empty_source ret=-11
+=== I ch_layout side_data ===
+I01 ret=0 order=0 ch=3 mask=0x0
+I02 ch=3
+I01b ret=0 order=2 ch=3 map0=0 map1=1 map2=3
+I03 nb=1 same=1 type=123
+=== J audio accessors ===
+J01 type=1 tb=1/44100 fmt=1 sr=44100 ch=2 fr=0/0
+J02 empty ret=-11
+=== K metadata ===
+K01 v name=buffersink desc=Buffer video frames, and make them available to the end of the filter graph. flags_internal=0x6 nb_in=1 nb_out=0
+K02 a name=abuffersink desc=Buffer audio frames, and make them available to the end of the filter graph. flags_internal=0x0 nb_in=1 nb_out=0
+K03 v class=buffersink vcat=7 nopts=1
+K04 a class=abuffersink vcat=7
+K05 vopt[0] name=pixel_formats type=0x1000d flags=0x10010 min=0 max=2147483647
+K05 vopt[1] name=colorspaces type=0x10002 flags=0x10010 min=0 max=2147483647
+K05 vopt[2] name=colorranges type=0x10002 flags=0x10010 min=0 max=2147483647
+K05 vopt[3] name=chromalocations type=0x10002 flags=0x10010 min=0 max=2147483647
+K05 vopt[4] name=alphamodes type=0x10002 flags=0x10010 min=0 max=2147483647
+K06 aopt[0] name=sample_formats type=0x1000e flags=0x10008 min=0 max=2147483647
+K06 aopt[1] name=samplerates type=0x10002 flags=0x10008 min=0 max=2147483647
+K06 aopt[2] name=channel_layouts type=0x10013 flags=0x10008 min=0 max=0
+K07 vpad name=default type=0
+K08 apad name=default type=1
+K09 voutputs=0 aoutputs=0
+=== L fresh ctx ===
+L01 frame_size=77
+L02 frame_size=0
+L03 init=0 warning_limit=100
+=== M audio eof ===
+M01 ret=0 pts=0 nb_samples=100 fmt=1 ch=2 sr=48000 b0=03 b1=04 b2=05 b3=06 sum=43368
+M02 ret=0 pts=100 nb_samples=100 fmt=1 ch=2 sr=48000 b0=0d b1=0e b2=0f b3=10 sum=44808
+M03 eof ret=-541478725
+M04 eof_peek ret=-541478725
