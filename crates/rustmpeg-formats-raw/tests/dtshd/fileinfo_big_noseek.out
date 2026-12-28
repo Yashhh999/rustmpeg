@@ -1,0 +1,9 @@
+PROBE 100
+OPEN 0
+NSTREAMS 1
+STREAM 0 codec_type=1 codec_id=86020 sample_rate=0 nb_channels=0 ch_mask=0 initial_padding=0 trailing_padding=0 bits_per_coded_sample=0 frame_size=0 block_align=0 extradata_size=0 start_time=-9223372036854775808 duration=-9223372036854775808 time_base=1/90000 pts_wrap_bits=33 need_parsing=5 start_skip_samples=0 first_discard_sample=0 last_discard_sample=0
+META fileinfo=xxxxxxxxx
+PKT 100 size=100 pos=74 pts=-9223372036854775808 dts=-9223372036854775808 duration=0 flags=0 stream_index=0 md5=e274ad1e80ac28ebec4cc70d59390202
+END -541478725
+TELL 174
+EOF 0

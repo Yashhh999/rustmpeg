@@ -1,0 +1,8 @@
+PROBE 100
+OPEN 0
+NSTREAMS 1
+STREAM 0 codec_type=1 codec_id=86020 sample_rate=48000 nb_channels=25 ch_mask=0 initial_padding=65535 trailing_padding=-131069 bits_per_coded_sample=0 frame_size=0 block_align=0 extradata_size=0 start_time=65535 duration=281470681677825 time_base=1/48000 pts_wrap_bits=64 need_parsing=5 start_skip_samples=65535 first_discard_sample=1099511693310 last_discard_sample=281470681677825
+PKT 10 size=10 pos=85 pts=-9223372036854775808 dts=-9223372036854775808 duration=0 flags=0 stream_index=0 md5=d3e5a8f9148b8413d9922118a44bcf43
+END -541478725
+TELL 95
+EOF 0

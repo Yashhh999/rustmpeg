@@ -1,0 +1,12 @@
+PROBE 100
+OPEN 0
+NSTREAMS 1
+STREAM 0 codec_type=1 codec_id=86020 sample_rate=48000 nb_channels=6 ch_mask=0 initial_padding=1024 trailing_padding=0 bits_per_coded_sample=0 frame_size=0 block_align=0 extradata_size=0 start_time=1024 duration=3072 time_base=1/48000 pts_wrap_bits=64 need_parsing=5 start_skip_samples=1024 first_discard_sample=3072 last_discard_sample=3072
+PKT 1024 size=1024 pos=85 pts=-9223372036854775808 dts=-9223372036854775808 duration=0 flags=0 stream_index=0 md5=97d491309b84862b9e35c6c171e1e515
+PKT 1024 size=1024 pos=1109 pts=-9223372036854775808 dts=-9223372036854775808 duration=0 flags=0 stream_index=0 md5=97d491309b84862b9e35c6c171e1e515
+PKT 1024 size=1024 pos=2133 pts=-9223372036854775808 dts=-9223372036854775808 duration=0 flags=0 stream_index=0 md5=97d491309b84862b9e35c6c171e1e515
+PKT 1024 size=1024 pos=3157 pts=-9223372036854775808 dts=-9223372036854775808 duration=0 flags=0 stream_index=0 md5=97d491309b84862b9e35c6c171e1e515
+PKT 904 size=904 pos=4181 pts=-9223372036854775808 dts=-9223372036854775808 duration=0 flags=0 stream_index=0 md5=d4965765df48946697be0ecd0699d250
+END -541478725
+TELL 5085
+EOF 0
