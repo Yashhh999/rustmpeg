@@ -83,7 +83,6 @@ dependencies = [
  "rustmpeg-codec-core",
  "rustmpeg-format-core",
  "rustmpeg-formats-avi",
- "rustmpeg-swscale",
  "rustmpeg-util",
 ]
 

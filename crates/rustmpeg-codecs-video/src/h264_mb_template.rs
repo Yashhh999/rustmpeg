@@ -1873,9 +1873,9 @@ pub fn hl_decode_mb_impl(
                     while i < block_h as usize {
                         let mut j = 0usize;
                         while j < 8 {
-                            let v = (1u32 << (bit_depth - 1)) as u8;
-                            cur[1].set(dest_cb_off + (i * uvlinesize + j * (1 << pixel_shift)) as isize, v);
-                            cur[2].set(dest_cr_off + (i * uvlinesize + j * (1 << pixel_shift)) as isize, v);
+                            let v = 1u32 << (bit_depth - 1);
+                            cur[1].set(dest_cb_off + (i * uvlinesize + j * (1 << pixel_shift)) as isize, v as u8);
+                            cur[2].set(dest_cr_off + (i * uvlinesize + j * (1 << pixel_shift)) as isize, v as u8);
                             if pixel_shift != 0 {
                                 cur[1].set(dest_cb_off + (i * uvlinesize + j * 2 + 1) as isize, (v >> 8) as u8);
                                 cur[2].set(dest_cr_off + (i * uvlinesize + j * 2 + 1) as isize, (v >> 8) as u8);

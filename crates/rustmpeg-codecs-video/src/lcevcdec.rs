@@ -2097,7 +2097,7 @@ mod tests {
             0
         );
         let ret = ff_lcevc_alloc(&mut options, 0);
-        assert_eq!(ret, Err(AVERROR_OPTION_NOT_FOUND));
+        assert_eq!(ret.err(), Some(AVERROR_OPTION_NOT_FOUND));
         // the unknown entry is left in the dictionary
         assert!(options.is_some());
     }
