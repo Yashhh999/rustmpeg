@@ -1,0 +1,132 @@
+== OPTIONS ==
+OPT angle type 2 default 1 min 1 max 9 flags 0x2 offset 8
+OPT chapter_end type 2 default 0 min 0 max 99 flags 0x2 offset 12
+OPT chapter_start type 2 default 1 min 1 max 99 flags 0x2 offset 16
+OPT menu type 18 default 0 min 0 max 1 flags 0x2 offset 20
+OPT menu_lu type 2 default 1 min 1 max 99 flags 0x2 offset 24
+OPT menu_vts type 2 default 1 min 0 max 99 flags 0x2 offset 28
+OPT pg type 2 default 1 min 1 max 255 flags 0x2 offset 32
+OPT pgc type 2 default 0 min 0 max 999 flags 0x2 offset 36
+OPT preindex type 18 default 0 min 0 max 1 flags 0x2 offset 40
+OPT region type 2 default 0 min 0 max 8 flags 0x2 offset 44
+OPT title type 2 default 0 min 0 max 99 flags 0x2 offset 48
+OPT trim type 18 default 1 min 0 max 1 flags 0x2 offset 52
+CLASS DVD-Video demuxer
+IFMT name dvdvideo long_name DVD-Video flags 0x400e209 priv_data_size 568 flags_internal 0x1
+== ANALYZE ==
+ANALYZE_VIDEO vf 0 ps 0 ret 0 startcode 0x1e0 codec 1 720x480 dar 4/3 fps 30000/1001
+ANALYZE_VIDEO vf 0 ps 1 ret 0 startcode 0x1e0 codec 1 704x480 dar 4/3 fps 30000/1001
+ANALYZE_VIDEO vf 0 ps 2 ret 0 startcode 0x1e0 codec 1 352x480 dar 4/3 fps 30000/1001
+ANALYZE_VIDEO vf 0 ps 3 ret 0 startcode 0x1e0 codec 1 352x240 dar 4/3 fps 30000/1001
+ANALYZE_VIDEO vf 1 ps 0 ret 0 startcode 0x1e0 codec 1 720x576 dar 4/3 fps 25/1
+ANALYZE_VIDEO vf 1 ps 1 ret 0 startcode 0x1e0 codec 1 704x576 dar 4/3 fps 25/1
+ANALYZE_VIDEO vf 1 ps 2 ret 0 startcode 0x1e0 codec 1 352x576 dar 4/3 fps 25/1
+ANALYZE_VIDEO vf 1 ps 3 ret 0 startcode 0x1e0 codec 1 352x288 dar 4/3 fps 25/1
+ANALYZE_VIDEO bad ret 0
+ANALYZE_AUDIO af 0 q 0 ret 0 startcode 0x80 codec 86019 fmt 0 rate 48000 depth 0 ch 2 layout 1 disp 0x0 lang eng
+ANALYZE_AUDIO af 0 q 1 ret 0 startcode 0x80 codec 86019 fmt 0 rate 48000 depth 0 ch 2 layout 1 disp 0x0 lang eng
+ANALYZE_AUDIO af 0 q 2 ret 0 startcode 0x80 codec 86019 fmt 0 rate 48000 depth 0 ch 2 layout 1 disp 0x0 lang eng
+ANALYZE_AUDIO af 1 q 0 ret -1094995529
+ANALYZE_AUDIO af 1 q 1 ret -1094995529
+ANALYZE_AUDIO af 1 q 2 ret -1094995529
+ANALYZE_AUDIO af 2 q 0 ret 0 startcode 0x1c0 codec 86058 fmt 0 rate 48000 depth 16 ch 2 layout 1 disp 0x0 lang eng
+ANALYZE_AUDIO af 2 q 1 ret 0 startcode 0x1c0 codec 86058 fmt 0 rate 48000 depth 20 ch 2 layout 1 disp 0x0 lang eng
+ANALYZE_AUDIO af 2 q 2 ret 0 startcode 0x1c0 codec 86058 fmt 0 rate 48000 depth 20 ch 2 layout 1 disp 0x0 lang eng
+ANALYZE_AUDIO af 3 q 0 ret 0 startcode 0x1c0 codec 86016 fmt 0 rate 48000 depth 16 ch 2 layout 1 disp 0x0 lang eng
+ANALYZE_AUDIO af 3 q 1 ret 0 startcode 0x1c0 codec 86016 fmt 0 rate 48000 depth 20 ch 2 layout 1 disp 0x0 lang eng
+ANALYZE_AUDIO af 3 q 2 ret 0 startcode 0x1c0 codec 86016 fmt 0 rate 48000 depth 20 ch 2 layout 1 disp 0x0 lang eng
+ANALYZE_AUDIO af 4 q 0 ret 0 startcode 0xa0 codec 65555 fmt 0 rate 48000 depth 16 ch 2 layout 1 disp 0x0 lang eng
+ANALYZE_AUDIO af 4 q 1 ret 0 startcode 0xa0 codec 65555 fmt 0 rate 48000 depth 20 ch 2 layout 1 disp 0x0 lang eng
+ANALYZE_AUDIO af 4 q 2 ret 0 startcode 0xa0 codec 65555 fmt 0 rate 48000 depth 24 ch 2 layout 1 disp 0x0 lang eng
+ANALYZE_AUDIO af 5 q 0 ret -1094995529
+ANALYZE_AUDIO af 5 q 1 ret -1094995529
+ANALYZE_AUDIO af 5 q 2 ret -1094995529
+ANALYZE_AUDIO af 6 q 0 ret 0 startcode 0x88 codec 86020 fmt 0 rate 48000 depth 16 ch 2 layout 1 disp 0x0 lang eng
+ANALYZE_AUDIO af 6 q 1 ret 0 startcode 0x88 codec 86020 fmt 0 rate 48000 depth 20 ch 2 layout 1 disp 0x0 lang eng
+ANALYZE_AUDIO af 6 q 2 ret 0 startcode 0x88 codec 86020 fmt 0 rate 48000 depth 24 ch 2 layout 1 disp 0x0 lang eng
+ANALYZE_AUDIO af 7 q 0 ret -1094995529
+ANALYZE_AUDIO af 7 q 1 ret -1094995529
+ANALYZE_AUDIO af 7 q 2 ret -1094995529
+ANALYZE_AUDIO disp ret 0 disp 0x120
+ANALYZE_AUDIO disp2 ret 0 disp 0x8
+ANALYZE_AUDIO bad ret -1094995529
+ANALYZE_SUBP ret 0 startcode 0x20 disp 0x40 lang eng clut 00008700 00008600 00008500 00008400 00008400 000b8300 003a822f 00698265 0097819b 00c680d1 00f580ff 00ff7fff 00ff7eff 00ff7eff 00ff7dff 00ff7cff
+== PROMISING ==
+PROMISE_CELL 0 0 0 -> 0
+PROMISE_CELL 0 0 1 -> 1
+PROMISE_CELL 0 1 0 -> 1
+PROMISE_CELL 0 1 1 -> 1
+PROMISE_CELL 1 0 0 -> 1
+PROMISE_CELL 1 0 1 -> 1
+PROMISE_CELL 1 1 0 -> 1
+PROMISE_CELL 1 1 1 -> 1
+PROMISE_PGC all-zero -> 1
+PROMISE_PGC minute -> 1
+PROMISE_PGC hour -> 1
+== PLAY_NEXT_PS_BLOCK ==
+PBP 0 ret 0 nav 1 s_ptm 0 e_ptm 90000 dur 90000 discont 0 offset 0 nav_pts 90000 celln 1 pgn 1 ptt 1 in_pgc 1 in_ps 1 in_vts 1
+PBP 1 ret 2048 nav 0 block1111111111111111
+PBP 2 ret 2048 nav 0 block2222222222222222
+PBP 3 ret 0 nav 1 s_ptm 90000 e_ptm 180000 dur 90000 discont 0 offset 0 nav_pts 180000 celln 1 pgn 1 ptt 1 in_pgc 1 in_ps 1 in_vts 1
+PBP 4 ret 2048 nav 0 block3333333333333333
+PBP 5 ret 0 nav 1 s_ptm 180000 e_ptm 270000 dur 90000 discont 0 offset 0 nav_pts 270000 celln 2 pgn 1 ptt 1 in_pgc 1 in_ps 1 in_vts 1
+PBP 6 ret 2048 nav 0 block4444444444444444
+PBP 7 ret -541478725 nav 0
+== MENU_NEXT_PS_BLOCK ==
+MBP 0 ret 0 nav 1 e_ptm 90000 dur 89999 discont 0 offset 0 celln 1 in_pgc 1 in_ps 1
+MBP 1 ret 2048 nav 0 block4441544100000000
+MBP 2 ret 2048 nav 0 block4441544100000000
+MBP 3 ret 2048 nav 0 block4441544100000000
+MBP 4 ret -541478725 nav 0
+== READ_HEADER_TITLE ==
+HEADER ret 0
+NSTREAMS 3
+STREAM 0 id 0x1e0 codec_type 0 codec_id 1 width 720 height 480 format 0 sample_rate 0 bpcs 0 bprs 0 ch_nb 0 ch_order 0 disp 0x0 time_base 1/90000 pts_wrap 32 avg 30000/1001 r 30000/1001 dar 0/1 ch_mask 0x0 nmeta 0
+STREAM 1 id 0x80 codec_type 1 codec_id 86019 width 0 height 0 format 0 sample_rate 48000 bpcs 0 bprs 0 ch_nb 2 ch_order 1 disp 0x0 time_base 1/90000 pts_wrap 32 avg 0/0 r 0/0 dar 0/1 ch_mask 0x3 nmeta 1 meta[language=eng]
+STREAM 2 id 0x20 codec_type 3 codec_id 94208 width 0 height 0 format -1 sample_rate 0 bpcs 0 bprs 0 ch_nb 0 ch_order 0 disp 0x0 time_base 1/90000 pts_wrap 32 avg 0/0 r 0/0 dar 0/1 ch_mask 0x0 nmeta 2 meta[language=eng] meta[VIEWPORT=Fullscreen]
+NCHAPTERS 2
+CHAPTER 0 id 1 time_base 1/90000 start 0 end 90000
+CHAPTER 1 id 2 time_base 1/90000 start 90000 end 180000
+DURATION 3000000
+== READ_HEADER_MENU ==
+HEADER ret 0
+NSTREAMS 2
+STREAM 0 id 0x1e0 codec_type 0 codec_id 1 width 720 height 480 format 0 sample_rate 0 bpcs 0 bprs 0 ch_nb 0 ch_order 0 disp 0x0 time_base 1/90000 pts_wrap 32 avg 30000/1001 r 30000/1001 dar 0/1 ch_mask 0x0 nmeta 0
+STREAM 1 id 0x80 codec_type 1 codec_id 86019 width 0 height 0 format 0 sample_rate 48000 bpcs 0 bprs 0 ch_nb 2 ch_order 1 disp 0x0 time_base 1/90000 pts_wrap 32 avg 0/0 r 0/0 dar 0/1 ch_mask 0x3 nmeta 1 meta[language=eng]
+DURATION 0
+== READ_PACKET ==
+HEADER ret 0
+PKT 0 ret 0 stream_index 0 pts 0 dts 0 size 16 flags 0x1 data 00000100000001000000010000000100
+PKT 1 ret 0 stream_index 1 pts 0 dts 0 size 128 flags 0x0 data 0b770000004000000000000000000000
+PKT 2 ret 0 stream_index 2 pts 0 dts 0 size 8 flags 0x0 data 000001bd00000000
+PKT 3 ret 0 stream_index 0 pts 90000 dts 90000 size 16 flags 0x1 data 00000100000001000000010000000100
+PKT 4 ret 0 stream_index 1 pts 90000 dts 90000 size 128 flags 0x0 data 0b770000004000000000000000000000
+PKT 5 ret 0 stream_index 0 pts 180000 dts 180000 size 16 flags 0x1 data 00000100000001000000010000000100
+PKT 6 ret 0 stream_index 0 pts 270000 dts 270000 size 16 flags 0x0 data 00000100000001000000010000000100
+PKT 7 ret -1329874258
+PKT 8 ret -1329874258
+PKT 9 ret -541478725
+== READ_SEEK ==
+HEADER ret 0
+SEEK 0 ret 0 nav_pts 90000 ptm_offset 90000 in_pgc 1 in_ps 0 is_seeking 1 nb_vobu_skip 0 play_started 0 pts_offset 90000 first_pts 0 subdemux_reset 0
+SEEK 1 ret -38
+SEEK 2 ret -22
+SEEK 3 ret -1163346256
+SEEK 4 ret -1163346256
+SEEK 5 ret -542398533
+SEEK 6 ret 0 nb_vobu_skip 3
+== CHAPTERS_PREINDEX ==
+PREINDEX ret 0
+NCHAPTERS 1
+CHAPTER 0 id 0 time_base 1/90000 start 0 end 360000
+DURATION 3000000
+== ERROR_CASES ==
+ERR title ret -1381258232
+ERR angle ret -1381258232
+ERR chapter ret -1094995529
+ERR menu_nopgc ret -22
+ERR menu_region ret -22
+ERR pgc_chapter ret -22
+ERR chapter_range ret -22
+ERR default_title ret 0 opt_title 1
+DONE
