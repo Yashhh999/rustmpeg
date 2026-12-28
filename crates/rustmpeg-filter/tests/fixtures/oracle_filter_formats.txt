@@ -1,0 +1,382 @@
+== names ==
+pix_name 0 yuv420p
+pix_name 2 rgb24
+pix_name 44 vaapi
+pix_name -1 (null)
+pix_name 270 (null)
+pix_name -5 (null)
+smp_name 0 u8
+smp_name 6 s16p
+smp_name 13 (null)
+smp_name -1 (null)
+csp_name -1 (null)
+csp_name 0 gbr
+csp_name 1 bt709
+csp_name 2 unknown
+csp_name 3 reserved
+csp_name 4 fcc
+csp_name 5 bt470bg
+csp_name 6 smpte170m
+csp_name 7 smpte240m
+csp_name 8 ycgco
+csp_name 9 bt2020nc
+csp_name 10 bt2020c
+csp_name 11 smpte2085
+csp_name 12 chroma-derived-nc
+csp_name 13 chroma-derived-c
+csp_name 14 ictcp
+csp_name 15 ipt-c2
+csp_name 16 ycgco-re
+csp_name 17 ycgco-ro
+csp_name 18 (null)
+range_name -1 (null)
+range_name 0 unknown
+range_name 1 tv
+range_name 2 pc
+range_name 3 (null)
+chroma_name -1 (null)
+chroma_name 0 unspecified
+chroma_name 1 left
+chroma_name 2 center
+chroma_name 3 topleft
+chroma_name 4 top
+chroma_name 5 bottomleft
+chroma_name 6 bottom
+chroma_name 7 (null)
+alpha_name -1 (null)
+alpha_name 0 unspecified
+alpha_name 1 premultiplied
+alpha_name 2 straight
+alpha_name 3 (null)
+== make ==
+empty nb=0 refcount=0:
+one nb=1 refcount=0: 0
+many nb=3 refcount=0: 0 5 2
+smp nb=3 refcount=0: 1 6 8
+pix nb=2 refcount=0: 0 23
+singleton nb=1 refcount=0: 5
+cl nb=3 all=0 counts=0 refcount=0: [stereo] [mono] [stereo]
+add nb=3 refcount=0: 0 5 1432778632
+cladd nb=2 all=0 counts=0 refcount=0: [stereo] [5.1(side)]
+all_video nb=270 refcount=0: 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 63 64 65 66 67 68 69 70 71 72 73 74 75 76 77 78 79 80 81 82 83 84 85 86 87 88 89 90 91 92 93 94 95 96 97 98 99 100 101 102 103 104 105 106 107 108 109 110 111 112 113 114 115 116 117 118 119 120 121 122 123 124 125 126 127 128 129 130 131 132 133 134 135 136 137 138 139 140 141 142 143 144 145 146 147 148 149 150 151 152 153 154 155 156 157 158 159 160 161 162 163 164 165 166 167 168 169 170 171 172 173 174 175 176 177 178 179 180 181 182 183 184 185 186 187 188 189 190 191 192 193 194 195 196 197 198 199 200 201 202 203 204 205 206 207 208 209 210 211 212 213 214 215 216 217 218 219 220 221 222 223 224 225 226 227 228 229 230 231 232 233 234 235 236 237 238 239 240 241 242 243 244 245 246 247 248 249 250 251 252 253 254 255 256 257 258 259 260 261 262 263 264 265 266 267 268 269
+all_audio nb=13 refcount=0: 0 1 2 3 4 5 6 7 8 9 10 11 12
+all_unknown (null)
+all_data (null)
+pixdesc_00 nb=270 refcount=0: 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 63 64 65 66 67 68 69 70 71 72 73 74 75 76 77 78 79 80 81 82 83 84 85 86 87 88 89 90 91 92 93 94 95 96 97 98 99 100 101 102 103 104 105 106 107 108 109 110 111 112 113 114 115 116 117 118 119 120 121 122 123 124 125 126 127 128 129 130 131 132 133 134 135 136 137 138 139 140 141 142 143 144 145 146 147 148 149 150 151 152 153 154 155 156 157 158 159 160 161 162 163 164 165 166 167 168 169 170 171 172 173 174 175 176 177 178 179 180 181 182 183 184 185 186 187 188 189 190 191 192 193 194 195 196 197 198 199 200 201 202 203 204 205 206 207 208 209 210 211 212 213 214 215 216 217 218 219 220 221 222 223 224 225 226 227 228 229 230 231 232 233 234 235 236 237 238 239 240 241 242 243 244 245 246 247 248 249 250 251 252 253 254 255 256 257 258 259 260 261 262 263 264 265 266 267 268 269
+pixdesc_planar nb=135 refcount=0: 0 4 5 6 7 12 13 14 23 24 31 32 33 45 46 47 48 49 50 59 60 61 62 63 64 65 66 67 68 69 70 71 72 73 74 75 76 77 78 79 80 81 82 83 84 85 86 87 88 89 90 91 92 93 94 95 96 97 101 102 103 111 112 113 122 123 124 125 126 127 128 129 130 131 132 133 134 135 136 137 138 151 152 153 154 158 159 160 161 162 163 169 170 174 175 176 177 184 185 186 187 188 189 197 198 199 200 201 202 203 204 209 210 221 222 223 224 225 226 243 244 245 246 256 257 258 259 260 261 262 263 264 265 268 269
+pixdesc_rejplanar nb=135 refcount=0: 1 2 3 8 9 10 11 15 16 17 18 19 20 21 22 25 26 27 28 29 30 34 35 36 37 38 39 40 41 42 43 44 51 52 53 54 55 56 57 58 98 99 100 104 105 106 107 108 109 110 114 115 116 117 118 119 120 121 139 140 141 142 143 144 145 146 147 148 149 150 155 156 157 164 165 166 167 168 171 172 173 178 179 180 181 182 183 190 191 192 193 194 195 196 205 206 207 208 211 212 213 214 215 216 217 218 219 220 227 228 229 230 231 232 233 234 235 236 237 238 239 240 241 242 247 248 249 250 251 252 253 254 255 266 267
+pixdesc_alpha nb=67 refcount=0: 11 25 26 27 28 33 56 78 79 80 81 82 83 84 85 86 87 88 89 90 91 92 93 94 95 96 97 104 105 106 107 109 110 111 112 113 155 156 160 161 162 163 176 177 184 185 186 187 205 206 207 219 220 225 226 228 229 235 236 245 246 252 253 254 255 256 257
+pixdesc_hwaccel nb=17 refcount=0: 44 51 98 114 115 116 117 157 164 171 178 179 190 227 249 266 267
+pixdesc_rgb nb=98 refcount=0: 2 3 17 18 19 20 21 22 25 26 27 28 34 35 36 37 38 39 40 41 42 43 52 53 54 55 57 58 71 72 73 74 75 76 77 104 105 106 107 111 112 113 118 119 120 121 134 135 136 137 139 140 141 142 143 144 145 146 147 148 149 150 160 161 162 163 174 175 176 177 193 194 195 196 206 207 217 218 219 220 225 226 233 234 235 236 237 238 243 244 245 246 256 257 262 263 264 265
+planar nb=6 refcount=0: 5 6 7 8 9 11
+all_rates nb=0 refcount=0:
+all_cl nb=0 all=1 counts=0 refcount=0:
+all_counts nb=0 all=1 counts=1 refcount=0:
+all_csp nb=17 refcount=0: 2 0 1 4 5 6 7 8 9 10 11 12 13 14 15 16 17
+all_range nb=3 refcount=0: 0 1 2
+all_alpha nb=3 refcount=0: 0 1 2
+all_chroma nb=7 refcount=0: 0 1 2 3 4 5 6
+is_in 1 0 0
+== refs ==
+ref1=0
+after_ref1 nb=2 refcount=1: 0 5
+r1==f 1
+ref2=0
+ref3=0
+after_ref3 nb=2 refcount=3: 0 5
+after_unref_r2 nb=2 refcount=2: 0 5
+r2 null 1
+after_unref_r1 nb=2 refcount=1: 0 5
+r3 null 1
+r1 null 1
+changeref r1 null 1 r3==f 1
+after_changeref nb=2 refcount=2: 0 5
+clref1=0
+clref2=0
+cl_after_refs nb=1 all=0 counts=0 refcount=2: [stereo]
+cl changeref c1 null 1 c3==cl 1
+cl_after_changeref nb=1 all=0 counts=0 refcount=2: [stereo]
+== merge formats ==
+pix_intersect ret=1
+  survivor nb=2 refcount=2: 0 5
+  ra==a 1 ra==b 0
+pix_disjoint ret=0
+pix_same ret=1
+  survivor nb=2 refcount=2: 0 5
+  ra==a 1 ra==b 0
+pix_subset ret=1
+pix_empty_a ret=0
+pix_empty_b ret=0
+pix_empty_both ret=0
+pix_alpha_loss ret=0
+pix_alpha_keep ret=1
+  survivor nb=1 refcount=2: 33
+  ra==a 1 ra==b 0
+pix_chroma_loss ret=0
+pix_chroma_keep ret=0
+smp_intersect ret=1
+  survivor nb=1 refcount=2: 6
+  ra==a 1 ra==b 0
+smp_disjoint ret=0
+smp_empty_a ret=0
+smp_empty_b ret=0
+smp_empty_both ret=0
+gen_intersect ret=1
+  survivor nb=1 refcount=2: 1
+  ra==a 1 ra==b 0
+gen_disjoint ret=0
+gen_empty_a ret=0
+gen_empty_b ret=0
+== merge rates ==
+rates_can ret=1
+rates_merge ret=1
+  survivor nb=1 refcount=2: 48000
+  ra==a 1 ra==b 0
+rates_same ret=1
+  survivor nb=2 refcount=2: 44100 48000
+rates_empty_can ret=1
+rates_empty_merge ret=1
+  survivor nb=2 refcount=2: 44100 48000
+  ra==a 0 ra==b 1
+rates_empty_b ret=1
+  survivor nb=2 refcount=2: 44100 48000
+  ra==a 1 ra==b 0
+rates_empty_both ret=1
+  survivor nb=0 refcount=2:
+  ra==a 0 ra==b 1
+== merge channel layouts ==
+cl_known_known ret=1
+  survivor nb=1 all=0 counts=0 refcount=2: [stereo]
+  ra==a 0 ra==b 1
+cl_known_disjoint ret=0
+cl_known_generic ret=1
+  survivor nb=1 all=0 counts=0 refcount=2: [stereo]
+  ra==a 0 ra==b 1
+cl_generic_known ret=1
+  survivor nb=1 all=0 counts=0 refcount=2: [stereo]
+  ra==a 0 ra==b 1
+cl_generic_generic ret=1
+  survivor nb=1 all=0 counts=0 refcount=2: [2 channels]
+  ra==a 0 ra==b 1
+cl_all_vs_concrete ret=1
+  survivor nb=2 all=0 counts=0 refcount=2: [stereo] [mono]
+  ra==a 0 ra==b 1
+cl_counts_vs_concrete ret=1
+  survivor nb=2 all=0 counts=0 refcount=2: [stereo] [mono]
+  ra==a 0 ra==b 1
+cl_all_vs_mixed ret=1
+  survivor nb=1 all=0 counts=0 refcount=2: [2 channels]
+  ra==a 0 ra==b 1
+cl_all_vs_allknown_can ret=1
+cl_all_vs_allknown ret=1
+  survivor nb=2 all=0 counts=0 refcount=2: [stereo] [mono]
+  ra==a 0 ra==b 1
+cl_custom_same ret=1
+  survivor nb=1 all=0 counts=0 refcount=2: [stereo]
+  ra==a 0 ra==b 1
+cl_custom_diff ret=0
+cl_51_generic6 ret=1
+  survivor nb=1 all=0 counts=0 refcount=2: [5.1(side)]
+  ra==a 0 ra==b 1
+cl_self ret=1
+  a nb=1 all=0 counts=0 refcount=0: [stereo]
+== print ==
+print_pix [yuv420p rgb24]
+print_smp [s16 s16p]
+print_csp [bt709 unknown]
+print_rng [tv pc]
+print_am [premultiplied straight]
+print_cl [left center]
+print_rates [44100 48000 96000]
+print_cl_desc [stereo 5.1(side)]
+== negotiation ==
+video neg nb=5
+video merger 0 name=Pixel formats offset=0 conv=scale conv_off=24
+video merger 1 name=Color spaces offset=24 conv=scale conv_off=24
+video merger 2 name=Color ranges offset=32 conv=scale conv_off=24
+video merger 3 name=Alpha modes offset=40 conv=premultiply_dynamic conv_off=0
+video merger 4 name=Chroma locations offset=48 conv=scale conv_off=24
+audio neg nb=3
+audio merger 0 name=Channel layouts offset=16 conv=aresample conv_off=56
+audio merger 1 name=Sample rates offset=8 conv=aresample conv_off=56
+audio merger 2 name=Sample formats offset=0 conv=aresample conv_off=56
+data neg null=1
+tbl_can_merge_pix ret=1
+tbl_merge_pix ret=1
+  survivor nb=1 refcount=2: 0
+  ra==fa 1 ra==fb 0
+tbl_print_pix [yuv420p]
+tbl_can_merge_csp ret=1
+tbl_merge_csp ret=1
+  survivor nb=1 refcount=2: 1
+tbl_can_merge_rates ret=1
+tbl_merge_rates ret=1
+  survivor nb=1 refcount=2: 48000
+tbl_can_merge_cl ret=1
+tbl_merge_cl ret=1
+  survivor nb=1 all=0 counts=0 refcount=2: [stereo]
+tbl_can_merge_smp ret=0
+tbl_merge_smp ret=0
+  survivor nb=1 refcount=1: 1
+== set_common ==
+sc_formats ret=0
+in0 formats=f nb=2 refcount=2: 0 5
+in0 samplerates=s (null)
+in0 channel_layouts=c (null)
+in0 color_spaces=cs (null)
+in0 color_ranges=cr (null)
+in0 alpha_modes=am (null)
+in0 chroma_locations=cl (null)
+out0 formats=f nb=2 refcount=2: 0 5
+out0 samplerates=s (null)
+out0 channel_layouts=c (null)
+out0 color_spaces=cs (null)
+out0 color_ranges=cr (null)
+out0 alpha_modes=am (null)
+out0 chroma_locations=cl (null)
+in0.outcfg.fmts==f 1 out0.incfg.fmts==f 1
+sc_formats_again ret=0
+sc_smp_on_video ret=0
+in0.outcfg.fmts null 0
+sc_rates ret=0
+in0 rates==f 1 in1 rates==f 1 out0 rates==f 1 out1 rates==f 1
+sc_rates_null_in ret=0
+in1 rates==f 1
+sc_cl ret=0
+in0 cl==cl 1 out0 cl==cl 1
+sc_cl_on_video ret=0
+in0 cl null 1
+sc_formats_from_list ret=0
+in0 fmts nb=2 refcount=2: 0 5
+sc_pix_from_list ret=0
+sc_smp_from_list ret=0
+sc_rates_from_list ret=0
+sc_all_rates ret=0
+in0 rates nb=0 refcount=2:
+sc_cl_from_list ret=0
+sc_all_counts ret=0
+in0 cls nb=0 all=1 counts=1 refcount=2:
+sc_all_csp ret=0
+in0 csp nb=17 refcount=2: 2 0 1 4 5 6 7 8 9 10 11 12 13 14 15 16 17
+sc_all_range ret=0
+in0 range nb=3 refcount=2: 0 1 2
+sc_all_alpha ret=0
+in0 alpha nb=3 refcount=2: 0 1 2
+sc_all_chroma ret=0
+in0 chroma nb=7 refcount=2: 0 1 2 3 4 5 6
+sc_csp_from_list ret=0
+sc_range_from_list ret=0
+sc_alpha_from_list ret=0
+sc_chroma_from_list ret=0
+sc_no_links ret=0
+== set_common2 ==
+sc2_formats ret=0
+cfg_in0 formats=f nb=2 refcount=4: 0 5
+cfg_in0 samplerates=s (null)
+cfg_in0 channel_layouts=c (null)
+cfg_in0 color_spaces=cs (null)
+cfg_in0 color_ranges=cr (null)
+cfg_in0 alpha_modes=am (null)
+cfg_in0 chroma_locations=cl (null)
+cfg_out1 formats=f nb=2 refcount=4: 0 5
+cfg_out1 samplerates=s (null)
+cfg_out1 channel_layouts=c (null)
+cfg_out1 color_spaces=cs (null)
+cfg_out1 color_ranges=cr (null)
+cfg_out1 alpha_modes=am (null)
+cfg_out1 chroma_locations=cl (null)
+cfg_in0.fmts==f 1 cfg_out1.fmts==f 1
+sc2_preset ret=0
+cfg_in0 preset kept 1 cfg_in1 set 1
+sc2_rates ret=0
+cfg_in0.sr==f 1 cfg_out0.sr==f 1
+sc2_cl ret=0
+cfg_in0.cl==cl 1 cfg_out1.cl==cl 1
+sc2_all_rates ret=0
+sc2_all_csp ret=0
+sc2_all_range ret=0
+sc2_all_alpha ret=0
+sc2_all_chroma ret=0
+sc2_all_counts ret=0
+sc2_formats_from_list ret=0
+sc2_smp_from_list ret=0
+sc2_pix_from_list ret=0
+sc2_rates_from_list ret=0
+sc2_cl_from_list ret=0
+sc2_csp_from_list ret=0
+sc2_range_from_list ret=0
+sc2_alpha_from_list ret=0
+sc2_chroma_from_list ret=0
+== default_query_formats ==
+dq_single_pix ret=0
+in0 formats=f nb=1 refcount=2: 5
+in0 samplerates=s (null)
+in0 channel_layouts=c (null)
+in0 color_spaces=cs nb=17 refcount=2: 2 0 1 4 5 6 7 8 9 10 11 12 13 14 15 16 17
+in0 color_ranges=cr nb=3 refcount=2: 0 1 2
+in0 alpha_modes=am nb=3 refcount=2: 0 1 2
+in0 chroma_locations=cl nb=7 refcount=2: 0 1 2 3 4 5 6
+in0 fmts nb=1
+dq_single_smp ret=0
+in0 formats=f nb=1 refcount=2: 8
+in0 samplerates=s nb=0 refcount=2:
+in0 channel_layouts=c nb=0 all=1 counts=1 refcount=2:
+in0 color_spaces=cs (null)
+in0 color_ranges=cr (null)
+in0 alpha_modes=am (null)
+in0 chroma_locations=cl (null)
+dq_pixlist ret=0
+in0 fmts nb=2 refcount=2: 0 2
+dq_smplist ret=0
+in0 fmts nb=2 refcount=2: 1 6
+dq_passthrough_video ret=0
+in0 fmts nb=270 (all pix fmts)
+dq_passthrough_audio ret=0
+in0 fmts nb=13 refcount=2: 0 1 2 3 4 5 6 7 8 9 10 11 12
+dq_query_func ret=0
+in0 fmts nb=270
+dq_no_inputs ret=0
+out0 fmts nb=13
+dq_no_links ret=0
+dq_direct ret=0
+link formats=f nb=1 refcount=1: 0
+link samplerates=s (null)
+link channel_layouts=c (null)
+link color_spaces=cs nb=17 refcount=1: 2 0 1 4 5 6 7 8 9 10 11 12 13 14 15 16 17
+link color_ranges=cr nb=3 refcount=1: 0 1 2
+link alpha_modes=am nb=3 refcount=1: 0 1 2
+link chroma_locations=cl nb=7 refcount=1: 0 1 2 3 4 5 6
+== checks ==
+check_pix_null=0
+check_pix_good=0
+LOG 16 Duplicated pixel format
+check_pix_dup=-22
+LOG 16 Empty pixel format list
+check_pix_empty=-22
+check_smp_null=0
+check_smp_good=0
+check_rates_null=0
+check_rates_empty=0
+LOG 16 Duplicated sample rate
+check_rates_dup=-22
+check_csp_null=0
+check_csp_good=0
+LOG 16 Invalid color space
+check_csp_reserved=-22
+check_range_null=0
+check_range_good=0
+check_alpha_null=0
+check_chroma_null=0
+check_cl_null=0
+check_cl_all=0
+check_cl_counts=0
+check_cl_good=0
+LOG 16 Duplicated or redundant channel layout
+check_cl_dup=-22
+LOG 16 Inconsistent generic list
+check_cl_inconsistent=-22
+LOG 16 Empty channel layout list
+check_cl_empty=-22
+LOG 16 Duplicated or redundant channel layout
+check_cl_redundant=-22
+DONE
