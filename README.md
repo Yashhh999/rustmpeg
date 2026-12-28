@@ -11,28 +11,35 @@ Upstream pinned at `FFmpeg/FFmpeg@6f15ff6` (2026-12-14). Registry of all
 4,008 tracked files (3,557 C + 420 asm + extras):
 [`.rustmpeg/PROGRESS.json`](.rustmpeg/PROGRESS.json). Progress is tracked
 per-file there; only modules with passing oracle/known-answer tests are
-marked `DONE` (see `done_rule` in that file) - the full 1:1 rewrite is a
-multi-wave effort and roughly a third of the registry is DONE so far
-(42 crates, ~1M lines of Rust, 5,000+ tests).
+marked `DONE` (see `done_rule` in that file). **1,860 / 4,008 files DONE
+(46.4%)** across 42 crates — ~2.3M lines of Rust, 863 hermetic oracle
+test suites, 978 commits.
 
-## Built with SubQ Savant
+## Built with Ant Ling + SubQ Savant
 
-This rewrite is developed with **SubQ Savant**, an agent model with a
-**4M-token context window**, used two ways:
+This rewrite is developed with agent models used two ways:
 
 - **One long-lived orchestrator** that holds the whole project in context -
   the 4,008-entry registry, the journal of upstream traps, wave history,
   in-flight reports, commit state and the conventions of every crate - and
   makes cross-crate decisions without losing earlier ones.
-- **Parallel subagent swarms**: each wave dispatches up to ~10 specialists
-  at once on disjoint modules (one crate and one file set per agent, its own
-  scratch directory), each instructed to port a specific set of C files
-  literally and prove it with hermetic oracle tests. The orchestrator
-  independently re-runs every oracle, checks for `todo!()`/`unsafe`, updates
+- **Parallel subagent swarms**: each wave dispatches specialists at once on
+  disjoint modules (one crate and one file set per agent, its own scratch
+  directory), each instructed to port a specific set of C files literally and
+  prove it with hermetic oracle tests. The orchestrator independently re-runs
+  every oracle, checks for `todo!()`/`unsafe`, updates
   `.rustmpeg/PROGRESS.json` and `.rustmpeg/JOURNAL.md`, commits and pushes,
   then refills the freed slots with the next tasks. The huge context is what
   keeps hundreds of ports consistent across waves while the swarm scales
   horizontally.
+
+The current primary model is **Ant Ling `Ling-3.3-flash-1225`** (official
+OpenAI-compatible API, 1M-token context, reasoning efforts up to `xhigh`),
+running a persistent swarm inside a GitHub **Codespace** (4 vCPU / 16 GB)
+with a per-agent isolated OpenCode session DB. Earlier waves used
+**SubQ Savant** (4M-token context). Both are orchestrated by the same
+long-lived orchestrator, which verifies every agent's oracle independently
+before committing.
 
 ## Status
 
@@ -83,17 +90,21 @@ and, where a system muxer exists, remuxed output is **byte-identical** to
 | `rustmpeg-formats-aac` | AAC ADTS | Demux/mux, byte-identical remux |
 | `rustmpeg-formats-ivf` | IVF | Demux/mux; in progress |
 | `rustmpeg-bsf` | libavcodec bitstream filters | h264_mp4toannexb, hevc_mp4toannexb, aac_adtstoasc, null, noise, chomp, dump_extra, mjpeg2jpeg, vp9_metadata/superframe/split/raw_reorder, dca_core, prores_metadata, h264_metadata, h265_metadata, extract_extradata, setts, showinfo, side_data, remove_extradata, movsub, imxdump, pcm_rechunk, filter_units, eia608 pair, mpeg4_unpack_bframes, av1_metadata/merge/split, eac3_core, truehd_core, mpeg2_metadata, opus_metadata, dv_error_marker, lcevc_merge/metadata, vvc_mp4toannexb, dovi_split, trace_headers |
-| `rustmpeg-filter` | libavfilter core | Graph negotiation plus several hundred filters across 46 batches (scaling/cropping/colors, blur/denoise, palette, deinterlacing, blending, draw, stack, waveform/vectorscope, audio filters, ...), each with a byte-exact oracle suite |
+| `rustmpeg-filter` | libavfilter core | Graph negotiation plus several hundred filters across 73 batches (scaling/cropping/colors, blur/denoise, palette, deinterlacing, blending, draw, stack, waveform/vectorscope, audio filters, ...), each with a byte-exact oracle suite |
 | `rustmpeg-cli` | fftools | `ffmpeg` (WAV/MKV/MP4/AVI/rawvideo/PNG/PPM transcode routing; MPEG-1/2, MPEG-4, WMA Pro, ALAC, SpeedHQ, JPEG-LS, EXR, TIFF, Theora/VP3/VP4, MLP/TrueHD decode) + `ffprobe` (WAV/MKV/MP4 probing, csv/default) |
 
 \* AAC has documented deviations on short-window transitions/TNS (see
 `.rustmpeg/JOURNAL.md` wave-8/9); steady-state output is oracle-close.
 
-Not yet implemented (registry `PENDING`): the remaining long tail of
-codecs (Opus decoder, VVC, DCA XLL/EXSS, some float decoders, ...),
-hardware acceleration, `libavdevice`, `ffplay`, network protocols, the
-remaining muxers/demuxers and filters, and the full FATE runner. This is intentional incremental progress:
-each wave lands only with tests, per the no-stubs rule in
+Not yet implemented (registry `PENDING`, 2,148 files): the remaining long
+tail of codecs and parsers, hardware-acceleration backends, `libavdevice`,
+`ffplay`, network protocols, the remaining muxers/demuxers and filters,
+and the full FATE runner. The flagship codecs (H.264 8/10-bit, HEVC 8-12-bit,
+VP9, AV1, VP8, AAC-LC/HE/HEv2, DTS, Opus, Vorbis, FLAC, ...), all major
+containers (MP4/MOV, Matroska/WebM, MPEG-TS/PS, Ogg, WAV, MP3, FLAC, ASF,
+NUT, ...), and the core frameworks (avutil, AVIO, codec-core, format-core)
+are DONE. This is intentional incremental progress: each wave lands only
+with tests, per the no-stubs rule in
 [`.rustmpeg/MANIFEST.md`](.rustmpeg/MANIFEST.md).
 
 ## Architecture
