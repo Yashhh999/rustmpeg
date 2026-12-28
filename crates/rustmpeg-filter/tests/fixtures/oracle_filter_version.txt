@@ -1,0 +1,15 @@
+LIBAVFILTER_VERSION_ORACLE 9.1
+av_filter_ffversion=FFmpeg version 08fe207
+avfilter_version=788580
+avfilter_configuration=--disable-asm --disable-doc --enable-static --disable-shared --prefix=/home/vscode/ffmpeg9-inst --disable-debug
+avfilter_license=LGPL version 2.1 or later
+ffversion_len=22
+configuration_len=111
+license_len=25
+ffversion_hex=46466d7065672076657273696f6e2030386665323037
+configuration_hex=2d2d64697361626c652d61736d202d2d64697361626c652d646f63202d2d656e61626c652d737461746963202d2d64697361626c652d736861726564202d2d7072656669783d2f686f6d652f7673636f64652f66666d706567392d696e7374202d2d64697361626c652d6465627567
+license_hex=4c47504c2076657273696f6e20322e31206f72206c61746572
+license_has_prefix=0
+version_major=12
+version_minor=8
+version_micro=100
