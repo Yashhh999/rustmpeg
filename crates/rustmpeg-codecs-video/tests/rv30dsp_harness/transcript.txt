@@ -1,0 +1,324 @@
+lp 0 op=0 size=8 dir=0 c1=12 c2=6 stride=8 src_off=18 seed=1000 fnv=d6d05444090508c8
+lp 1 op=0 size=8 dir=0 c1=12 c2=6 stride=17 src_off=36 seed=1001 fnv=20b08c21f09d3837
+lp 2 op=0 size=8 dir=0 c1=6 c2=12 stride=8 src_off=18 seed=1002 fnv=37b5146b5d5e3b38
+lp 3 op=0 size=8 dir=0 c1=6 c2=12 stride=17 src_off=36 seed=1003 fnv=d248b64daf712b6e
+lp 4 op=0 size=8 dir=0 c1=20 c2=20 stride=8 src_off=18 seed=1004 fnv=5b59d62290e4c71d
+lp 5 op=0 size=8 dir=0 c1=20 c2=20 stride=17 src_off=36 seed=1005 fnv=c7952866a0a7c492
+lp 6 op=0 size=8 dir=0 c1=32 c2=32 stride=8 src_off=18 seed=1006 fnv=97933dc4b69e91bd
+lp 7 op=0 size=8 dir=0 c1=32 c2=32 stride=17 src_off=36 seed=1007 fnv=7201967d5ac36c12
+lp 8 op=0 size=8 dir=1 c1=12 c2=6 stride=8 src_off=18 seed=1008 fnv=d87d805cf1debd9a
+lp 9 op=0 size=8 dir=1 c1=12 c2=6 stride=17 src_off=36 seed=1009 fnv=ff7fc08b6353d1fd
+lp 10 op=0 size=8 dir=1 c1=6 c2=12 stride=8 src_off=18 seed=1010 fnv=890d689a3ea559a8
+lp 11 op=0 size=8 dir=1 c1=6 c2=12 stride=17 src_off=36 seed=1011 fnv=ea27bae05142a74e
+lp 12 op=0 size=8 dir=1 c1=20 c2=20 stride=8 src_off=18 seed=1012 fnv=86e19529df5880f9
+lp 13 op=0 size=8 dir=1 c1=20 c2=20 stride=17 src_off=36 seed=1013 fnv=3fae3cb865de497d
+lp 14 op=0 size=8 dir=1 c1=32 c2=32 stride=8 src_off=18 seed=1014 fnv=0471fba6c8818bf8
+lp 15 op=0 size=8 dir=1 c1=32 c2=32 stride=17 src_off=36 seed=1015 fnv=17bfb62344ddf217
+lp 16 op=0 size=8 dir=2 c1=12 c2=6 stride=8 src_off=18 seed=1016 fnv=367a6516030f19ee
+lp 17 op=0 size=8 dir=2 c1=12 c2=6 stride=17 src_off=36 seed=1017 fnv=63575a9fa1fe4fe6
+lp 18 op=0 size=8 dir=3 c1=12 c2=6 stride=8 src_off=18 seed=1018 fnv=58e093ac9cfe89c4
+lp 19 op=0 size=8 dir=3 c1=12 c2=6 stride=17 src_off=36 seed=1019 fnv=cb9da2b35c50242a
+lp 20 op=0 size=8 dir=4 c1=12 c2=6 stride=8 src_off=18 seed=1020 fnv=efef2966d6721f6b
+lp 21 op=0 size=8 dir=4 c1=12 c2=6 stride=17 src_off=36 seed=1021 fnv=3af694e510992dfb
+lp 22 op=0 size=8 dir=5 c1=12 c2=6 stride=8 src_off=18 seed=1022 fnv=cc32284d497be4ad
+lp 23 op=0 size=8 dir=5 c1=12 c2=6 stride=17 src_off=36 seed=1023 fnv=368825a80328e801
+lp 24 op=0 size=16 dir=0 c1=12 c2=6 stride=16 src_off=34 seed=1024 fnv=292d3af71a5c574d
+lp 25 op=0 size=16 dir=0 c1=12 c2=6 stride=33 src_off=68 seed=1025 fnv=db053c85ff482547
+lp 26 op=0 size=16 dir=0 c1=6 c2=12 stride=16 src_off=34 seed=1026 fnv=6e62bc3129991b6e
+lp 27 op=0 size=16 dir=0 c1=6 c2=12 stride=33 src_off=68 seed=1027 fnv=2c5df6e276c0104a
+lp 28 op=0 size=16 dir=0 c1=20 c2=20 stride=16 src_off=34 seed=1028 fnv=3d4381e414f95c05
+lp 29 op=0 size=16 dir=0 c1=20 c2=20 stride=33 src_off=68 seed=1029 fnv=7d5abc4bbbccd6b4
+lp 30 op=0 size=16 dir=0 c1=32 c2=32 stride=16 src_off=34 seed=1030 fnv=6b43e6a976ad57de
+lp 31 op=0 size=16 dir=0 c1=32 c2=32 stride=33 src_off=68 seed=1031 fnv=7b3f1aac24a2a40e
+lp 32 op=0 size=16 dir=1 c1=12 c2=6 stride=16 src_off=34 seed=1032 fnv=8afc4a18627a539e
+lp 33 op=0 size=16 dir=1 c1=12 c2=6 stride=33 src_off=68 seed=1033 fnv=731c0efabe380cbb
+lp 34 op=0 size=16 dir=1 c1=6 c2=12 stride=16 src_off=34 seed=1034 fnv=d767c7eb65d8d836
+lp 35 op=0 size=16 dir=1 c1=6 c2=12 stride=33 src_off=68 seed=1035 fnv=04545c81806d3cb4
+lp 36 op=0 size=16 dir=1 c1=20 c2=20 stride=16 src_off=34 seed=1036 fnv=79a8bc90cf8119db
+lp 37 op=0 size=16 dir=1 c1=20 c2=20 stride=33 src_off=68 seed=1037 fnv=50967314edb6ac9f
+lp 38 op=0 size=16 dir=1 c1=32 c2=32 stride=16 src_off=34 seed=1038 fnv=f1fabd1a6a798f5c
+lp 39 op=0 size=16 dir=1 c1=32 c2=32 stride=33 src_off=68 seed=1039 fnv=13bff035d398498a
+lp 40 op=0 size=16 dir=2 c1=12 c2=6 stride=16 src_off=34 seed=1040 fnv=32b8d6238558a5a3
+lp 41 op=0 size=16 dir=2 c1=12 c2=6 stride=33 src_off=68 seed=1041 fnv=86b6ad430930d8a5
+lp 42 op=0 size=16 dir=3 c1=12 c2=6 stride=16 src_off=34 seed=1042 fnv=2e0d1097d0cea910
+lp 43 op=0 size=16 dir=3 c1=12 c2=6 stride=33 src_off=68 seed=1043 fnv=8b7a9f8192554c20
+lp 44 op=0 size=16 dir=4 c1=12 c2=6 stride=16 src_off=34 seed=1044 fnv=81dbf86b226602ec
+lp 45 op=0 size=16 dir=4 c1=12 c2=6 stride=33 src_off=68 seed=1045 fnv=e005f27b374ea140
+lp 46 op=0 size=16 dir=5 c1=12 c2=6 stride=16 src_off=34 seed=1046 fnv=98df31c3db4b0a19
+lp 47 op=0 size=16 dir=5 c1=12 c2=6 stride=33 src_off=68 seed=1047 fnv=9fa9ac23acc72f03
+lp 48 op=1 size=8 dir=0 c1=12 c2=6 stride=8 src_off=18 seed=1048 fnv=09a584d96e419589
+lp 49 op=1 size=8 dir=0 c1=12 c2=6 stride=17 src_off=36 seed=1049 fnv=759c7eb0f2f17c3f
+lp 50 op=1 size=8 dir=0 c1=6 c2=12 stride=8 src_off=18 seed=1050 fnv=ea7698ca68c64059
+lp 51 op=1 size=8 dir=0 c1=6 c2=12 stride=17 src_off=36 seed=1051 fnv=1e73bd9d060d46cd
+lp 52 op=1 size=8 dir=0 c1=20 c2=20 stride=8 src_off=18 seed=1052 fnv=ca8782a2170027f7
+lp 53 op=1 size=8 dir=0 c1=20 c2=20 stride=17 src_off=36 seed=1053 fnv=61d3065115258f88
+lp 54 op=1 size=8 dir=0 c1=32 c2=32 stride=8 src_off=18 seed=1054 fnv=cba87f95a0bce259
+lp 55 op=1 size=8 dir=0 c1=32 c2=32 stride=17 src_off=36 seed=1055 fnv=f249b8e919b1a37b
+lp 56 op=1 size=8 dir=1 c1=12 c2=6 stride=8 src_off=18 seed=1056 fnv=81d91259c008a5ba
+lp 57 op=1 size=8 dir=1 c1=12 c2=6 stride=17 src_off=36 seed=1057 fnv=b63901d292ff4cf1
+lp 58 op=1 size=8 dir=1 c1=6 c2=12 stride=8 src_off=18 seed=1058 fnv=e8a4a4961fbde048
+lp 59 op=1 size=8 dir=1 c1=6 c2=12 stride=17 src_off=36 seed=1059 fnv=5c6e5bc0f1be378b
+lp 60 op=1 size=8 dir=1 c1=20 c2=20 stride=8 src_off=18 seed=1060 fnv=523e6673ffc3591c
+lp 61 op=1 size=8 dir=1 c1=20 c2=20 stride=17 src_off=36 seed=1061 fnv=8f34579a91e9487c
+lp 62 op=1 size=8 dir=1 c1=32 c2=32 stride=8 src_off=18 seed=1062 fnv=bc1fc34d32482f29
+lp 63 op=1 size=8 dir=1 c1=32 c2=32 stride=17 src_off=36 seed=1063 fnv=e287ee37be3431b2
+lp 64 op=1 size=8 dir=2 c1=12 c2=6 stride=8 src_off=18 seed=1064 fnv=51731881e8624bb8
+lp 65 op=1 size=8 dir=2 c1=12 c2=6 stride=17 src_off=36 seed=1065 fnv=0a1fbb79fe6b492c
+lp 66 op=1 size=8 dir=3 c1=12 c2=6 stride=8 src_off=18 seed=1066 fnv=874be43bdbb41a2b
+lp 67 op=1 size=8 dir=3 c1=12 c2=6 stride=17 src_off=36 seed=1067 fnv=dcfe3fe8e655efea
+lp 68 op=1 size=8 dir=4 c1=12 c2=6 stride=8 src_off=18 seed=1068 fnv=22a6fd45c32d9e0b
+lp 69 op=1 size=8 dir=4 c1=12 c2=6 stride=17 src_off=36 seed=1069 fnv=1126a91525cca93d
+lp 70 op=1 size=8 dir=5 c1=12 c2=6 stride=8 src_off=18 seed=1070 fnv=e89b57628992b73a
+lp 71 op=1 size=8 dir=5 c1=12 c2=6 stride=17 src_off=36 seed=1071 fnv=73b6d91fcd35d65f
+lp 72 op=1 size=16 dir=0 c1=12 c2=6 stride=16 src_off=34 seed=1072 fnv=cdc463573c1eb514
+lp 73 op=1 size=16 dir=0 c1=12 c2=6 stride=33 src_off=68 seed=1073 fnv=322285dbb8c16eb7
+lp 74 op=1 size=16 dir=0 c1=6 c2=12 stride=16 src_off=34 seed=1074 fnv=5ab78c8fbac5379e
+lp 75 op=1 size=16 dir=0 c1=6 c2=12 stride=33 src_off=68 seed=1075 fnv=df079b4fd969524c
+lp 76 op=1 size=16 dir=0 c1=20 c2=20 stride=16 src_off=34 seed=1076 fnv=9443a815cb2f95b4
+lp 77 op=1 size=16 dir=0 c1=20 c2=20 stride=33 src_off=68 seed=1077 fnv=76f41f870bd50ae3
+lp 78 op=1 size=16 dir=0 c1=32 c2=32 stride=16 src_off=34 seed=1078 fnv=654be2e988623c6b
+lp 79 op=1 size=16 dir=0 c1=32 c2=32 stride=33 src_off=68 seed=1079 fnv=e97dd6a00e99918f
+lp 80 op=1 size=16 dir=1 c1=12 c2=6 stride=16 src_off=34 seed=1080 fnv=685c5ec25358a509
+lp 81 op=1 size=16 dir=1 c1=12 c2=6 stride=33 src_off=68 seed=1081 fnv=eba9a54707281df1
+lp 82 op=1 size=16 dir=1 c1=6 c2=12 stride=16 src_off=34 seed=1082 fnv=f8aa7d1976e5b0fc
+lp 83 op=1 size=16 dir=1 c1=6 c2=12 stride=33 src_off=68 seed=1083 fnv=5fa4c9a213812374
+lp 84 op=1 size=16 dir=1 c1=20 c2=20 stride=16 src_off=34 seed=1084 fnv=47e1ad7e31047b24
+lp 85 op=1 size=16 dir=1 c1=20 c2=20 stride=33 src_off=68 seed=1085 fnv=7d698a151d1c704d
+lp 86 op=1 size=16 dir=1 c1=32 c2=32 stride=16 src_off=34 seed=1086 fnv=fd544e8148e0c5e2
+lp 87 op=1 size=16 dir=1 c1=32 c2=32 stride=33 src_off=68 seed=1087 fnv=8aba6389e8d4d77e
+lp 88 op=1 size=16 dir=2 c1=12 c2=6 stride=16 src_off=34 seed=1088 fnv=79563bbb65be1a29
+lp 89 op=1 size=16 dir=2 c1=12 c2=6 stride=33 src_off=68 seed=1089 fnv=5cf7f54dff5fd55b
+lp 90 op=1 size=16 dir=3 c1=12 c2=6 stride=16 src_off=34 seed=1090 fnv=54f048ce3f49d46e
+lp 91 op=1 size=16 dir=3 c1=12 c2=6 stride=33 src_off=68 seed=1091 fnv=4f94d0978cebac1c
+lp 92 op=1 size=16 dir=4 c1=12 c2=6 stride=16 src_off=34 seed=1092 fnv=97d0be7437db8ca3
+lp 93 op=1 size=16 dir=4 c1=12 c2=6 stride=33 src_off=68 seed=1093 fnv=08849c11778215ac
+lp 94 op=1 size=16 dir=5 c1=12 c2=6 stride=16 src_off=34 seed=1094 fnv=7c77bd9bb4d05d8a
+lp 95 op=1 size=16 dir=5 c1=12 c2=6 stride=33 src_off=68 seed=1095 fnv=c632ec9609c5bb10
+mc 0 op=0 size=8 mode=10 stride=8 src_off=18 seed=2000 fnv=5d7f30d3dad85666
+mc 1 op=0 size=8 mode=10 stride=17 src_off=36 seed=2001 fnv=6592cdd340b5f82f
+mc 2 op=0 size=8 mode=20 stride=8 src_off=18 seed=2002 fnv=2f475271fa163465
+mc 3 op=0 size=8 mode=20 stride=17 src_off=36 seed=2003 fnv=8f1716ff132eac53
+mc 4 op=0 size=8 mode=1 stride=8 src_off=18 seed=2004 fnv=7483d169f61f4d9a
+mc 5 op=0 size=8 mode=1 stride=17 src_off=36 seed=2005 fnv=d9ce0e07c6f6476e
+mc 6 op=0 size=8 mode=2 stride=8 src_off=18 seed=2006 fnv=bcba237d59e32922
+mc 7 op=0 size=8 mode=2 stride=17 src_off=36 seed=2007 fnv=560fc56575f17899
+mc 8 op=0 size=8 mode=11 stride=8 src_off=18 seed=2008 fnv=5ed598bd2f8969be
+mc 9 op=0 size=8 mode=11 stride=17 src_off=36 seed=2009 fnv=96a7755e9508d3b5
+mc 10 op=0 size=8 mode=12 stride=8 src_off=18 seed=2010 fnv=baf3553a89eb904f
+mc 11 op=0 size=8 mode=12 stride=17 src_off=36 seed=2011 fnv=8fd430c1c1c821f2
+mc 12 op=0 size=8 mode=21 stride=8 src_off=18 seed=2012 fnv=7513c42b064e4d73
+mc 13 op=0 size=8 mode=21 stride=17 src_off=36 seed=2013 fnv=aa4bc1516ac1c15b
+mc 14 op=0 size=8 mode=22 stride=8 src_off=18 seed=2014 fnv=626de5a27042d7c8
+mc 15 op=0 size=8 mode=22 stride=17 src_off=36 seed=2015 fnv=d6d45f82181da337
+mc 16 op=0 size=16 mode=10 stride=16 src_off=34 seed=2016 fnv=d610f8901e993f1e
+mc 17 op=0 size=16 mode=10 stride=33 src_off=68 seed=2017 fnv=e33139baeb394a9a
+mc 18 op=0 size=16 mode=20 stride=16 src_off=34 seed=2018 fnv=07bb713b81c5452b
+mc 19 op=0 size=16 mode=20 stride=33 src_off=68 seed=2019 fnv=83a6df330eeeddfc
+mc 20 op=0 size=16 mode=1 stride=16 src_off=34 seed=2020 fnv=4b9d5db95ca14576
+mc 21 op=0 size=16 mode=1 stride=33 src_off=68 seed=2021 fnv=7efee5c4e41e1290
+mc 22 op=0 size=16 mode=2 stride=16 src_off=34 seed=2022 fnv=f05364cc1095efa3
+mc 23 op=0 size=16 mode=2 stride=33 src_off=68 seed=2023 fnv=41f5924c6fe76c68
+mc 24 op=0 size=16 mode=11 stride=16 src_off=34 seed=2024 fnv=01661122ce1a825d
+mc 25 op=0 size=16 mode=11 stride=33 src_off=68 seed=2025 fnv=56d73d25fb63b546
+mc 26 op=0 size=16 mode=12 stride=16 src_off=34 seed=2026 fnv=bba2a5d6011a4440
+mc 27 op=0 size=16 mode=12 stride=33 src_off=68 seed=2027 fnv=8565b0b7c6c786be
+mc 28 op=0 size=16 mode=21 stride=16 src_off=34 seed=2028 fnv=ec273cb824b9b8d1
+mc 29 op=0 size=16 mode=21 stride=33 src_off=68 seed=2029 fnv=41c911293113bad1
+mc 30 op=0 size=16 mode=22 stride=16 src_off=34 seed=2030 fnv=4c32989f3ee32594
+mc 31 op=0 size=16 mode=22 stride=33 src_off=68 seed=2031 fnv=c5df829379e727cc
+mc 32 op=1 size=8 mode=10 stride=8 src_off=18 seed=2032 fnv=4544dbf33ec91ffc
+mc 33 op=1 size=8 mode=10 stride=17 src_off=36 seed=2033 fnv=9dfd6199f2564fa9
+mc 34 op=1 size=8 mode=20 stride=8 src_off=18 seed=2034 fnv=582fba999f8fef60
+mc 35 op=1 size=8 mode=20 stride=17 src_off=36 seed=2035 fnv=003ee447407f360b
+mc 36 op=1 size=8 mode=1 stride=8 src_off=18 seed=2036 fnv=6e6b541e1df9328d
+mc 37 op=1 size=8 mode=1 stride=17 src_off=36 seed=2037 fnv=2c8bbb55c4960ad4
+mc 38 op=1 size=8 mode=2 stride=8 src_off=18 seed=2038 fnv=e32025cec6cf0650
+mc 39 op=1 size=8 mode=2 stride=17 src_off=36 seed=2039 fnv=8419b8a4b5bf96fb
+mc 40 op=1 size=8 mode=11 stride=8 src_off=18 seed=2040 fnv=af9dc3d8f696ed17
+mc 41 op=1 size=8 mode=11 stride=17 src_off=36 seed=2041 fnv=4b6e25057f99ea37
+mc 42 op=1 size=8 mode=12 stride=8 src_off=18 seed=2042 fnv=cb0e0f61a03360b1
+mc 43 op=1 size=8 mode=12 stride=17 src_off=36 seed=2043 fnv=d2c6e2f128741c1e
+mc 44 op=1 size=8 mode=21 stride=8 src_off=18 seed=2044 fnv=716580d77fc8df24
+mc 45 op=1 size=8 mode=21 stride=17 src_off=36 seed=2045 fnv=6fc12e602c0e8599
+mc 46 op=1 size=8 mode=22 stride=8 src_off=18 seed=2046 fnv=40a1c0cc09c5c84b
+mc 47 op=1 size=8 mode=22 stride=17 src_off=36 seed=2047 fnv=232a92552bac4325
+mc 48 op=1 size=16 mode=10 stride=16 src_off=34 seed=2048 fnv=c4f4b279e3bae2f7
+mc 49 op=1 size=16 mode=10 stride=33 src_off=68 seed=2049 fnv=8fa54db549a72dc4
+mc 50 op=1 size=16 mode=20 stride=16 src_off=34 seed=2050 fnv=79fe1ee97e060292
+mc 51 op=1 size=16 mode=20 stride=33 src_off=68 seed=2051 fnv=02bb6725405feab6
+mc 52 op=1 size=16 mode=1 stride=16 src_off=34 seed=2052 fnv=13fa8d350f9ab62f
+mc 53 op=1 size=16 mode=1 stride=33 src_off=68 seed=2053 fnv=38d0dbf958c277f4
+mc 54 op=1 size=16 mode=2 stride=16 src_off=34 seed=2054 fnv=c00ebaf25d93c5db
+mc 55 op=1 size=16 mode=2 stride=33 src_off=68 seed=2055 fnv=50f6d18bdab1f09f
+mc 56 op=1 size=16 mode=11 stride=16 src_off=34 seed=2056 fnv=92bef9c1f7296928
+mc 57 op=1 size=16 mode=11 stride=33 src_off=68 seed=2057 fnv=8b69c43c7b22c327
+mc 58 op=1 size=16 mode=12 stride=16 src_off=34 seed=2058 fnv=23fb50a43376a635
+mc 59 op=1 size=16 mode=12 stride=33 src_off=68 seed=2059 fnv=5e2ae607a842f38b
+mc 60 op=1 size=16 mode=21 stride=16 src_off=34 seed=2060 fnv=61dcbbcad0c7bee1
+mc 61 op=1 size=16 mode=21 stride=33 src_off=68 seed=2061 fnv=675c65c44c2f3ac1
+mc 62 op=1 size=16 mode=22 stride=16 src_off=34 seed=2062 fnv=ad4355c87c24184b
+mc 63 op=1 size=16 mode=22 stride=33 src_off=68 seed=2063 fnv=c0110edb270b7c6c
+ch 0 op=0 tab=0 h=8 x=0 y=0 stride=16 src_off=18 seed=3000 fnv=74fc309bb2ea2406
+ch 1 op=0 tab=0 h=8 x=0 y=0 stride=17 src_off=19 seed=3001 fnv=2d72cd48eaddd846
+ch 2 op=0 tab=0 h=8 x=1 y=0 stride=16 src_off=18 seed=3002 fnv=76de9aba3ccc9cc2
+ch 3 op=0 tab=0 h=8 x=1 y=0 stride=17 src_off=19 seed=3003 fnv=35a56126b1e7aab5
+ch 4 op=0 tab=0 h=8 x=0 y=1 stride=16 src_off=18 seed=3004 fnv=81c238a87ea82d3e
+ch 5 op=0 tab=0 h=8 x=0 y=1 stride=17 src_off=19 seed=3005 fnv=f2721758cb189ae8
+ch 6 op=0 tab=0 h=8 x=3 y=5 stride=16 src_off=18 seed=3006 fnv=55e7813800aebdcb
+ch 7 op=0 tab=0 h=8 x=3 y=5 stride=17 src_off=19 seed=3007 fnv=5a3ce0d882ee2a8a
+ch 8 op=0 tab=0 h=8 x=7 y=7 stride=16 src_off=18 seed=3008 fnv=f978b6e275b48e5b
+ch 9 op=0 tab=0 h=8 x=7 y=7 stride=17 src_off=19 seed=3009 fnv=99661c06b6a59013
+ch 10 op=0 tab=0 h=8 x=2 y=6 stride=16 src_off=18 seed=3010 fnv=a9d90bfd6185c829
+ch 11 op=0 tab=0 h=8 x=2 y=6 stride=17 src_off=19 seed=3011 fnv=bbdd28f08ca34382
+ch 12 op=0 tab=0 h=8 x=6 y=2 stride=16 src_off=18 seed=3012 fnv=37e102b6446951c3
+ch 13 op=0 tab=0 h=8 x=6 y=2 stride=17 src_off=19 seed=3013 fnv=10cae979f7cc66d1
+ch 14 op=0 tab=0 h=8 x=4 y=4 stride=16 src_off=18 seed=3014 fnv=f8660dd9602d5c42
+ch 15 op=0 tab=0 h=8 x=4 y=4 stride=17 src_off=19 seed=3015 fnv=36c54b2232d414bd
+ch 16 op=0 tab=0 h=16 x=0 y=0 stride=16 src_off=18 seed=3016 fnv=066ccdb7e568c2a1
+ch 17 op=0 tab=0 h=16 x=0 y=0 stride=17 src_off=19 seed=3017 fnv=28e1665bec887997
+ch 18 op=0 tab=0 h=16 x=1 y=0 stride=16 src_off=18 seed=3018 fnv=fe38ecbb0a8e4131
+ch 19 op=0 tab=0 h=16 x=1 y=0 stride=17 src_off=19 seed=3019 fnv=c1894e5c7217e309
+ch 20 op=0 tab=0 h=16 x=0 y=1 stride=16 src_off=18 seed=3020 fnv=ffe95cbde1e55aee
+ch 21 op=0 tab=0 h=16 x=0 y=1 stride=17 src_off=19 seed=3021 fnv=1022455d6edf6fb7
+ch 22 op=0 tab=0 h=16 x=3 y=5 stride=16 src_off=18 seed=3022 fnv=d1bfcd119feccb94
+ch 23 op=0 tab=0 h=16 x=3 y=5 stride=17 src_off=19 seed=3023 fnv=393dba14ff314f33
+ch 24 op=0 tab=0 h=16 x=7 y=7 stride=16 src_off=18 seed=3024 fnv=82e70bef5e785de6
+ch 25 op=0 tab=0 h=16 x=7 y=7 stride=17 src_off=19 seed=3025 fnv=907c815ff89e108c
+ch 26 op=0 tab=0 h=16 x=2 y=6 stride=16 src_off=18 seed=3026 fnv=0fd89614dd50facb
+ch 27 op=0 tab=0 h=16 x=2 y=6 stride=17 src_off=19 seed=3027 fnv=b038557b73ba9a02
+ch 28 op=0 tab=0 h=16 x=6 y=2 stride=16 src_off=18 seed=3028 fnv=6211e5d58afbe945
+ch 29 op=0 tab=0 h=16 x=6 y=2 stride=17 src_off=19 seed=3029 fnv=1996e41fdd8d0e69
+ch 30 op=0 tab=0 h=16 x=4 y=4 stride=16 src_off=18 seed=3030 fnv=afe8d0cabbdef06e
+ch 31 op=0 tab=0 h=16 x=4 y=4 stride=17 src_off=19 seed=3031 fnv=14babde791719965
+ch 32 op=0 tab=1 h=8 x=0 y=0 stride=8 src_off=10 seed=3032 fnv=c0bc11accd641659
+ch 33 op=0 tab=1 h=8 x=0 y=0 stride=9 src_off=11 seed=3033 fnv=9d572d9d1f924560
+ch 34 op=0 tab=1 h=8 x=1 y=0 stride=8 src_off=10 seed=3034 fnv=3eb246a9d38a6b62
+ch 35 op=0 tab=1 h=8 x=1 y=0 stride=9 src_off=11 seed=3035 fnv=2d8e1016211503a6
+ch 36 op=0 tab=1 h=8 x=0 y=1 stride=8 src_off=10 seed=3036 fnv=98599d44efd2788f
+ch 37 op=0 tab=1 h=8 x=0 y=1 stride=9 src_off=11 seed=3037 fnv=24430545d1973318
+ch 38 op=0 tab=1 h=8 x=3 y=5 stride=8 src_off=10 seed=3038 fnv=dd2c04e6bb8479dd
+ch 39 op=0 tab=1 h=8 x=3 y=5 stride=9 src_off=11 seed=3039 fnv=0711b747dc56d6d5
+ch 40 op=0 tab=1 h=8 x=7 y=7 stride=8 src_off=10 seed=3040 fnv=6b20958ef585bfbe
+ch 41 op=0 tab=1 h=8 x=7 y=7 stride=9 src_off=11 seed=3041 fnv=05de565efd6918d2
+ch 42 op=0 tab=1 h=8 x=2 y=6 stride=8 src_off=10 seed=3042 fnv=1d6c1b817f6365ff
+ch 43 op=0 tab=1 h=8 x=2 y=6 stride=9 src_off=11 seed=3043 fnv=64f68533377cfc1d
+ch 44 op=0 tab=1 h=8 x=6 y=2 stride=8 src_off=10 seed=3044 fnv=7a60db059c311b92
+ch 45 op=0 tab=1 h=8 x=6 y=2 stride=9 src_off=11 seed=3045 fnv=77ddbf720cd34d4e
+ch 46 op=0 tab=1 h=8 x=4 y=4 stride=8 src_off=10 seed=3046 fnv=cfb805a662330cad
+ch 47 op=0 tab=1 h=8 x=4 y=4 stride=9 src_off=11 seed=3047 fnv=a3b65fb3a44d0325
+ch 48 op=0 tab=1 h=16 x=0 y=0 stride=8 src_off=10 seed=3048 fnv=648bcf5dab486720
+ch 49 op=0 tab=1 h=16 x=0 y=0 stride=9 src_off=11 seed=3049 fnv=ea607be20bc0c42e
+ch 50 op=0 tab=1 h=16 x=1 y=0 stride=8 src_off=10 seed=3050 fnv=bb60ba98b2d240e8
+ch 51 op=0 tab=1 h=16 x=1 y=0 stride=9 src_off=11 seed=3051 fnv=154aedeac1d71a60
+ch 52 op=0 tab=1 h=16 x=0 y=1 stride=8 src_off=10 seed=3052 fnv=7e2868c34c8a3ceb
+ch 53 op=0 tab=1 h=16 x=0 y=1 stride=9 src_off=11 seed=3053 fnv=5ab97a3463fd9258
+ch 54 op=0 tab=1 h=16 x=3 y=5 stride=8 src_off=10 seed=3054 fnv=86ba5c59eeba6ffc
+ch 55 op=0 tab=1 h=16 x=3 y=5 stride=9 src_off=11 seed=3055 fnv=8aeaa9e76de164c9
+ch 56 op=0 tab=1 h=16 x=7 y=7 stride=8 src_off=10 seed=3056 fnv=4f40aafc6a1715fd
+ch 57 op=0 tab=1 h=16 x=7 y=7 stride=9 src_off=11 seed=3057 fnv=e476e050c50191b5
+ch 58 op=0 tab=1 h=16 x=2 y=6 stride=8 src_off=10 seed=3058 fnv=adeaf54d2697646f
+ch 59 op=0 tab=1 h=16 x=2 y=6 stride=9 src_off=11 seed=3059 fnv=28b6f83165386100
+ch 60 op=0 tab=1 h=16 x=6 y=2 stride=8 src_off=10 seed=3060 fnv=01c01f4904af0d2f
+ch 61 op=0 tab=1 h=16 x=6 y=2 stride=9 src_off=11 seed=3061 fnv=9c3780cb1076a5c6
+ch 62 op=0 tab=1 h=16 x=4 y=4 stride=8 src_off=10 seed=3062 fnv=3dd5321cbdfd0da6
+ch 63 op=0 tab=1 h=16 x=4 y=4 stride=9 src_off=11 seed=3063 fnv=6df6f6ce083ea698
+ch 64 op=1 tab=0 h=8 x=0 y=0 stride=16 src_off=18 seed=3064 fnv=ca4f1a21eb0dfd01
+ch 65 op=1 tab=0 h=8 x=0 y=0 stride=17 src_off=19 seed=3065 fnv=5cb1a5d7999335f2
+ch 66 op=1 tab=0 h=8 x=1 y=0 stride=16 src_off=18 seed=3066 fnv=c26413e7f82630eb
+ch 67 op=1 tab=0 h=8 x=1 y=0 stride=17 src_off=19 seed=3067 fnv=f3acbcb96a4665e3
+ch 68 op=1 tab=0 h=8 x=0 y=1 stride=16 src_off=18 seed=3068 fnv=58fb2681921b4bb8
+ch 69 op=1 tab=0 h=8 x=0 y=1 stride=17 src_off=19 seed=3069 fnv=29db9a3c80ebb248
+ch 70 op=1 tab=0 h=8 x=3 y=5 stride=16 src_off=18 seed=3070 fnv=03e086f0255edd56
+ch 71 op=1 tab=0 h=8 x=3 y=5 stride=17 src_off=19 seed=3071 fnv=202cd5b41cb90718
+ch 72 op=1 tab=0 h=8 x=7 y=7 stride=16 src_off=18 seed=3072 fnv=8b2c420d96c80b6b
+ch 73 op=1 tab=0 h=8 x=7 y=7 stride=17 src_off=19 seed=3073 fnv=1f63f4d300e3d254
+ch 74 op=1 tab=0 h=8 x=2 y=6 stride=16 src_off=18 seed=3074 fnv=cc3e24b8f18bd0bb
+ch 75 op=1 tab=0 h=8 x=2 y=6 stride=17 src_off=19 seed=3075 fnv=5913667e2f5bfb99
+ch 76 op=1 tab=0 h=8 x=6 y=2 stride=16 src_off=18 seed=3076 fnv=d2cef0319b2eba37
+ch 77 op=1 tab=0 h=8 x=6 y=2 stride=17 src_off=19 seed=3077 fnv=f3238b41e01d4f56
+ch 78 op=1 tab=0 h=8 x=4 y=4 stride=16 src_off=18 seed=3078 fnv=ffb35bf22d6ca2f5
+ch 79 op=1 tab=0 h=8 x=4 y=4 stride=17 src_off=19 seed=3079 fnv=4e5621d2528badd3
+ch 80 op=1 tab=0 h=16 x=0 y=0 stride=16 src_off=18 seed=3080 fnv=d8e6f351259b3c33
+ch 81 op=1 tab=0 h=16 x=0 y=0 stride=17 src_off=19 seed=3081 fnv=fb5b8d49475ef82f
+ch 82 op=1 tab=0 h=16 x=1 y=0 stride=16 src_off=18 seed=3082 fnv=556d9c39b2c37d41
+ch 83 op=1 tab=0 h=16 x=1 y=0 stride=17 src_off=19 seed=3083 fnv=0c67e2e22d5771f8
+ch 84 op=1 tab=0 h=16 x=0 y=1 stride=16 src_off=18 seed=3084 fnv=8dbdfc2f792e854b
+ch 85 op=1 tab=0 h=16 x=0 y=1 stride=17 src_off=19 seed=3085 fnv=408f83c90a41585e
+ch 86 op=1 tab=0 h=16 x=3 y=5 stride=16 src_off=18 seed=3086 fnv=9bf773e65aafd6b3
+ch 87 op=1 tab=0 h=16 x=3 y=5 stride=17 src_off=19 seed=3087 fnv=aca637f34c04a8a1
+ch 88 op=1 tab=0 h=16 x=7 y=7 stride=16 src_off=18 seed=3088 fnv=30eef41bf9c8691a
+ch 89 op=1 tab=0 h=16 x=7 y=7 stride=17 src_off=19 seed=3089 fnv=76197ee2590df355
+ch 90 op=1 tab=0 h=16 x=2 y=6 stride=16 src_off=18 seed=3090 fnv=8878c82545939782
+ch 91 op=1 tab=0 h=16 x=2 y=6 stride=17 src_off=19 seed=3091 fnv=403007d175a9d458
+ch 92 op=1 tab=0 h=16 x=6 y=2 stride=16 src_off=18 seed=3092 fnv=3739ffc1c1a4e2dc
+ch 93 op=1 tab=0 h=16 x=6 y=2 stride=17 src_off=19 seed=3093 fnv=aba794559b224838
+ch 94 op=1 tab=0 h=16 x=4 y=4 stride=16 src_off=18 seed=3094 fnv=e86010e1a0d57677
+ch 95 op=1 tab=0 h=16 x=4 y=4 stride=17 src_off=19 seed=3095 fnv=9888344f9c7b7f15
+ch 96 op=1 tab=1 h=8 x=0 y=0 stride=8 src_off=10 seed=3096 fnv=6bfcfd1861a88836
+ch 97 op=1 tab=1 h=8 x=0 y=0 stride=9 src_off=11 seed=3097 fnv=200b18429e8c4824
+ch 98 op=1 tab=1 h=8 x=1 y=0 stride=8 src_off=10 seed=3098 fnv=be11b8ecf619c55c
+ch 99 op=1 tab=1 h=8 x=1 y=0 stride=9 src_off=11 seed=3099 fnv=baed6930250e4e02
+ch 100 op=1 tab=1 h=8 x=0 y=1 stride=8 src_off=10 seed=3100 fnv=ee64c935191bf313
+ch 101 op=1 tab=1 h=8 x=0 y=1 stride=9 src_off=11 seed=3101 fnv=acfa07332ff7d8c3
+ch 102 op=1 tab=1 h=8 x=3 y=5 stride=8 src_off=10 seed=3102 fnv=96b0f12a020b062c
+ch 103 op=1 tab=1 h=8 x=3 y=5 stride=9 src_off=11 seed=3103 fnv=3efa9aad496537b4
+ch 104 op=1 tab=1 h=8 x=7 y=7 stride=8 src_off=10 seed=3104 fnv=793d00c1299dffb9
+ch 105 op=1 tab=1 h=8 x=7 y=7 stride=9 src_off=11 seed=3105 fnv=f7156fac2146b1a9
+ch 106 op=1 tab=1 h=8 x=2 y=6 stride=8 src_off=10 seed=3106 fnv=349a5de5bfc01aaa
+ch 107 op=1 tab=1 h=8 x=2 y=6 stride=9 src_off=11 seed=3107 fnv=6b58e6abcdb356bd
+ch 108 op=1 tab=1 h=8 x=6 y=2 stride=8 src_off=10 seed=3108 fnv=5e46c7461a292652
+ch 109 op=1 tab=1 h=8 x=6 y=2 stride=9 src_off=11 seed=3109 fnv=989f563fe69a7ae3
+ch 110 op=1 tab=1 h=8 x=4 y=4 stride=8 src_off=10 seed=3110 fnv=9616950f8acf0185
+ch 111 op=1 tab=1 h=8 x=4 y=4 stride=9 src_off=11 seed=3111 fnv=2046db50183494d0
+ch 112 op=1 tab=1 h=16 x=0 y=0 stride=8 src_off=10 seed=3112 fnv=b8c00ea131ccd104
+ch 113 op=1 tab=1 h=16 x=0 y=0 stride=9 src_off=11 seed=3113 fnv=043c98aad2dba9fe
+ch 114 op=1 tab=1 h=16 x=1 y=0 stride=8 src_off=10 seed=3114 fnv=546b7cf6e763b4c0
+ch 115 op=1 tab=1 h=16 x=1 y=0 stride=9 src_off=11 seed=3115 fnv=3adfbcea64546ee9
+ch 116 op=1 tab=1 h=16 x=0 y=1 stride=8 src_off=10 seed=3116 fnv=0cff8f3645fd30ea
+ch 117 op=1 tab=1 h=16 x=0 y=1 stride=9 src_off=11 seed=3117 fnv=83e606ffe3871af1
+ch 118 op=1 tab=1 h=16 x=3 y=5 stride=8 src_off=10 seed=3118 fnv=d98dce600ad53d74
+ch 119 op=1 tab=1 h=16 x=3 y=5 stride=9 src_off=11 seed=3119 fnv=fb0a4c2d8588a1a1
+ch 120 op=1 tab=1 h=16 x=7 y=7 stride=8 src_off=10 seed=3120 fnv=05e90843ad6608b7
+ch 121 op=1 tab=1 h=16 x=7 y=7 stride=9 src_off=11 seed=3121 fnv=e06e17cf7c469b26
+ch 122 op=1 tab=1 h=16 x=2 y=6 stride=8 src_off=10 seed=3122 fnv=86082eb7a9ca2b6e
+ch 123 op=1 tab=1 h=16 x=2 y=6 stride=9 src_off=11 seed=3123 fnv=7fdcad4a22c2a47a
+ch 124 op=1 tab=1 h=16 x=6 y=2 stride=8 src_off=10 seed=3124 fnv=4d3d2c1c46ff78d0
+ch 125 op=1 tab=1 h=16 x=6 y=2 stride=9 src_off=11 seed=3125 fnv=f8efcb97034872b2
+ch 126 op=1 tab=1 h=16 x=4 y=4 stride=8 src_off=10 seed=3126 fnv=7327771c817ec448
+ch 127 op=1 tab=1 h=16 x=4 y=4 stride=9 src_off=11 seed=3127 fnv=33e41ff5297882b2
+ctx 0 op=0 size=0 mode=0 stride=16 src_off=34 seed=4000 fnv=1ac79fed084fff67
+ctx 1 op=0 size=0 mode=1 stride=16 src_off=34 seed=4001 fnv=750a80c6b8ced793
+ctx 2 op=0 size=0 mode=2 stride=16 src_off=34 seed=4002 fnv=53742d7810b77e56
+ctx 3 op=0 size=0 mode=4 stride=16 src_off=34 seed=4003 fnv=d507d177498eb30c
+ctx 4 op=0 size=0 mode=5 stride=16 src_off=34 seed=4004 fnv=195e4285a9736923
+ctx 5 op=0 size=0 mode=6 stride=16 src_off=34 seed=4005 fnv=e39a47dafa730fb7
+ctx 6 op=0 size=0 mode=8 stride=16 src_off=34 seed=4006 fnv=dffe8fc00a036600
+ctx 7 op=0 size=0 mode=9 stride=16 src_off=34 seed=4007 fnv=533d9907c9af4f70
+ctx 8 op=0 size=0 mode=10 stride=16 src_off=34 seed=4008 fnv=fd2e1d8fdfa81e4e
+ctx 9 op=0 size=1 mode=0 stride=8 src_off=18 seed=4009 fnv=185811636a536bac
+ctx 10 op=0 size=1 mode=1 stride=8 src_off=18 seed=4010 fnv=6a91f2857319647a
+ctx 11 op=0 size=1 mode=2 stride=8 src_off=18 seed=4011 fnv=39987310e151a916
+ctx 12 op=0 size=1 mode=4 stride=8 src_off=18 seed=4012 fnv=cf293e613386b7ea
+ctx 13 op=0 size=1 mode=5 stride=8 src_off=18 seed=4013 fnv=2a210d00034a7fc6
+ctx 14 op=0 size=1 mode=6 stride=8 src_off=18 seed=4014 fnv=f457d4e2c6e5a23e
+ctx 15 op=0 size=1 mode=8 stride=8 src_off=18 seed=4015 fnv=260c7156ee67e103
+ctx 16 op=0 size=1 mode=9 stride=8 src_off=18 seed=4016 fnv=023f6e8bf6fd968a
+ctx 17 op=0 size=1 mode=10 stride=8 src_off=18 seed=4017 fnv=cf0b81d0465b2050
+ctx 18 op=1 size=0 mode=0 stride=16 src_off=34 seed=4018 fnv=5899f48a0e7f32b2
+ctx 19 op=1 size=0 mode=1 stride=16 src_off=34 seed=4019 fnv=f5100934453a4618
+ctx 20 op=1 size=0 mode=2 stride=16 src_off=34 seed=4020 fnv=ec0937a72406960c
+ctx 21 op=1 size=0 mode=4 stride=16 src_off=34 seed=4021 fnv=502d0a2147881df1
+ctx 22 op=1 size=0 mode=5 stride=16 src_off=34 seed=4022 fnv=cf454ebd33036898
+ctx 23 op=1 size=0 mode=6 stride=16 src_off=34 seed=4023 fnv=2fdf71900360cd8f
+ctx 24 op=1 size=0 mode=8 stride=16 src_off=34 seed=4024 fnv=7c7006abd02c7233
+ctx 25 op=1 size=0 mode=9 stride=16 src_off=34 seed=4025 fnv=188dd55c53d908ab
+ctx 26 op=1 size=0 mode=10 stride=16 src_off=34 seed=4026 fnv=78dce74393fef3f4
+ctx 27 op=1 size=1 mode=0 stride=8 src_off=18 seed=4027 fnv=53ed2903d7277b47
+ctx 28 op=1 size=1 mode=1 stride=8 src_off=18 seed=4028 fnv=9af947be5065392d
+ctx 29 op=1 size=1 mode=2 stride=8 src_off=18 seed=4029 fnv=a0b6bc9b2df9b740
+ctx 30 op=1 size=1 mode=4 stride=8 src_off=18 seed=4030 fnv=e9b2dbd6cc63154b
+ctx 31 op=1 size=1 mode=5 stride=8 src_off=18 seed=4031 fnv=be33270926e734b5
+ctx 32 op=1 size=1 mode=6 stride=8 src_off=18 seed=4032 fnv=7cecba970a53f487
+ctx 33 op=1 size=1 mode=8 stride=8 src_off=18 seed=4033 fnv=3736cb3593c94b9d
+ctx 34 op=1 size=1 mode=9 stride=8 src_off=18 seed=4034 fnv=c8e82955a136e774
+ctx 35 op=1 size=1 mode=10 stride=8 src_off=18 seed=4035 fnv=08f33ec2136713a2
