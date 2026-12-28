@@ -1,0 +1,784 @@
+== dual_basic
+  config_output ret=0
+  push in0 pts=0 ret=0
+  push in0 pts=1 ret=0
+  push in0 pts=2 ret=0
+  push in0 pts=3 ret=0
+  push in1 pts=0 ret=0
+  push in1 pts=2 ret=0
+  push in1 pts=4 ret=0
+  push in1 pts=6 ret=0
+  eof in0 pts=4
+  eof in1 pts=7
+  event pts=0 eof=0 ready=1 sync_level=2
+    in0 state=1 sync=2 ts_mode=0 before=0 after=2 pts=0 pts_next=-9223372036854775808 have_next=0 frame=yes
+    in1 state=1 sync=1 ts_mode=0 before=1 after=2 pts=0 pts_next=-9223372036854775808 have_next=0 frame=yes
+  dualinput_get ret=0 f0=yes f1=yes
+    f0 pts=0 format=0 csum=72cef880
+    f1 pts=0 format=0 csum=72cef880
+    output_main ret=0
+  activate[0] ret=0 eof=0 ready=0 pts=0
+  event pts=1 eof=0 ready=1 sync_level=2
+    in0 state=1 sync=2 ts_mode=0 before=0 after=2 pts=1 pts_next=-9223372036854775808 have_next=0 frame=yes
+    in1 state=1 sync=1 ts_mode=0 before=1 after=2 pts=0 pts_next=2 have_next=1 frame=yes
+  dualinput_get ret=0 f0=yes f1=yes
+    f0 pts=1 format=0 csum=9cb10880
+    f1 pts=0 format=0 csum=72cef880
+    output_main ret=0
+  activate[1] ret=0 eof=0 ready=0 pts=1
+  event pts=2 eof=0 ready=1 sync_level=2
+    in0 state=1 sync=2 ts_mode=0 before=0 after=2 pts=2 pts_next=-9223372036854775808 have_next=0 frame=yes
+    in1 state=1 sync=1 ts_mode=0 before=1 after=2 pts=2 pts_next=-9223372036854775808 have_next=0 frame=yes
+  dualinput_get ret=0 f0=yes f1=yes
+    f0 pts=2 format=0 csum=c6931880
+    f1 pts=2 format=0 csum=c6931880
+    output_main ret=0
+  activate[2] ret=0 eof=0 ready=0 pts=2
+  event pts=3 eof=0 ready=1 sync_level=2
+    in0 state=1 sync=2 ts_mode=0 before=0 after=2 pts=3 pts_next=-9223372036854775808 have_next=0 frame=yes
+    in1 state=1 sync=1 ts_mode=0 before=1 after=2 pts=2 pts_next=4 have_next=1 frame=yes
+  dualinput_get ret=0 f0=yes f1=yes
+    f0 pts=3 format=0 csum=f0752880
+    f1 pts=2 format=0 csum=c6931880
+    output_main ret=0
+  activate[3] ret=0 eof=0 ready=0 pts=3
+  event pts=4 eof=0 ready=1 sync_level=1
+    in0 state=1 sync=0 ts_mode=0 before=0 after=2 pts=3 pts_next=9223372036854775807 have_next=1 frame=yes
+    in1 state=1 sync=1 ts_mode=0 before=1 after=2 pts=4 pts_next=-9223372036854775808 have_next=0 frame=yes
+  dualinput_get ret=0 f0=yes f1=yes
+    f0 pts=4 format=0 csum=f0752880
+    f1 pts=4 format=0 csum=1a573880
+    output_main ret=0
+  activate[4] ret=0 eof=0 ready=0 pts=4
+  event pts=6 eof=0 ready=1 sync_level=1
+    in0 state=1 sync=0 ts_mode=0 before=0 after=2 pts=3 pts_next=9223372036854775807 have_next=1 frame=yes
+    in1 state=1 sync=1 ts_mode=0 before=1 after=2 pts=6 pts_next=-9223372036854775808 have_next=0 frame=yes
+  dualinput_get ret=0 f0=yes f1=yes
+    f0 pts=6 format=0 csum=f0752880
+    f1 pts=6 format=0 csum=6e1b5880
+    output_main ret=0
+  activate[5] ret=0 eof=0 ready=0 pts=6
+  activate[6] ret=0 eof=1 ready=0 pts=6
+  final out frames: (0,0,72cef880) (1,0,9cb10880) (2,0,c6931880) (3,0,f0752880) (4,0,f0752880) (6,0,f0752880) n=6
+  final out status=-541478725 status_pts=7
+  final fs pts=6 eof=1 ready=0 sync_level=1 time_base=1/25
+  final in0 state=1 sync=0 ts_mode=0 before=0 after=2 pts=3 pts_next=9223372036854775807 have_next=1 frame=yes
+  final in1 state=1 sync=0 ts_mode=0 before=1 after=2 pts=6 pts_next=9223372036854775807 have_next=1 frame=yes
+== dual_different_tb
+  config_output ret=0
+  push in0 pts=0 ret=0
+  push in0 pts=25 ret=0
+  push in0 pts=50 ret=0
+  push in1 pts=0 ret=0
+  push in1 pts=50 ret=0
+  push in1 pts=100 ret=0
+  eof in0 pts=75
+  eof in1 pts=150
+  event pts=0 eof=0 ready=1 sync_level=2
+    in0 state=1 sync=2 ts_mode=0 before=0 after=2 pts=0 pts_next=-9223372036854775808 have_next=0 frame=yes
+    in1 state=1 sync=1 ts_mode=0 before=1 after=2 pts=0 pts_next=-9223372036854775808 have_next=0 frame=yes
+  dualinput_get ret=0 f0=yes f1=yes
+    f0 pts=0 format=0 csum=72cef880
+    f1 pts=0 format=0 csum=72cef880
+    output_main ret=0
+  activate[0] ret=0 eof=0 ready=0 pts=0
+  event pts=50 eof=0 ready=1 sync_level=2
+    in0 state=1 sync=2 ts_mode=0 before=0 after=2 pts=50 pts_next=-9223372036854775808 have_next=0 frame=yes
+    in1 state=1 sync=1 ts_mode=0 before=1 after=2 pts=50 pts_next=-9223372036854775808 have_next=0 frame=yes
+  dualinput_get ret=0 f0=yes f1=yes
+    f0 pts=25 format=0 csum=89e28880
+    f1 pts=50 format=0 csum=a0f61880
+    output_main ret=0
+  activate[1] ret=0 eof=0 ready=0 pts=50
+  event pts=100 eof=0 ready=1 sync_level=2
+    in0 state=1 sync=2 ts_mode=0 before=0 after=2 pts=100 pts_next=-9223372036854775808 have_next=0 frame=yes
+    in1 state=1 sync=1 ts_mode=0 before=1 after=2 pts=100 pts_next=-9223372036854775808 have_next=0 frame=yes
+  dualinput_get ret=0 f0=yes f1=yes
+    f0 pts=50 format=0 csum=a0f61880
+    f1 pts=100 format=0 csum=cf1d3880
+    output_main ret=0
+  activate[2] ret=0 eof=0 ready=0 pts=100
+  activate[3] ret=0 eof=1 ready=0 pts=100
+  final out frames: (0,0,72cef880) (25,0,89e28880) (50,0,a0f61880) n=3
+  final out status=-541478725 status_pts=150
+  final fs pts=100 eof=1 ready=0 sync_level=1 time_base=1/50
+  final in0 state=1 sync=0 ts_mode=0 before=0 after=2 pts=100 pts_next=9223372036854775807 have_next=1 frame=yes
+  final in1 state=1 sync=0 ts_mode=0 before=1 after=2 pts=100 pts_next=9223372036854775807 have_next=1 frame=yes
+== dual_eof_pass
+  config_output ret=0
+  push in0 pts=0 ret=0
+  push in0 pts=1 ret=0
+  push in0 pts=2 ret=0
+  push in0 pts=3 ret=0
+  push in1 pts=0 ret=0
+  push in1 pts=1 ret=0
+  eof in0 pts=4
+  eof in1 pts=2
+  event pts=0 eof=0 ready=1 sync_level=2
+    in0 state=1 sync=2 ts_mode=0 before=0 after=2 pts=0 pts_next=-9223372036854775808 have_next=0 frame=yes
+    in1 state=1 sync=0 ts_mode=0 before=1 after=1 pts=0 pts_next=-9223372036854775808 have_next=0 frame=yes
+  dualinput_get ret=0 f0=yes f1=yes
+    f0 pts=0 format=0 csum=72cef880
+    f1 pts=0 format=0 csum=72cef880
+    output_main ret=0
+  activate[0] ret=0 eof=0 ready=0 pts=0
+  event pts=1 eof=0 ready=1 sync_level=2
+    in0 state=1 sync=2 ts_mode=0 before=0 after=2 pts=1 pts_next=-9223372036854775808 have_next=0 frame=yes
+    in1 state=1 sync=0 ts_mode=0 before=1 after=1 pts=1 pts_next=-9223372036854775808 have_next=0 frame=yes
+  dualinput_get ret=0 f0=yes f1=yes
+    f0 pts=1 format=0 csum=9cb10880
+    f1 pts=1 format=0 csum=9cb10880
+    output_main ret=0
+  activate[1] ret=0 eof=0 ready=0 pts=1
+  event pts=2 eof=0 ready=1 sync_level=2
+    in0 state=1 sync=2 ts_mode=0 before=0 after=2 pts=2 pts_next=-9223372036854775808 have_next=0 frame=yes
+    in1 state=2 sync=0 ts_mode=0 before=1 after=1 pts=2 pts_next=-9223372036854775808 have_next=0 frame=no
+  dualinput_get ret=0 f0=yes f1=no
+    f0 pts=2 format=0 csum=c6931880
+    output_main ret=0
+  activate[2] ret=0 eof=0 ready=0 pts=2
+  event pts=3 eof=0 ready=1 sync_level=2
+    in0 state=1 sync=2 ts_mode=0 before=0 after=2 pts=3 pts_next=-9223372036854775808 have_next=0 frame=yes
+    in1 state=2 sync=0 ts_mode=0 before=1 after=1 pts=2 pts_next=-9223372036854775808 have_next=0 frame=no
+  dualinput_get ret=0 f0=yes f1=no
+    f0 pts=3 format=0 csum=f0752880
+    output_main ret=0
+  activate[3] ret=0 eof=0 ready=0 pts=3
+  activate[4] ret=0 eof=1 ready=0 pts=3
+  final out frames: (0,0,72cef880) (1,0,9cb10880) (2,0,c6931880) (3,0,f0752880) n=4
+  final out status=-541478725 status_pts=4
+  final fs pts=3 eof=1 ready=0 sync_level=2 time_base=1/25
+  final in0 state=1 sync=0 ts_mode=0 before=0 after=2 pts=3 pts_next=9223372036854775807 have_next=1 frame=no
+  final in1 state=2 sync=0 ts_mode=0 before=1 after=1 pts=2 pts_next=-9223372036854775808 have_next=0 frame=no
+== dual_eof_endall
+  config_output ret=0
+  push in0 pts=0 ret=0
+  push in0 pts=1 ret=0
+  push in0 pts=2 ret=0
+  push in0 pts=3 ret=0
+  push in1 pts=0 ret=0
+  push in1 pts=1 ret=0
+  eof in0 pts=4
+  eof in1 pts=2
+  event pts=0 eof=0 ready=1 sync_level=2
+    in0 state=1 sync=2 ts_mode=0 before=0 after=0 pts=0 pts_next=-9223372036854775808 have_next=0 frame=yes
+    in1 state=1 sync=1 ts_mode=0 before=1 after=0 pts=0 pts_next=-9223372036854775808 have_next=0 frame=yes
+  dualinput_get ret=0 f0=yes f1=yes
+    f0 pts=0 format=0 csum=72cef880
+    f1 pts=0 format=0 csum=72cef880
+    output_main ret=0
+  activate[0] ret=0 eof=0 ready=0 pts=0
+  event pts=1 eof=0 ready=1 sync_level=2
+    in0 state=1 sync=2 ts_mode=0 before=0 after=0 pts=1 pts_next=-9223372036854775808 have_next=0 frame=yes
+    in1 state=1 sync=1 ts_mode=0 before=1 after=0 pts=1 pts_next=-9223372036854775808 have_next=0 frame=yes
+  dualinput_get ret=0 f0=yes f1=yes
+    f0 pts=1 format=0 csum=9cb10880
+    f1 pts=1 format=0 csum=9cb10880
+    output_main ret=0
+  activate[1] ret=0 eof=0 ready=0 pts=1
+  activate[2] ret=0 eof=1 ready=0 pts=2
+  final out frames: (0,0,72cef880) (1,0,9cb10880) n=2
+  final out status=-541478725 status_pts=-9223372036854775808
+  final fs pts=2 eof=1 ready=0 sync_level=2 time_base=1/25
+  final in0 state=1 sync=2 ts_mode=0 before=0 after=0 pts=2 pts_next=-9223372036854775808 have_next=0 frame=yes
+  final in1 state=2 sync=0 ts_mode=0 before=1 after=0 pts=2 pts_next=-9223372036854775808 have_next=0 frame=no
+== dual_shortest
+  config_output ret=0
+  push in0 pts=0 ret=0
+  push in0 pts=1 ret=0
+  push in0 pts=2 ret=0
+  push in0 pts=3 ret=0
+  push in1 pts=0 ret=0
+  push in1 pts=1 ret=0
+  eof in0 pts=4
+  eof in1 pts=2
+  event pts=0 eof=0 ready=1 sync_level=2
+    in0 state=1 sync=2 ts_mode=0 before=0 after=0 pts=0 pts_next=-9223372036854775808 have_next=0 frame=yes
+    in1 state=1 sync=1 ts_mode=0 before=1 after=0 pts=0 pts_next=-9223372036854775808 have_next=0 frame=yes
+  dualinput_get ret=0 f0=yes f1=yes
+    f0 pts=0 format=0 csum=72cef880
+    f1 pts=0 format=0 csum=72cef880
+    output_main ret=0
+  activate[0] ret=0 eof=0 ready=0 pts=0
+  event pts=1 eof=0 ready=1 sync_level=2
+    in0 state=1 sync=2 ts_mode=0 before=0 after=0 pts=1 pts_next=-9223372036854775808 have_next=0 frame=yes
+    in1 state=1 sync=1 ts_mode=0 before=1 after=0 pts=1 pts_next=-9223372036854775808 have_next=0 frame=yes
+  dualinput_get ret=0 f0=yes f1=yes
+    f0 pts=1 format=0 csum=9cb10880
+    f1 pts=1 format=0 csum=9cb10880
+    output_main ret=0
+  activate[1] ret=0 eof=0 ready=0 pts=1
+  activate[2] ret=0 eof=1 ready=0 pts=2
+  final out frames: (0,0,72cef880) (1,0,9cb10880) n=2
+  final out status=-541478725 status_pts=-9223372036854775808
+  final fs pts=2 eof=1 ready=0 sync_level=2 time_base=1/25
+  final in0 state=1 sync=2 ts_mode=0 before=0 after=0 pts=2 pts_next=-9223372036854775808 have_next=0 frame=yes
+  final in1 state=2 sync=0 ts_mode=0 before=1 after=0 pts=2 pts_next=-9223372036854775808 have_next=0 frame=no
+== dual_repeatlast0
+  config_output ret=0
+  push in0 pts=0 ret=0
+  push in0 pts=1 ret=0
+  push in0 pts=2 ret=0
+  push in0 pts=3 ret=0
+  push in1 pts=0 ret=0
+  push in1 pts=1 ret=0
+  eof in0 pts=4
+  eof in1 pts=2
+  event pts=0 eof=0 ready=1 sync_level=2
+    in0 state=1 sync=2 ts_mode=0 before=0 after=2 pts=0 pts_next=-9223372036854775808 have_next=0 frame=yes
+    in1 state=1 sync=0 ts_mode=0 before=1 after=1 pts=0 pts_next=-9223372036854775808 have_next=0 frame=yes
+  dualinput_get ret=0 f0=yes f1=yes
+    f0 pts=0 format=0 csum=72cef880
+    f1 pts=0 format=0 csum=72cef880
+    output_main ret=0
+  activate[0] ret=0 eof=0 ready=0 pts=0
+  event pts=1 eof=0 ready=1 sync_level=2
+    in0 state=1 sync=2 ts_mode=0 before=0 after=2 pts=1 pts_next=-9223372036854775808 have_next=0 frame=yes
+    in1 state=1 sync=0 ts_mode=0 before=1 after=1 pts=1 pts_next=-9223372036854775808 have_next=0 frame=yes
+  dualinput_get ret=0 f0=yes f1=yes
+    f0 pts=1 format=0 csum=9cb10880
+    f1 pts=1 format=0 csum=9cb10880
+    output_main ret=0
+  activate[1] ret=0 eof=0 ready=0 pts=1
+  event pts=2 eof=0 ready=1 sync_level=2
+    in0 state=1 sync=2 ts_mode=0 before=0 after=2 pts=2 pts_next=-9223372036854775808 have_next=0 frame=yes
+    in1 state=2 sync=0 ts_mode=0 before=1 after=1 pts=2 pts_next=-9223372036854775808 have_next=0 frame=no
+  dualinput_get ret=0 f0=yes f1=no
+    f0 pts=2 format=0 csum=c6931880
+    output_main ret=0
+  activate[2] ret=0 eof=0 ready=0 pts=2
+  event pts=3 eof=0 ready=1 sync_level=2
+    in0 state=1 sync=2 ts_mode=0 before=0 after=2 pts=3 pts_next=-9223372036854775808 have_next=0 frame=yes
+    in1 state=2 sync=0 ts_mode=0 before=1 after=1 pts=2 pts_next=-9223372036854775808 have_next=0 frame=no
+  dualinput_get ret=0 f0=yes f1=no
+    f0 pts=3 format=0 csum=f0752880
+    output_main ret=0
+  activate[3] ret=0 eof=0 ready=0 pts=3
+  activate[4] ret=0 eof=1 ready=0 pts=3
+  final out frames: (0,0,72cef880) (1,0,9cb10880) (2,0,c6931880) (3,0,f0752880) n=4
+  final out status=-541478725 status_pts=4
+  final fs pts=3 eof=1 ready=0 sync_level=2 time_base=1/25
+  final in0 state=1 sync=0 ts_mode=0 before=0 after=2 pts=3 pts_next=9223372036854775807 have_next=1 frame=no
+  final in1 state=2 sync=0 ts_mode=0 before=1 after=1 pts=2 pts_next=-9223372036854775808 have_next=0 frame=no
+== dual_ts_nearest
+  config_output ret=0
+  push in0 pts=0 ret=0
+  push in0 pts=10 ret=0
+  push in0 pts=20 ret=0
+  push in1 pts=3 ret=0
+  push in1 pts=13 ret=0
+  push in1 pts=23 ret=0
+  eof in0 pts=30
+  eof in1 pts=33
+  event pts=0 eof=0 ready=1 sync_level=2
+    in0 state=1 sync=2 ts_mode=0 before=0 after=2 pts=0 pts_next=-9223372036854775808 have_next=0 frame=yes
+    in1 state=0 sync=1 ts_mode=1 before=1 after=2 pts=-9223372036854775808 pts_next=3 have_next=1 frame=no
+  dualinput_get ret=0 f0=yes f1=no
+    f0 pts=0 format=0 csum=72cef880
+    output_main ret=0
+  activate[0] ret=0 eof=0 ready=0 pts=0
+  event pts=10 eof=0 ready=1 sync_level=2
+    in0 state=1 sync=2 ts_mode=0 before=0 after=2 pts=10 pts_next=-9223372036854775808 have_next=0 frame=yes
+    in1 state=1 sync=1 ts_mode=1 before=1 after=2 pts=13 pts_next=-9223372036854775808 have_next=0 frame=yes
+  dualinput_get ret=0 f0=yes f1=yes
+    f0 pts=10 format=0 csum=15a39880
+    f1 pts=13 format=0 csum=9349c880
+    output_main ret=0
+  activate[1] ret=0 eof=0 ready=0 pts=10
+  event pts=20 eof=0 ready=1 sync_level=2
+    in0 state=1 sync=2 ts_mode=0 before=0 after=2 pts=20 pts_next=-9223372036854775808 have_next=0 frame=yes
+    in1 state=1 sync=1 ts_mode=1 before=1 after=2 pts=23 pts_next=-9223372036854775808 have_next=0 frame=yes
+  dualinput_get ret=0 f0=yes f1=yes
+    f0 pts=20 format=0 csum=b8783880
+    f1 pts=23 format=0 csum=361e6880
+    output_main ret=0
+  activate[2] ret=0 eof=0 ready=0 pts=20
+  activate[3] ret=0 eof=1 ready=0 pts=20
+  final out frames: (0,0,72cef880) (10,0,15a39880) (20,0,b8783880) n=3
+  final out status=-541478725 status_pts=33
+  final fs pts=20 eof=1 ready=0 sync_level=1 time_base=1/25
+  final in0 state=1 sync=0 ts_mode=0 before=0 after=2 pts=20 pts_next=9223372036854775807 have_next=1 frame=yes
+  final in1 state=1 sync=0 ts_mode=0 before=1 after=2 pts=23 pts_next=9223372036854775807 have_next=1 frame=yes
+== dual_auto_tb
+  config_output ret=0
+  push in0 pts=0 ret=0
+  push in0 pts=25 ret=0
+  push in1 pts=0 ret=0
+  push in1 pts=50 ret=0
+  eof in0 pts=50
+  eof in1 pts=100
+  event pts=0 eof=0 ready=1 sync_level=2
+    in0 state=1 sync=2 ts_mode=0 before=0 after=2 pts=0 pts_next=-9223372036854775808 have_next=0 frame=yes
+    in1 state=1 sync=1 ts_mode=0 before=1 after=2 pts=0 pts_next=-9223372036854775808 have_next=0 frame=yes
+  dualinput_get ret=0 f0=yes f1=yes
+    f0 pts=0 format=0 csum=72cef880
+    f1 pts=0 format=0 csum=72cef880
+    output_main ret=0
+  activate[0] ret=0 eof=0 ready=0 pts=0
+  event pts=50 eof=0 ready=1 sync_level=2
+    in0 state=1 sync=2 ts_mode=0 before=0 after=2 pts=50 pts_next=-9223372036854775808 have_next=0 frame=yes
+    in1 state=1 sync=1 ts_mode=0 before=1 after=2 pts=50 pts_next=-9223372036854775808 have_next=0 frame=yes
+  dualinput_get ret=0 f0=yes f1=yes
+    f0 pts=25 format=0 csum=89e28880
+    f1 pts=50 format=0 csum=a0f61880
+    output_main ret=0
+  activate[1] ret=0 eof=0 ready=0 pts=50
+  activate[2] ret=0 eof=1 ready=0 pts=50
+  final out frames: (0,0,72cef880) (25,0,89e28880) n=2
+  final out status=-541478725 status_pts=100
+  final fs pts=50 eof=1 ready=0 sync_level=1 time_base=1/50
+  final in0 state=1 sync=0 ts_mode=0 before=0 after=2 pts=50 pts_next=9223372036854775807 have_next=1 frame=yes
+  final in1 state=1 sync=0 ts_mode=0 before=1 after=2 pts=50 pts_next=9223372036854775807 have_next=1 frame=yes
+== dual_disabled
+  config_output ret=0
+  push in0 pts=0 ret=0
+  push in0 pts=1 ret=0
+  push in0 pts=2 ret=0
+  push in1 pts=0 ret=0
+  push in1 pts=1 ret=0
+  push in1 pts=2 ret=0
+  eof in0 pts=3
+  eof in1 pts=3
+  event pts=0 eof=0 ready=1 sync_level=2
+    in0 state=1 sync=2 ts_mode=0 before=0 after=2 pts=0 pts_next=-9223372036854775808 have_next=0 frame=yes
+    in1 state=1 sync=1 ts_mode=0 before=1 after=2 pts=0 pts_next=-9223372036854775808 have_next=0 frame=yes
+  dualinput_get ret=0 f0=yes f1=no
+    f0 pts=0 format=0 csum=72cef880
+    output_main ret=0
+  activate[0] ret=0 eof=0 ready=0 pts=0
+  event pts=1 eof=0 ready=1 sync_level=2
+    in0 state=1 sync=2 ts_mode=0 before=0 after=2 pts=1 pts_next=-9223372036854775808 have_next=0 frame=yes
+    in1 state=1 sync=1 ts_mode=0 before=1 after=2 pts=1 pts_next=-9223372036854775808 have_next=0 frame=yes
+  dualinput_get ret=0 f0=yes f1=no
+    f0 pts=1 format=0 csum=9cb10880
+    output_main ret=0
+  activate[1] ret=0 eof=0 ready=0 pts=1
+  event pts=2 eof=0 ready=1 sync_level=2
+    in0 state=1 sync=2 ts_mode=0 before=0 after=2 pts=2 pts_next=-9223372036854775808 have_next=0 frame=yes
+    in1 state=1 sync=1 ts_mode=0 before=1 after=2 pts=2 pts_next=-9223372036854775808 have_next=0 frame=yes
+  dualinput_get ret=0 f0=yes f1=no
+    f0 pts=2 format=0 csum=c6931880
+    output_main ret=0
+  activate[2] ret=0 eof=0 ready=0 pts=2
+  activate[3] ret=0 eof=1 ready=0 pts=2
+  final out frames: (0,0,72cef880) (1,0,9cb10880) (2,0,c6931880) n=3
+  final out status=-541478725 status_pts=3
+  final fs pts=2 eof=1 ready=0 sync_level=1 time_base=1/25
+  final in0 state=1 sync=0 ts_mode=0 before=0 after=2 pts=2 pts_next=9223372036854775807 have_next=1 frame=yes
+  final in1 state=1 sync=0 ts_mode=0 before=1 after=2 pts=2 pts_next=9223372036854775807 have_next=1 frame=yes
+== dual_get_writable
+  config_output ret=0
+  push in0 pts=0 ret=0
+  push in0 pts=1 ret=0
+  push in0 pts=2 ret=0
+  push in1 pts=0 ret=0
+  push in1 pts=1 ret=0
+  push in1 pts=2 ret=0
+  eof in0 pts=3
+  eof in1 pts=3
+  event pts=0 eof=0 ready=1 sync_level=2
+    in0 state=1 sync=2 ts_mode=0 before=0 after=2 pts=0 pts_next=-9223372036854775808 have_next=0 frame=yes
+    in1 state=1 sync=1 ts_mode=0 before=1 after=2 pts=0 pts_next=-9223372036854775808 have_next=0 frame=yes
+  dualinput_get_writable ret=0 f0=yes f1=yes
+    f0 pts=0 format=0 csum=72cef880
+    f1 pts=0 format=0 csum=72cef880
+    output_main ret=0
+  activate[0] ret=0 eof=0 ready=0 pts=0
+  event pts=1 eof=0 ready=1 sync_level=2
+    in0 state=1 sync=2 ts_mode=0 before=0 after=2 pts=1 pts_next=-9223372036854775808 have_next=0 frame=yes
+    in1 state=1 sync=1 ts_mode=0 before=1 after=2 pts=1 pts_next=-9223372036854775808 have_next=0 frame=yes
+  dualinput_get_writable ret=0 f0=yes f1=yes
+    f0 pts=1 format=0 csum=9cb10880
+    f1 pts=1 format=0 csum=9cb10880
+    output_main ret=0
+  activate[1] ret=0 eof=0 ready=0 pts=1
+  event pts=2 eof=0 ready=1 sync_level=2
+    in0 state=1 sync=2 ts_mode=0 before=0 after=2 pts=2 pts_next=-9223372036854775808 have_next=0 frame=yes
+    in1 state=1 sync=1 ts_mode=0 before=1 after=2 pts=2 pts_next=-9223372036854775808 have_next=0 frame=yes
+  dualinput_get_writable ret=0 f0=yes f1=yes
+    f0 pts=2 format=0 csum=c6931880
+    f1 pts=2 format=0 csum=c6931880
+    output_main ret=0
+  activate[2] ret=0 eof=0 ready=0 pts=2
+  activate[3] ret=0 eof=1 ready=0 pts=2
+  final out frames: (0,0,72cef880) (1,0,9cb10880) (2,0,c6931880) n=3
+  final out status=-541478725 status_pts=3
+  final fs pts=2 eof=1 ready=0 sync_level=1 time_base=1/25
+  final in0 state=1 sync=0 ts_mode=0 before=0 after=2 pts=2 pts_next=9223372036854775807 have_next=1 frame=yes
+  final in1 state=1 sync=0 ts_mode=0 before=1 after=2 pts=2 pts_next=9223372036854775807 have_next=1 frame=yes
+== dual_nopts
+  config_output ret=0
+  push in0 pts=-9223372036854775808 ret=0
+  push in0 pts=0 ret=0
+  push in0 pts=1 ret=0
+  push in1 pts=-9223372036854775808 ret=0
+  push in1 pts=0 ret=0
+  push in1 pts=2 ret=0
+  eof in0 pts=2
+  eof in1 pts=3
+  event pts=-9223372036854775808 eof=0 ready=1 sync_level=2
+    in0 state=1 sync=2 ts_mode=0 before=0 after=2 pts=-9223372036854775808 pts_next=-9223372036854775808 have_next=0 frame=yes
+    in1 state=1 sync=1 ts_mode=0 before=1 after=2 pts=-9223372036854775808 pts_next=-9223372036854775808 have_next=0 frame=yes
+  dualinput_get ret=0 f0=yes f1=yes
+    f0 pts=-9223372036854775807 format=0 csum=72cef880
+    f1 pts=-9223372036854775808 format=0 csum=72cef880
+    output_main ret=0
+  activate[0] ret=0 eof=0 ready=0 pts=-9223372036854775808
+  event pts=0 eof=0 ready=1 sync_level=2
+    in0 state=1 sync=2 ts_mode=0 before=0 after=2 pts=0 pts_next=-9223372036854775808 have_next=0 frame=yes
+    in1 state=1 sync=1 ts_mode=0 before=1 after=2 pts=0 pts_next=-9223372036854775808 have_next=0 frame=yes
+  dualinput_get ret=0 f0=yes f1=yes
+    f0 pts=0 format=0 csum=72cef880
+    f1 pts=0 format=0 csum=72cef880
+    output_main ret=0
+  activate[1] ret=0 eof=0 ready=0 pts=0
+  event pts=1 eof=0 ready=1 sync_level=2
+    in0 state=1 sync=2 ts_mode=0 before=0 after=2 pts=1 pts_next=-9223372036854775808 have_next=0 frame=yes
+    in1 state=1 sync=1 ts_mode=0 before=1 after=2 pts=0 pts_next=2 have_next=1 frame=yes
+  dualinput_get ret=0 f0=yes f1=yes
+    f0 pts=1 format=0 csum=9cb10880
+    f1 pts=0 format=0 csum=72cef880
+    output_main ret=0
+  activate[2] ret=0 eof=0 ready=0 pts=1
+  event pts=2 eof=0 ready=1 sync_level=1
+    in0 state=1 sync=0 ts_mode=0 before=0 after=2 pts=1 pts_next=9223372036854775807 have_next=1 frame=yes
+    in1 state=1 sync=1 ts_mode=0 before=1 after=2 pts=2 pts_next=-9223372036854775808 have_next=0 frame=yes
+  dualinput_get ret=0 f0=yes f1=yes
+    f0 pts=2 format=0 csum=9cb10880
+    f1 pts=2 format=0 csum=c6931880
+    output_main ret=0
+  activate[3] ret=0 eof=0 ready=0 pts=2
+  activate[4] ret=0 eof=1 ready=0 pts=2
+  final out frames: (-9223372036854775807,0,72cef880) (0,0,72cef880) (1,0,9cb10880) (2,0,9cb10880) n=4
+  final out status=-541478725 status_pts=3
+  final fs pts=2 eof=1 ready=0 sync_level=1 time_base=1/25
+  final in0 state=1 sync=0 ts_mode=0 before=0 after=2 pts=1 pts_next=9223372036854775807 have_next=1 frame=yes
+  final in1 state=1 sync=0 ts_mode=0 before=1 after=2 pts=2 pts_next=9223372036854775807 have_next=1 frame=yes
+== dual_int64max
+  config_output ret=0
+  push in0 pts=9223372036854775806 ret=0
+  push in0 pts=9223372036854775807 ret=0
+  push in1 pts=0 ret=0
+  push in1 pts=1 ret=0
+  eof in0 pts=9223372036854775807
+  eof in1 pts=2
+  event pts=9223372036854775806 eof=0 ready=1 sync_level=2
+    in0 state=1 sync=2 ts_mode=0 before=0 after=2 pts=9223372036854775806 pts_next=-9223372036854775808 have_next=0 frame=yes
+    in1 state=1 sync=0 ts_mode=0 before=1 after=2 pts=1 pts_next=9223372036854775807 have_next=1 frame=yes
+  dualinput_get ret=0 f0=yes f1=yes
+    f0 pts=9223372036854775806 format=0 csum=ebccd780
+    f1 pts=1 format=0 csum=9cb10880
+    output_main ret=0
+  activate[0] ret=0 eof=0 ready=0 pts=9223372036854775806
+  activate[1] ret=0 eof=1 ready=0 pts=9223372036854775806
+  final out frames: (9223372036854775806,0,ebccd780) n=1
+  final out status=-541478725 status_pts=-9223372036854775808
+  final fs pts=9223372036854775806 eof=1 ready=0 sync_level=2 time_base=1/25
+  final in0 state=1 sync=2 ts_mode=0 before=0 after=2 pts=9223372036854775806 pts_next=9223372036854775807 have_next=1 frame=no
+  final in1 state=1 sync=0 ts_mode=0 before=1 after=2 pts=1 pts_next=9223372036854775807 have_next=1 frame=yes
+== dual_empty
+  config_output ret=0
+  eof in0 pts=0
+  eof in1 pts=0
+  activate[0] ret=0 eof=1 ready=0 pts=0
+  final out frames: n=0
+  final out status=-541478725 status_pts=0
+  final fs pts=0 eof=1 ready=0 sync_level=1 time_base=1/25
+  final in0 state=0 sync=0 ts_mode=0 before=0 after=2 pts=-9223372036854775808 pts_next=9223372036854775807 have_next=1 frame=no
+  final in1 state=0 sync=0 ts_mode=0 before=1 after=2 pts=-9223372036854775808 pts_next=9223372036854775807 have_next=1 frame=no
+== dual_not_wanted
+  config_output ret=0
+  push in0 pts=0 ret=0
+  push in0 pts=1 ret=0
+  push in1 pts=0 ret=0
+  push in1 pts=1 ret=0
+  eof in0 pts=2
+  eof in1 pts=2
+  event pts=0 eof=0 ready=1 sync_level=2
+    in0 state=1 sync=2 ts_mode=0 before=0 after=2 pts=0 pts_next=-9223372036854775808 have_next=0 frame=yes
+    in1 state=1 sync=1 ts_mode=0 before=1 after=2 pts=0 pts_next=-9223372036854775808 have_next=0 frame=yes
+  dualinput_get ret=0 f0=yes f1=yes
+    f0 pts=0 format=0 csum=72cef880
+    f1 pts=0 format=0 csum=72cef880
+    output_main ret=0
+  activate[0] ret=0 eof=0 ready=0 pts=0
+  event pts=1 eof=0 ready=1 sync_level=2
+    in0 state=1 sync=2 ts_mode=0 before=0 after=2 pts=1 pts_next=-9223372036854775808 have_next=0 frame=yes
+    in1 state=1 sync=1 ts_mode=0 before=1 after=2 pts=1 pts_next=-9223372036854775808 have_next=0 frame=yes
+  dualinput_get ret=0 f0=yes f1=yes
+    f0 pts=1 format=0 csum=9cb10880
+    f1 pts=1 format=0 csum=9cb10880
+    output_main ret=0
+  activate[1] ret=0 eof=0 ready=0 pts=1
+  activate[2] ret=0 eof=1 ready=0 pts=1
+  final out frames: (0,0,72cef880) (1,0,9cb10880) n=2
+  final out status=-541478725 status_pts=2
+  final fs pts=1 eof=1 ready=0 sync_level=1 time_base=1/25
+  final in0 state=1 sync=0 ts_mode=0 before=0 after=2 pts=1 pts_next=9223372036854775807 have_next=1 frame=yes
+  final in1 state=1 sync=0 ts_mode=0 before=1 after=2 pts=1 pts_next=9223372036854775807 have_next=1 frame=yes
+== dual_not_ready
+  config_output ret=0
+  activate[0] ret=-1497649742 eof=0 ready=0 pts=0
+  activate[1] ret=-1497649742 eof=0 ready=0 pts=0
+  activate[2] ret=-1497649742 eof=0 ready=0 pts=0
+  activate[3] ret=-1497649742 eof=0 ready=0 pts=0
+  final out frames: n=0
+  final out status=0 status_pts=0
+  final fs pts=0 eof=0 ready=0 sync_level=2 time_base=1/25
+  final in0 state=0 sync=2 ts_mode=0 before=0 after=2 pts=-9223372036854775808 pts_next=-9223372036854775808 have_next=0 frame=no
+  final in1 state=0 sync=1 ts_mode=0 before=1 after=2 pts=-9223372036854775808 pts_next=-9223372036854775808 have_next=0 frame=no
+== dual_forward_status
+  config_output ret=0
+  push in0 pts=0 ret=0
+  push in0 pts=1 ret=0
+  push in1 pts=0 ret=0
+  push in1 pts=1 ret=0
+  eof in0 pts=2
+  eof in1 pts=2
+  out_status set=-541478725 pts=5
+  activate[0] ret=0 eof=0 ready=0 pts=0
+  activate[1] ret=0 eof=0 ready=0 pts=0
+  activate[2] ret=0 eof=0 ready=0 pts=0
+  activate[3] ret=0 eof=0 ready=0 pts=0
+  activate[4] ret=0 eof=0 ready=0 pts=0
+  activate[5] ret=0 eof=0 ready=0 pts=0
+  activate[6] ret=0 eof=0 ready=0 pts=0
+  activate[7] ret=0 eof=0 ready=0 pts=0
+  final out frames: n=0
+  final out status=-541478725 status_pts=5
+  final fs pts=0 eof=0 ready=0 sync_level=2 time_base=1/25
+  final in0 state=0 sync=2 ts_mode=0 before=0 after=2 pts=-9223372036854775808 pts_next=-9223372036854775808 have_next=0 frame=no
+  final in1 state=0 sync=1 ts_mode=0 before=1 after=2 pts=-9223372036854775808 pts_next=-9223372036854775808 have_next=0 frame=no
+== generic_2
+  config_output ret=0
+  push in0 pts=0 ret=0
+  push in0 pts=1 ret=0
+  push in0 pts=2 ret=0
+  push in0 pts=3 ret=0
+  push in1 pts=0 ret=0
+  push in1 pts=2 ret=0
+  push in1 pts=4 ret=0
+  push in1 pts=6 ret=0
+  eof in0 pts=4
+  eof in1 pts=7
+  event pts=0 eof=0 ready=1 sync_level=2
+    in0 state=1 sync=2 ts_mode=0 before=0 after=2 pts=0 pts_next=-9223372036854775808 have_next=0 frame=yes
+    in1 state=1 sync=1 ts_mode=0 before=1 after=2 pts=0 pts_next=-9223372036854775808 have_next=0 frame=yes
+  get_frame in0 ret=0 frame=yes
+    pts=0 format=0 csum=72cef880
+  get_frame in1 ret=0 frame=yes
+    pts=0 format=0 csum=72cef880
+  activate[0] ret=0 eof=0 ready=0 pts=0
+  event pts=1 eof=0 ready=1 sync_level=2
+    in0 state=1 sync=2 ts_mode=0 before=0 after=2 pts=1 pts_next=-9223372036854775808 have_next=0 frame=yes
+    in1 state=1 sync=1 ts_mode=0 before=1 after=2 pts=0 pts_next=2 have_next=1 frame=yes
+  get_frame in0 ret=0 frame=yes
+    pts=1 format=0 csum=9cb10880
+  get_frame in1 ret=0 frame=yes
+    pts=0 format=0 csum=72cef880
+  activate[1] ret=0 eof=0 ready=0 pts=1
+  event pts=2 eof=0 ready=1 sync_level=2
+    in0 state=1 sync=2 ts_mode=0 before=0 after=2 pts=2 pts_next=-9223372036854775808 have_next=0 frame=yes
+    in1 state=1 sync=1 ts_mode=0 before=1 after=2 pts=2 pts_next=-9223372036854775808 have_next=0 frame=yes
+  get_frame in0 ret=0 frame=yes
+    pts=2 format=0 csum=c6931880
+  get_frame in1 ret=0 frame=yes
+    pts=2 format=0 csum=c6931880
+  activate[2] ret=0 eof=0 ready=0 pts=2
+  event pts=3 eof=0 ready=1 sync_level=2
+    in0 state=1 sync=2 ts_mode=0 before=0 after=2 pts=3 pts_next=-9223372036854775808 have_next=0 frame=yes
+    in1 state=1 sync=1 ts_mode=0 before=1 after=2 pts=2 pts_next=4 have_next=1 frame=yes
+  get_frame in0 ret=0 frame=yes
+    pts=3 format=0 csum=f0752880
+  get_frame in1 ret=0 frame=yes
+    pts=2 format=0 csum=c6931880
+  activate[3] ret=0 eof=0 ready=0 pts=3
+  event pts=4 eof=0 ready=1 sync_level=1
+    in0 state=1 sync=0 ts_mode=0 before=0 after=2 pts=3 pts_next=9223372036854775807 have_next=1 frame=yes
+    in1 state=1 sync=1 ts_mode=0 before=1 after=2 pts=4 pts_next=-9223372036854775808 have_next=0 frame=yes
+  get_frame in0 ret=0 frame=yes
+    pts=3 format=0 csum=f0752880
+  get_frame in1 ret=0 frame=yes
+    pts=4 format=0 csum=1a573880
+  activate[4] ret=0 eof=0 ready=0 pts=4
+  event pts=6 eof=0 ready=1 sync_level=1
+    in0 state=1 sync=0 ts_mode=0 before=0 after=2 pts=3 pts_next=9223372036854775807 have_next=1 frame=yes
+    in1 state=1 sync=1 ts_mode=0 before=1 after=2 pts=6 pts_next=-9223372036854775808 have_next=0 frame=yes
+  get_frame in0 ret=0 frame=yes
+    pts=3 format=0 csum=f0752880
+  get_frame in1 ret=0 frame=yes
+    pts=6 format=0 csum=6e1b5880
+  activate[5] ret=0 eof=0 ready=0 pts=6
+  activate[6] ret=0 eof=1 ready=0 pts=6
+  final out frames: n=0
+  final out status=-541478725 status_pts=7
+  final fs pts=6 eof=1 ready=0 sync_level=1 time_base=1/25
+  final in0 state=1 sync=0 ts_mode=0 before=0 after=2 pts=3 pts_next=9223372036854775807 have_next=1 frame=yes
+  final in1 state=1 sync=0 ts_mode=0 before=1 after=2 pts=6 pts_next=9223372036854775807 have_next=1 frame=no
+== generic_3
+  config_output ret=0
+  push in0 pts=0 ret=0
+  push in0 pts=1 ret=0
+  push in0 pts=2 ret=0
+  push in1 pts=0 ret=0
+  push in1 pts=2 ret=0
+  push in1 pts=4 ret=0
+  push in2 pts=0 ret=0
+  push in2 pts=3 ret=0
+  push in2 pts=6 ret=0
+  eof in0 pts=3
+  eof in1 pts=6
+  eof in2 pts=9
+  event pts=0 eof=0 ready=1 sync_level=3
+    in0 state=1 sync=3 ts_mode=0 before=0 after=2 pts=0 pts_next=-9223372036854775808 have_next=0 frame=yes
+    in1 state=1 sync=2 ts_mode=0 before=1 after=2 pts=0 pts_next=-9223372036854775808 have_next=0 frame=yes
+    in2 state=1 sync=1 ts_mode=0 before=1 after=2 pts=0 pts_next=-9223372036854775808 have_next=0 frame=yes
+  get_frame in0 ret=0 frame=yes
+    pts=0 format=0 csum=72cef880
+  get_frame in1 ret=0 frame=yes
+    pts=0 format=0 csum=72cef880
+  get_frame in2 ret=0 frame=yes
+    pts=0 format=0 csum=72cef880
+  activate[0] ret=0 eof=0 ready=0 pts=0
+  event pts=1 eof=0 ready=1 sync_level=3
+    in0 state=1 sync=3 ts_mode=0 before=0 after=2 pts=1 pts_next=-9223372036854775808 have_next=0 frame=yes
+    in1 state=1 sync=2 ts_mode=0 before=1 after=2 pts=0 pts_next=2 have_next=1 frame=yes
+    in2 state=1 sync=1 ts_mode=0 before=1 after=2 pts=0 pts_next=3 have_next=1 frame=yes
+  get_frame in0 ret=0 frame=yes
+    pts=1 format=0 csum=9cb10880
+  get_frame in1 ret=0 frame=yes
+    pts=0 format=0 csum=72cef880
+  get_frame in2 ret=0 frame=yes
+    pts=0 format=0 csum=72cef880
+  activate[1] ret=0 eof=0 ready=0 pts=1
+  event pts=2 eof=0 ready=1 sync_level=3
+    in0 state=1 sync=3 ts_mode=0 before=0 after=2 pts=2 pts_next=-9223372036854775808 have_next=0 frame=yes
+    in1 state=1 sync=2 ts_mode=0 before=1 after=2 pts=2 pts_next=-9223372036854775808 have_next=0 frame=yes
+    in2 state=1 sync=1 ts_mode=0 before=1 after=2 pts=0 pts_next=3 have_next=1 frame=yes
+  get_frame in0 ret=0 frame=yes
+    pts=2 format=0 csum=c6931880
+  get_frame in1 ret=0 frame=yes
+    pts=2 format=0 csum=c6931880
+  get_frame in2 ret=0 frame=yes
+    pts=0 format=0 csum=72cef880
+  activate[2] ret=0 eof=0 ready=0 pts=2
+  event pts=4 eof=0 ready=1 sync_level=2
+    in0 state=1 sync=0 ts_mode=0 before=0 after=2 pts=2 pts_next=9223372036854775807 have_next=1 frame=yes
+    in1 state=1 sync=2 ts_mode=0 before=1 after=2 pts=4 pts_next=-9223372036854775808 have_next=0 frame=yes
+    in2 state=1 sync=1 ts_mode=0 before=1 after=2 pts=3 pts_next=6 have_next=1 frame=yes
+  get_frame in0 ret=0 frame=yes
+    pts=2 format=0 csum=c6931880
+  get_frame in1 ret=0 frame=yes
+    pts=4 format=0 csum=1a573880
+  get_frame in2 ret=0 frame=yes
+    pts=3 format=0 csum=f0752880
+  activate[3] ret=0 eof=0 ready=0 pts=4
+  event pts=6 eof=0 ready=1 sync_level=1
+    in0 state=1 sync=0 ts_mode=0 before=0 after=2 pts=2 pts_next=9223372036854775807 have_next=1 frame=yes
+    in1 state=1 sync=0 ts_mode=0 before=1 after=2 pts=4 pts_next=9223372036854775807 have_next=1 frame=yes
+    in2 state=1 sync=1 ts_mode=0 before=1 after=2 pts=6 pts_next=-9223372036854775808 have_next=0 frame=yes
+  get_frame in0 ret=0 frame=yes
+    pts=2 format=0 csum=c6931880
+  get_frame in1 ret=0 frame=yes
+    pts=4 format=0 csum=1a573880
+  get_frame in2 ret=0 frame=yes
+    pts=6 format=0 csum=6e1b5880
+  activate[4] ret=0 eof=0 ready=0 pts=6
+  activate[5] ret=0 eof=1 ready=0 pts=6
+  final out frames: n=0
+  final out status=-541478725 status_pts=9
+  final fs pts=6 eof=1 ready=0 sync_level=1 time_base=1/25
+  final in0 state=1 sync=0 ts_mode=0 before=0 after=2 pts=2 pts_next=9223372036854775807 have_next=1 frame=yes
+  final in1 state=1 sync=0 ts_mode=0 before=1 after=2 pts=4 pts_next=9223372036854775807 have_next=1 frame=yes
+  final in2 state=1 sync=0 ts_mode=0 before=1 after=2 pts=6 pts_next=9223372036854775807 have_next=1 frame=no
+== generic_nosync
+  config_output ret=0
+  push in0 pts=0 ret=0
+  push in0 pts=1 ret=0
+  push in1 pts=0 ret=0
+  push in1 pts=1 ret=0
+  eof in0 pts=2
+  eof in1 pts=2
+  activate[0] ret=0 eof=1 ready=0 pts=0
+  final out frames: n=0
+  final out status=-541478725 status_pts=-9223372036854775808
+  final fs pts=0 eof=1 ready=0 sync_level=4294967295 time_base=1/25
+  final in0 state=0 sync=0 ts_mode=0 before=0 after=2 pts=-9223372036854775808 pts_next=-9223372036854775808 have_next=0 frame=no
+  final in1 state=0 sync=0 ts_mode=0 before=1 after=2 pts=-9223372036854775808 pts_next=-9223372036854775808 have_next=0 frame=no
+== dual_single
+  config_output ret=0
+  push in0 pts=0 ret=0
+  push in1 pts=0 ret=0
+  eof in0 pts=1
+  eof in1 pts=1
+  event pts=0 eof=0 ready=1 sync_level=2
+    in0 state=1 sync=2 ts_mode=0 before=0 after=2 pts=0 pts_next=-9223372036854775808 have_next=0 frame=yes
+    in1 state=1 sync=1 ts_mode=0 before=1 after=2 pts=0 pts_next=-9223372036854775808 have_next=0 frame=yes
+  dualinput_get ret=0 f0=yes f1=yes
+    f0 pts=0 format=0 csum=72cef880
+    f1 pts=0 format=0 csum=72cef880
+    output_main ret=0
+  activate[0] ret=0 eof=0 ready=0 pts=0
+  activate[1] ret=0 eof=1 ready=0 pts=0
+  final out frames: (0,0,72cef880) n=1
+  final out status=-541478725 status_pts=1
+  final fs pts=0 eof=1 ready=0 sync_level=1 time_base=1/25
+  final in0 state=1 sync=0 ts_mode=0 before=0 after=2 pts=0 pts_next=9223372036854775807 have_next=1 frame=yes
+  final in1 state=1 sync=0 ts_mode=0 before=1 after=2 pts=0 pts_next=9223372036854775807 have_next=1 frame=yes
+== dual_uneven
+  config_output ret=0
+  push in0 pts=0 ret=0
+  push in0 pts=1 ret=0
+  push in0 pts=2 ret=0
+  push in0 pts=3 ret=0
+  push in0 pts=4 ret=0
+  push in1 pts=0 ret=0
+  push in1 pts=1 ret=0
+  eof in0 pts=5
+  eof in1 pts=2
+  event pts=0 eof=0 ready=1 sync_level=2
+    in0 state=1 sync=2 ts_mode=0 before=0 after=2 pts=0 pts_next=-9223372036854775808 have_next=0 frame=yes
+    in1 state=1 sync=1 ts_mode=0 before=1 after=2 pts=0 pts_next=-9223372036854775808 have_next=0 frame=yes
+  dualinput_get ret=0 f0=yes f1=yes
+    f0 pts=0 format=0 csum=72cef880
+    f1 pts=0 format=0 csum=72cef880
+    output_main ret=0
+  activate[0] ret=0 eof=0 ready=0 pts=0
+  event pts=1 eof=0 ready=1 sync_level=2
+    in0 state=1 sync=2 ts_mode=0 before=0 after=2 pts=1 pts_next=-9223372036854775808 have_next=0 frame=yes
+    in1 state=1 sync=1 ts_mode=0 before=1 after=2 pts=1 pts_next=-9223372036854775808 have_next=0 frame=yes
+  dualinput_get ret=0 f0=yes f1=yes
+    f0 pts=1 format=0 csum=9cb10880
+    f1 pts=1 format=0 csum=9cb10880
+    output_main ret=0
+  activate[1] ret=0 eof=0 ready=0 pts=1
+  event pts=2 eof=0 ready=1 sync_level=2
+    in0 state=1 sync=2 ts_mode=0 before=0 after=2 pts=2 pts_next=-9223372036854775808 have_next=0 frame=yes
+    in1 state=1 sync=0 ts_mode=0 before=1 after=2 pts=1 pts_next=9223372036854775807 have_next=1 frame=yes
+  dualinput_get ret=0 f0=yes f1=yes
+    f0 pts=2 format=0 csum=c6931880
+    f1 pts=1 format=0 csum=9cb10880
+    output_main ret=0
+  activate[2] ret=0 eof=0 ready=0 pts=2
+  event pts=3 eof=0 ready=1 sync_level=2
+    in0 state=1 sync=2 ts_mode=0 before=0 after=2 pts=3 pts_next=-9223372036854775808 have_next=0 frame=yes
+    in1 state=1 sync=0 ts_mode=0 before=1 after=2 pts=1 pts_next=9223372036854775807 have_next=1 frame=yes
+  dualinput_get ret=0 f0=yes f1=yes
+    f0 pts=3 format=0 csum=f0752880
+    f1 pts=1 format=0 csum=9cb10880
+    output_main ret=0
+  activate[3] ret=0 eof=0 ready=0 pts=3
+  event pts=4 eof=0 ready=1 sync_level=2
+    in0 state=1 sync=2 ts_mode=0 before=0 after=2 pts=4 pts_next=-9223372036854775808 have_next=0 frame=yes
+    in1 state=1 sync=0 ts_mode=0 before=1 after=2 pts=1 pts_next=9223372036854775807 have_next=1 frame=yes
+  dualinput_get ret=0 f0=yes f1=yes
+    f0 pts=4 format=0 csum=1a573880
+    f1 pts=1 format=0 csum=9cb10880
+    output_main ret=0
+  activate[4] ret=0 eof=0 ready=0 pts=4
+  activate[5] ret=0 eof=1 ready=0 pts=4
+  final out frames: (0,0,72cef880) (1,0,9cb10880) (2,0,c6931880) (3,0,f0752880) (4,0,1a573880) n=5
+  final out status=-541478725 status_pts=5
+  final fs pts=4 eof=1 ready=0 sync_level=2 time_base=1/25
+  final in0 state=1 sync=0 ts_mode=0 before=0 after=2 pts=4 pts_next=9223372036854775807 have_next=1 frame=no
+  final in1 state=1 sync=0 ts_mode=0 before=1 after=2 pts=1 pts_next=9223372036854775807 have_next=1 frame=yes
