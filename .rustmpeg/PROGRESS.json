@@ -17385,9 +17385,9 @@
    "library": "libavfilter",
    "target_crate": "rustmpeg-filter",
    "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": " swarm-wave1 (codespace Ling): ported + oracle tests green; committed+pushed."
   },
   {
    "c_file": "libavfilter/blend_modes.c",
@@ -17457,9 +17457,9 @@
    "library": "libavfilter",
    "target_crate": "rustmpeg-filter",
    "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": " swarm-wave1 (codespace Ling): ported + oracle tests green; committed+pushed."
   },
   {
    "c_file": "libavfilter/colorspacedsp.c",
@@ -30219,9 +30219,9 @@
    "library": "libswscale",
    "target_crate": "rustmpeg-swscale",
    "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": " swarm-wave1 (codespace Ling): ported + oracle tests green; committed+pushed."
   },
   {
    "c_file": "libswscale/tests/floatimg_cmp.c",
