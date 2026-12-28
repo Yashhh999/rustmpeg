@@ -1,0 +1,349 @@
+vinit=0
+yuv420p cfg type=0 w=64 h=48 fmt=0 align=16 ls=64,32,32,0 pools=1110
+yuv420p frame=1
+yuv420p w=64 h=48 fmt=0 ext=1
+yuv420p plane0 ls=64 have=1 size=3088 off=0
+yuv420p plane1 ls=32 have=1 size=784 off=0
+yuv420p plane2 ls=32 have=1 size=784 off=0
+yuv420p plane3 ls=0 have=0 size=0 off=-1
+yuv420p allzero=1 nz=0
+reuse0=1
+distinct=1
+reinit_same=0
+after_same w=63 h=47 align=16
+after_same frame=1
+after_same w=63 h=47 fmt=0 ext=1
+after_same plane0 ls=64 have=1 size=3088 off=0
+after_same plane1 ls=32 have=1 size=784 off=0
+after_same plane2 ls=32 have=1 size=784 off=0
+after_same plane3 ls=0 have=0 size=0 off=-1
+after_same allzero=1 nz=0
+reinit_h=0
+after_h w=64 h=33
+reinit_noop=0
+same_ptr=1
+reinit_fmt=0
+rgb24 cfg type=0 w=64 h=48 fmt=2 align=16 ls=192,0,0,0 pools=1000
+rgb24 frame=1
+rgb24 w=64 h=48 fmt=2 ext=1
+rgb24 plane0 ls=192 have=1 size=9232 off=0
+rgb24 plane1 ls=0 have=0 size=0 off=-1
+rgb24 plane2 ls=0 have=0 size=0 off=-1
+rgb24 plane3 ls=0 have=0 size=0 off=-1
+rgb24 allzero=1 nz=0
+gray8=0
+gray8 cfg type=0 w=33 h=17 fmt=8 align=16 ls=48,0,0,0 pools=1000
+gray8 frame=1
+gray8 w=33 h=17 fmt=8 ext=1
+gray8 plane0 ls=48 have=1 size=1552 off=0
+gray8 plane1 ls=0 have=0 size=0 off=-1
+gray8 plane2 ls=0 have=0 size=0 off=-1
+gray8 plane3 ls=0 have=0 size=0 off=-1
+gray8 allzero=1 nz=0
+nv12=0
+nv12 cfg type=0 w=64 h=48 fmt=23 align=16 ls=64,64,0,0 pools=1100
+nv12 frame=1
+nv12 w=64 h=48 fmt=23 ext=1
+nv12 plane0 ls=64 have=1 size=3088 off=0
+nv12 plane1 ls=64 have=1 size=1552 off=0
+nv12 plane2 ls=0 have=0 size=0 off=-1
+nv12 plane3 ls=0 have=0 size=0 off=-1
+nv12 allzero=1 nz=0
+yuva420p=0
+yuva420p cfg type=0 w=64 h=48 fmt=33 align=16 ls=64,32,32,64 pools=1111
+yuva420p frame=1
+yuva420p w=64 h=48 fmt=33 ext=1
+yuva420p plane0 ls=64 have=1 size=3088 off=0
+yuva420p plane1 ls=32 have=1 size=784 off=0
+yuva420p plane2 ls=32 have=1 size=784 off=0
+yuva420p plane3 ls=64 have=1 size=3088 off=0
+yuva420p allzero=1 nz=0
+yuv420p10le=0
+yuv420p10le cfg type=0 w=64 h=48 fmt=62 align=16 ls=128,64,64,0 pools=1110
+yuv420p10le frame=1
+yuv420p10le w=64 h=48 fmt=62 ext=1
+yuv420p10le plane0 ls=128 have=1 size=6160 off=0
+yuv420p10le plane1 ls=64 have=1 size=1552 off=0
+yuv420p10le plane2 ls=64 have=1 size=1552 off=0
+yuv420p10le plane3 ls=0 have=0 size=0 off=-1
+yuv420p10le allzero=1 nz=0
+monow=0
+monow cfg type=0 w=65 h=17 fmt=9 align=16 ls=16,0,0,0 pools=1000
+monow frame=1
+monow w=65 h=17 fmt=9 ext=1
+monow plane0 ls=16 have=1 size=528 off=0
+monow plane1 ls=0 have=0 size=0 off=-1
+monow plane2 ls=0 have=0 size=0 off=-1
+monow plane3 ls=0 have=0 size=0 off=-1
+monow allzero=1 nz=0
+monob=0
+monob cfg type=0 w=65 h=17 fmt=10 align=16 ls=16,0,0,0 pools=1000
+monob frame=1
+monob w=65 h=17 fmt=10 ext=1
+monob plane0 ls=16 have=1 size=528 off=0
+monob plane1 ls=0 have=0 size=0 off=-1
+monob plane2 ls=0 have=0 size=0 off=-1
+monob plane3 ls=0 have=0 size=0 off=-1
+monob allzero=1 nz=0
+align1=0
+align1 cfg type=0 w=64 h=48 fmt=0 align=1 ls=64,32,32,0 pools=1110
+align1 frame=1
+align1 w=64 h=48 fmt=0 ext=1
+align1 plane0 ls=64 have=1 size=3073 off=0
+align1 plane1 ls=32 have=1 size=769 off=0
+align1 plane2 ls=32 have=1 size=769 off=0
+align1 plane3 ls=0 have=0 size=0 off=-1
+align1 allzero=1 nz=0
+align32=0
+align32 cfg type=0 w=64 h=48 fmt=0 align=32 ls=64,32,32,0 pools=1110
+align32 frame=1
+align32 w=64 h=48 fmt=0 ext=1
+align32 plane0 ls=64 have=1 size=4128 off=?
+align32 plane1 ls=32 have=1 size=1056 off=?
+align32 plane2 ls=32 have=1 size=1056 off=?
+align32 plane3 ls=0 have=0 size=0 off=-1
+align32 allzero=1 nz=0
+align64=0
+align64 cfg type=0 w=64 h=48 fmt=0 align=64 ls=64,64,64,0 pools=1110
+align64 frame=1
+align64 w=64 h=48 fmt=0 ext=1
+align64 plane0 ls=64 have=1 size=4160 off=?
+align64 plane1 ls=64 have=1 size=2112 off=?
+align64 plane2 ls=64 have=1 size=2112 off=?
+align64 plane3 ls=0 have=0 size=0 off=-1
+align64 allzero=1 nz=0
+align128=0
+align128 cfg type=0 w=64 h=48 fmt=0 align=128 ls=128,128,128,0 pools=1110
+align128 frame=1
+align128 w=64 h=48 fmt=0 ext=1
+align128 plane0 ls=128 have=1 size=16512 off=?
+align128 plane1 ls=128 have=1 size=8320 off=?
+align128 plane2 ls=128 have=1 size=8320 off=?
+align128 plane3 ls=0 have=0 size=0 off=-1
+align128 allzero=1 nz=0
+align256=0
+align256 cfg type=0 w=64 h=48 fmt=0 align=256 ls=256,256,256,0 pools=1110
+align256 frame=1
+align256 w=64 h=48 fmt=0 ext=1
+align256 plane0 ls=256 have=1 size=65792 off=?
+align256 plane1 ls=256 have=1 size=33024 off=?
+align256 plane2 ls=256 have=1 size=33024 off=?
+align256 plane3 ls=0 have=0 size=0 off=-1
+align256 allzero=1 nz=0
+align3=0
+align3 cfg type=0 w=64 h=48 fmt=0 align=3 ls=64,32,32,0 pools=1110
+align3 frame=1
+align3 w=64 h=48 fmt=0 ext=1
+align3 plane0 ls=64 have=1 size=3075 off=?
+align3 plane1 ls=32 have=1 size=771 off=?
+align3 plane2 ls=32 have=1 size=771 off=?
+align3 plane3 ls=0 have=0 size=0 off=-1
+align3 allzero=1 nz=0
+pinit=0
+pal8 cfg type=0 w=32 h=32 fmt=11 align=16 ls=32,0,0,0 pools=1100
+pal8 frame=1
+pal8 w=32 h=32 fmt=11 ext=1
+pal8 plane0 ls=32 have=1 size=1040 off=0
+pal8 plane1 ls=0 have=1 size=1040 off=0
+pal8 plane2 ls=0 have=0 size=0 off=-1
+pal8 plane3 ls=0 have=0 size=0 off=-1
+pal8 allzero=0 nz=896
+pal8 pal0=ff000000 pal1=ff240000 pal2=ff480000 pal255=fffcfcff
+pinit128=0
+pal8_128 cfg type=0 w=32 h=32 fmt=11 align=128 ls=128,0,0,0 pools=1100
+pal8_128 frame=1
+pal8_128 w=32 h=32 fmt=11 ext=1
+pal8_128 plane0 ls=128 have=1 size=16512 off=?
+pal8_128 plane1 ls=0 have=1 size=1152 off=?
+pal8_128 plane2 ls=0 have=0 size=0 off=-1
+pal8_128 plane3 ls=0 have=0 size=0 off=-1
+pal8_128 allzero=0 nz=896
+pal8_128 pal0=ff000000 pal1=ff240000 pal2=ff480000 pal255=fffcfcff
+bad_w0=-22
+bad_h0=-22
+bad_wneg=-22
+bad_hneg=-22
+bad_big=-22
+bad_max=-22
+bad_16k=0
+bad_fmt_none=-22
+bad_fmt=-22
+bad_hwaccel=-22
+after_bad cfg type=0 w=0 h=0 fmt=0 align=0 ls=0,0,0,0 pools=0000
+after_bad_ok=0
+after_bad_ok cfg type=0 w=16 h=16 fmt=8 align=16 ls=16,0,0,0 pools=1000
+big_ok=0
+big_ok cfg type=0 w=16000 h=16000 fmt=0 align=16 ls=16000,8000,8000,0 pools=1110
+u1=0
+outstanding=1
+out_size=3088 out_byte=0 out_w=64 out_h=48
+after_uninit cfg type=0 w=0 h=0 fmt=0 align=0 ls=0,0,0,0 pools=0000
+zero_pool frame=1
+zero_pool w=0 h=0 fmt=0 ext=1
+zero_pool plane0 ls=0 have=0 size=0 off=-1
+zero_pool plane1 ls=0 have=0 size=0 off=-1
+zero_pool plane2 ls=0 have=0 size=0 off=-1
+zero_pool plane3 ls=0 have=0 size=0 off=-1
+zero_pool allzero=1 nz=0
+ainit=0
+afltp10 cfg type=1 planes=10 ch=10 ns=64 fmt=8 align=16 ls0=256 pools0=1
+afltp10 frame=1
+afltp10 ns=64 ch=10 fmt=8 ls0=256 ext=0 nbext=2
+afltp10 plane0 have=1 size=272 off=0
+afltp10 plane1 have=1 size=272 off=0
+afltp10 plane2 have=1 size=272 off=0
+afltp10 plane3 have=1 size=272 off=0
+afltp10 plane4 have=1 size=272 off=0
+afltp10 plane5 have=1 size=272 off=0
+afltp10 plane6 have=1 size=272 off=0
+afltp10 plane7 have=1 size=272 off=0
+afltp10 ext0 have=1 size=272 off=0
+afltp10 ext1 have=1 size=272 off=0
+afltp10 extdata=1
+afltp10 allzero=1 nz=0
+ainit2=0
+as16 cfg type=1 planes=1 ch=2 ns=100 fmt=1 align=16 ls0=512 pools0=1
+as16 frame=1
+as16 ns=100 ch=2 fmt=1 ls0=512 ext=1 nbext=0
+as16 plane0 have=1 size=528 off=0
+as16 plane1 have=0 size=0 off=-1
+as16 plane2 have=0 size=0 off=-1
+as16 plane3 have=0 size=0 off=-1
+as16 plane4 have=0 size=0 off=-1
+as16 plane5 have=0 size=0 off=-1
+as16 plane6 have=0 size=0 off=-1
+as16 plane7 have=0 size=0 off=-1
+as16 extdata=1
+as16 allzero=1 nz=0
+ainit3=0
+au8p cfg type=1 planes=1 ch=1 ns=100 fmt=5 align=16 ls0=128 pools0=1
+au8p frame=1
+au8p ns=100 ch=1 fmt=5 ls0=128 ext=1 nbext=0
+au8p plane0 have=1 size=144 off=0
+au8p plane1 have=0 size=0 off=-1
+au8p plane2 have=0 size=0 off=-1
+au8p plane3 have=0 size=0 off=-1
+au8p plane4 have=0 size=0 off=-1
+au8p plane5 have=0 size=0 off=-1
+au8p plane6 have=0 size=0 off=-1
+au8p plane7 have=0 size=0 off=-1
+au8p extdata=1
+au8p allzero=1 nz=0
+ainit4=0
+as64p8 cfg type=1 planes=8 ch=8 ns=32 fmt=11 align=16 ls0=256 pools0=1
+as64p8 frame=1
+as64p8 ns=32 ch=8 fmt=11 ls0=256 ext=1 nbext=0
+as64p8 plane0 have=1 size=272 off=0
+as64p8 plane1 have=1 size=272 off=0
+as64p8 plane2 have=1 size=272 off=0
+as64p8 plane3 have=1 size=272 off=0
+as64p8 plane4 have=1 size=272 off=0
+as64p8 plane5 have=1 size=272 off=0
+as64p8 plane6 have=1 size=272 off=0
+as64p8 plane7 have=1 size=272 off=0
+as64p8 extdata=1
+as64p8 allzero=1 nz=0
+ainit5=0
+as64p9 cfg type=1 planes=9 ch=9 ns=32 fmt=11 align=16 ls0=256 pools0=1
+as64p9 frame=1
+as64p9 ns=32 ch=9 fmt=11 ls0=256 ext=0 nbext=1
+as64p9 plane0 have=1 size=272 off=0
+as64p9 plane1 have=1 size=272 off=0
+as64p9 plane2 have=1 size=272 off=0
+as64p9 plane3 have=1 size=272 off=0
+as64p9 plane4 have=1 size=272 off=0
+as64p9 plane5 have=1 size=272 off=0
+as64p9 plane6 have=1 size=272 off=0
+as64p9 plane7 have=1 size=272 off=0
+as64p9 ext0 have=1 size=272 off=0
+as64p9 extdata=1
+as64p9 allzero=1 nz=0
+ainit6=0
+aflt6 cfg type=1 planes=1 ch=6 ns=32 fmt=3 align=16 ls0=768 pools0=1
+aflt6 frame=1
+aflt6 ns=32 ch=6 fmt=3 ls0=768 ext=1 nbext=0
+aflt6 plane0 have=1 size=784 off=0
+aflt6 plane1 have=0 size=0 off=-1
+aflt6 plane2 have=0 size=0 off=-1
+aflt6 plane3 have=0 size=0 off=-1
+aflt6 plane4 have=0 size=0 off=-1
+aflt6 plane5 have=0 size=0 off=-1
+aflt6 plane6 have=0 size=0 off=-1
+aflt6 plane7 have=0 size=0 off=-1
+aflt6 extdata=1
+aflt6 allzero=1 nz=0
+ainit7=0
+adblp3 cfg type=1 planes=3 ch=3 ns=7 fmt=9 align=16 ls0=256 pools0=1
+adblp3 frame=1
+adblp3 ns=7 ch=3 fmt=9 ls0=256 ext=1 nbext=0
+adblp3 plane0 have=1 size=272 off=0
+adblp3 plane1 have=1 size=272 off=0
+adblp3 plane2 have=1 size=272 off=0
+adblp3 plane3 have=0 size=0 off=-1
+adblp3 plane4 have=0 size=0 off=-1
+adblp3 plane5 have=0 size=0 off=-1
+adblp3 plane6 have=0 size=0 off=-1
+adblp3 plane7 have=0 size=0 off=-1
+adblp3 extdata=1
+adblp3 allzero=1 nz=0
+aalign1=0
+aalign1 cfg type=1 planes=2 ch=2 ns=100 fmt=6 align=1 ls0=256 pools0=1
+aalign1 frame=1
+aalign1 ns=100 ch=2 fmt=6 ls0=256 ext=1 nbext=0
+aalign1 plane0 have=1 size=257 off=0
+aalign1 plane1 have=1 size=257 off=0
+aalign1 plane2 have=0 size=0 off=-1
+aalign1 plane3 have=0 size=0 off=-1
+aalign1 plane4 have=0 size=0 off=-1
+aalign1 plane5 have=0 size=0 off=-1
+aalign1 plane6 have=0 size=0 off=-1
+aalign1 plane7 have=0 size=0 off=-1
+aalign1 extdata=1
+aalign1 allzero=1 nz=0
+aalign32=0
+aalign32 cfg type=1 planes=2 ch=2 ns=100 fmt=6 align=32 ls0=256 pools0=1
+aalign32 frame=1
+aalign32 ns=100 ch=2 fmt=6 ls0=256 ext=1 nbext=0
+aalign32 plane0 have=1 size=288 off=?
+aalign32 plane1 have=1 size=288 off=?
+aalign32 plane2 have=0 size=0 off=-1
+aalign32 plane3 have=0 size=0 off=-1
+aalign32 plane4 have=0 size=0 off=-1
+aalign32 plane5 have=0 size=0 off=-1
+aalign32 plane6 have=0 size=0 off=-1
+aalign32 plane7 have=0 size=0 off=-1
+aalign32 extdata=1
+aalign32 allzero=1 nz=0
+aalign128=0
+aalign128 cfg type=1 planes=2 ch=2 ns=100 fmt=6 align=128 ls0=256 pools0=1
+aalign128 frame=1
+aalign128 ns=100 ch=2 fmt=6 ls0=256 ext=1 nbext=0
+aalign128 plane0 have=1 size=384 off=?
+aalign128 plane1 have=1 size=384 off=?
+aalign128 plane2 have=0 size=0 off=-1
+aalign128 plane3 have=0 size=0 off=-1
+aalign128 plane4 have=0 size=0 off=-1
+aalign128 plane5 have=0 size=0 off=-1
+aalign128 plane6 have=0 size=0 off=-1
+aalign128 plane7 have=0 size=0 off=-1
+aalign128 extdata=1
+aalign128 allzero=1 nz=0
+areinit_same=0
+areinit_ns=0
+ans101 cfg type=1 planes=2 ch=2 ns=101 fmt=6 align=128 ls0=256 pools0=1
+abad_fmt=-22
+abad_ch0=-22
+abad_ns0=-22
+abad_chneg=-22
+abad_nsneg=-22
+after_abad cfg type=0 planes=0 ch=0 ns=0 fmt=0 align=0 ls0=0 pools0=0
+au1=0
+aoutstanding=1
+aout_ns=16 aout_ch=4 aout_ls=64 aout_byte=0
+to_video=0
+to_video cfg type=0 w=64 h=48 fmt=0 align=16 ls=64,32,32,0 pools=1110
+to_audio=0
+to_audio cfg type=1 planes=1 ch=2 ns=100 fmt=1 align=16 ls0=512 pools0=1
+to_video2=0
+to_video2 cfg type=0 w=64 h=48 fmt=0 align=16 ls=64,32,32,0 pools=1110
+end
