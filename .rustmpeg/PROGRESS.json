@@ -4724,7 +4724,7 @@
    "rust_module": "rustmpeg-codecs-video/src/dvenc.rs",
    "status": "DONE",
    "oracle": "PASS",
-   "notes": "wave-305: dvenc.rs (DvEncoder) - DV25/DVCPRO50/DV100 encoder following release/9.1 dvenc.c (the local upstream-ffmpeg master checkout differs in several byte-affecting places: apt image bit, VISC byte 0xff, SSYB/VAUX placement, DV100 qlevel table and prune pass). Oracle: NTSC 411, PAL 420, NTSC 422 - every packet BYTE-IDENTICAL to ffmpeg 9.1 and decoding through DvDecoder pixel-exact. Trap: luma addressing is (mb_y*linesize + mb_x)*8; profile selection needs time_base for 720p50/60. Limits: interlaced DCT implemented but not in the embedded oracle; frame/slice threading not modelled."
+   "notes": "wave-305: dvenc.rs (DvEncoder) - DV25/DVCPRO50/DV100 encoder following release/9.1 dvenc.c (the local upstream-ffmpeg master checkout differs in several byte-affecting places: apt image bit, VISC byte 0xff, SSYB/VAUX placement, DV100 qlevel table and prune pass). Oracle: NTSC 411, PAL 420, NTSC 422 - every packet BYTE-IDENTICAL to ffmpeg 9.1 and decoding through DvDecoder pixel-exact. Trap: luma addressing is (mb_y*linesize + mb_x)*8; profile selection needs time_base for 720p50/60. Limits: interlaced DCT implemented but not in the embedded oracle; frame/slice threading not modelled. swarm-wave2 (codespace Ling): ported + oracle tests green; committed+pushed."
   },
   {
    "c_file": "libavcodec/dxa.c",
@@ -5741,7 +5741,7 @@
    "rust_module": "rustmpeg-codecs-video/src/h261.rs",
    "status": "DONE",
    "oracle": "PASS",
-   "notes": "wave-54: H.261 picture/GOB headers (GN/GQUANT/GEI, QCIF/CIF, GOB odd numbering), MBA/MTYPE/MV/CBP/TCOEFF VLC parsing, intra DC + RL block decode (run+1 from rl.c, escape), MC half-pel copy + IDCT add, skipped-MB fill. Oracle: QCIF gradient one frame pixel-exact (maxdiff 0) vs ffmpeg 9.1. Traps: RL run needs the rl.c +1 (an extra per-coefficient i+=1 masked it for all but the first coefficient); row-wise IDCT gather for the last MB row. FIL loop filter not applied (fixture has none)."
+   "notes": "wave-54: H.261 picture/GOB headers (GN/GQUANT/GEI, QCIF/CIF, GOB odd numbering), MBA/MTYPE/MV/CBP/TCOEFF VLC parsing, intra DC + RL block decode (run+1 from rl.c, escape), MC half-pel copy + IDCT add, skipped-MB fill. Oracle: QCIF gradient one frame pixel-exact (maxdiff 0) vs ffmpeg 9.1. Traps: RL run needs the rl.c +1 (an extra per-coefficient i+=1 masked it for all but the first coefficient); row-wise IDCT gather for the last MB row. FIL loop filter not applied (fixture has none). swarm-wave2 (codespace Ling): ported + oracle tests green; committed+pushed."
   },
   {
    "c_file": "libavcodec/h261enc.c",
@@ -5786,7 +5786,7 @@
    "rust_module": "rustmpeg-codecs-video/src/h263.rs + h263_impl.rs",
    "status": "DONE",
    "oracle": "PASS",
-   "notes": "wave-54: H.263/H.263+ decoder: ff_h263_decode_frame (picture header, GOB/slice resync, PB-frame handling, reference frame management), decode_slice MB loop, ff_mpv_reconstruct_mb integration. Oracle: 3-frame QCIF stream (I+2P, MC) pixel-exact (maxdiff 0) vs ffmpeg 9.1."
+   "notes": "wave-54: H.263/H.263+ decoder: ff_h263_decode_frame (picture header, GOB/slice resync, PB-frame handling, reference frame management), decode_slice MB loop, ff_mpv_reconstruct_mb integration. Oracle: 3-frame QCIF stream (I+2P, MC) pixel-exact (maxdiff 0) vs ffmpeg 9.1. swarm-wave2 (codespace Ling): ported + oracle tests green; committed+pushed."
   },
   {
    "c_file": "libavcodec/h263dsp.c",
@@ -17882,7 +17882,7 @@
    "rust_module": null,
    "status": "DONE",
    "oracle": "PASS",
-   "notes": " swarm-wave1 (codespace Ling): ported + oracle tests green; committed+pushed."
+   "notes": " swarm-wave1 (codespace Ling): ported + oracle tests green; committed+pushed. swarm-wave2 (codespace Ling): ported + oracle tests green; committed+pushed."
   },
   {
    "c_file": "libavfilter/graphparser.c",
@@ -22812,9 +22812,9 @@
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
    "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": " swarm-wave2 (codespace Ling): ported + oracle tests green; committed+pushed."
   },
   {
    "c_file": "libavformat/dxa.c",
@@ -22902,9 +22902,9 @@
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
    "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": " swarm-wave2 (codespace Ling): ported + oracle tests green; committed+pushed."
   },
   {
    "c_file": "libavformat/file.c",
@@ -23037,9 +23037,9 @@
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
    "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": " swarm-wave2 (codespace Ling): ported + oracle tests green; committed+pushed."
   },
   {
    "c_file": "libavformat/framehash.c",
@@ -23172,9 +23172,9 @@
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
    "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": " swarm-wave2 (codespace Ling): ported + oracle tests green; committed+pushed."
   },
   {
    "c_file": "libavformat/gopher.c",
@@ -23217,18 +23217,18 @@
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
    "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": " swarm-wave2 (codespace Ling): ported + oracle tests green; committed+pushed."
   },
   {
    "c_file": "libavformat/h263dec.c",
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
    "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": " swarm-wave2 (codespace Ling): ported + oracle tests green; committed+pushed."
   },
   {
    "c_file": "libavformat/h2645_parse.c",
@@ -23568,9 +23568,9 @@
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
    "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": " swarm-wave2 (codespace Ling): ported + oracle tests green; committed+pushed."
   },
   {
    "c_file": "libavformat/img2_alias_pix.c",
@@ -27683,7 +27683,7 @@
    "rust_module": "rustmpeg-util/src/fifo.rs",
    "status": "DONE",
    "oracle": "PASS",
-   "notes": "wave-194: oracle_util_batch12 (12 tests) against the real release/9.1 libavutil built in scratch. fifo.rs - AVFifo with all 16 API functions + AUTO_GROW; the deterministic half matches the upstream fifo test stdout (tests/ref/fate/fifo). Traps: grow2's wrapped-ring memcpy/memmove and the offset_w = copy == inc ? 0 : nb_elems + copy branch; peek zeroes nb_elems on EINVAL; drain2 asserts; is_empty clears only after a write; a failing callback keeps produced elements."
+   "notes": "wave-194: oracle_util_batch12 (12 tests) against the real release/9.1 libavutil built in scratch. fifo.rs - AVFifo with all 16 API functions + AUTO_GROW; the deterministic half matches the upstream fifo test stdout (tests/ref/fate/fifo). Traps: grow2's wrapped-ring memcpy/memmove and the offset_w = copy == inc ? 0 : nb_elems + copy branch; peek zeroes nb_elems on EINVAL; drain2 asserts; is_empty clears only after a write; a failing callback keeps produced elements. swarm-wave2 (codespace Ling): ported + oracle tests green; committed+pushed."
   },
   {
    "c_file": "libavutil/file.c",
@@ -28662,9 +28662,9 @@
    "library": "libavutil",
    "target_crate": "rustmpeg-util",
    "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": " swarm-wave2 (codespace Ling): ported + oracle tests green; committed+pushed."
   },
   {
    "c_file": "libavutil/tests/file.c",
