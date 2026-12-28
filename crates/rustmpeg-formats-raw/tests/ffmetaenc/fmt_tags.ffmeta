@@ -1,0 +1,16 @@
+;FFMETADATA1
+title=Hello World
+artist=a\#b\;c\=d\\e\
+f
+empty=
+=v
+utf8=héllo—wörld ✓
+cr=ab
+tab=a	b
+backslash=\\\\
+semi=\;
+hash=\#
+eq=\=
+nl=\
+
+spaces=  leading and trailing  
