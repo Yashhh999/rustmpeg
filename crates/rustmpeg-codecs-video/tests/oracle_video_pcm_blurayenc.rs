@@ -37,6 +37,12 @@
 //! (`state = state * 1664525 + 1013904223 (mod 2^32)`, S16 = low 16 bits,
 //! S32 = all 32 bits, native-endian storage), so the fixture only carries
 //! the expected encoder output.
+//!
+//! A second, independent oracle replays four fixture sets produced by the
+//! real `/home/vscode/ffmpeg9-inst/bin/ffmpeg` (release/9.1) encoder —
+//! `tests/pcm_blurayenc/ffmpeg91/` — through this port, validating the
+//! C-harness stubs against the real library (see the cross-check section
+//! at the bottom of this file).
 
 #![allow(
     clippy::cast_possible_truncation,
@@ -48,7 +54,9 @@ use rustmpeg_codec_core::codec_id::{AVMEDIA_TYPE_AUDIO, AV_CODEC_ID_PCM_BLURAY};
 use rustmpeg_codec_core::codec_par::{AVCodecParameters, ChannelLayout};
 use rustmpeg_codec_core::traits::Encoder;
 use rustmpeg_codecs_video::pcm_blurayenc::PcmBlurayEncoder;
-use rustmpeg_util::{AV_SAMPLE_FMT_S16, AVBuffer, AVChannelLayout, AVFrame};
+use rustmpeg_util::{
+    AV_SAMPLE_FMT_S16, AV_SAMPLE_FMT_S32, AVBuffer, AVChannelLayout, AVFrame,
+};
 
 /// The frozen C-oracle dump (see module docs).
 const FIXTURE: &str = include_str!("pcm_blurayenc/oracle.txt");
@@ -305,4 +313,107 @@ fn oracle_edge_mismatched_channels() {
 fn oracle_full_frames() {
     let (_, _, _, n) = replay();
     assert_eq!(n, 20);
+}
+
+// ---------------------------------------------------------------------------
+// Cross-check against the real FFmpeg 9.1 encoder
+// ---------------------------------------------------------------------------
+//
+// `tests/pcm_blurayenc/ffmpeg91/` holds four fixture sets produced by
+// `/home/vscode/ffmpeg9-inst/bin/ffmpeg` (release/9.1, `--disable-asm`):
+// raw PCM input plus the packet stream (`-c:a pcm_bluray`, muxed to MPEG-TS
+// and demuxed back with `-c copy -f data`).  Each `.pkts.bin` is a sequence
+// of `u32le len` + payload records.  These fixtures are shared with the
+// audio crate (`rustmpeg-codecs-audio/tests/pcm_blurayenc/`); they are
+// copied here so this crate's tests are self-contained.  Replaying them
+// through this port validates the C-harness stubs against the real library.
+
+fn packets(data: &[u8]) -> Vec<&[u8]> {
+    let mut out = Vec::new();
+    let mut pos = 0;
+    while pos + 4 <= data.len() {
+        let len =
+            u32::from_le_bytes([data[pos], data[pos + 1], data[pos + 2], data[pos + 3]]) as usize;
+        pos += 4;
+        out.push(&data[pos..pos + len]);
+        pos += len;
+    }
+    out
+}
+
+fn run_ffmpeg91(name: &str, inp: &[u8], pkts: &[u8], fmt: i32, channels: i32, mask: u64) {
+    let mut par = AVCodecParameters::new(AVMEDIA_TYPE_AUDIO, AV_CODEC_ID_PCM_BLURAY);
+    par.format = fmt;
+    par.sample_rate = 48000;
+    par.ch_layout = ChannelLayout::from_mask(mask);
+    let mut e = PcmBlurayEncoder::new();
+    e.open(&par).unwrap();
+    let fs = e.frame_size() as usize;
+    let bps = bytes_per_sample(fmt);
+    let frame_bytes = fs * channels as usize * bps;
+    assert_eq!(inp.len() % frame_bytes, 0, "{name}: fixture is whole frames");
+    let want = packets(&pkts);
+    let mut got = Vec::new();
+    for chunk in inp.chunks(frame_bytes) {
+        let ns = (chunk.len() / (channels as usize * bps)) as i32;
+        let f = audio_frame(chunk, ns, fmt, channels, mask);
+        e.send_frame(Some(&f)).unwrap();
+        while let Ok(p) = e.receive_packet() {
+            got.push(p);
+        }
+    }
+    assert_eq!(got.len(), want.len(), "{name}: packet count");
+    for (i, (g, w)) in got.iter().zip(&want).enumerate() {
+        assert_eq!(g.data(), *w, "{name}: packet {i}");
+    }
+}
+
+#[test]
+fn oracle_ffmpeg91_s16_stereo() {
+    run_ffmpeg91(
+        "s16_stereo",
+        include_bytes!("pcm_blurayenc/ffmpeg91/s16_stereo.in.pcm"),
+        include_bytes!("pcm_blurayenc/ffmpeg91/s16_stereo.pkts.bin"),
+        AV_SAMPLE_FMT_S16,
+        2,
+        0x3,
+    );
+}
+
+#[test]
+fn oracle_ffmpeg91_s16_51() {
+    // 5.1 (side) exercises the L/R/C/LBack/RBack/LF reordering.
+    run_ffmpeg91(
+        "s16_51",
+        include_bytes!("pcm_blurayenc/ffmpeg91/s16_51.in.pcm"),
+        include_bytes!("pcm_blurayenc/ffmpeg91/s16_51.pkts.bin"),
+        AV_SAMPLE_FMT_S16,
+        6,
+        0x60F,
+    );
+}
+
+#[test]
+fn oracle_ffmpeg91_s32_stereo() {
+    run_ffmpeg91(
+        "s32_stereo",
+        include_bytes!("pcm_blurayenc/ffmpeg91/s32_stereo.in.pcm"),
+        include_bytes!("pcm_blurayenc/ffmpeg91/s32_stereo.pkts.bin"),
+        AV_SAMPLE_FMT_S32,
+        2,
+        0x3,
+    );
+}
+
+#[test]
+fn oracle_ffmpeg91_s32_71() {
+    // 7.1 S32 pins the upstream "low 24 bits, no >> 8" remap quirk.
+    run_ffmpeg91(
+        "s32_71",
+        include_bytes!("pcm_blurayenc/ffmpeg91/s32_71.in.pcm"),
+        include_bytes!("pcm_blurayenc/ffmpeg91/s32_71.pkts.bin"),
+        AV_SAMPLE_FMT_S32,
+        8,
+        0x63F,
+    );
 }
