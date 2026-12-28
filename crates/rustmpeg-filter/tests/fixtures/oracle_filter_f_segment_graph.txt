@@ -1,0 +1,200 @@
+== V1 args=frames=2|4 nframes=10 tb=1/25
+  out0 frames: (0,0) (1,0) n=2
+  out0 status=-541478725 status_pts=2
+  out1 frames: (2,0) (3,0) n=2
+  out1 status=-541478725 status_pts=4
+  out2 frames: (4,0) (5,0) (6,0) (7,0) (8,0) (9,0) n=6
+  out2 status=-541478725 status_pts=10
+   priv cur=2 last=9 nb_points=3 points=[2,4,9223372036854775807]
+== V2 args=frames=0 nframes=5 tb=1/25
+  out0 frames: n=0
+  out0 status=-541478725 status_pts=0
+  out1 frames: (0,0) (1,0) (2,0) (3,0) (4,0) n=5
+  out1 status=-541478725 status_pts=5
+   priv cur=1 last=4 nb_points=2 points=[0,9223372036854775807]
+== V3 args=frames=1|2|3|4|5 nframes=3 tb=1/25
+  out0 frames: (0,0) n=1
+  out0 status=-541478725 status_pts=1
+  out1 frames: (1,0) n=1
+  out1 status=-541478725 status_pts=2
+  out2 frames: (2,0) n=1
+  out2 status=-541478725 status_pts=3
+  out3 frames: n=0
+  out3 status=-541478725 status_pts=3
+  out4 frames: n=0
+  out4 status=-541478725 status_pts=3
+  out5 frames: n=0
+  out5 status=-541478725 status_pts=3
+   priv cur=2 last=2 nb_points=6 points=[1,2,3,4,5,9223372036854775807]
+== V4 args=frames=3 nframes=5 tb=1/25
+  out0 frames: (0,0) (2,0) (4,0) n=3
+  out0 status=-541478725 status_pts=6
+  out1 frames: (6,0) (8,0) n=2
+  out1 status=-541478725 status_pts=9
+   priv cur=1 last=8 nb_points=2 points=[3,9223372036854775807]
+== V5 args=frames=100 nframes=5 tb=1/25
+  out0 frames: (0,0) (1,0) (2,0) (3,0) (4,0) n=5
+  out0 status=-541478725 status_pts=5
+  out1 frames: n=0
+  out1 status=-541478725 status_pts=5
+   priv cur=0 last=4 nb_points=2 points=[100,9223372036854775807]
+== V6 args=frames=1 nframes=1 tb=1/25
+  out0 frames: (0,0) n=1
+  out0 status=-541478725 status_pts=1
+  out1 frames: n=0
+  out1 status=-541478725 status_pts=1
+   priv cur=0 last=0 nb_points=2 points=[1,9223372036854775807]
+== V7 args=timestamps=0.04|0.08 nframes=10 tb=1/25
+  out0 frames: (0,0) n=1
+  out0 status=-541478725 status_pts=1
+  out1 frames: (1,0) n=1
+  out1 status=-541478725 status_pts=2
+  out2 frames: (2,0) (3,0) (4,0) (5,0) (6,0) (7,0) (8,0) (9,0) n=8
+  out2 status=-541478725 status_pts=10
+   priv cur=2 last=9 nb_points=3 points=[1,2,9223372036854775807]
+== V8 args=timestamps=+0.1|+0.1 nframes=10 tb=1/25
+  out0 frames: (0,0) (1,0) (2,0) n=3
+  out0 status=-541478725 status_pts=3
+  out1 frames: (3,0) (4,0) n=2
+  out1 status=-541478725 status_pts=5
+  out2 frames: (5,0) (6,0) (7,0) (8,0) (9,0) n=5
+  out2 status=-541478725 status_pts=10
+   priv cur=2 last=9 nb_points=3 points=[3,5,9223372036854775807]
+== V9 args=timestamps=0|0 nframes=4 tb=1/25
+  out0 frames: n=0
+  out0 status=-541478725 status_pts=0
+  out1 frames: n=0
+  out1 status=-541478725 status_pts=0
+  out2 frames: (0,0) (1,0) (2,0) (3,0) n=4
+  out2 status=-541478725 status_pts=4
+   priv cur=2 last=3 nb_points=3 points=[0,0,9223372036854775807]
+== V10 args=timestamps=0|0.001 nframes=6 tb=1/1000
+  out0 frames: n=0
+  out0 status=-541478725 status_pts=0
+  out1 frames: (0,0) n=1
+  out1 status=-541478725 status_pts=1
+  out2 frames: (1,0) (2,0) (3,0) (4,0) (5,0) n=5
+  out2 status=-541478725 status_pts=6
+   priv cur=2 last=5 nb_points=3 points=[0,1,9223372036854775807]
+== V11 args=timestamps=0.04|0.08 nframes=10 tb=1/90000
+  out0 frames: (0,0) (1,0) (2,0) (3,0) (4,0) (5,0) (6,0) (7,0) (8,0) (9,0) n=10
+  out0 status=-541478725 status_pts=10
+  out1 frames: n=0
+  out1 status=-541478725 status_pts=10
+  out2 frames: n=0
+  out2 status=-541478725 status_pts=10
+   priv cur=0 last=9 nb_points=3 points=[3600,7200,9223372036854775807]
+== V12 args=timestamps=0.04|0.08 nframes=6 tb=1/25
+  out0 frames: (0,0) (-9223372036854775808,0) n=2
+  out0 status=-541478725 status_pts=2
+  out1 frames: n=0
+  out1 status=-541478725 status_pts=2
+  out2 frames: (2,0) (3,0) (4,0) (5,0) n=4
+  out2 status=-541478725 status_pts=6
+   priv cur=2 last=5 nb_points=3 points=[1,2,9223372036854775807]
+== V13 args=frames=0|0 nframes=4 tb=1/25
+  out0 frames: n=0
+  out0 status=-541478725 status_pts=0
+  out1 frames: n=0
+  out1 status=-541478725 status_pts=0
+  out2 frames: (0,0) (1,0) (2,0) (3,0) n=4
+  out2 status=-541478725 status_pts=4
+   priv cur=2 last=3 nb_points=3 points=[0,0,9223372036854775807]
+== V14 args=timestamps=0.5|1.5 nframes=6 tb=1/1
+  out0 frames: (0,0) n=1
+  out0 status=-541478725 status_pts=1
+  out1 frames: (1,0) n=1
+  out1 status=-541478725 status_pts=2
+  out2 frames: (2,0) (3,0) (4,0) (5,0) n=4
+  out2 status=-541478725 status_pts=6
+   priv cur=2 last=5 nb_points=3 points=[1,2,9223372036854775807]
+== A1 args=samples=100|200 nframes=10 sr=44100 tb=1/44100
+  out0 frames: (0,50) (50,50) n=2
+  out0 status=-541478725 status_pts=50
+  out1 frames: (100,50) (150,50) n=2
+  out1 status=-541478725 status_pts=150
+  out2 frames: (200,50) (250,50) (300,50) (350,50) (400,50) (450,50) n=6
+  out2 status=-541478725 status_pts=500
+   priv cur=2 last=450 nb_points=3 points=[100,200,9223372036854775807]
+== A2 args=samples=0 nframes=5 sr=44100 tb=1/44100
+  out0 frames: n=0
+  out0 status=-541478725 status_pts=0
+  out1 frames: (0,100) (100,100) (200,100) (300,100) (400,100) n=5
+  out1 status=-541478725 status_pts=500
+   priv cur=1 last=400 nb_points=2 points=[0,9223372036854775807]
+== A3 args=samples=150|300 nframes=6 sr=44100 tb=1/44100
+  out0 frames: (0,30) (30,70) (100,50) n=3
+  out0 status=-541478725 status_pts=100
+  out1 frames: (150,100) (250,50) n=2
+  out1 status=-541478725 status_pts=250
+  out2 frames: (300,150) n=1
+  out2 status=-541478725 status_pts=450
+   priv cur=2 last=300 nb_points=3 points=[150,300,9223372036854775807]
+== A4 args=samples=1000 nframes=3 sr=44100 tb=1/44100
+  out0 frames: (0,100) (100,100) (200,100) n=3
+  out0 status=-541478725 status_pts=300
+  out1 frames: n=0
+  out1 status=-541478725 status_pts=300
+   priv cur=0 last=200 nb_points=2 points=[1000,9223372036854775807]
+== A5 args=samples=50|50|50 nframes=8 sr=44100 tb=1/44100
+  out0 frames: (0,25) (25,25) n=2
+  out0 status=-541478725 status_pts=25
+  out1 frames: n=0
+  out1 status=-541478725 status_pts=25
+  out2 frames: n=0
+  out2 status=-541478725 status_pts=25
+  out3 frames: (50,25) (75,25) (100,25) (125,25) (150,25) (175,25) n=6
+  out3 status=-541478725 status_pts=200
+   priv cur=3 last=175 nb_points=4 points=[50,50,50,9223372036854775807]
+== A6 args=timestamps=0.02|0.04 nframes=10 sr=44100 tb=1/44100
+  out0 frames: (0,100) (100,100) (200,100) (300,100) (400,100) (500,100) (600,100) (700,100) (800,82) n=9
+  out0 status=-541478725 status_pts=800
+  out1 frames: (882,118) n=1
+  out1 status=-541478725 status_pts=1000
+  out2 frames: n=0
+  out2 status=-541478725 status_pts=1000
+   priv cur=1 last=882 nb_points=3 points=[882,1764,9223372036854775807]
+== A7 args=timestamps=+0.01|+0.01 nframes=6 sr=44100 tb=1/44100
+  out0 frames: (0,100) (100,100) (200,100) (300,100) (400,41) n=5
+  out0 status=-541478725 status_pts=400
+  out1 frames: (441,159) n=1
+  out1 status=-541478725 status_pts=600
+  out2 frames: n=0
+  out2 status=-541478725 status_pts=600
+   priv cur=1 last=441 nb_points=3 points=[441,882,9223372036854775807]
+== A8 args=timestamps=0.1|0.2 nframes=4 sr=44100 tb=1/44100
+  out0 frames: (0,4410) n=1
+  out0 status=-541478725 status_pts=0
+  out1 frames: (4410,4410) n=1
+  out1 status=-541478725 status_pts=4410
+  out2 frames: (8820,4410) (13230,4410) n=2
+  out2 status=-541478725 status_pts=17640
+   priv cur=2 last=13230 nb_points=3 points=[4410,8820,9223372036854775807]
+== A9 args=samples=100 nframes=1 sr=44100 tb=1/44100
+  out0 frames: (0,100) n=1
+  out0 status=-541478725 status_pts=0
+  out1 frames: (100,400) n=1
+  out1 status=-541478725 status_pts=500
+   priv cur=1 last=100 nb_points=2 points=[100,9223372036854775807]
+== A10 args=samples=0|0 nframes=3 sr=44100 tb=1/44100
+  out0 frames: n=0
+  out0 status=-541478725 status_pts=0
+  out1 frames: n=0
+  out1 status=-541478725 status_pts=0
+  out2 frames: (0,100) (100,100) (200,100) n=3
+  out2 status=-541478725 status_pts=300
+   priv cur=2 last=200 nb_points=3 points=[0,0,9223372036854775807]
+== A11 args=samples=2500|2500 nframes=4 sr=48000 tb=1/48000
+  out0 frames: (0,1000) (1000,1000) (2000,500) n=3
+  out0 status=-541478725 status_pts=2000
+  out1 frames: n=0
+  out1 status=-541478725 status_pts=2000
+  out2 frames: (2500,1500) n=1
+  out2 status=-541478725 status_pts=4000
+   priv cur=2 last=2500 nb_points=3 points=[2500,2500,9223372036854775807]
+== E1 noargs ret=-22
+== E2 asegment noargs ret=-22
+== E3 both ret=-22
+== E4 badnum ret=-22
+== E5 emptytok ret=-22
+== E6 unknownopt ret=-22

@@ -1,0 +1,148 @@
+## metadata
+vf name=segment desc=Segment video stream. flags=0xa nb_inputs=1 nb_outputs=0
+af name=asegment desc=Segment audio stream. flags=0xa nb_inputs=1 nb_outputs=0
+vf input0 name=default type=0
+af input0 name=default type=1
+vf flags_internal=0x6 af flags_internal=0x0
+## count_points
+count(NULL)=-1
+count()=1
+count(a)=1
+count(a|b)=2
+count(||)=3
+count(a|b|c)=3
+count(|a)=2
+count(a|)=2
+count(a||b)=3
+count(||||)=5
+count(0|1|2|3|4|5|6|7|8|9)=10
+## parse_points
+parse(str="1|2|3" nb=3 ts=0) ret=0 pts=[1,2,3]
+parse(str="0|0" nb=2 ts=0) ret=0 pts=[0,0]
+parse(str="+1|+2" nb=2 ts=0) ret=0 pts=[1,3]
+parse(str="1|+2|+3" nb=3 ts=0) ret=0 pts=[1,3,5]
+parse(str="abc" nb=1 ts=0) ret=-22 pts=[-12345]
+parse(str="1|abc" nb=2 ts=0) ret=-22 pts=[1,-12345]
+parse(str="" nb=1 ts=0) ret=-22 pts=[-12345]
+parse(str="1||2" nb=3 ts=0) ret=-22 pts=[1,2,-12345]
+parse(str=" 42 " nb=1 ts=0) ret=0 pts=[42]
+parse(str="0x10" nb=1 ts=0) ret=0 pts=[0]
+parse(str="-5|+3" nb=2 ts=0) ret=0 pts=[-5,-2]
+parse(str="1|2|3|4" nb=4 ts=0) ret=0 pts=[1,2,3,4]
+parse(str="1" nb=1 ts=0) ret=0 pts=[1]
+parse(str="1|2" nb=3 ts=0) ret=-22 pts=[1,2,-12345]
+parse(str="1|2|3" nb=2 ts=0) ret=0 pts=[1,2]
+parse(str="1.5" nb=1 ts=0) ret=0 pts=[1]
+parse(str="1|2" nb=2 ts=1) ret=0 pts=[1000000,2000000]
+parse(str="00:00:01|00:00:02" nb=2 ts=1) ret=0 pts=[1000000,2000000]
+parse(str="+1|+1" nb=2 ts=1) ret=0 pts=[1000000,2000000]
+parse(str="1.5|2.5" nb=2 ts=1) ret=0 pts=[1500000,2500000]
+parse(str="abc" nb=1 ts=1) ret=-22 pts=[-9223372036854775808]
+parse(str="1|2" nb=1 ts=1) ret=0 pts=[1000000]
+parse(str="0:00:00.5|1:00:00" nb=2 ts=1) ret=0 pts=[500000,3600000000]
+parse(str="1e3" nb=1 ts=0) ret=0 pts=[1]
+parse(str="+" nb=1 ts=0) ret=-22 pts=[-12345]
+parse(str="+|+" nb=2 ts=0) ret=-22 pts=[-12345,-12345]
+parse(str="-0|+0" nb=2 ts=0) ret=0 pts=[0,0]
+parse(str="9223372036854775807|1" nb=2 ts=0) ret=0 pts=[9223372036854775807,1]
+parse(str="1|9223372036854775807" nb=2 ts=0) ret=0 pts=[1,9223372036854775807]
+parse(str="+9223372036854775807|+1" nb=2 ts=0) ret=0 pts=[9223372036854775807,-9223372036854775808]
+parse(str="9223372036854775807|+1" nb=2 ts=0) ret=0 pts=[9223372036854775807,-9223372036854775808]
+parse(str="-9223372036854775808|-1" nb=2 ts=0) ret=0 pts=[-9223372036854775808,-1]
+parse(str="9223372036854775808" nb=1 ts=0) ret=0 pts=[9223372036854775807]
+parse(str="-9223372036854775809" nb=1 ts=0) ret=0 pts=[-9223372036854775808]
+parse(str="  +12  " nb=1 ts=0) ret=0 pts=[12]
+parse(str="	7
+" nb=1 ts=0) ret=0 pts=[7]
+## init
+init(frames=2|4 audio=0) ret=0
+   priv: nb_points=3 use_ts=0 cur=0 last=0 points=[2,4,9223372036854775807]
+   pads: nb_outputs=3 output0(t=0) output1(t=0) output2(t=0)
+init(frames=0 audio=0) ret=0
+   priv: nb_points=2 use_ts=0 cur=0 last=0 points=[0,9223372036854775807]
+   pads: nb_outputs=2 output0(t=0) output1(t=0)
+init(frames=1|2|3 audio=0) ret=0
+   priv: nb_points=4 use_ts=0 cur=0 last=0 points=[1,2,3,9223372036854775807]
+   pads: nb_outputs=4 output0(t=0) output1(t=0) output2(t=0) output3(t=0)
+init(timestamps=40000|80000 audio=0) ret=0
+   priv: nb_points=3 use_ts=1 cur=0 last=0 points=[40000000000,80000000000,9223372036854775807]
+   pads: nb_outputs=3 output0(t=0) output1(t=0) output2(t=0)
+init(timestamps=+100000|+100000 audio=0) ret=0
+   priv: nb_points=3 use_ts=1 cur=0 last=0 points=[100000000000,200000000000,9223372036854775807]
+   pads: nb_outputs=3 output0(t=0) output1(t=0) output2(t=0)
+init(frames= audio=0) ret=-22
+init( audio=0) ret=-22
+init(NULL audio=0) ret=-22
+init(frames=1:timestamps=2 audio=0) ret=-22
+init(frames=abc audio=0) ret=-22
+init(frames=1||2 audio=0) ret=-22
+init(samples=100|200 audio=1) ret=0
+   priv: nb_points=3 use_ts=0 cur=0 last=0 points=[100,200,9223372036854775807]
+   pads: nb_outputs=3 output0(t=1) output1(t=1) output2(t=1)
+init(samples=0 audio=1) ret=0
+   priv: nb_points=2 use_ts=0 cur=0 last=0 points=[0,9223372036854775807]
+   pads: nb_outputs=2 output0(t=1) output1(t=1)
+init(timestamps=1|2 audio=1) ret=0
+   priv: nb_points=3 use_ts=1 cur=0 last=0 points=[1000000,2000000,9223372036854775807]
+   pads: nb_outputs=3 output0(t=1) output1(t=1) output2(t=1)
+init(NULL audio=1) ret=-22
+init(bogus=1 audio=0) ret=-22
+## config_input
+config_input(timestamps=40000|80000 tb=1/25) ret=0
+   priv: nb_points=3 use_ts=1 cur=0 last=0 points=[1000000,2000000,9223372036854775807]
+   pads: nb_outputs=3 output0(t=0) output1(t=0) output2(t=0)
+config_input(timestamps=40000|80000 tb=1/44100) ret=0
+   priv: nb_points=3 use_ts=1 cur=0 last=0 points=[1764000000,3528000000,9223372036854775807]
+   pads: nb_outputs=3 output0(t=0) output1(t=0) output2(t=0)
+config_input(timestamps=40000|80000 tb=1/90000) ret=0
+   priv: nb_points=3 use_ts=1 cur=0 last=0 points=[3600000000,7200000000,9223372036854775807]
+   pads: nb_outputs=3 output0(t=0) output1(t=0) output2(t=0)
+config_input(timestamps=0|1000000 tb=1/1000) ret=0
+   priv: nb_points=3 use_ts=1 cur=0 last=0 points=[0,1000000000,9223372036854775807]
+   pads: nb_outputs=3 output0(t=0) output1(t=0) output2(t=0)
+config_input(timestamps=+100000|+100000 tb=1/25) ret=0
+   priv: nb_points=3 use_ts=1 cur=0 last=0 points=[2500000,5000000,9223372036854775807]
+   pads: nb_outputs=3 output0(t=0) output1(t=0) output2(t=0)
+config_input(timestamps=0|0 tb=1/25) ret=0
+   priv: nb_points=3 use_ts=1 cur=0 last=0 points=[0,0,9223372036854775807]
+   pads: nb_outputs=3 output0(t=0) output1(t=0) output2(t=0)
+config_input(timestamps=1|2 tb=1/1) ret=0
+   priv: nb_points=3 use_ts=1 cur=0 last=0 points=[1,2,9223372036854775807]
+   pads: nb_outputs=3 output0(t=0) output1(t=0) output2(t=0)
+config_input(timestamps=1000000|2000000 tb=1/30000) ret=0
+   priv: nb_points=3 use_ts=1 cur=0 last=0 points=[30000000000,60000000000,9223372036854775807]
+   pads: nb_outputs=3 output0(t=0) output1(t=0) output2(t=0)
+config_input(frames=2|4 tb=1/25) ret=0
+   priv: nb_points=3 use_ts=0 cur=0 last=0 points=[2,4,9223372036854775807]
+   pads: nb_outputs=3 output0(t=0) output1(t=0) output2(t=0)
+## current_segment_finished
+csf video fc_out=0 points=[5,10,MAX] cur=0 -> 0
+csf video fc_out=1 points=[5,10,MAX] cur=0 -> 0
+csf video fc_out=2 points=[5,10,MAX] cur=0 -> 0
+csf video fc_out=3 points=[5,10,MAX] cur=0 -> 0
+csf video fc_out=4 points=[5,10,MAX] cur=0 -> 0
+csf video fc_out=5 points=[5,10,MAX] cur=0 -> 0
+csf video fc_out=6 points=[5,10,MAX] cur=0 -> 1
+csf video fc_out=7 points=[5,10,MAX] cur=0 -> 1
+csf video fc_out=8 points=[5,10,MAX] cur=0 -> 1
+csf video fc_out=9 points=[5,10,MAX] cur=0 -> 1
+csf video fc_out=10 points=[5,10,MAX] cur=0 -> 1
+csf video fc_out=11 points=[5,10,MAX] cur=0 -> 1
+csf video fc_out=12 points=[5,10,MAX] cur=0 -> 1
+csf video fc_out=8 points=[5,10,MAX] cur=1 -> 0
+csf video fc_out=9 points=[5,10,MAX] cur=1 -> 0
+csf video fc_out=10 points=[5,10,MAX] cur=1 -> 0
+csf video fc_out=11 points=[5,10,MAX] cur=1 -> 1
+csf video fc_out=12 points=[5,10,MAX] cur=1 -> 1
+csf audio sc_out=0 ns=50 points=[100,MAX] -> 0
+csf audio sc_out=50 ns=50 points=[100,MAX] -> 0
+csf audio sc_out=100 ns=50 points=[100,MAX] -> 0
+csf audio sc_out=150 ns=50 points=[100,MAX] -> 1
+csf audio sc_out=200 ns=50 points=[100,MAX] -> 1
+csf audio sc_out=250 ns=50 points=[100,MAX] -> 1
+csf ts pts=5 points=[7,MAX] -> 0
+csf ts pts=6 points=[7,MAX] -> 0
+csf ts pts=7 points=[7,MAX] -> 1
+csf ts pts=8 points=[7,MAX] -> 1
+csf ts pts=9 points=[7,MAX] -> 1
+csf ts pts=NOPTS points=[7,MAX] -> 0
