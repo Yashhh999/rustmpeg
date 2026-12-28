@@ -1,0 +1,12 @@
+META priv_data_size=24 name=evc long_name=EVC Annex B extensions=evc flags=0x180
+PROBE score=51
+HEADER ret=0
+STREAM index=0 codec_type=0 codec_id=263 avg_frame_rate=25/1 time_base=1/1200000 pts_wrap_bits=64
+READ idx=0 ret=0
+PKT stream_index=0 pts=-9223372036854775808 dts=-9223372036854775808 duration=0 pos=0 size=71 flags=0 data=0000001332008000800000000000000020208107000684000000143200402020000000000000000804081870006840000000043400fb040000000534004bb0400000000304004d
+READ idx=1 ret=0
+PKT stream_index=0 pts=-9223372036854775808 dts=-9223372036854775808 duration=0 pos=71 size=7 flags=0 data=000000030200a8
+READ idx=2 ret=-541478725
+XREAD idx=3 ret=0
+PKT stream_index=0 pts=-9223372036854775808 dts=-9223372036854775808 duration=0 pos=78 size=7 flags=0 data=0000000302004a
+XREAD idx=4 ret=-541478725
