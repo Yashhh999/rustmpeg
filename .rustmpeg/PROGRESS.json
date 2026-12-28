@@ -4589,7 +4589,7 @@
    "rust_module": "rustmpeg-codecs-video/src/dv.rs",
    "status": "DONE",
    "oracle": "PASS",
-   "notes": "wave-110: DV video decoder (dv.rs + rtv1/sheer modules in codecs-video): full DV video-segment decode (3-pass partial-VLC bit buffer), DV profiles, dynamic work-chunk tables, inverse weighting, simple and 2-4-8 IDCT. Oracle: DV 25M 4:1:1 NTSC/PAL, 4:2:0 PAL and DVCPRO 50 4:2:2 NTSC from ffmpeg's own dvvideo encoder - every frame pixel-exact (MD5 + byte prefix). Traps: dv_init_static folds the sign bit into the VLC (both entries' lengths incremented); AC reads a 10-bit root then over-reads subtable bits; y_ptr = (mb_y*linesize + mb_x) << 3; 4:1:1 is 32x8 with four luma blocks in a row; edge chroma writes into padding; field-DCT doubles the write linesize; the partial bit-buffer state is carried exactly. Limit: DVCPRO HD declined PATCHWELCOME; video only (no DV audio)."
+   "notes": "wave-110: DV video decoder (dv.rs + rtv1/sheer modules in codecs-video): full DV video-segment decode (3-pass partial-VLC bit buffer), DV profiles, dynamic work-chunk tables, inverse weighting, simple and 2-4-8 IDCT. Oracle: DV 25M 4:1:1 NTSC/PAL, 4:2:0 PAL and DVCPRO 50 4:2:2 NTSC from ffmpeg's own dvvideo encoder - every frame pixel-exact (MD5 + byte prefix). Traps: dv_init_static folds the sign bit into the VLC (both entries' lengths incremented); AC reads a 10-bit root then over-reads subtable bits; y_ptr = (mb_y*linesize + mb_x) << 3; 4:1:1 is 32x8 with four luma blocks in a row; edge chroma writes into padding; field-DCT doubles the write linesize; the partial bit-buffer state is carried exactly. Limit: DVCPRO HD declined PATCHWELCOME; video only (no DV audio). swarm-wave1 (codespace Ling): ported + oracle tests green; committed+pushed."
   },
   {
    "c_file": "libavcodec/dv_profile.c",
@@ -22749,9 +22749,9 @@
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
    "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": " swarm-wave1 (codespace Ling): ported + oracle tests green; committed+pushed."
   },
   {
    "c_file": "libavformat/dump.c",
@@ -22767,9 +22767,9 @@
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
    "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": " wave-337 (Ling):  dv.rs (AVDVProfile, dv_extract_*, avpriv_dv_init_demux). oracle_fmtcore17 5 tests; crate exit 0. crate exit 0."
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": " wave-337 (Ling):  dv.rs (AVDVProfile, dv_extract_*, avpriv_dv_init_demux). oracle_fmtcore17 5 tests; crate exit 0. crate exit 0. swarm-wave1 (codespace Ling): ported + oracle tests green; committed+pushed."
   },
   {
    "c_file": "libavformat/dvbsub.c",
@@ -22866,9 +22866,9 @@
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
    "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": " swarm-wave1 (codespace Ling): ported + oracle tests green; committed+pushed."
   },
   {
    "c_file": "libavformat/ffjni.c",
@@ -22893,9 +22893,9 @@
    "library": "libavformat",
    "target_crate": "rustmpeg-format-core + rustmpeg-formats-*",
    "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": " swarm-wave1 (codespace Ling): ported + oracle tests green; committed+pushed."
   },
   {
    "c_file": "libavformat/fifo.c",
