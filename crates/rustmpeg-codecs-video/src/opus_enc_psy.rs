@@ -587,7 +587,7 @@ impl Default for OpusPsyStep {
 pub struct OpusPsyContext {
     pub avctx: Option<Box<PsyAvContext>>,
     pub dsp: Option<Box<AVFloatDSPContext>>,
-    pub bufqueue: Option<*mut FFBufQueue>,
+    pub bufqueue: Option<Box<FFBufQueue>>,
     pub options: Option<Box<OpusEncOptions>>,
     pub ex: [[OpusBandExcitation; CELT_MAX_BANDS]; OPUS_MAX_CHANNELS],
     pub bfilter_lo: [[FFBesselFilter; CELT_MAX_BANDS]; OPUS_MAX_CHANNELS],
@@ -5497,23 +5497,19 @@ fn step_collect_psy_metrics(s: &mut OpusPsyContext, index: i32) {
         }
         for i in 1..=ffmin_i(steps_per_half, index + 1) {
             let offset = ((steps_per_half - i) * step_samples) as usize;
-            // SAFETY: the caller keeps the FFBufQueue alive for the whole
-            // OpusPsyContext lifetime (it is borrowed mutably only here).
-            let q = unsafe { &mut *s.bufqueue.expect("bufqueue") };
+            let q = s.bufqueue.as_mut().expect("bufqueue");
             let cur = q.peek((index + 1 - i) as usize).expect("bufqueue entry");
             let n = cur.nb_samples as usize;
             let plane = &cur.planes[ch];
             s.scratch[offset..offset + n].copy_from_slice(&plane[..n]);
         }
         for i in 0..steps_per_half {
-            // SAFETY: same queue lifetime guarantee as above.
-            let avail = unsafe { (*s.bufqueue.expect("bufqueue")).available };
+            let avail = s.bufqueue.as_ref().expect("bufqueue").available;
             if (index + 1 + i) as usize >= avail {
                 break;
             }
             let offset = ((steps_per_half + i) * step_samples) as usize;
-            // SAFETY: same queue lifetime guarantee as above.
-            let q = unsafe { &mut *s.bufqueue.expect("bufqueue") };
+            let q = s.bufqueue.as_mut().expect("bufqueue");
             let cur = q.peek((index + 1 + i) as usize).expect("bufqueue entry");
             let n = cur.nb_samples as usize;
             let plane = &cur.planes[ch];
@@ -6047,13 +6043,13 @@ fn generate_window_sine(lut: &mut [f32]) {
 pub fn ff_opus_psy_init(
     s: &mut OpusPsyContext,
     avctx: &PsyAvContext,
-    bufqueue: &mut FFBufQueue,
+    bufqueue: FFBufQueue,
     options: &OpusEncOptions,
 ) -> i32 {
     s.lambda = 1.0f32;
     s.options = Some(Box::new(*options));
     s.avctx = Some(Box::new(*avctx));
-    s.bufqueue = Some(bufqueue as *mut FFBufQueue);
+    s.bufqueue = Some(Box::new(bufqueue));
     let max_steps = (options.max_delay_ms * avctx.sample_rate as f32
         / (1000.0f32 * avctx.frame_size as f32))
         .ceil() as i32;

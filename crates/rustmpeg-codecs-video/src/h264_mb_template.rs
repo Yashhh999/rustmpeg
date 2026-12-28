@@ -236,6 +236,9 @@ pub const fn is_sub_8x8(a: u32) -> bool { a & MB_TYPE_16X16 != 0 }
 pub const fn is_sub_8x4(a: u32) -> bool { a & MB_TYPE_16X8 != 0 }
 #[inline]
 pub const fn is_sub_4x8(a: u32) -> bool { a & MB_TYPE_8X16 != 0 }
+/// `IS_SUB_4X4(a)` (h264dec.h): reuses `MB_TYPE_8x8`.
+#[inline]
+pub const fn is_sub_4x4(a: u32) -> bool { a & MB_TYPE_8X8 != 0 }
 #[inline]
 pub const fn is_ref0(a: u32) -> bool { a & MB_TYPE_REF0 != 0 }
 #[inline]
@@ -825,7 +828,7 @@ pub fn await_references(h: &Context, sl: &SliceContext) {
         for i in 0..4 {
             let sub_mb_type = sl.sub_mb_type[i];
             let n = 4 * i;
-            let y_offset = (i & 2) << 2;
+            let y_offset = ((i & 2) << 2) as i32;
             if is_sub_8x8(sub_mb_type) {
                 get_lowest_part_y(h, sl, &mut refs, n, 8, y_offset, is_dir(sub_mb_type, 0, 0), is_dir(sub_mb_type, 0, 1), &mut nrefs);
             } else if is_sub_8x4(sub_mb_type) {
@@ -837,7 +840,7 @@ pub fn await_references(h: &Context, sl: &SliceContext) {
             } else {
                 // av_assert2(IS_SUB_4X4(sub_mb_type));
                 for j in 0..4 {
-                    let sub_y_offset = y_offset + 2 * (j & 2);
+                    let sub_y_offset = y_offset + 2 * (j & 2) as i32;
                     get_lowest_part_y(h, sl, &mut refs, n + j, 4, sub_y_offset, is_dir(sub_mb_type, 0, 0), is_dir(sub_mb_type, 0, 1), &mut nrefs);
                 }
             }
@@ -890,8 +893,8 @@ pub fn mc_dir_part(
     pixel_shift: usize,
     chroma_idc: i32,
 ) {
-    let mx = sl.mv_cache[list][SCAN8[n] as usize][0] + src_x_offset * 8;
-    let mut my = sl.mv_cache[list][SCAN8[n] as usize][1] + src_y_offset * 8;
+    let mx = sl.mv_cache[list][SCAN8[n] as usize][0] as i32 + src_x_offset * 8;
+    let mut my = sl.mv_cache[list][SCAN8[n] as usize][1] as i32 + src_y_offset * 8;
     let luma_xy = ((mx & 3) + ((my & 3) << 2)) as usize;
     let offset = (mx >> 2) as isize * (1 << pixel_shift) as isize
         + (my >> 2) as isize * sl.mb_linesize as isize;
@@ -1140,14 +1143,14 @@ pub fn mc_part_weighted(
         if sl.pwt.use_weight == 2 {
             let weight0 = sl.pwt.implicit_weight[refn0 as usize][refn1 as usize][(sl.mb_y & 1) as usize];
             let weight1 = 64 - weight0;
-            (luma_weight_avg)(dest[0], dest_off[0], &tmp_dest[0], tmp_y_off, sl.mb_linesize, height, 5, weight0, weight1, 0);
+            (luma_weight_avg)(&mut dest[0], dest_off[0], &tmp_dest[0], tmp_y_off, sl.mb_linesize, height, 5, weight0, weight1, 0);
             if !(h.flags & AV_CODEC_FLAG_GRAY != 0) {
-                (chroma_weight_avg)(dest[1], dest_off[1], &tmp_dest[1], tmp_cb_off, sl.mb_uvlinesize, chroma_height, 5, weight0, weight1, 0);
-                (chroma_weight_avg)(dest[2], dest_off[2], &tmp_dest[2], tmp_cr_off, sl.mb_uvlinesize, chroma_height, 5, weight0, weight1, 0);
+                (chroma_weight_avg)(&mut dest[1], dest_off[1], &tmp_dest[1], tmp_cb_off, sl.mb_uvlinesize, chroma_height, 5, weight0, weight1, 0);
+                (chroma_weight_avg)(&mut dest[2], dest_off[2], &tmp_dest[2], tmp_cr_off, sl.mb_uvlinesize, chroma_height, 5, weight0, weight1, 0);
             }
         } else {
             (luma_weight_avg)(
-                dest[0], dest_off[0], &tmp_dest[0], tmp_y_off, sl.mb_linesize, height,
+                &mut dest[0], dest_off[0], &tmp_dest[0], tmp_y_off, sl.mb_linesize, height,
                 sl.pwt.luma_log2_weight_denom,
                 sl.pwt.luma_weight[refn0 as usize][0][0],
                 sl.pwt.luma_weight[refn1 as usize][1][0],
@@ -1155,14 +1158,14 @@ pub fn mc_part_weighted(
             );
             if !(h.flags & AV_CODEC_FLAG_GRAY != 0) {
                 (chroma_weight_avg)(
-                    dest[1], dest_off[1], &tmp_dest[1], tmp_cb_off, sl.mb_uvlinesize, chroma_height,
+                    &mut dest[1], dest_off[1], &tmp_dest[1], tmp_cb_off, sl.mb_uvlinesize, chroma_height,
                     sl.pwt.chroma_log2_weight_denom,
                     sl.pwt.chroma_weight[refn0 as usize][0][0][0],
                     sl.pwt.chroma_weight[refn1 as usize][1][0][0],
                     sl.pwt.chroma_weight[refn0 as usize][0][0][1] + sl.pwt.chroma_weight[refn1 as usize][1][0][1],
                 );
                 (chroma_weight_avg)(
-                    dest[2], dest_off[2], &tmp_dest[2], tmp_cr_off, sl.mb_uvlinesize, chroma_height,
+                    &mut dest[2], dest_off[2], &tmp_dest[2], tmp_cr_off, sl.mb_uvlinesize, chroma_height,
                     sl.pwt.chroma_log2_weight_denom,
                     sl.pwt.chroma_weight[refn0 as usize][0][1][0],
                     sl.pwt.chroma_weight[refn1 as usize][1][1][0],
@@ -1176,11 +1179,11 @@ pub fn mc_part_weighted(
         let pic = sl.ref_list[list][refn as usize].clone();
         mc_dir_part(h, sl, &pic, n, square, height, delta, list, dest, dest_off, x_offset, y_offset, qpix_put, chroma_put, pixel_shift, chroma_idc);
 
-        (luma_weight_op)(dest[0], dest_off[0], sl.mb_linesize, height, sl.pwt.luma_log2_weight_denom, sl.pwt.luma_weight[refn as usize][list][0], sl.pwt.luma_weight[refn as usize][list][1]);
+        (luma_weight_op)(&mut dest[0], dest_off[0], sl.mb_linesize, height, sl.pwt.luma_log2_weight_denom, sl.pwt.luma_weight[refn as usize][list][0], sl.pwt.luma_weight[refn as usize][list][1]);
         if !(h.flags & AV_CODEC_FLAG_GRAY != 0) {
             if sl.pwt.use_weight_chroma != 0 {
-                (chroma_weight_op)(dest[1], dest_off[1], sl.mb_uvlinesize, chroma_height, sl.pwt.chroma_log2_weight_denom, sl.pwt.chroma_weight[refn as usize][list][0][0], sl.pwt.chroma_weight[refn as usize][list][0][1]);
-                (chroma_weight_op)(dest[2], dest_off[2], sl.mb_uvlinesize, chroma_height, sl.pwt.chroma_log2_weight_denom, sl.pwt.chroma_weight[refn as usize][list][1][0], sl.pwt.chroma_weight[refn as usize][list][1][1]);
+                (chroma_weight_op)(&mut dest[1], dest_off[1], sl.mb_uvlinesize, chroma_height, sl.pwt.chroma_log2_weight_denom, sl.pwt.chroma_weight[refn as usize][list][0][0], sl.pwt.chroma_weight[refn as usize][list][0][1]);
+                (chroma_weight_op)(&mut dest[2], dest_off[2], sl.mb_uvlinesize, chroma_height, sl.pwt.chroma_log2_weight_denom, sl.pwt.chroma_weight[refn as usize][list][1][0], sl.pwt.chroma_weight[refn as usize][list][1][1]);
             }
         }
     }
@@ -1192,8 +1195,8 @@ pub fn prefetch_motion(h: &Context, sl: &SliceContext, list: usize, pixel_shift:
     // cache lines
     let refn = sl.ref_cache[list][SCAN8[0] as usize];
     if refn >= 0 {
-        let mx = (sl.mv_cache[list][SCAN8[0] as usize][0] >> 2) + 16 * sl.mb_x + 8;
-        let my = (sl.mv_cache[list][SCAN8[0] as usize][1] >> 2) + 16 * sl.mb_y;
+        let mx = (sl.mv_cache[list][SCAN8[0] as usize][0] as i32 >> 2) + 16 * sl.mb_x + 8;
+        let my = (sl.mv_cache[list][SCAN8[0] as usize][1] as i32 >> 2) + 16 * sl.mb_y;
         let off = mx as isize * (1 << pixel_shift) as isize
             + (my + (sl.mb_x & 3) * 4) as isize * sl.mb_linesize as isize
             + (64 << pixel_shift) as isize;
@@ -1272,11 +1275,11 @@ pub fn xchg_mb_border(
     }
 
     if sl.deblocking_filter == 2 {
-        deblock_topleft = h.slice_table[(sl.mb_xy as isize - 1 - (h.mb_stride << mb_field(sl) as i32)) as usize] == sl.slice_num as u16;
+        deblock_topleft = h.slice_table[(sl.mb_xy as isize - 1 - (h.mb_stride << mb_field(sl) as i32) as isize) as usize] == sl.slice_num as u16;
         deblock_top = sl.top_type;
     } else {
         deblock_topleft = sl.mb_x > 0;
-        deblock_top = sl.mb_y > if mb_field(sl) { 1 } else { 0 };
+        deblock_top = (sl.mb_y > if mb_field(sl) { 1 } else { 0 }) as i32;
     }
 
     let src_y_off = src_y_off - linesize as isize - 1 - pixel_shift as isize;
@@ -1291,7 +1294,7 @@ pub fn xchg_mb_border(
     top_border_off = mbx * sl.top_borders_stride;
     let next_border_off = (mbx + 1) * sl.top_borders_stride;
 
-    if deblock_top {
+    if deblock_top != 0 {
         if deblock_topleft {
             xchg_bytes(&mut sl.top_borders[top_idx], top_border_m1_off + (8 << pixel_shift), src_y, src_y_off - (7 << pixel_shift) as isize, pixel_shift, true);
         }
@@ -1490,7 +1493,7 @@ pub fn hl_decode_mb_predict_luma(
             if !transform_bypass {
                 let qmul = pps.as_ref().map(|pp| pp.dequant4_coeff[p][qscale.clamp(0, QP_MAX_NUM as i32 - 1) as usize][0]).unwrap_or(0);
                 let boff = (p * 256) << pixel_shift;
-                (h.h264dsp.luma_dc_dequant_idct)(&mut sl.mb, boff, &mut sl.mb_luma_dc[p], 0, qmul);
+                (h.h264dsp.luma_dc_dequant_idct)(&mut sl.mb, boff, &mut sl.mb_luma_dc[p], 0, qmul as i32);
             } else {
                 // static const uint8_t dc_mapping[16] (h264_mb.c)
                 const DC_MAPPING: [usize; 16] = [
@@ -1941,7 +1944,8 @@ pub fn hl_decode_mb_impl(
     } else {
         if is_intra(mb_type) {
             if sl.deblocking_filter != 0 {
-                xchg_mb_border(h, sl, &mut cur[0], dest_y_off, &mut cur[1], dest_cb_off, &mut cur[2], dest_cr_off, linesize, uvlinesize, true, false, simple, pixel_shift);
+                let [ref mut cy, ref mut ccb, ref mut ccr] = *cur;
+                xchg_mb_border(h, sl, cy, dest_y_off, ccb, dest_cb_off, ccr, dest_cr_off, linesize, uvlinesize, true, false, simple, pixel_shift);
             }
             if simple || h.flags & AV_CODEC_FLAG_GRAY == 0 {
                 (h.hpc.pred8x8[sl.chroma_pred_mode as usize])(&mut cur[1], dest_cb_off, uvlinesize);
@@ -1949,7 +1953,8 @@ pub fn hl_decode_mb_impl(
             }
             hl_decode_mb_predict_luma(h, sl, mb_type, simple, transform_bypass, pixel_shift, block_offset, linesize, &mut cur[0], dest_y_off, 0);
             if sl.deblocking_filter != 0 {
-                xchg_mb_border(h, sl, &mut cur[0], dest_y_off, &mut cur[1], dest_cb_off, &mut cur[2], dest_cr_off, linesize, uvlinesize, false, false, simple, pixel_shift);
+                let [ref mut cy, ref mut ccb, ref mut ccr] = *cur;
+                xchg_mb_border(h, sl, cy, dest_y_off, ccb, dest_cb_off, ccr, dest_cr_off, linesize, uvlinesize, false, false, simple, pixel_shift);
             }
         } else {
             if chroma422 {
@@ -1965,7 +1970,7 @@ pub fn hl_decode_mb_impl(
             // uint8_t *dest[2] = { dest_cb, dest_cr };
             let dest_off = [dest_cb_off, dest_cr_off];
             let (c01, c2) = cur.split_at_mut(2);
-            let dest_planes: [&mut Plane; 2] = [&mut c01[1], &mut c2[0]];
+            let mut dest_planes: [&mut Plane; 2] = [&mut c01[1], &mut c2[0]];
             if transform_bypass {
                 if is_intra(mb_type) && sps.as_ref().map(|s| s.profile_idc).unwrap_or(0) == 244
                     && (sl.chroma_pred_mode == VERT_PRED8x8 as i32 || sl.chroma_pred_mode == HOR_PRED8x8 as i32)
@@ -2010,12 +2015,12 @@ pub fn hl_decode_mb_impl(
                 if sl.non_zero_count_cache[SCAN8[CHROMA_DC_BLOCK_INDEX + 0] as usize] != 0 {
                     let qmul = pps.as_ref().map(|pp| pp.dequant4_coeff[if is_intra(mb_type) { 1 } else { 4 }][qp[0].clamp(0, QP_MAX_NUM as i32 - 1) as usize][0]).unwrap_or(0);
                     let boff = (16 * 16 * 1) << pixel_shift;
-                    (h.h264dsp.chroma_dc_dequant_idct)(&mut sl.mb, boff, qmul);
+                    (h.h264dsp.chroma_dc_dequant_idct)(&mut sl.mb, boff, qmul as i32);
                 }
                 if sl.non_zero_count_cache[SCAN8[CHROMA_DC_BLOCK_INDEX + 1] as usize] != 0 {
                     let qmul = pps.as_ref().map(|pp| pp.dequant4_coeff[if is_intra(mb_type) { 2 } else { 5 }][qp[1].clamp(0, QP_MAX_NUM as i32 - 1) as usize][0]).unwrap_or(0);
                     let boff = (16 * 16 * 2) << pixel_shift;
-                    (h.h264dsp.chroma_dc_dequant_idct)(&mut sl.mb, boff, qmul);
+                    (h.h264dsp.chroma_dc_dequant_idct)(&mut sl.mb, boff, qmul as i32);
                 }
                 (h.h264dsp.idct_add8)(dest_planes, dest_off, &block_offset[0..], &mut sl.mb, 0, uvlinesize, &sl.non_zero_count_cache);
             }
@@ -2070,7 +2075,8 @@ pub fn hl_decode_mb_444_impl(
     let mut block_offset: &[i32] = &block_offset_base[0..];
     let linesize;
     if !simple && mb_field(sl) {
-        sl.mb_linesize = sl.mb_uvlinesize = sl.linesize * 2;
+        sl.mb_linesize = sl.linesize * 2;
+        sl.mb_uvlinesize = sl.mb_linesize;
         linesize = sl.mb_linesize;
         block_offset = &block_offset_base[48..];
         if mb_y & 1 != 0 {
@@ -2100,7 +2106,8 @@ pub fn hl_decode_mb_444_impl(
             }
         }
     } else {
-        sl.mb_linesize = sl.mb_uvlinesize = sl.linesize;
+        sl.mb_linesize = sl.linesize;
+        sl.mb_uvlinesize = sl.mb_linesize;
         linesize = sl.mb_linesize;
     }
 
@@ -2133,13 +2140,15 @@ pub fn hl_decode_mb_444_impl(
     } else {
         if is_intra(mb_type) {
             if sl.deblocking_filter != 0 {
-                xchg_mb_border(h, sl, &mut cur[0], dest_off[0], &mut cur[1], dest_off[1], &mut cur[2], dest_off[2], linesize, linesize, true, true, simple, pixel_shift);
+                let [ref mut cy, ref mut ccb, ref mut ccr] = *cur;
+                xchg_mb_border(h, sl, cy, dest_off[0], ccb, dest_off[1], ccr, dest_off[2], linesize, linesize, true, true, simple, pixel_shift);
             }
             for p in 0..plane_count {
                 hl_decode_mb_predict_luma(h, sl, mb_type, simple, transform_bypass, pixel_shift, block_offset, linesize, &mut cur[p], dest_off[p], p);
             }
             if sl.deblocking_filter != 0 {
-                xchg_mb_border(h, sl, &mut cur[0], dest_off[0], &mut cur[1], dest_off[1], &mut cur[2], dest_off[2], linesize, linesize, false, true, simple, pixel_shift);
+                let [ref mut cy, ref mut ccb, ref mut ccr] = *cur;
+                xchg_mb_border(h, sl, cy, dest_off[0], ccb, dest_off[1], ccr, dest_off[2], linesize, linesize, false, true, simple, pixel_shift);
             }
         } else {
             hl_motion_444(h, sl, cur, dest_off, pixel_shift);
