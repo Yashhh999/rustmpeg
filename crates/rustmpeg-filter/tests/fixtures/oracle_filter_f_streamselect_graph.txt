@@ -1,0 +1,55 @@
+== V1 args=inputs=2:map=0 nsrc=2 nframes=[10,10] tb=1/25
+  out0 frames: (0,0) (1,0) (2,0) (3,0) (4,0) (5,0) (6,0) (7,0) (8,0) (9,0) n=10
+  out0 status=-541478725 status_pts=10
+== V2 args=inputs=2:map=1 nsrc=2 nframes=[10,10] tb=1/25
+  out0 frames: (0,0) (1,0) (2,0) (3,0) (4,0) (5,0) (6,0) (7,0) (8,0) (9,0) n=10
+  out0 status=-541478725 status_pts=10
+== V3 args=inputs=2:map=0 nsrc=2 nframes=[10,10] tb=1/25
+  out0 frames: (0,0) (1,0) (2,0) (3,0) (4,0) (5,0) (6,0) (7,0) (8,0) (9,0) n=10
+  out0 status=-541478725 status_pts=-9223372036854775808
+== V4 args=inputs=2:map=1 nsrc=2 nframes=[10,10] tb=1/25
+  out0 frames: (0,0) (1,0) (2,0) (3,0) (4,0) (5,0) (6,0) (7,0) (8,0) (9,0) n=10
+  out0 status=-541478725 status_pts=-9223372036854775808
+== V5 args=inputs=2:map=0 nsrc=2 nframes=[5,8] tb=1/25
+  out0 frames: (0,0) (1,0) (2,0) (3,0) (4,0) n=5
+  out0 status=-541478725 status_pts=-9223372036854775808
+== V6 args=inputs=2:map=1 nsrc=2 nframes=[8,5] tb=1/25
+  out0 frames: (0,0) (1,0) (2,0) (3,0) (4,0) n=5
+  out0 status=-541478725 status_pts=-9223372036854775808
+== V7 args=inputs=2:map=0 nsrc=2 nframes=[6,6] tb=1/25
+  out0 frames: (0,0) (-9223372036854775807,0) (2,0) (3,0) (4,0) (5,0) n=6
+  out0 status=-541478725 status_pts=6
+== V8 args=inputs=2:map=0 nsrc=2 nframes=[6,6] tb=1/90000
+  out0 frames: (0,0) (1,0) (2,0) (3,0) (4,0) (5,0) n=6
+  out0 status=-541478725 status_pts=6
+== V9 args=inputs=2:map=0 nsrc=2 nframes=[6,6] tb=1/1000
+  out0 frames: (0,0) (1,0) (2,0) (3,0) (4,0) (5,0) n=6
+  out0 status=-541478725 status_pts=6
+== V10 args=inputs=1:map=0 nsrc=1 nframes=[4] tb=1/25
+  sel_create ret=-34
+== V11 args=inputs=3:map=2 nsrc=3 nframes=[4,4,4] tb=1/25
+  out0 frames: n=0
+  out0 status=-541478725 status_pts=-9223372036854775808
+== A1 args=inputs=2:map=0 nsrc=2 nframes=[4,4] sr=44100 tb=1/44100
+  out0 frames: (0,100) (100,100) (200,100) (300,100) n=4
+  out0 status=-541478725 status_pts=400
+== A2 args=inputs=2:map=1 nsrc=2 nframes=[4,4] sr=44100 tb=1/44100
+  out0 frames: (0,100) (100,100) (200,100) (300,100) n=4
+  out0 status=-541478725 status_pts=400
+== A3 args=inputs=2:map=1 nsrc=2 nframes=[3,4] sr=44100 tb=1/44100
+  out0 frames: (0,100) (100,100) (200,100) n=3
+  out0 status=-541478725 status_pts=300
+== A4 args=inputs=2:map=0 nsrc=2 nframes=[4,3] sr=44100 tb=1/44100
+  out0 frames: (0,100) (100,100) (200,100) n=3
+  out0 status=-541478725 status_pts=300
+== A5 args=inputs=2:map=0 nsrc=2 nframes=[3,3] sr=48000 tb=1/48000
+  out0 frames: (0,50) (50,50) (100,50) n=3
+  out0 status=-541478725 status_pts=150
+== A6 args=inputs=2:map=0 nsrc=2 nframes=[3,3] sr=44100 tb=1/48000
+  out0 frames: (0,100) (100,100) (200,100) n=3
+  out0 status=-541478725 status_pts=300
+== E1 nomap ret=-22
+== E2 badmap ret=-22
+== E3 toomany ret=-22
+== E4 badinputs ret=-34
+== E5 bogus ret=-22

@@ -1,0 +1,395 @@
+## metadata
+vf name=streamselect desc=Select video streams flags=0x3 nb_inputs=0 nb_outputs=0
+af name=astreamselect desc=Select audio streams flags=0x3 nb_inputs=0 nb_outputs=0
+vf flags_internal=0x6 af flags_internal=0x0
+vf priv_class=(a)streamselect af priv_class=(a)streamselect
+vf priv_class version=0x3d1364 category=7
+    opt name=inputs type=2 offset=8 min=2 max=2.14748e+09 flags=0x10018 unit=NULL default=2
+    opt name=map type=6 offset=16 min=0 max=0 flags=0x18018 unit=NULL default=NULL
+fs class_name=framesync
+    opt name=eof_action type=2 offset=88 min=0 max=2 flags=0x10010 unit=eof_action default=0
+    opt name=repeat type=11 offset=0 min=0 max=0 flags=0x10010 unit=eof_action default=0
+    opt name=endall type=11 offset=0 min=0 max=0 flags=0x10010 unit=eof_action default=1
+    opt name=pass type=11 offset=0 min=0 max=0 flags=0x10010 unit=eof_action default=2
+    opt name=shortest type=18 offset=84 min=0 max=1 flags=0x10010 unit=NULL default=0
+    opt name=repeatlast type=18 offset=80 min=0 max=1 flags=0x10010 unit=NULL default=1
+    opt name=ts_sync_mode type=2 offset=92 min=0 max=1 flags=0x10010 unit=ts_sync_mode default=0
+    opt name=default type=11 offset=0 min=0 max=0 flags=0x10010 unit=ts_sync_mode default=0
+    opt name=nearest type=11 offset=0 min=0 max=0 flags=0x10010 unit=ts_sync_mode default=1
+## init
+init(inputs=2:map=0 audio=0) ret=0
+   priv nb_inputs=2 map_str=0 nb_map=1 is_audio=0 map=[0] last_pts=[0,0]
+   pads nb_inputs=2 nb_outputs=1 input0(t=0) input1(t=0) output0(t=0)
+init(inputs=2:map=0 1 audio=0) ret=0
+   priv nb_inputs=2 map_str=0 1 nb_map=2 is_audio=0 map=[0,1] last_pts=[0,0]
+   pads nb_inputs=2 nb_outputs=2 input0(t=0) input1(t=0) output0(t=0) output1(t=0)
+init(inputs=3:map=2 0 1 audio=0) ret=0
+   priv nb_inputs=3 map_str=2 0 1 nb_map=3 is_audio=0 map=[2,0,1] last_pts=[0,0,0]
+   pads nb_inputs=3 nb_outputs=3 input0(t=0) input1(t=0) input2(t=0) output0(t=0) output1(t=0) output2(t=0)
+init(inputs=2:map=1 audio=0) ret=0
+   priv nb_inputs=2 map_str=1 nb_map=1 is_audio=0 map=[1] last_pts=[0,0]
+   pads nb_inputs=2 nb_outputs=1 input0(t=0) input1(t=0) output0(t=0)
+init(map=0 audio=0) ret=0
+   priv nb_inputs=2 map_str=0 nb_map=1 is_audio=0 map=[0] last_pts=[0,0]
+   pads nb_inputs=2 nb_outputs=1 input0(t=0) input1(t=0) output0(t=0)
+init(map=1 0 audio=0) ret=0
+   priv nb_inputs=2 map_str=1 0 nb_map=2 is_audio=0 map=[1,0] last_pts=[0,0]
+   pads nb_inputs=2 nb_outputs=2 input0(t=0) input1(t=0) output0(t=0) output1(t=0)
+init(inputs=2 audio=0) ret=-22
+init(inputs=2:map= audio=0) ret=-22
+init( audio=0) ret=-22
+init(NULL audio=0) ret=-22
+init(inputs=2:map=0,1 audio=0) ret=0
+   priv nb_inputs=2 map_str=0,1 nb_map=1 is_audio=0 map=[0] last_pts=[0,0]
+   pads nb_inputs=2 nb_outputs=1 input0(t=0) input1(t=0) output0(t=0)
+init(inputs=2:map=0 1 0 audio=0) ret=-22
+init(inputs=2:map=2 audio=0) ret=-22
+init(inputs=2:map=-1 audio=0) ret=-22
+init(inputs=1:map=0 audio=0) ret=-34
+init(inputs=2:map=0 1 audio=1) ret=0
+   priv nb_inputs=2 map_str=0 1 nb_map=2 is_audio=1 map=[0,1] last_pts=[0,0]
+   pads nb_inputs=2 nb_outputs=2 input0(t=1) input1(t=1) output0(t=1) output1(t=1)
+init(inputs=2:map=1 0 audio=1) ret=0
+   priv nb_inputs=2 map_str=1 0 nb_map=2 is_audio=1 map=[1,0] last_pts=[0,0]
+   pads nb_inputs=2 nb_outputs=2 input0(t=1) input1(t=1) output0(t=1) output1(t=1)
+init(inputs=2:map=0 audio=1) ret=0
+   priv nb_inputs=2 map_str=0 nb_map=1 is_audio=1 map=[0] last_pts=[0,0]
+   pads nb_inputs=2 nb_outputs=1 input0(t=1) input1(t=1) output0(t=1)
+init(inputs=4:map=3 2 1 0 audio=1) ret=0
+   priv nb_inputs=4 map_str=3 2 1 0 nb_map=4 is_audio=1 map=[3,2,1,0] last_pts=[0,0,0,0]
+   pads nb_inputs=4 nb_outputs=4 input0(t=1) input1(t=1) input2(t=1) input3(t=1) output0(t=1) output1(t=1) output2(t=1) output3(t=1)
+init(bogus=1 audio=0) ret=-22
+init(inputs=2:map=0:bogus=1 audio=0) ret=-1414549496
+init(inputs=1+1:map=0 audio=0) ret=0
+   priv nb_inputs=2 map_str=0 nb_map=1 is_audio=0 map=[0] last_pts=[0,0]
+   pads nb_inputs=2 nb_outputs=1 input0(t=0) input1(t=0) output0(t=0)
+init(inputs=abc:map=0 audio=0) ret=-22
+init(inputs=2:map=0x1 0x0 audio=0) ret=0
+   priv nb_inputs=2 map_str=0x1 0x0 nb_map=2 is_audio=0 map=[1,0] last_pts=[0,0]
+   pads nb_inputs=2 nb_outputs=2 input0(t=0) input1(t=0) output0(t=0) output1(t=0)
+init(inputs=2:map=01 0 audio=0) ret=0
+   priv nb_inputs=2 map_str=01 0 nb_map=2 is_audio=0 map=[1,0] last_pts=[0,0]
+   pads nb_inputs=2 nb_outputs=2 input0(t=0) input1(t=0) output0(t=0) output1(t=0)
+init(inputs=2:map=  0   1   audio=0) ret=0
+   priv nb_inputs=2 map_str=0   1 nb_map=2 is_audio=0 map=[0,1] last_pts=[0,0]
+   pads nb_inputs=2 nb_outputs=2 input0(t=0) input1(t=0) output0(t=0) output1(t=0)
+init(inputs=2:map=+1 +0 audio=0) ret=0
+   priv nb_inputs=2 map_str=+1 +0 nb_map=2 is_audio=0 map=[1,0] last_pts=[0,0]
+   pads nb_inputs=2 nb_outputs=2 input0(t=0) input1(t=0) output0(t=0) output1(t=0)
+init(inputs=2:map=0	1 audio=0) ret=0
+   priv nb_inputs=2 map_str=0	1 nb_map=2 is_audio=0 map=[0,1] last_pts=[0,0]
+   pads nb_inputs=2 nb_outputs=2 input0(t=0) input1(t=0) output0(t=0) output1(t=0)
+init(inputs=2:map=0
+1 audio=0) ret=0
+   priv nb_inputs=2 map_str=0
+1 nb_map=2 is_audio=0 map=[0,1] last_pts=[0,0]
+   pads nb_inputs=2 nb_outputs=2 input0(t=0) input1(t=0) output0(t=0) output1(t=0)
+## parse_mapping
+pm(map=NULL nb_in=2 nb_out=2) ret=-22 nb_map=0 map=[]
+pm(map= nb_in=2 nb_out=2) ret=-22 nb_map=0 map=[]
+pm(map=0 nb_in=2 nb_out=2) ret=0 nb_map=1 map=[0]
+pm(map=0 1 nb_in=2 nb_out=2) ret=0 nb_map=2 map=[0,1]
+pm(map=1 0 nb_in=2 nb_out=2) ret=0 nb_map=2 map=[1,0]
+pm(map=0,1 nb_in=2 nb_out=2) ret=0 nb_map=1 map=[0]
+pm(map=0x1 0x2 nb_in=2 nb_out=2) ret=-22 nb_map=0 map=[]
+pm(map=01 nb_in=2 nb_out=2) ret=0 nb_map=1 map=[1]
+pm(map=-1 nb_in=2 nb_out=2) ret=-22 nb_map=0 map=[]
+pm(map=2 nb_in=2 nb_out=2) ret=-22 nb_map=0 map=[]
+pm(map=0 0 0 nb_in=2 nb_out=2) ret=-22 nb_map=0 map=[]
+pm(map=  0   1   nb_in=2 nb_out=2) ret=0 nb_map=2 map=[0,1]
+pm(map=abc nb_in=2 nb_out=2) ret=-22 nb_map=0 map=[]
+pm(map=0 abc nb_in=2 nb_out=2) ret=0 nb_map=1 map=[0]
+pm(map=9223372036854775808 nb_in=2 nb_out=2) ret=-22 nb_map=0 map=[]
+pm(map=0x100000001 nb_in=2 nb_out=2) ret=0 nb_map=1 map=[1]
+pm(map=+1 +0 nb_in=2 nb_out=2) ret=0 nb_map=2 map=[1,0]
+pm(map=0	1 nb_in=2 nb_out=2) ret=0 nb_map=2 map=[0,1]
+pm(map=0
+1 nb_in=2 nb_out=2) ret=0 nb_map=2 map=[0,1]
+pm(map=0 1 2 nb_in=2 nb_out=2) ret=-22 nb_map=0 map=[]
+pm(map=1 nb_in=2 nb_out=2) ret=0 nb_map=1 map=[1]
+pm(map=0 0 nb_in=2 nb_out=2) ret=0 nb_map=2 map=[0,0]
+pm(map=0x nb_in=2 nb_out=2) ret=0 nb_map=1 map=[0]
+pm(map=08 nb_in=2 nb_out=2) ret=-22 nb_map=0 map=[]
+pm(map=0 1 0 1 nb_in=2 nb_out=2) ret=-22 nb_map=0 map=[]
+pm(map=2 0 1 nb_in=3 nb_out=3) ret=0 nb_map=3 map=[2,0,1]
+pm(map=2 0 1 nb_in=3 nb_out=2) ret=-22 nb_map=0 map=[]
+pm(map=0 1 nb_in=2 nb_out=3) ret=0 nb_map=2 map=[0,1]
+pm(map=0 nb_in=1 nb_out=1) ret=0 nb_map=1 map=[0]
+pm(map=1 nb_in=1 nb_out=1) ret=-22 nb_map=0 map=[]
+pm(map=0 1 2 0 nb_in=3 nb_out=3) ret=-22 nb_map=0 map=[]
+## process_command
+pc init ret=0
+pc(cmd=map args=1 0) ret=0 nb_map=2 map=[1,0]
+pc(cmd=map args=0) ret=0 nb_map=1 map=[0]
+pc(cmd=map args=) ret=-22 nb_map=1 map=[0]
+pc(cmd=map args=abc) ret=-22 nb_map=1 map=[0]
+pc(cmd=map args=0 1 2) ret=-22 nb_map=1 map=[0]
+pc(cmd=ping args=) ret=-38 nb_map=1 map=[0]
+pc(cmd=enable args=1) ret=-38 nb_map=1 map=[0]
+pc(cmd=bogus args=) ret=-38 nb_map=1 map=[0]
+pc(cmd=map args=0 1) ret=0 nb_map=2 map=[0,1]
+pc(cmd=map args=bad) ret=-22 nb_map=2 map=[0,1]
+pcg(cmd=ping args=) ret=0
+pcg(cmd=enable args=1) ret=-1163346256
+pcg(cmd=bogus args=) ret=-38
+## config_output
+co(audio=0 tb=1/25 idx=0 second=0 preinit=0) init_ret=0
+co ret=0
+   out w=16 h=16 sar=1/1 fr=25/1 tb=1/25 fmt=0
+   fs tb=1/25 nb_in=2 sync_level=1 eof=0 ready=0 pts=0 in_request=0
+   fs.in0 tb=1/25 sync=1 before=0 after=0 pts=-9223372036854775808 pts_next=-9223372036854775808 have_next=0 state=0 ts_mode=0
+   fs.in1 tb=1/25 sync=1 before=0 after=0 pts=-9223372036854775808 pts_next=-9223372036854775808 have_next=0 state=0 ts_mode=0
+co(audio=0 tb=1/25 idx=0 second=1 preinit=0) init_ret=0
+co ret=0
+   out w=16 h=16 sar=1/1 fr=25/1 tb=1/25 fmt=0
+   fs tb=1/25 nb_in=2 sync_level=1 eof=0 ready=0 pts=0 in_request=0
+   fs.in0 tb=1/25 sync=1 before=0 after=0 pts=-9223372036854775808 pts_next=-9223372036854775808 have_next=0 state=0 ts_mode=0
+   fs.in1 tb=1/25 sync=1 before=0 after=0 pts=-9223372036854775808 pts_next=-9223372036854775808 have_next=0 state=0 ts_mode=0
+co2 ret=0
+   fs tb=1/25 nb_in=2 sync_level=1 eof=0 ready=0 pts=0 in_request=0
+   fs.in0 tb=1/25 sync=1 before=0 after=0 pts=-9223372036854775808 pts_next=-9223372036854775808 have_next=0 state=0 ts_mode=0
+   fs.in1 tb=1/25 sync=1 before=0 after=0 pts=-9223372036854775808 pts_next=-9223372036854775808 have_next=0 state=0 ts_mode=0
+co(audio=0 tb=1/44100 idx=0 second=1 preinit=0) init_ret=0
+co ret=0
+   out w=16 h=16 sar=1/1 fr=25/1 tb=1/44100 fmt=0
+   fs tb=1/44100 nb_in=2 sync_level=1 eof=0 ready=0 pts=0 in_request=0
+   fs.in0 tb=1/44100 sync=1 before=0 after=0 pts=-9223372036854775808 pts_next=-9223372036854775808 have_next=0 state=0 ts_mode=0
+   fs.in1 tb=1/44100 sync=1 before=0 after=0 pts=-9223372036854775808 pts_next=-9223372036854775808 have_next=0 state=0 ts_mode=0
+co2 ret=0
+   fs tb=1/44100 nb_in=2 sync_level=1 eof=0 ready=0 pts=0 in_request=0
+   fs.in0 tb=1/44100 sync=1 before=0 after=0 pts=-9223372036854775808 pts_next=-9223372036854775808 have_next=0 state=0 ts_mode=0
+   fs.in1 tb=1/44100 sync=1 before=0 after=0 pts=-9223372036854775808 pts_next=-9223372036854775808 have_next=0 state=0 ts_mode=0
+co(audio=0 tb=1/90000 idx=0 second=1 preinit=0) init_ret=0
+co ret=0
+   out w=16 h=16 sar=1/1 fr=25/1 tb=1/90000 fmt=0
+   fs tb=1/90000 nb_in=2 sync_level=1 eof=0 ready=0 pts=0 in_request=0
+   fs.in0 tb=1/90000 sync=1 before=0 after=0 pts=-9223372036854775808 pts_next=-9223372036854775808 have_next=0 state=0 ts_mode=0
+   fs.in1 tb=1/90000 sync=1 before=0 after=0 pts=-9223372036854775808 pts_next=-9223372036854775808 have_next=0 state=0 ts_mode=0
+co2 ret=0
+   fs tb=1/90000 nb_in=2 sync_level=1 eof=0 ready=0 pts=0 in_request=0
+   fs.in0 tb=1/90000 sync=1 before=0 after=0 pts=-9223372036854775808 pts_next=-9223372036854775808 have_next=0 state=0 ts_mode=0
+   fs.in1 tb=1/90000 sync=1 before=0 after=0 pts=-9223372036854775808 pts_next=-9223372036854775808 have_next=0 state=0 ts_mode=0
+co(audio=0 tb=1/1000 idx=0 second=0 preinit=0) init_ret=0
+co ret=0
+   out w=16 h=16 sar=1/1 fr=25/1 tb=1/1000 fmt=0
+   fs tb=1/1000 nb_in=2 sync_level=1 eof=0 ready=0 pts=0 in_request=0
+   fs.in0 tb=1/1000 sync=1 before=0 after=0 pts=-9223372036854775808 pts_next=-9223372036854775808 have_next=0 state=0 ts_mode=0
+   fs.in1 tb=1/1000 sync=1 before=0 after=0 pts=-9223372036854775808 pts_next=-9223372036854775808 have_next=0 state=0 ts_mode=0
+co(audio=0 tb=1/1 idx=0 second=1 preinit=0) init_ret=0
+co ret=0
+   out w=16 h=16 sar=1/1 fr=25/1 tb=1/1 fmt=0
+   fs tb=1/1 nb_in=2 sync_level=1 eof=0 ready=0 pts=0 in_request=0
+   fs.in0 tb=1/1 sync=1 before=0 after=0 pts=-9223372036854775808 pts_next=-9223372036854775808 have_next=0 state=0 ts_mode=0
+   fs.in1 tb=1/1 sync=1 before=0 after=0 pts=-9223372036854775808 pts_next=-9223372036854775808 have_next=0 state=0 ts_mode=0
+co2 ret=0
+   fs tb=1/1 nb_in=2 sync_level=1 eof=0 ready=0 pts=0 in_request=0
+   fs.in0 tb=1/1 sync=1 before=0 after=0 pts=-9223372036854775808 pts_next=-9223372036854775808 have_next=0 state=0 ts_mode=0
+   fs.in1 tb=1/1 sync=1 before=0 after=0 pts=-9223372036854775808 pts_next=-9223372036854775808 have_next=0 state=0 ts_mode=0
+co(audio=1 tb=1/44100 idx=0 second=0 preinit=0) init_ret=0
+co ret=0
+   out sr=44100 nb_channels=2 tb=1/44100 fmt=1
+   fs tb=1/44100 nb_in=2 sync_level=1 eof=0 ready=0 pts=0 in_request=0
+   fs.in0 tb=1/44100 sync=1 before=0 after=0 pts=-9223372036854775808 pts_next=-9223372036854775808 have_next=0 state=0 ts_mode=0
+   fs.in1 tb=1/44100 sync=1 before=0 after=0 pts=-9223372036854775808 pts_next=-9223372036854775808 have_next=0 state=0 ts_mode=0
+co(audio=1 tb=1/44100 idx=0 second=1 preinit=0) init_ret=0
+co ret=0
+   out sr=44100 nb_channels=2 tb=1/44100 fmt=1
+   fs tb=1/44100 nb_in=2 sync_level=1 eof=0 ready=0 pts=0 in_request=0
+   fs.in0 tb=1/44100 sync=1 before=0 after=0 pts=-9223372036854775808 pts_next=-9223372036854775808 have_next=0 state=0 ts_mode=0
+   fs.in1 tb=1/44100 sync=1 before=0 after=0 pts=-9223372036854775808 pts_next=-9223372036854775808 have_next=0 state=0 ts_mode=0
+co2 ret=0
+   fs tb=1/44100 nb_in=2 sync_level=1 eof=0 ready=0 pts=0 in_request=0
+   fs.in0 tb=1/44100 sync=1 before=0 after=0 pts=-9223372036854775808 pts_next=-9223372036854775808 have_next=0 state=0 ts_mode=0
+   fs.in1 tb=1/44100 sync=1 before=0 after=0 pts=-9223372036854775808 pts_next=-9223372036854775808 have_next=0 state=0 ts_mode=0
+co(audio=1 tb=1/48000 idx=0 second=1 preinit=0) init_ret=0
+co ret=0
+   out sr=44100 nb_channels=2 tb=1/48000 fmt=1
+   fs tb=1/48000 nb_in=2 sync_level=1 eof=0 ready=0 pts=0 in_request=0
+   fs.in0 tb=1/48000 sync=1 before=0 after=0 pts=-9223372036854775808 pts_next=-9223372036854775808 have_next=0 state=0 ts_mode=0
+   fs.in1 tb=1/48000 sync=1 before=0 after=0 pts=-9223372036854775808 pts_next=-9223372036854775808 have_next=0 state=0 ts_mode=0
+co2 ret=0
+   fs tb=1/48000 nb_in=2 sync_level=1 eof=0 ready=0 pts=0 in_request=0
+   fs.in0 tb=1/48000 sync=1 before=0 after=0 pts=-9223372036854775808 pts_next=-9223372036854775808 have_next=0 state=0 ts_mode=0
+   fs.in1 tb=1/48000 sync=1 before=0 after=0 pts=-9223372036854775808 pts_next=-9223372036854775808 have_next=0 state=0 ts_mode=0
+co(audio=0 tb=1/25 idx=0 second=1 preinit=1) init_ret=0
+co ret=0
+   fs tb=0/0 nb_in=2 sync_level=0 eof=0 ready=0 pts=0 in_request=0
+   fs.in0 tb=0/0 sync=0 before=0 after=0 pts=0 pts_next=0 have_next=0 state=0 ts_mode=0
+   fs.in1 tb=0/0 sync=0 before=0 after=1 pts=0 pts_next=0 have_next=0 state=0 ts_mode=0
+co(audio=0 tb=1/25 idx=1 second=1 preinit=1) init_ret=0
+co ret=0
+   fs tb=0/0 nb_in=2 sync_level=0 eof=0 ready=0 pts=0 in_request=0
+   fs.in0 tb=0/0 sync=0 before=0 after=0 pts=0 pts_next=0 have_next=0 state=0 ts_mode=0
+   fs.in1 tb=0/0 sync=0 before=0 after=1 pts=0 pts_next=0 have_next=0 state=0 ts_mode=0
+co(audio=1 tb=1/44100 idx=0 second=1 preinit=1) init_ret=0
+co ret=0
+   fs tb=0/0 nb_in=2 sync_level=0 eof=0 ready=0 pts=0 in_request=0
+   fs.in0 tb=0/0 sync=0 before=0 after=0 pts=0 pts_next=0 have_next=0 state=0 ts_mode=0
+   fs.in1 tb=0/0 sync=0 before=0 after=1 pts=0 pts_next=0 have_next=0 state=0 ts_mode=0
+## framesync
+fs(V1 audio=0 nb_out=2 map=[0,1] tb0=1/25 tb1=1/25) configure_ret=0
+   activate_guard=6
+   out0 frames: (0,0) (1,0) (2,0) (3,0) (4,0) n=5
+   out0 status=-541478725 status_pts=5 frame_count_in=5 sample_count_in=0
+   out1 frames: (0,0) (1,0) (2,0) (3,0) (4,0) n=5
+   out1 status=0 status_pts=0 frame_count_in=5 sample_count_in=0
+   fs tb=1/25 nb_in=2 sync_level=1 eof=1 ready=0 pts=5 in_request=0
+   fs.in0 tb=1/25 sync=0 before=0 after=0 pts=5 pts_next=-9223372036854775808 have_next=0 state=2 ts_mode=0
+   fs.in1 tb=1/25 sync=0 before=0 after=0 pts=5 pts_next=-9223372036854775808 have_next=0 state=2 ts_mode=0
+   last_pts=[4,4]
+   in0 state=2 pts=5 pts_next=-9223372036854775808 have_next=0 sync=0 frame_count_out=5 sample_count_out=0
+   in1 state=2 pts=5 pts_next=-9223372036854775808 have_next=0 sync=0 frame_count_out=5 sample_count_out=0
+fs(V2 audio=0 nb_out=1 map=[1,0] tb0=1/25 tb1=1/25) configure_ret=0
+   activate_guard=4
+   out0 frames: (0,0) (1,0) (2,0) n=3
+   out0 status=-541478725 status_pts=3 frame_count_in=3 sample_count_in=0
+   fs tb=1/25 nb_in=2 sync_level=1 eof=1 ready=0 pts=3 in_request=0
+   fs.in0 tb=1/25 sync=0 before=0 after=0 pts=3 pts_next=-9223372036854775808 have_next=0 state=2 ts_mode=0
+   fs.in1 tb=1/25 sync=0 before=0 after=0 pts=3 pts_next=-9223372036854775808 have_next=0 state=2 ts_mode=0
+   last_pts=[0,2]
+   in0 state=2 pts=3 pts_next=-9223372036854775808 have_next=0 sync=0 frame_count_out=3 sample_count_out=0
+   in1 state=2 pts=3 pts_next=-9223372036854775808 have_next=0 sync=0 frame_count_out=3 sample_count_out=0
+fs(V3 audio=0 nb_out=2 map=[0,1] tb0=1/25 tb1=1/90000) configure_ret=0
+   activate_guard=5
+   out0 frames: (0,0) (1,0) (2,0) (3,0) n=4
+   out0 status=-541478725 status_pts=14400 frame_count_in=4 sample_count_in=0
+   out1 frames: (0,0) (3600,0) (7200,0) (10800,0) n=4
+   out1 status=0 status_pts=0 frame_count_in=4 sample_count_in=0
+   fs tb=1/90000 nb_in=2 sync_level=1 eof=1 ready=0 pts=10801 in_request=0
+   fs.in0 tb=1/25 sync=0 before=0 after=0 pts=10801 pts_next=-9223372036854775808 have_next=0 state=2 ts_mode=0
+   fs.in1 tb=1/90000 sync=0 before=0 after=0 pts=10801 pts_next=-9223372036854775808 have_next=0 state=2 ts_mode=0
+   last_pts=[10800,10800]
+   in0 state=2 pts=10801 pts_next=-9223372036854775808 have_next=0 sync=0 frame_count_out=4 sample_count_out=0
+   in1 state=2 pts=10801 pts_next=-9223372036854775808 have_next=0 sync=0 frame_count_out=4 sample_count_out=0
+fs(V4 audio=0 nb_out=2 map=[0,1] tb0=1/25 tb1=1/25) configure_ret=0
+   activate_guard=4
+   out0 frames: (-9223372036854775807,0) (1,0) (2,0) n=3
+   out0 status=-541478725 status_pts=3 frame_count_in=3 sample_count_in=0
+   out1 frames: (-9223372036854775807,0) (1,0) (2,0) n=3
+   out1 status=0 status_pts=0 frame_count_in=3 sample_count_in=0
+   fs tb=1/25 nb_in=2 sync_level=1 eof=1 ready=0 pts=3 in_request=0
+   fs.in0 tb=1/25 sync=0 before=0 after=0 pts=3 pts_next=-9223372036854775808 have_next=0 state=2 ts_mode=0
+   fs.in1 tb=1/25 sync=0 before=0 after=0 pts=3 pts_next=-9223372036854775808 have_next=0 state=2 ts_mode=0
+   last_pts=[2,2]
+   in0 state=2 pts=3 pts_next=-9223372036854775808 have_next=0 sync=0 frame_count_out=3 sample_count_out=0
+   in1 state=2 pts=3 pts_next=-9223372036854775808 have_next=0 sync=0 frame_count_out=3 sample_count_out=0
+fs(V5 audio=0 nb_out=2 map=[0,1] tb0=1/25 tb1=1/25) configure_ret=0
+   activate_guard=4
+   out0 frames: (0,0) (1,0) (2,0) n=3
+   out0 status=-541478725 status_pts=-9223372036854775808 frame_count_in=3 sample_count_in=0
+   out1 frames: (0,0) (1,0) (2,0) n=3
+   out1 status=0 status_pts=0 frame_count_in=3 sample_count_in=0
+   fs tb=1/25 nb_in=2 sync_level=1 eof=1 ready=1 pts=3 in_request=0
+   fs.in0 tb=1/25 sync=0 before=0 after=0 pts=3 pts_next=-9223372036854775808 have_next=0 state=2 ts_mode=0
+   fs.in1 tb=1/25 sync=1 before=0 after=0 pts=3 pts_next=-9223372036854775808 have_next=0 state=1 ts_mode=0
+   last_pts=[2,2]
+   in0 state=2 pts=3 pts_next=-9223372036854775808 have_next=0 sync=0 frame_count_out=3 sample_count_out=0
+   in1 state=1 pts=3 pts_next=-9223372036854775808 have_next=0 sync=1 frame_count_out=4 sample_count_out=0
+fs(V6 audio=0 nb_out=2 map=[0,1] tb0=1/25 tb1=1/25) configure_ret=0
+   activate_guard=3
+   out0 frames: (0,0) (1,0) n=2
+   out0 status=-541478725 status_pts=-9223372036854775808 frame_count_in=2 sample_count_in=0
+   out1 frames: (0,0) (1,0) n=2
+   out1 status=0 status_pts=0 frame_count_in=2 sample_count_in=0
+   fs tb=1/25 nb_in=2 sync_level=1 eof=1 ready=0 pts=2 in_request=0
+   fs.in0 tb=1/25 sync=1 before=0 after=0 pts=2 pts_next=-9223372036854775808 have_next=0 state=1 ts_mode=0
+   fs.in1 tb=1/25 sync=0 before=0 after=0 pts=2 pts_next=-9223372036854775808 have_next=0 state=2 ts_mode=0
+   last_pts=[1,1]
+   in0 state=1 pts=2 pts_next=-9223372036854775808 have_next=0 sync=1 frame_count_out=3 sample_count_out=0
+   in1 state=2 pts=2 pts_next=-9223372036854775808 have_next=0 sync=0 frame_count_out=2 sample_count_out=0
+fs(V7 audio=0 nb_out=2 map=[0,1] tb0=1/25 tb1=1/25) configure_ret=0
+   activate_guard=6
+   out0 frames: (0,0) (0,0) (1,0) (1,0) (2,0) n=5
+   out0 status=-541478725 status_pts=5 frame_count_in=5 sample_count_in=0
+   out1 frames: (0,0) (0,0) (1,0) (1,0) (2,0) n=5
+   out1 status=0 status_pts=0 frame_count_in=5 sample_count_in=0
+   fs tb=1/25 nb_in=2 sync_level=1 eof=1 ready=0 pts=3 in_request=0
+   fs.in0 tb=1/25 sync=0 before=0 after=0 pts=3 pts_next=-9223372036854775808 have_next=0 state=2 ts_mode=0
+   fs.in1 tb=1/25 sync=0 before=0 after=0 pts=3 pts_next=-9223372036854775808 have_next=0 state=2 ts_mode=0
+   last_pts=[2,2]
+   in0 state=2 pts=3 pts_next=-9223372036854775808 have_next=0 sync=0 frame_count_out=5 sample_count_out=0
+   in1 state=2 pts=3 pts_next=-9223372036854775808 have_next=0 sync=0 frame_count_out=5 sample_count_out=0
+fs(A1 audio=1 nb_out=2 map=[0,1] tb0=1/44100 tb1=1/44100) configure_ret=0
+   activate_guard=5
+   out0 frames: (0,100) (100,100) (200,100) (300,100) n=4
+   out0 status=-541478725 status_pts=400 frame_count_in=4 sample_count_in=400
+   out1 frames: (0,100) (100,100) (200,100) (300,100) n=4
+   out1 status=0 status_pts=0 frame_count_in=4 sample_count_in=400
+   fs tb=1/44100 nb_in=2 sync_level=1 eof=1 ready=0 pts=301 in_request=0
+   fs.in0 tb=1/44100 sync=0 before=0 after=0 pts=301 pts_next=-9223372036854775808 have_next=0 state=2 ts_mode=0
+   fs.in1 tb=1/44100 sync=0 before=0 after=0 pts=301 pts_next=-9223372036854775808 have_next=0 state=2 ts_mode=0
+   last_pts=[300,300]
+   in0 state=2 pts=301 pts_next=-9223372036854775808 have_next=0 sync=0 frame_count_out=4 sample_count_out=400
+   in1 state=2 pts=301 pts_next=-9223372036854775808 have_next=0 sync=0 frame_count_out=4 sample_count_out=400
+fs(A2 audio=1 nb_out=2 map=[0,1] tb0=1/44100 tb1=1/44100) configure_ret=0
+   activate_guard=5
+   out0 frames: (0,100) (100,100) (200,100) n=3
+   out0 status=-541478725 status_pts=300 frame_count_in=3 sample_count_in=300
+   out1 frames: (0,100) (100,100) (200,100) n=3
+   out1 status=0 status_pts=0 frame_count_in=3 sample_count_in=300
+   fs tb=1/44100 nb_in=2 sync_level=1 eof=1 ready=0 pts=201 in_request=0
+   fs.in0 tb=1/44100 sync=0 before=0 after=0 pts=201 pts_next=-9223372036854775808 have_next=0 state=2 ts_mode=0
+   fs.in1 tb=1/44100 sync=0 before=0 after=0 pts=201 pts_next=-9223372036854775808 have_next=0 state=2 ts_mode=0
+   last_pts=[200,200]
+   in0 state=2 pts=201 pts_next=-9223372036854775808 have_next=0 sync=0 frame_count_out=3 sample_count_out=300
+   in1 state=2 pts=201 pts_next=-9223372036854775808 have_next=0 sync=0 frame_count_out=4 sample_count_out=400
+fs(A3 audio=1 nb_out=2 map=[0,1] tb0=1/44100 tb1=1/44100) configure_ret=0
+   activate_guard=5
+   out0 frames: (0,100) (100,100) (200,100) n=3
+   out0 status=-541478725 status_pts=300 frame_count_in=3 sample_count_in=300
+   out1 frames: (0,100) (100,100) (200,100) n=3
+   out1 status=0 status_pts=0 frame_count_in=3 sample_count_in=300
+   fs tb=1/44100 nb_in=2 sync_level=1 eof=1 ready=0 pts=201 in_request=0
+   fs.in0 tb=1/44100 sync=0 before=0 after=0 pts=201 pts_next=-9223372036854775808 have_next=0 state=2 ts_mode=0
+   fs.in1 tb=1/44100 sync=0 before=0 after=0 pts=201 pts_next=-9223372036854775808 have_next=0 state=2 ts_mode=0
+   last_pts=[200,200]
+   in0 state=2 pts=201 pts_next=-9223372036854775808 have_next=0 sync=0 frame_count_out=4 sample_count_out=400
+   in1 state=2 pts=201 pts_next=-9223372036854775808 have_next=0 sync=0 frame_count_out=3 sample_count_out=300
+fs(A4 audio=1 nb_out=1 map=[0,0] tb0=1/44100 tb1=1/44100) configure_ret=0
+   activate_guard=4
+   out0 frames: (0,50) (50,50) (100,50) n=3
+   out0 status=-541478725 status_pts=150 frame_count_in=3 sample_count_in=150
+   fs tb=1/44100 nb_in=2 sync_level=1 eof=1 ready=0 pts=101 in_request=0
+   fs.in0 tb=1/44100 sync=0 before=0 after=0 pts=101 pts_next=-9223372036854775808 have_next=0 state=2 ts_mode=0
+   fs.in1 tb=1/44100 sync=0 before=0 after=0 pts=101 pts_next=-9223372036854775808 have_next=0 state=2 ts_mode=0
+   last_pts=[100,0]
+   in0 state=2 pts=101 pts_next=-9223372036854775808 have_next=0 sync=0 frame_count_out=3 sample_count_out=150
+   in1 state=2 pts=101 pts_next=-9223372036854775808 have_next=0 sync=0 frame_count_out=3 sample_count_out=150
+fs(A5 audio=1 nb_out=2 map=[0,1] tb0=1/44100 tb1=1/48000) configure_ret=0
+   activate_guard=5
+   out0 frames: (0,100) (100,100) n=2
+   out0 status=-541478725 status_pts=-9223372036854775808 frame_count_in=2 sample_count_in=200
+   out1 frames: (0,100) (100,100) (200,100) n=3
+   out1 status=0 status_pts=0 frame_count_in=3 sample_count_in=300
+   fs tb=1/1000000 nb_in=2 sync_level=1 eof=1 ready=0 pts=4168 in_request=0
+   fs.in0 tb=1/44100 sync=1 before=0 after=0 pts=2268 pts_next=4535 have_next=1 state=1 ts_mode=0
+   fs.in1 tb=1/48000 sync=0 before=0 after=0 pts=4168 pts_next=-9223372036854775808 have_next=0 state=2 ts_mode=0
+   last_pts=[2268,4167]
+   in0 state=1 pts=2268 pts_next=4535 have_next=1 sync=1 frame_count_out=3 sample_count_out=300
+   in1 state=2 pts=4168 pts_next=-9223372036854775808 have_next=0 sync=0 frame_count_out=3 sample_count_out=300
+fs(V8 audio=0 nb_out=2 map=[0,1] tb0=1/25 tb1=1/25) configure_ret=0
+   activate_guard=4
+   out0 frames: (0,0) (1,0) (2,0) n=3
+   out0 status=-541478725 status_pts=3 frame_count_in=3 sample_count_in=0
+   out1 frames: (0,0) (1,0) (2,0) n=3
+   out1 status=0 status_pts=0 frame_count_in=3 sample_count_in=0
+   fs tb=1/25 nb_in=2 sync_level=1 eof=1 ready=0 pts=3 in_request=0
+   fs.in0 tb=1/25 sync=0 before=0 after=0 pts=3 pts_next=-9223372036854775808 have_next=0 state=2 ts_mode=0
+   fs.in1 tb=1/25 sync=0 before=0 after=0 pts=3 pts_next=-9223372036854775808 have_next=0 state=2 ts_mode=0
+   last_pts=[2,2]
+   in0 state=2 pts=3 pts_next=-9223372036854775808 have_next=0 sync=0 frame_count_out=3 sample_count_out=0
+   in1 state=2 pts=3 pts_next=-9223372036854775808 have_next=0 sync=0 frame_count_out=3 sample_count_out=0
+fs(V9 audio=0 nb_out=3 map=[0,1] tb0=1/25 tb1=1/25) configure_ret=0
+   activate_guard=4
+   out0 frames: (0,0) (1,0) (2,0) n=3
+   out0 status=-541478725 status_pts=3 frame_count_in=3 sample_count_in=0
+   out1 frames: (0,0) (1,0) (2,0) n=3
+   out1 status=0 status_pts=0 frame_count_in=3 sample_count_in=0
+   out2 frames: (0,0) (1,0) (2,0) n=3
+   out2 status=0 status_pts=0 frame_count_in=3 sample_count_in=0
+   fs tb=1/25 nb_in=2 sync_level=1 eof=1 ready=0 pts=3 in_request=0
+   fs.in0 tb=1/25 sync=0 before=0 after=0 pts=3 pts_next=-9223372036854775808 have_next=0 state=2 ts_mode=0
+   fs.in1 tb=1/25 sync=0 before=0 after=0 pts=3 pts_next=-9223372036854775808 have_next=0 state=2 ts_mode=0
+   last_pts=[2,2]
+   in0 state=2 pts=3 pts_next=-9223372036854775808 have_next=0 sync=0 frame_count_out=3 sample_count_out=0
+   in1 state=2 pts=3 pts_next=-9223372036854775808 have_next=0 sync=0 frame_count_out=3 sample_count_out=0
