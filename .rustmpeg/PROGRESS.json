@@ -10230,9 +10230,9 @@
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
    "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": " swarm-wave1 (codespace Ling): ported + oracle tests green; committed+pushed."
   },
   {
    "c_file": "libavcodec/pcm-dvd.c",
@@ -11976,9 +11976,9 @@
    "library": "libavcodec",
    "target_crate": "rustmpeg-codec-core + rustmpeg-codecs-*",
    "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": " swarm-wave1 (codespace Ling): ported + oracle tests green; committed+pushed."
   },
   {
    "c_file": "libavcodec/rv34.c",
