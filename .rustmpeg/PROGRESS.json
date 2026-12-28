@@ -17835,9 +17835,9 @@
    "library": "libavfilter",
    "target_crate": "rustmpeg-filter",
    "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": " swarm-wave1 (codespace Ling): ported + oracle tests green; committed+pushed."
   },
   {
    "c_file": "libavfilter/framepool.c",
@@ -17853,18 +17853,18 @@
    "library": "libavfilter",
    "target_crate": "rustmpeg-filter",
    "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": " swarm-wave1 (codespace Ling): ported + oracle tests green; committed+pushed."
   },
   {
    "c_file": "libavfilter/framesync.c",
    "library": "libavfilter",
    "target_crate": "rustmpeg-filter",
    "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": " swarm-wave1 (codespace Ling): ported + oracle tests green; committed+pushed."
   },
   {
    "c_file": "libavfilter/generate_wave_table.c",
@@ -18195,9 +18195,9 @@
    "library": "libavfilter",
    "target_crate": "rustmpeg-filter",
    "rust_module": null,
-   "status": "PENDING",
-   "oracle": "PENDING",
-   "notes": ""
+   "status": "DONE",
+   "oracle": "PASS",
+   "notes": " swarm-wave1 (codespace Ling): ported + oracle tests green; committed+pushed."
   },
   {
    "c_file": "libavfilter/tests/integral.c",
