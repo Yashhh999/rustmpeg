@@ -317,6 +317,28 @@ fn me_ref_vec(c: &MotionEstContext, index: usize, plane: usize) -> Vec<u8> {
     }
 }
 
+/// C `c->ref[index][plane] + off` as a full-buffer slice + absolute offset.
+/// Unlike [`me_ref`], the offset may be negative (the C reads into the
+/// edge padding); the caller adds it to the MV offset before indexing.
+#[inline]
+fn me_ref_abs(c: &MotionEstContext, index: usize, plane: usize) -> (&[u8], isize) {
+    let off = c.refp[index][plane] as isize;
+    let buf = if index == 2 { &c.ref2_buf[plane] } else { &c.ref_buf[plane] };
+    (buf, off)
+}
+
+/// C `c->src[index][plane]` as a full-buffer slice + absolute offset.
+#[inline]
+fn me_src_abs(c: &MotionEstContext, index: usize, plane: usize) -> (&[u8], isize) {
+    (&c.src_buf[plane], c.src[index][plane] as isize)
+}
+
+/// C `index & (ME_MAP_SIZE-1)` for a possibly-negative i32 index.
+#[inline]
+fn me_map_index(i: i32) -> usize {
+    (i as u32 & (ME_MAP_SIZE as u32 - 1)) as usize
+}
+
 /// C `ref[8]` inside `cmp_direct_inline`: the flattened
 /// `c->ref[ref_index + 2][0]` (second reference).  Only `ref_index == 0`
 /// is used by upstream (direct mode), giving `c->ref[2][0]`.
@@ -576,15 +598,25 @@ pub fn cmp_inline(
     let mut uvdxy = 0i32;
     if dxy != 0 {
         if qpel != 0 {
+            // The Rust h264qpel kernels want `src` exactly 2 rows + 2
+            // pixels before the block top-left (max negative 6-tap tap);
+            // the C passes the block origin and reads neighbours with
+            // pointer arithmetic.  Only snow routes the H.264 tables
+            // through `qpel_put`, so only it shifts the slice back.
+            let pre = if s.me.avctx_codec_id == AV_CODEC_ID_SNOW {
+                (2 + 2 * stride) as isize
+            } else {
+                0
+            };
             if (h << size) == 16 {
                 let put = s.me.qpel_put[size as usize][dxy as usize].unwrap();
-                let src = me_ref(&s.me, ref_index as usize, 0);
-                let o = (x + y * stride) as usize;
+                let (src, soff) = me_ref_abs(&s.me, ref_index as usize, 0);
+                let o = (soff + x as isize + y as isize * stride as isize - pre) as usize;
                 (put)(&mut temp[..], &src[o..], stride as isize);
             } else if size == 0 && h == 8 {
                 let put = s.me.qpel_put[1][dxy as usize].unwrap();
-                let src = me_ref(&s.me, ref_index as usize, 0);
-                let o = (x + y * stride) as usize;
+                let (src, soff) = me_ref_abs(&s.me, ref_index as usize, 0);
+                let o = (soff + x as isize + y as isize * stride as isize - pre) as usize;
                 (put)(&mut temp[..], &src[o..], stride as isize);
                 (put)(&mut temp[8..], &src[o + 8..], stride as isize);
             }
@@ -597,8 +629,19 @@ pub fn cmp_inline(
             }
         } else {
             let put = s.me.hpel_put[size as usize][dxy as usize].unwrap();
-            let src = me_ref(&s.me, ref_index as usize, 0);
-            let o = (x + y * stride) as usize;
+            let (src, soff) = me_ref_abs(&s.me, ref_index as usize, 0);
+            // The C `mc_block_hpel{dx}{dy}{b_w}` wrappers (snow.c `mca`)
+            // subtract `HTAPS_MAX/2-1` rows+cols internally; the Rust
+            // slice-based snow hpel callbacks instead receive a source
+            // slice that already starts at that pre-prefixed position.
+            // The plain hpeldsp kernels (other codecs) want the block
+            // origin, so only snow shifts the slice back.
+            let pre = if s.me.avctx_codec_id == AV_CODEC_ID_SNOW {
+                (3 + 3 * stride) as isize
+            } else {
+                0
+            };
+            let o = (soff + x as isize + y as isize * stride as isize - pre) as usize;
             (put)(&mut temp[..], &src[o..], stride as isize, h);
             if chroma {
                 uvdxy = dxy | (x & 1) | (2 * (y & 1));
@@ -607,10 +650,12 @@ pub fn cmp_inline(
         let src = me_src_vec(&s.me, src_index as usize, 0);
         d = cmp_func(Some(s), &temp, &src, stride as isize, h);
     } else {
-        let src = me_src_vec(&s.me, src_index as usize, 0);
-        let r = me_ref_vec(&s.me, ref_index as usize, 0);
-        let o = (x + y * stride) as usize;
-        d = cmp_func(Some(s), &src, &r[o..], stride as isize, h);
+        let (src, soff) = me_src_abs(&s.me, src_index as usize, 0);
+        let (r, roff) = me_ref_abs(&s.me, ref_index as usize, 0);
+        let ro = (roff + x as isize + y as isize * stride as isize) as usize;
+        let src = src[soff.max(0) as usize..].to_vec();
+        let r = r[ro..].to_vec();
+        d = cmp_func(Some(s), &src, &r, stride as isize, h);
         if chroma {
             uvdxy = (x & 1) + 2 * (y & 1);
         }
@@ -948,10 +993,10 @@ pub fn sad_hpel_motion_search(
         let mut dx = 0i32;
         let mut dy = 0i32;
         let index = my * (1 << ME_MAP_SHIFT) + mx;
-        let t = s.me.score_map[(index - (1 << ME_MAP_SHIFT)) as usize & (ME_MAP_SIZE - 1)];
-        let l = s.me.score_map[(index - 1) as usize & (ME_MAP_SIZE - 1)];
-        let r = s.me.score_map[(index + 1) as usize & (ME_MAP_SIZE - 1)];
-        let b = s.me.score_map[(index + (1 << ME_MAP_SHIFT)) as usize & (ME_MAP_SIZE - 1)];
+        let t = s.me.score_map[me_map_index(index - (1 << ME_MAP_SHIFT))];
+        let l = s.me.score_map[me_map_index(index - 1)];
+        let r = s.me.score_map[me_map_index(index + 1)];
+        let b = s.me.score_map[me_map_index(index + (1 << ME_MAP_SHIFT))];
         mx += mx;
         my += my;
 
@@ -2515,8 +2560,8 @@ impl DiaCtx {
 
     /// `CHECK_MV(x, y)` (motion_est_template.c).
     pub fn check_mv(&self, s: &mut MPVEncContext, x: i32, y: i32, best: &mut [i32; 2], dmin: &mut i32) {
-        let key = ((y as u32) << ME_MAP_MV_BITS) + x as u32 + self.map_generation;
-        let index = (((y as u32) << ME_MAP_SHIFT) + x as u32) as usize & (ME_MAP_SIZE - 1);
+        let key = ((y as u32) << ME_MAP_MV_BITS).wrapping_add(x as u32).wrapping_add(self.map_generation);
+        let index = (((y as u32) << ME_MAP_SHIFT).wrapping_add(x as u32) as usize) & (ME_MAP_SIZE - 1);
         if s.me.map[index] != key {
             let d = cmp(s, x, y, 0, 0, self.size, self.h, self.ref_index, self.src_index, self.cmpf, self.chroma_cmpf, self.flags);
             s.me.map[index] = key;
@@ -2543,8 +2588,8 @@ impl DiaCtx {
     /// `CHECK_MV_DIR(x, y, new_dir)` (motion_est_template.c).
     #[allow(clippy::too_many_arguments)]
     pub fn check_mv_dir(&self, s: &mut MPVEncContext, x: i32, y: i32, best: &mut [i32; 2], dmin: &mut i32, next_dir: &mut i32, new_dir: i32) {
-        let key = ((y as u32) << ME_MAP_MV_BITS) + x as u32 + self.map_generation;
-        let index = (((y as u32) << ME_MAP_SHIFT) + x as u32) as usize & (ME_MAP_SIZE - 1);
+        let key = ((y as u32) << ME_MAP_MV_BITS).wrapping_add(x as u32).wrapping_add(self.map_generation);
+        let index = (((y as u32) << ME_MAP_SHIFT).wrapping_add(x as u32) as usize) & (ME_MAP_SIZE - 1);
         if s.me.map[index] != key {
             let d = cmp(s, x, y, 0, 0, self.size, self.h, self.ref_index, self.src_index, self.cmpf, self.chroma_cmpf, self.flags);
             s.me.map[index] = key;
@@ -2595,7 +2640,7 @@ pub fn hpel_motion_search(
     let pred_y = s.me.pred_y;
     let flags = s.me.sub_flags;
     let cmp_sub = s.me.me_sub_cmp[size as usize].unwrap();
-    let chroma_cmp_sub = s.me.me_sub_cmp[(size + 1) as usize].unwrap();
+    let chroma_cmp_sub = s.me.me_sub_cmp[(size + 1) as usize].unwrap_or(zero_cmp);
 
     if s.me.skip != 0 {
         *mx_ptr = 0;
@@ -2615,13 +2660,13 @@ pub fn hpel_motion_search(
         let mut d = dminh;
         let index = my * (1 << ME_MAP_SHIFT) + mx;
         let penalty_factor_c = s.me.penalty_factor;
-        let t = score_map[(index - (1 << ME_MAP_SHIFT)) as usize & (ME_MAP_SIZE - 1)]
+        let t = score_map[me_map_index(index - (1 << ME_MAP_SHIFT))]
             + (mv_penalty[(bx - pred_x + MAX_DMV) as usize] + mv_penalty[(by - 2 - pred_y + MAX_DMV) as usize]) * penalty_factor_c;
-        let l = score_map[(index - 1) as usize & (ME_MAP_SIZE - 1)]
+        let l = score_map[me_map_index(index - 1)]
             + (mv_penalty[(bx - 2 - pred_x + MAX_DMV) as usize] + mv_penalty[(by - pred_y + MAX_DMV) as usize]) * penalty_factor_c;
-        let r = score_map[(index + 1) as usize & (ME_MAP_SIZE - 1)]
+        let r = score_map[me_map_index(index + 1)]
             + (mv_penalty[(bx + 2 - pred_x + MAX_DMV) as usize] + mv_penalty[(by - pred_y + MAX_DMV) as usize]) * penalty_factor_c;
-        let b = score_map[(index + (1 << ME_MAP_SHIFT)) as usize & (ME_MAP_SIZE - 1)]
+        let b = score_map[me_map_index(index + (1 << ME_MAP_SHIFT))]
             + (mv_penalty[(bx - pred_x + MAX_DMV) as usize] + mv_penalty[(by + 2 - pred_y + MAX_DMV) as usize]) * penalty_factor_c;
 
         // CHECK_HALF_MV(dx, dy, x, y)
@@ -2715,7 +2760,7 @@ pub fn get_mb_score(
     let pred_x = s.me.pred_x;
     let pred_y = s.me.pred_y;
     let cmp_sub = s.me.mb_cmp[size as usize].unwrap();
-    let chroma_cmp_sub = s.me.mb_cmp[(size + 1) as usize].unwrap();
+    let chroma_cmp_sub = s.me.mb_cmp[(size + 1) as usize].unwrap_or(zero_cmp);
     let mut d = cmp(s, mx >> (qpel + 1), my >> (qpel + 1), mx & mask, my & mask, size, h, ref_index, src_index, cmp_sub, chroma_cmp_sub, flags);
     if add_rate != 0 && (mx != 0 || my != 0 || size > 0) {
         d += (mv_penalty[(mx - pred_x + MAX_DMV) as usize] + mv_penalty[(my - pred_y + MAX_DMV) as usize]) * penalty_factor;
@@ -2759,16 +2804,15 @@ pub fn qpel_motion_search(
     let pred_y = s.me.pred_y;
     let flags = s.me.sub_flags;
     let cmpf = s.me.me_cmp[size as usize].unwrap();
-    let chroma_cmpf = s.me.me_cmp[(size + 1) as usize].unwrap();
+    let chroma_cmpf = s.me.me_cmp[(size + 1) as usize].unwrap_or(zero_cmp);
     let cmp_sub = s.me.me_sub_cmp[size as usize].unwrap();
-    let chroma_cmp_sub = s.me.me_sub_cmp[(size + 1) as usize].unwrap();
+    let chroma_cmp_sub = s.me.me_sub_cmp[(size + 1) as usize].unwrap_or(zero_cmp);
 
     if s.me.skip != 0 {
         *mx_ptr = 0;
         *my_ptr = 0;
         return dmin;
     }
-
     let mut dminh = dmin;
     if s.me.avctx_me_cmp != s.me.avctx_me_sub_cmp {
         dminh = cmp(s, mx, my, 0, 0, size, h, ref_index, src_index, cmp_sub, chroma_cmp_sub, flags);
@@ -2782,19 +2826,21 @@ pub fn qpel_motion_search(
         let mut by = 4 * my;
         let mut d = dminh;
         let index = my * (1 << ME_MAP_SHIFT) + mx;
-        let t = score_map[(index - (1 << ME_MAP_SHIFT)) as usize & (ME_MAP_SIZE - 1)];
-        let l = score_map[(index - 1) as usize & (ME_MAP_SIZE - 1)];
-        let r = score_map[(index + 1) as usize & (ME_MAP_SIZE - 1)];
-        let b = score_map[(index + (1 << ME_MAP_SHIFT)) as usize & (ME_MAP_SIZE - 1)];
-        let cc = score_map[index as usize & (ME_MAP_SIZE - 1)];
-        let mut best = [64i32; 8];
+        let t = score_map[me_map_index(index - (1 << ME_MAP_SHIFT))];
+        let l = score_map[me_map_index(index - 1)];
+        let r = score_map[me_map_index(index + 1)];
+        let b = score_map[me_map_index(index + (1 << ME_MAP_SHIFT))];
+        let cc = score_map[me_map_index(index)];
+        // C `memset(best, 64, sizeof(int)*8)` sets each *byte* to 64, i.e.
+        // every int becomes 0x40404040 (a large sentinel), not 64.
+        let mut best = [0x40404040i32; 8];
         let mut best_pos = [[0i32; 2]; 8];
 
         if s.me.dia_size >= 2 {
-            let tl = score_map[(index - (1 << ME_MAP_SHIFT) - 1) as usize & (ME_MAP_SIZE - 1)];
-            let bl = score_map[(index + (1 << ME_MAP_SHIFT) - 1) as usize & (ME_MAP_SIZE - 1)];
-            let tr = score_map[(index - (1 << ME_MAP_SHIFT) + 1) as usize & (ME_MAP_SIZE - 1)];
-            let br = score_map[(index + (1 << ME_MAP_SHIFT) + 1) as usize & (ME_MAP_SIZE - 1)];
+            let tl = score_map[me_map_index(index - (1 << ME_MAP_SHIFT) - 1)];
+            let bl = score_map[me_map_index(index + (1 << ME_MAP_SHIFT) - 1)];
+            let tr = score_map[me_map_index(index - (1 << ME_MAP_SHIFT) + 1)];
+            let br = score_map[me_map_index(index + (1 << ME_MAP_SHIFT) + 1)];
 
             for ny in -3i32..=3 {
                 for nx in -3i32..=3 {
@@ -2827,10 +2873,10 @@ pub fn qpel_motion_search(
             let tl;
             {
                 let map = &s.me.map;
-                if map[(index - (1 << ME_MAP_SHIFT) - 1) as usize & (ME_MAP_SIZE - 1)]
-                    == ((my - 1) * (1 << ME_MAP_MV_BITS) + (mx - 1) + map_generation as i32) as u32
+                if map[me_map_index(index - (1 << ME_MAP_SHIFT) - 1)]
+                    == ((my - 1).wrapping_mul(1 << ME_MAP_MV_BITS).wrapping_add(mx - 1).wrapping_add(map_generation as i32)) as u32
                 {
-                    tl = score_map[(index - (1 << ME_MAP_SHIFT) - 1) as usize & (ME_MAP_SIZE - 1)];
+                    tl = score_map[me_map_index(index - (1 << ME_MAP_SHIFT) - 1)];
                 } else {
                     tl = cmp(s, mx - 1, my - 1, 0, 0, size, h, ref_index, src_index, cmpf, chroma_cmpf, flags);
                 }
@@ -2896,15 +2942,15 @@ pub fn small_diamond_search(
     flags: i32,
 ) -> i32 {
     let cmpf = s.me.me_cmp[size as usize].unwrap();
-    let chroma_cmpf = s.me.me_cmp[(size + 1) as usize].unwrap();
+    let chroma_cmpf = s.me.me_cmp[(size + 1) as usize].unwrap_or(zero_cmp);
     let mut next_dir = -1i32;
     let ctx = DiaCtx::new(s, size, h, ref_index, src_index, cmpf, chroma_cmpf, flags, penalty_factor);
     let map_generation = ctx.map_generation;
 
     {
         /* ensure that the best point is in the MAP as h/qpel refinement needs it */
-        let key = ((best[1] as u32) << ME_MAP_MV_BITS) + best[0] as u32 + map_generation;
-        let index = (((best[1] as u32) << ME_MAP_SHIFT) + best[0] as u32) as usize & (ME_MAP_SIZE - 1);
+        let key = ((best[1] as u32) << ME_MAP_MV_BITS).wrapping_add(best[0] as u32).wrapping_add(map_generation);
+        let index = me_map_index((((best[1] as u32) << ME_MAP_SHIFT).wrapping_add(best[0] as u32)) as i32);
         if s.me.map[index] != key {
             // this will be executed only very rarely
             s.me.score_map[index] = cmp(s, best[0], best[1], 0, 0, size, h, ref_index, src_index, cmpf, chroma_cmpf, flags);
@@ -2952,7 +2998,7 @@ pub fn funny_diamond_search(
     flags: i32,
 ) -> i32 {
     let cmpf = s.me.me_cmp[size as usize].unwrap();
-    let chroma_cmpf = s.me.me_cmp[(size + 1) as usize].unwrap();
+    let chroma_cmpf = s.me.me_cmp[(size + 1) as usize].unwrap_or(zero_cmp);
     let ctx = DiaCtx::new(s, size, h, ref_index, src_index, cmpf, chroma_cmpf, flags, penalty_factor);
     let mut dmin = dmin;
 
@@ -3007,7 +3053,7 @@ pub fn hex_search(
     dia_size: i32,
 ) -> i32 {
     let cmpf = s.me.me_cmp[size as usize].unwrap();
-    let chroma_cmpf = s.me.me_cmp[(size + 1) as usize].unwrap();
+    let chroma_cmpf = s.me.me_cmp[(size + 1) as usize].unwrap_or(zero_cmp);
     let ctx = DiaCtx::new(s, size, h, ref_index, src_index, cmpf, chroma_cmpf, flags, penalty_factor);
     let mut dmin = dmin;
     let dec = dia_size & (dia_size - 1);
@@ -3050,7 +3096,7 @@ pub fn l2s_dia_search(
 ) -> i32 {
     const HEX: [[i32; 2]; 8] = [[-2, 0], [-1, -1], [0, -2], [1, -1], [2, 0], [1, 1], [0, 2], [-1, 1]];
     let cmpf = s.me.me_cmp[size as usize].unwrap();
-    let chroma_cmpf = s.me.me_cmp[(size + 1) as usize].unwrap();
+    let chroma_cmpf = s.me.me_cmp[(size + 1) as usize].unwrap_or(zero_cmp);
     let ctx = DiaCtx::new(s, size, h, ref_index, src_index, cmpf, chroma_cmpf, flags, penalty_factor);
     let mut dmin = dmin;
     let mut dia_size = s.me.dia_size & 0xFF;
@@ -3099,7 +3145,7 @@ pub fn umh_search(
         [-2, -3], [0, -4], [2, -3],
     ];
     let cmpf = s.me.me_cmp[size as usize].unwrap();
-    let chroma_cmpf = s.me.me_cmp[(size + 1) as usize].unwrap();
+    let chroma_cmpf = s.me.me_cmp[(size + 1) as usize].unwrap_or(zero_cmp);
     let ctx = DiaCtx::new(s, size, h, ref_index, src_index, cmpf, chroma_cmpf, flags, penalty_factor);
     let mut dmin = dmin;
     let dia_size = s.me.dia_size & 0xFE;
@@ -3155,7 +3201,7 @@ pub fn full_search(
     flags: i32,
 ) -> i32 {
     let cmpf = s.me.me_cmp[size as usize].unwrap();
-    let chroma_cmpf = s.me.me_cmp[(size + 1) as usize].unwrap();
+    let chroma_cmpf = s.me.me_cmp[(size + 1) as usize].unwrap_or(zero_cmp);
     let ctx = DiaCtx::new(s, size, h, ref_index, src_index, cmpf, chroma_cmpf, flags, penalty_factor);
     let mut dmin = dmin;
     let dia_size = s.me.dia_size & 0xFF;
@@ -3195,8 +3241,8 @@ fn sab_check_mv(
     i: &mut isize,
     d: &mut i32,
 ) -> bool {
-    let key = ((ay as u32) << ME_MAP_MV_BITS) + ax as u32 + ctx.map_generation;
-    let index = (((ay as u32) << ME_MAP_SHIFT) + ax as u32) as usize & (ME_MAP_SIZE - 1);
+    let key = ((ay as u32) << ME_MAP_MV_BITS).wrapping_add(ax as u32).wrapping_add(ctx.map_generation);
+    let index = me_map_index((((ay as u32) << ME_MAP_SHIFT).wrapping_add(ax as u32)) as i32);
     if s.me.map[index] != key {
         *d = cmp(s, ax, ay, 0, 0, ctx.size, ctx.h, ctx.ref_index, ctx.src_index, ctx.cmpf, ctx.chroma_cmpf, ctx.flags);
         s.me.map[index] = key;
@@ -3238,7 +3284,7 @@ pub fn sab_diamond_search(
     flags: i32,
 ) -> i32 {
     let cmpf = s.me.me_cmp[size as usize].unwrap();
-    let chroma_cmpf = s.me.me_cmp[(size + 1) as usize].unwrap();
+    let chroma_cmpf = s.me.me_cmp[(size + 1) as usize].unwrap_or(zero_cmp);
     let mut minima = [Minima::default(); MAX_SAB_SIZE];
     let minima_count = ffabs(s.me.dia_size) as usize;
     let ctx = DiaCtx::new(s, size, h, ref_index, src_index, cmpf, chroma_cmpf, flags, penalty_factor);
@@ -3351,7 +3397,7 @@ pub fn var_diamond_search(
     flags: i32,
 ) -> i32 {
     let cmpf = s.me.me_cmp[size as usize].unwrap();
-    let chroma_cmpf = s.me.me_cmp[(size + 1) as usize].unwrap();
+    let chroma_cmpf = s.me.me_cmp[(size + 1) as usize].unwrap_or(zero_cmp);
     let ctx = DiaCtx::new(s, size, h, ref_index, src_index, cmpf, chroma_cmpf, flags, penalty_factor);
     let mut dmin = dmin;
 
@@ -3461,11 +3507,11 @@ pub fn epzs_motion_search_internal(
     if s.me.pre_pass != 0 {
         penalty_factor = s.me.pre_penalty_factor;
         cmpf = s.me.me_pre_cmp[size as usize].unwrap();
-        chroma_cmpf = s.me.me_pre_cmp[(size + 1) as usize].unwrap();
+        chroma_cmpf = s.me.me_pre_cmp[(size + 1) as usize].unwrap_or(zero_cmp);
     } else {
         penalty_factor = s.me.penalty_factor;
         cmpf = s.me.me_cmp[size as usize].unwrap();
-        chroma_cmpf = s.me.me_cmp[(size + 1) as usize].unwrap();
+        chroma_cmpf = s.me.me_cmp[(size + 1) as usize].unwrap_or(zero_cmp);
     }
 
     let map_generation = update_map_generation(&mut s.me);
@@ -3590,7 +3636,7 @@ pub fn epzs_motion_search2(
     let ref_mv_stride = s.c.mb_stride;
     let ref_mv_xy = s.c.mb_x + s.c.mb_y * ref_mv_stride;
     let cmpf = s.me.me_cmp[size as usize].unwrap();
-    let chroma_cmpf = s.me.me_cmp[(size + 1) as usize].unwrap();
+    let chroma_cmpf = s.me.me_cmp[(size + 1) as usize].unwrap_or(zero_cmp);
     let map_generation = update_map_generation(&mut s.me);
     let flags = s.me.flags;
     let ctx = DiaCtx::new(s, size, h, ref_index, src_index, cmpf, chroma_cmpf, flags, penalty_factor);
