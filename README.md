@@ -12,7 +12,7 @@ Upstream pinned at `FFmpeg/FFmpeg@6f15ff6` (2026-12-14). Registry of all
 [`.rustmpeg/PROGRESS.json`](.rustmpeg/PROGRESS.json). Progress is tracked
 per-file there; only modules with passing oracle/known-answer tests are
 marked `DONE` (see `done_rule` in that file). **1,903 / 4,008 files DONE
-(47.5%)** across 42 crates — ~2.3M lines of Rust, 863 hermetic oracle
+(47.5%)** across 42 crates — ~2.48M lines of Rust, 917 hermetic oracle
 test suites, 978 commits.
 
 ## Built with Ant Ling + SubQ Savant
