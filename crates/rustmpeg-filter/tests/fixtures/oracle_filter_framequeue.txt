@@ -1,0 +1,481 @@
+== global_init ==
+gzero max=0 q=0
+ginit max=18446744073709551615 q=0
+ginit2 max=18446744073709551615 q=0
+== basic ==
+bzero alloc=0 tail=0 q=0 gq=-1 tfh=0 tft=0 tsh=0 tst=0 sk=0
+binit alloc=1 tail=0 q=0 gq=0 tfh=0 tft=0 tsh=0 tst=0 sk=0
+badd0 ret=0
+bq alloc=1 tail=0 q=1 gq=1 tfh=1 tft=0 tsh=100 tst=0 sk=0
+bpeek0 ns=100 fmt=6 pts=1000 sr=48000 ch=2 ls0=200 d0=0 d1=0 d2=- d3=- d4=- d5=- d6=- d7=-
+bpeek0 ns=100 fmt=6 pts=1000 sr=48000 ch=2 ls0=200 d0=0 d1=0 d2=- d3=- d4=- d5=- d6=- d7=-
+bqf=1 bqs=100
+badd1 ret=0
+bq alloc=8 tail=0 q=2 gq=2 tfh=2 tft=0 tsh=300 tst=0 sk=0
+bpeek0 ns=100 fmt=6 pts=1000 sr=48000 ch=2 ls0=200 d0=0 d1=0 d2=- d3=- d4=- d5=- d6=- d7=-
+bpeek1 ns=200 fmt=6 pts=1001 sr=48000 ch=2 ls0=400 d0=0 d1=0 d2=- d3=- d4=- d5=- d6=- d7=-
+bqf=2 bqs=300
+badd2 ret=0
+bq alloc=8 tail=0 q=3 gq=3 tfh=3 tft=0 tsh=600 tst=0 sk=0
+bpeek0 ns=100 fmt=6 pts=1000 sr=48000 ch=2 ls0=200 d0=0 d1=0 d2=- d3=- d4=- d5=- d6=- d7=-
+bpeek2 ns=300 fmt=6 pts=1002 sr=48000 ch=2 ls0=600 d0=0 d1=0 d2=- d3=- d4=- d5=- d6=- d7=-
+bqf=3 bqs=600
+bupd alloc=8 tail=0 q=3 gq=3 tfh=3 tft=0 tsh=600 tst=0 sk=0
+btake ns=100 fmt=6 pts=1000 sr=48000 ch=2 ls0=200 d0=0 d1=0 d2=- d3=- d4=- d5=- d6=- d7=-
+bq alloc=8 tail=1 q=2 gq=2 tfh=3 tft=1 tsh=600 tst=100 sk=0
+btake ns=200 fmt=6 pts=1001 sr=48000 ch=2 ls0=400 d0=0 d1=0 d2=- d3=- d4=- d5=- d6=- d7=-
+bq alloc=8 tail=2 q=1 gq=1 tfh=3 tft=2 tsh=600 tst=300 sk=0
+btake ns=300 fmt=6 pts=1002 sr=48000 ch=2 ls0=600 d0=0 d1=0 d2=- d3=- d4=- d5=- d6=- d7=-
+bq alloc=8 tail=3 q=0 gq=0 tfh=3 tft=3 tsh=600 tst=600 sk=0
+bempty qf=0 qs=0
+bfree alloc=8 tail=3 q=0 gq=0 tfh=3 tft=3 tsh=600 tst=600 sk=0
+== ring ==
+radd0 ret=0
+rq alloc=1 tail=0 q=1 gq=1 tfh=1 tft=0 tsh=1 tst=0 sk=0
+radd1 ret=0
+rq alloc=8 tail=0 q=2 gq=2 tfh=2 tft=0 tsh=3 tst=0 sk=0
+radd2 ret=0
+rq alloc=8 tail=0 q=3 gq=3 tfh=3 tft=0 tsh=6 tst=0 sk=0
+radd3 ret=0
+rq alloc=8 tail=0 q=4 gq=4 tfh=4 tft=0 tsh=10 tst=0 sk=0
+radd4 ret=0
+rq alloc=8 tail=0 q=5 gq=5 tfh=5 tft=0 tsh=15 tst=0 sk=0
+radd5 ret=0
+rq alloc=8 tail=0 q=6 gq=6 tfh=6 tft=0 tsh=21 tst=0 sk=0
+radd6 ret=0
+rq alloc=8 tail=0 q=7 gq=7 tfh=7 tft=0 tsh=28 tst=0 sk=0
+radd7 ret=0
+rq alloc=8 tail=0 q=8 gq=8 tfh=8 tft=0 tsh=36 tst=0 sk=0
+radd8 ret=0
+rq alloc=16 tail=0 q=9 gq=9 tfh=9 tft=0 tsh=45 tst=0 sk=0
+radd9 ret=0
+rq alloc=16 tail=0 q=10 gq=10 tfh=10 tft=0 tsh=55 tst=0 sk=0
+radd10 ret=0
+rq alloc=16 tail=0 q=11 gq=11 tfh=11 tft=0 tsh=66 tst=0 sk=0
+radd11 ret=0
+rq alloc=16 tail=0 q=12 gq=12 tfh=12 tft=0 tsh=78 tst=0 sk=0
+radd12 ret=0
+rq alloc=16 tail=0 q=13 gq=13 tfh=13 tft=0 tsh=91 tst=0 sk=0
+radd13 ret=0
+rq alloc=16 tail=0 q=14 gq=14 tfh=14 tft=0 tsh=105 tst=0 sk=0
+radd14 ret=0
+rq alloc=16 tail=0 q=15 gq=15 tfh=15 tft=0 tsh=120 tst=0 sk=0
+radd15 ret=0
+rq alloc=16 tail=0 q=16 gq=16 tfh=16 tft=0 tsh=136 tst=0 sk=0
+radd16 ret=0
+rq alloc=32 tail=0 q=17 gq=17 tfh=17 tft=0 tsh=153 tst=0 sk=0
+radd17 ret=0
+rq alloc=32 tail=0 q=18 gq=18 tfh=18 tft=0 tsh=171 tst=0 sk=0
+radd18 ret=0
+rq alloc=32 tail=0 q=19 gq=19 tfh=19 tft=0 tsh=190 tst=0 sk=0
+radd19 ret=0
+rq alloc=32 tail=0 q=20 gq=20 tfh=20 tft=0 tsh=210 tst=0 sk=0
+rtake ns=1 fmt=6 pts=1000 sr=48000 ch=2 ls0=64 d0=0 d1=0 d2=- d3=- d4=- d5=- d6=- d7=-
+rq alloc=32 tail=1 q=19 gq=19 tfh=20 tft=1 tsh=210 tst=1 sk=0
+rtake ns=2 fmt=6 pts=1001 sr=48000 ch=2 ls0=64 d0=0 d1=0 d2=- d3=- d4=- d5=- d6=- d7=-
+rq alloc=32 tail=2 q=18 gq=18 tfh=20 tft=2 tsh=210 tst=3 sk=0
+rtake ns=3 fmt=6 pts=1002 sr=48000 ch=2 ls0=64 d0=0 d1=0 d2=- d3=- d4=- d5=- d6=- d7=-
+rq alloc=32 tail=3 q=17 gq=17 tfh=20 tft=3 tsh=210 tst=6 sk=0
+rtake ns=4 fmt=6 pts=1003 sr=48000 ch=2 ls0=64 d0=0 d1=0 d2=- d3=- d4=- d5=- d6=- d7=-
+rq alloc=32 tail=4 q=16 gq=16 tfh=20 tft=4 tsh=210 tst=10 sk=0
+rtake ns=5 fmt=6 pts=1004 sr=48000 ch=2 ls0=64 d0=0 d1=0 d2=- d3=- d4=- d5=- d6=- d7=-
+rq alloc=32 tail=5 q=15 gq=15 tfh=20 tft=5 tsh=210 tst=15 sk=0
+radd2_0 ret=0
+rq alloc=32 tail=5 q=16 gq=16 tfh=21 tft=5 tsh=310 tst=15 sk=0
+radd2_1 ret=0
+rq alloc=32 tail=5 q=17 gq=17 tfh=22 tft=5 tsh=411 tst=15 sk=0
+radd2_2 ret=0
+rq alloc=32 tail=5 q=18 gq=18 tfh=23 tft=5 tsh=513 tst=15 sk=0
+radd2_3 ret=0
+rq alloc=32 tail=5 q=19 gq=19 tfh=24 tft=5 tsh=616 tst=15 sk=0
+radd2_4 ret=0
+rq alloc=32 tail=5 q=20 gq=20 tfh=25 tft=5 tsh=720 tst=15 sk=0
+radd2_5 ret=0
+rq alloc=32 tail=5 q=21 gq=21 tfh=26 tft=5 tsh=825 tst=15 sk=0
+radd2_6 ret=0
+rq alloc=32 tail=5 q=22 gq=22 tfh=27 tft=5 tsh=931 tst=15 sk=0
+radd2_7 ret=0
+rq alloc=32 tail=5 q=23 gq=23 tfh=28 tft=5 tsh=1038 tst=15 sk=0
+radd2_8 ret=0
+rq alloc=32 tail=5 q=24 gq=24 tfh=29 tft=5 tsh=1146 tst=15 sk=0
+radd2_9 ret=0
+rq alloc=32 tail=5 q=25 gq=25 tfh=30 tft=5 tsh=1255 tst=15 sk=0
+radd2_10 ret=0
+rq alloc=32 tail=5 q=26 gq=26 tfh=31 tft=5 tsh=1365 tst=15 sk=0
+radd2_11 ret=0
+rq alloc=32 tail=5 q=27 gq=27 tfh=32 tft=5 tsh=1476 tst=15 sk=0
+radd2_12 ret=0
+rq alloc=32 tail=5 q=28 gq=28 tfh=33 tft=5 tsh=1588 tst=15 sk=0
+radd2_13 ret=0
+rq alloc=32 tail=5 q=29 gq=29 tfh=34 tft=5 tsh=1701 tst=15 sk=0
+radd2_14 ret=0
+rq alloc=32 tail=5 q=30 gq=30 tfh=35 tft=5 tsh=1815 tst=15 sk=0
+radd2_15 ret=0
+rq alloc=32 tail=5 q=31 gq=31 tfh=36 tft=5 tsh=1930 tst=15 sk=0
+radd2_16 ret=0
+rq alloc=32 tail=5 q=32 gq=32 tfh=37 tft=5 tsh=2046 tst=15 sk=0
+radd2_17 ret=0
+rq alloc=64 tail=5 q=33 gq=33 tfh=38 tft=5 tsh=2163 tst=15 sk=0
+radd2_18 ret=0
+rq alloc=64 tail=5 q=34 gq=34 tfh=39 tft=5 tsh=2281 tst=15 sk=0
+radd2_19 ret=0
+rq alloc=64 tail=5 q=35 gq=35 tfh=40 tft=5 tsh=2400 tst=15 sk=0
+rpk0 ns=6 fmt=6 pts=1005 sr=48000 ch=2 ls0=64 d0=0 d1=0 d2=- d3=- d4=- d5=- d6=- d7=-
+rpk1 ns=7 fmt=6 pts=1006 sr=48000 ch=2 ls0=64 d0=0 d1=0 d2=- d3=- d4=- d5=- d6=- d7=-
+rpk2 ns=8 fmt=6 pts=1007 sr=48000 ch=2 ls0=64 d0=0 d1=0 d2=- d3=- d4=- d5=- d6=- d7=-
+rpk3 ns=9 fmt=6 pts=1008 sr=48000 ch=2 ls0=64 d0=0 d1=0 d2=- d3=- d4=- d5=- d6=- d7=-
+rpk4 ns=10 fmt=6 pts=1009 sr=48000 ch=2 ls0=64 d0=0 d1=0 d2=- d3=- d4=- d5=- d6=- d7=-
+rpk5 ns=11 fmt=6 pts=1010 sr=48000 ch=2 ls0=64 d0=0 d1=0 d2=- d3=- d4=- d5=- d6=- d7=-
+rpk6 ns=12 fmt=6 pts=1011 sr=48000 ch=2 ls0=64 d0=0 d1=0 d2=- d3=- d4=- d5=- d6=- d7=-
+rpk7 ns=13 fmt=6 pts=1012 sr=48000 ch=2 ls0=64 d0=0 d1=0 d2=- d3=- d4=- d5=- d6=- d7=-
+rpk8 ns=14 fmt=6 pts=1013 sr=48000 ch=2 ls0=64 d0=0 d1=0 d2=- d3=- d4=- d5=- d6=- d7=-
+rpk9 ns=15 fmt=6 pts=1014 sr=48000 ch=2 ls0=64 d0=0 d1=0 d2=- d3=- d4=- d5=- d6=- d7=-
+rpk10 ns=16 fmt=6 pts=1015 sr=48000 ch=2 ls0=64 d0=0 d1=0 d2=- d3=- d4=- d5=- d6=- d7=-
+rpk11 ns=17 fmt=6 pts=1016 sr=48000 ch=2 ls0=64 d0=0 d1=0 d2=- d3=- d4=- d5=- d6=- d7=-
+rpk12 ns=18 fmt=6 pts=1017 sr=48000 ch=2 ls0=64 d0=0 d1=0 d2=- d3=- d4=- d5=- d6=- d7=-
+rpk13 ns=19 fmt=6 pts=1018 sr=48000 ch=2 ls0=64 d0=0 d1=0 d2=- d3=- d4=- d5=- d6=- d7=-
+rpk14 ns=20 fmt=6 pts=1019 sr=48000 ch=2 ls0=64 d0=0 d1=0 d2=- d3=- d4=- d5=- d6=- d7=-
+rpk15 ns=100 fmt=6 pts=2000 sr=48000 ch=2 ls0=64 d0=0 d1=0 d2=- d3=- d4=- d5=- d6=- d7=-
+rpk16 ns=101 fmt=6 pts=2001 sr=48000 ch=2 ls0=64 d0=0 d1=0 d2=- d3=- d4=- d5=- d6=- d7=-
+rpk17 ns=102 fmt=6 pts=2002 sr=48000 ch=2 ls0=64 d0=0 d1=0 d2=- d3=- d4=- d5=- d6=- d7=-
+rpk18 ns=103 fmt=6 pts=2003 sr=48000 ch=2 ls0=64 d0=0 d1=0 d2=- d3=- d4=- d5=- d6=- d7=-
+rpk19 ns=104 fmt=6 pts=2004 sr=48000 ch=2 ls0=64 d0=0 d1=0 d2=- d3=- d4=- d5=- d6=- d7=-
+rpk20 ns=105 fmt=6 pts=2005 sr=48000 ch=2 ls0=64 d0=0 d1=0 d2=- d3=- d4=- d5=- d6=- d7=-
+rpk21 ns=106 fmt=6 pts=2006 sr=48000 ch=2 ls0=64 d0=0 d1=0 d2=- d3=- d4=- d5=- d6=- d7=-
+rpk22 ns=107 fmt=6 pts=2007 sr=48000 ch=2 ls0=64 d0=0 d1=0 d2=- d3=- d4=- d5=- d6=- d7=-
+rpk23 ns=108 fmt=6 pts=2008 sr=48000 ch=2 ls0=64 d0=0 d1=0 d2=- d3=- d4=- d5=- d6=- d7=-
+rpk24 ns=109 fmt=6 pts=2009 sr=48000 ch=2 ls0=64 d0=0 d1=0 d2=- d3=- d4=- d5=- d6=- d7=-
+rpk25 ns=110 fmt=6 pts=2010 sr=48000 ch=2 ls0=64 d0=0 d1=0 d2=- d3=- d4=- d5=- d6=- d7=-
+rpk26 ns=111 fmt=6 pts=2011 sr=48000 ch=2 ls0=64 d0=0 d1=0 d2=- d3=- d4=- d5=- d6=- d7=-
+rpk27 ns=112 fmt=6 pts=2012 sr=48000 ch=2 ls0=64 d0=0 d1=0 d2=- d3=- d4=- d5=- d6=- d7=-
+rpk28 ns=113 fmt=6 pts=2013 sr=48000 ch=2 ls0=64 d0=0 d1=0 d2=- d3=- d4=- d5=- d6=- d7=-
+rpk29 ns=114 fmt=6 pts=2014 sr=48000 ch=2 ls0=64 d0=0 d1=0 d2=- d3=- d4=- d5=- d6=- d7=-
+rpk30 ns=115 fmt=6 pts=2015 sr=48000 ch=2 ls0=64 d0=0 d1=0 d2=- d3=- d4=- d5=- d6=- d7=-
+rpk31 ns=116 fmt=6 pts=2016 sr=48000 ch=2 ls0=64 d0=0 d1=0 d2=- d3=- d4=- d5=- d6=- d7=-
+rpk32 ns=117 fmt=6 pts=2017 sr=48000 ch=2 ls0=64 d0=0 d1=0 d2=- d3=- d4=- d5=- d6=- d7=-
+rpk33 ns=118 fmt=6 pts=2018 sr=48000 ch=2 ls0=64 d0=0 d1=0 d2=- d3=- d4=- d5=- d6=- d7=-
+rpk34 ns=119 fmt=6 pts=2019 sr=48000 ch=2 ls0=64 d0=0 d1=0 d2=- d3=- d4=- d5=- d6=- d7=-
+rqf=35 rqs=2385
+rfree alloc=64 tail=40 q=0 gq=0 tfh=40 tft=40 tsh=2400 tst=2400 sk=0
+== cap ==
+capg max=3 q=0
+capq1add0 ret=0
+capq1 alloc=1 tail=0 q=1 gq=1 tfh=1 tft=0 tsh=10 tst=0 sk=0
+capg max=3 q=1
+capq1add1 ret=0
+capq1 alloc=8 tail=0 q=2 gq=2 tfh=2 tft=0 tsh=20 tst=0 sk=0
+capg max=3 q=2
+capq2add0 ret=0
+capq2 alloc=1 tail=0 q=1 gq=3 tfh=1 tft=0 tsh=10 tst=0 sk=0
+capg max=3 q=3
+capq1full ret=-12
+capq1 alloc=8 tail=0 q=2 gq=3 tfh=2 tft=0 tsh=20 tst=0 sk=0
+capg max=3 q=3
+captake ns=10 fmt=6 pts=200 sr=48000 ch=2 ls0=20 d0=0 d1=0 d2=- d3=- d4=- d5=- d6=- d7=-
+capq2 alloc=1 tail=0 q=0 gq=2 tfh=1 tft=1 tsh=10 tst=10 sk=0
+capg max=3 q=2
+capq1retry ret=0
+capq1 alloc=8 tail=0 q=3 gq=3 tfh=3 tft=0 tsh=30 tst=0 sk=0
+capg max=3 q=3
+capg_end max=3 q=0
+capzero ret=-12
+capq3 alloc=1 tail=0 q=0 gq=0 tfh=0 tft=0 tsh=0 tst=0 sk=0
+capg3 max=0 q=0
+== skip_matrix ==
+s16p2 add=0
+skq alloc=1 tail=0 q=1 gq=1 tfh=1 tft=0 tsh=1000 tst=0 sk=0
+skf ns=1000 fmt=6 pts=1000 sr=48000 ch=2 ls0=2000 d0=0 d1=0 d2=- d3=- d4=- d5=- d6=- d7=-
+skf ns=900 fmt=6 pts=1100 sr=48000 ch=2 ls0=1800 d0=200 d1=200 d2=- d3=- d4=- d5=- d6=- d7=-
+skq alloc=1 tail=0 q=1 gq=1 tfh=1 tft=0 tsh=1000 tst=100 sk=1
+s16p2 qs=900
+skt ns=900 fmt=6 pts=1100 sr=48000 ch=2 ls0=1800 d0=200 d1=200 d2=- d3=- d4=- d5=- d6=- d7=-
+skq alloc=1 tail=0 q=0 gq=0 tfh=1 tft=1 tsh=1000 tst=1000 sk=0
+s16p2tb1k add=0
+skq alloc=1 tail=0 q=1 gq=1 tfh=1 tft=0 tsh=1000 tst=0 sk=0
+skf ns=1000 fmt=6 pts=1000 sr=48000 ch=2 ls0=2000 d0=0 d1=0 d2=- d3=- d4=- d5=- d6=- d7=-
+skf ns=900 fmt=6 pts=1002 sr=48000 ch=2 ls0=1800 d0=200 d1=200 d2=- d3=- d4=- d5=- d6=- d7=-
+skq alloc=1 tail=0 q=1 gq=1 tfh=1 tft=0 tsh=1000 tst=100 sk=1
+s16p2tb1k qs=900
+skt ns=900 fmt=6 pts=1002 sr=48000 ch=2 ls0=1800 d0=200 d1=200 d2=- d3=- d4=- d5=- d6=- d7=-
+skq alloc=1 tail=0 q=0 gq=0 tfh=1 tft=1 tsh=1000 tst=1000 sk=0
+s16pk2 add=0
+skq alloc=1 tail=0 q=1 gq=1 tfh=1 tft=0 tsh=1000 tst=0 sk=0
+skf ns=1000 fmt=1 pts=1000 sr=48000 ch=2 ls0=4000 d0=0 d1=- d2=- d3=- d4=- d5=- d6=- d7=-
+skf ns=900 fmt=1 pts=1100 sr=48000 ch=2 ls0=3600 d0=400 d1=- d2=- d3=- d4=- d5=- d6=- d7=-
+skq alloc=1 tail=0 q=1 gq=1 tfh=1 tft=0 tsh=1000 tst=100 sk=1
+s16pk2 qs=900
+skt ns=900 fmt=1 pts=1100 sr=48000 ch=2 ls0=3600 d0=400 d1=- d2=- d3=- d4=- d5=- d6=- d7=-
+skq alloc=1 tail=0 q=0 gq=0 tfh=1 tft=1 tsh=1000 tst=1000 sk=0
+s16pk1 add=0
+skq alloc=1 tail=0 q=1 gq=1 tfh=1 tft=0 tsh=1000 tst=0 sk=0
+skf ns=1000 fmt=1 pts=1000 sr=48000 ch=1 ls0=2000 d0=0 d1=- d2=- d3=- d4=- d5=- d6=- d7=-
+skf ns=900 fmt=1 pts=1100 sr=48000 ch=1 ls0=1800 d0=200 d1=- d2=- d3=- d4=- d5=- d6=- d7=-
+skq alloc=1 tail=0 q=1 gq=1 tfh=1 tft=0 tsh=1000 tst=100 sk=1
+s16pk1 qs=900
+skt ns=900 fmt=1 pts=1100 sr=48000 ch=1 ls0=1800 d0=200 d1=- d2=- d3=- d4=- d5=- d6=- d7=-
+skq alloc=1 tail=0 q=0 gq=0 tfh=1 tft=1 tsh=1000 tst=1000 sk=0
+u8p1 add=0
+skq alloc=1 tail=0 q=1 gq=1 tfh=1 tft=0 tsh=1000 tst=0 sk=0
+skf ns=1000 fmt=5 pts=1000 sr=8000 ch=1 ls0=1000 d0=0 d1=- d2=- d3=- d4=- d5=- d6=- d7=-
+skf ns=900 fmt=5 pts=1100 sr=8000 ch=1 ls0=900 d0=100 d1=- d2=- d3=- d4=- d5=- d6=- d7=-
+skq alloc=1 tail=0 q=1 gq=1 tfh=1 tft=0 tsh=1000 tst=100 sk=1
+u8p1 qs=900
+skt ns=900 fmt=5 pts=1100 sr=8000 ch=1 ls0=900 d0=100 d1=- d2=- d3=- d4=- d5=- d6=- d7=-
+skq alloc=1 tail=0 q=0 gq=0 tfh=1 tft=1 tsh=1000 tst=1000 sk=0
+u8pk1 add=0
+skq alloc=1 tail=0 q=1 gq=1 tfh=1 tft=0 tsh=1000 tst=0 sk=0
+skf ns=1000 fmt=0 pts=1000 sr=8000 ch=1 ls0=1000 d0=0 d1=- d2=- d3=- d4=- d5=- d6=- d7=-
+skf ns=900 fmt=0 pts=1100 sr=8000 ch=1 ls0=900 d0=100 d1=- d2=- d3=- d4=- d5=- d6=- d7=-
+skq alloc=1 tail=0 q=1 gq=1 tfh=1 tft=0 tsh=1000 tst=100 sk=1
+u8pk1 qs=900
+skt ns=900 fmt=0 pts=1100 sr=8000 ch=1 ls0=900 d0=100 d1=- d2=- d3=- d4=- d5=- d6=- d7=-
+skq alloc=1 tail=0 q=0 gq=0 tfh=1 tft=1 tsh=1000 tst=1000 sk=0
+fltp6 add=0
+skq alloc=1 tail=0 q=1 gq=1 tfh=1 tft=0 tsh=1000 tst=0 sk=0
+skf ns=1000 fmt=8 pts=1000 sr=44100 ch=6 ls0=4000 d0=0 d1=0 d2=0 d3=0 d4=0 d5=0 d6=- d7=-
+skf ns=667 fmt=8 pts=1008 sr=44100 ch=6 ls0=2668 d0=1332 d1=1332 d2=1332 d3=1332 d4=1332 d5=1332 d6=- d7=-
+skq alloc=1 tail=0 q=1 gq=1 tfh=1 tft=0 tsh=1000 tst=333 sk=1
+fltp6 qs=667
+skt ns=667 fmt=8 pts=1008 sr=44100 ch=6 ls0=2668 d0=1332 d1=1332 d2=1332 d3=1332 d4=1332 d5=1332 d6=- d7=-
+skq alloc=1 tail=0 q=0 gq=0 tfh=1 tft=1 tsh=1000 tst=1000 sk=0
+fltpk6 add=0
+skq alloc=1 tail=0 q=1 gq=1 tfh=1 tft=0 tsh=1000 tst=0 sk=0
+skf ns=1000 fmt=3 pts=1000 sr=44100 ch=6 ls0=24000 d0=0 d1=- d2=- d3=- d4=- d5=- d6=- d7=-
+skf ns=667 fmt=3 pts=1008 sr=44100 ch=6 ls0=16008 d0=7992 d1=- d2=- d3=- d4=- d5=- d6=- d7=-
+skq alloc=1 tail=0 q=1 gq=1 tfh=1 tft=0 tsh=1000 tst=333 sk=1
+fltpk6 qs=667
+skt ns=667 fmt=3 pts=1008 sr=44100 ch=6 ls0=16008 d0=7992 d1=- d2=- d3=- d4=- d5=- d6=- d7=-
+skq alloc=1 tail=0 q=0 gq=0 tfh=1 tft=1 tsh=1000 tst=1000 sk=0
+dblp2 add=0
+skq alloc=1 tail=0 q=1 gq=1 tfh=1 tft=0 tsh=1000 tst=0 sk=0
+skf ns=1000 fmt=9 pts=1000 sr=96000 ch=2 ls0=8000 d0=0 d1=0 d2=- d3=- d4=- d5=- d6=- d7=-
+skf ns=999 fmt=9 pts=1001 sr=96000 ch=2 ls0=7992 d0=8 d1=8 d2=- d3=- d4=- d5=- d6=- d7=-
+skq alloc=1 tail=0 q=1 gq=1 tfh=1 tft=0 tsh=1000 tst=1 sk=1
+dblp2 qs=999
+skt ns=999 fmt=9 pts=1001 sr=96000 ch=2 ls0=7992 d0=8 d1=8 d2=- d3=- d4=- d5=- d6=- d7=-
+skq alloc=1 tail=0 q=0 gq=0 tfh=1 tft=1 tsh=1000 tst=1000 sk=0
+dblpk2 add=0
+skq alloc=1 tail=0 q=1 gq=1 tfh=1 tft=0 tsh=1000 tst=0 sk=0
+skf ns=1000 fmt=4 pts=1000 sr=96000 ch=2 ls0=16000 d0=0 d1=- d2=- d3=- d4=- d5=- d6=- d7=-
+skf ns=999 fmt=4 pts=1001 sr=96000 ch=2 ls0=15984 d0=16 d1=- d2=- d3=- d4=- d5=- d6=- d7=-
+skq alloc=1 tail=0 q=1 gq=1 tfh=1 tft=0 tsh=1000 tst=1 sk=1
+dblpk2 qs=999
+skt ns=999 fmt=4 pts=1001 sr=96000 ch=2 ls0=15984 d0=16 d1=- d2=- d3=- d4=- d5=- d6=- d7=-
+skq alloc=1 tail=0 q=0 gq=0 tfh=1 tft=1 tsh=1000 tst=1000 sk=0
+s64p2 add=0
+skq alloc=1 tail=0 q=1 gq=1 tfh=1 tft=0 tsh=1000 tst=0 sk=0
+skf ns=1000 fmt=11 pts=1000 sr=192000 ch=2 ls0=8000 d0=0 d1=0 d2=- d3=- d4=- d5=- d6=- d7=-
+skf ns=999 fmt=11 pts=1001 sr=192000 ch=2 ls0=7992 d0=8 d1=8 d2=- d3=- d4=- d5=- d6=- d7=-
+skq alloc=1 tail=0 q=1 gq=1 tfh=1 tft=0 tsh=1000 tst=1 sk=1
+s64p2 qs=999
+skt ns=999 fmt=11 pts=1001 sr=192000 ch=2 ls0=7992 d0=8 d1=8 d2=- d3=- d4=- d5=- d6=- d7=-
+skq alloc=1 tail=0 q=0 gq=0 tfh=1 tft=1 tsh=1000 tst=1000 sk=0
+s64pk2 add=0
+skq alloc=1 tail=0 q=1 gq=1 tfh=1 tft=0 tsh=1000 tst=0 sk=0
+skf ns=1000 fmt=10 pts=1000 sr=192000 ch=2 ls0=16000 d0=0 d1=- d2=- d3=- d4=- d5=- d6=- d7=-
+skf ns=999 fmt=10 pts=1001 sr=192000 ch=2 ls0=15984 d0=16 d1=- d2=- d3=- d4=- d5=- d6=- d7=-
+skq alloc=1 tail=0 q=1 gq=1 tfh=1 tft=0 tsh=1000 tst=1 sk=1
+s64pk2 qs=999
+skt ns=999 fmt=10 pts=1001 sr=192000 ch=2 ls0=15984 d0=16 d1=- d2=- d3=- d4=- d5=- d6=- d7=-
+skq alloc=1 tail=0 q=0 gq=0 tfh=1 tft=1 tsh=1000 tst=1000 sk=0
+s16p8 add=0
+skq alloc=1 tail=0 q=1 gq=1 tfh=1 tft=0 tsh=1000 tst=0 sk=0
+skf ns=1000 fmt=6 pts=1000 sr=48000 ch=8 ls0=2000 d0=0 d1=0 d2=0 d3=0 d4=0 d5=0 d6=0 d7=0
+skf ns=900 fmt=6 pts=1100 sr=48000 ch=8 ls0=1800 d0=200 d1=200 d2=200 d3=200 d4=200 d5=200 d6=200 d7=200
+skq alloc=1 tail=0 q=1 gq=1 tfh=1 tft=0 tsh=1000 tst=100 sk=1
+s16p8 qs=900
+skt ns=900 fmt=6 pts=1100 sr=48000 ch=8 ls0=1800 d0=200 d1=200 d2=200 d3=200 d4=200 d5=200 d6=200 d7=200
+skq alloc=1 tail=0 q=0 gq=0 tfh=1 tft=1 tsh=1000 tst=1000 sk=0
+s16p10 add=0
+skq alloc=1 tail=0 q=1 gq=1 tfh=1 tft=0 tsh=1000 tst=0 sk=0
+skf ns=1000 fmt=6 pts=1000 sr=48000 ch=10 ls0=2000 d0=0 d1=0 d2=0 d3=0 d4=0 d5=0 d6=0 d7=0 e8=0 e9=0
+skf ns=900 fmt=6 pts=1100 sr=48000 ch=10 ls0=1800 d0=200 d1=200 d2=200 d3=200 d4=200 d5=200 d6=200 d7=200 e8=200 e9=200
+skq alloc=1 tail=0 q=1 gq=1 tfh=1 tft=0 tsh=1000 tst=100 sk=1
+s16p10 qs=900
+skt ns=900 fmt=6 pts=1100 sr=48000 ch=10 ls0=1800 d0=200 d1=200 d2=200 d3=200 d4=200 d5=200 d6=200 d7=200 e8=200 e9=200
+skq alloc=1 tail=0 q=0 gq=0 tfh=1 tft=1 tsh=1000 tst=1000 sk=0
+fltp10 add=0
+skq alloc=1 tail=0 q=1 gq=1 tfh=1 tft=0 tsh=1000 tst=0 sk=0
+skf ns=1000 fmt=8 pts=1000 sr=48000 ch=10 ls0=4000 d0=0 d1=0 d2=0 d3=0 d4=0 d5=0 d6=0 d7=0 e8=0 e9=0
+skf ns=900 fmt=8 pts=1100 sr=48000 ch=10 ls0=3600 d0=400 d1=400 d2=400 d3=400 d4=400 d5=400 d6=400 d7=400 e8=400 e9=400
+skq alloc=1 tail=0 q=1 gq=1 tfh=1 tft=0 tsh=1000 tst=100 sk=1
+fltp10 qs=900
+skt ns=900 fmt=8 pts=1100 sr=48000 ch=10 ls0=3600 d0=400 d1=400 d2=400 d3=400 d4=400 d5=400 d6=400 d7=400 e8=400 e9=400
+skq alloc=1 tail=0 q=0 gq=0 tfh=1 tft=1 tsh=1000 tst=1000 sk=0
+nopts add=0
+skq alloc=1 tail=0 q=1 gq=1 tfh=1 tft=0 tsh=1000 tst=0 sk=0
+skf ns=1000 fmt=6 pts=-9223372036854775808 sr=48000 ch=2 ls0=2000 d0=0 d1=0 d2=- d3=- d4=- d5=- d6=- d7=-
+skf ns=900 fmt=6 pts=-9223372036854775808 sr=48000 ch=2 ls0=1800 d0=200 d1=200 d2=- d3=- d4=- d5=- d6=- d7=-
+skq alloc=1 tail=0 q=1 gq=1 tfh=1 tft=0 tsh=1000 tst=100 sk=1
+nopts qs=900
+skt ns=900 fmt=6 pts=-9223372036854775808 sr=48000 ch=2 ls0=1800 d0=200 d1=200 d2=- d3=- d4=- d5=- d6=- d7=-
+skq alloc=1 tail=0 q=0 gq=0 tfh=1 tft=1 tsh=1000 tst=1000 sk=0
+sr0 add=0
+skq alloc=1 tail=0 q=1 gq=1 tfh=1 tft=0 tsh=1000 tst=0 sk=0
+skf ns=1000 fmt=6 pts=1000 sr=0 ch=2 ls0=2000 d0=0 d1=0 d2=- d3=- d4=- d5=- d6=- d7=-
+skf ns=900 fmt=6 pts=-9223372036854774808 sr=0 ch=2 ls0=1800 d0=200 d1=200 d2=- d3=- d4=- d5=- d6=- d7=-
+skq alloc=1 tail=0 q=1 gq=1 tfh=1 tft=0 tsh=1000 tst=100 sk=1
+sr0 qs=900
+skt ns=900 fmt=6 pts=-9223372036854774808 sr=0 ch=2 ls0=1800 d0=200 d1=200 d2=- d3=- d4=- d5=- d6=- d7=-
+skq alloc=1 tail=0 q=0 gq=0 tfh=1 tft=1 tsh=1000 tst=1000 sk=0
+tb01 add=0
+skq alloc=1 tail=0 q=1 gq=1 tfh=1 tft=0 tsh=1000 tst=0 sk=0
+skf ns=1000 fmt=6 pts=1000 sr=48000 ch=2 ls0=2000 d0=0 d1=0 d2=- d3=- d4=- d5=- d6=- d7=-
+skf ns=900 fmt=6 pts=-9223372036854774808 sr=48000 ch=2 ls0=1800 d0=200 d1=200 d2=- d3=- d4=- d5=- d6=- d7=-
+skq alloc=1 tail=0 q=1 gq=1 tfh=1 tft=0 tsh=1000 tst=100 sk=1
+tb01 qs=900
+skt ns=900 fmt=6 pts=-9223372036854774808 sr=48000 ch=2 ls0=1800 d0=200 d1=200 d2=- d3=- d4=- d5=- d6=- d7=-
+skq alloc=1 tail=0 q=0 gq=0 tfh=1 tft=1 tsh=1000 tst=1000 sk=0
+tb10 add=0
+skq alloc=1 tail=0 q=1 gq=1 tfh=1 tft=0 tsh=1000 tst=0 sk=0
+skf ns=1000 fmt=6 pts=1000 sr=48000 ch=2 ls0=2000 d0=0 d1=0 d2=- d3=- d4=- d5=- d6=- d7=-
+skf ns=900 fmt=6 pts=1000 sr=48000 ch=2 ls0=1800 d0=200 d1=200 d2=- d3=- d4=- d5=- d6=- d7=-
+skq alloc=1 tail=0 q=1 gq=1 tfh=1 tft=0 tsh=1000 tst=100 sk=1
+tb10 qs=900
+skt ns=900 fmt=6 pts=1000 sr=48000 ch=2 ls0=1800 d0=200 d1=200 d2=- d3=- d4=- d5=- d6=- d7=-
+skq alloc=1 tail=0 q=0 gq=0 tfh=1 tft=1 tsh=1000 tst=1000 sk=0
+tb00 add=0
+skq alloc=1 tail=0 q=1 gq=1 tfh=1 tft=0 tsh=1000 tst=0 sk=0
+skf ns=1000 fmt=6 pts=1000 sr=48000 ch=2 ls0=2000 d0=0 d1=0 d2=- d3=- d4=- d5=- d6=- d7=-
+skf ns=900 fmt=6 pts=-9223372036854774808 sr=48000 ch=2 ls0=1800 d0=200 d1=200 d2=- d3=- d4=- d5=- d6=- d7=-
+skq alloc=1 tail=0 q=1 gq=1 tfh=1 tft=0 tsh=1000 tst=100 sk=1
+tb00 qs=900
+skt ns=900 fmt=6 pts=-9223372036854774808 sr=48000 ch=2 ls0=1800 d0=200 d1=200 d2=- d3=- d4=- d5=- d6=- d7=-
+skq alloc=1 tail=0 q=0 gq=0 tfh=1 tft=1 tsh=1000 tst=1000 sk=0
+roundhalf add=0
+skq alloc=1 tail=0 q=1 gq=1 tfh=1 tft=0 tsh=1000 tst=0 sk=0
+skf ns=1000 fmt=6 pts=1000 sr=2 ch=2 ls0=2000 d0=0 d1=0 d2=- d3=- d4=- d5=- d6=- d7=-
+skf ns=999 fmt=6 pts=1001 sr=2 ch=2 ls0=1998 d0=2 d1=2 d2=- d3=- d4=- d5=- d6=- d7=-
+skq alloc=1 tail=0 q=1 gq=1 tfh=1 tft=0 tsh=1000 tst=1 sk=1
+roundhalf qs=999
+skt ns=999 fmt=6 pts=1001 sr=2 ch=2 ls0=1998 d0=2 d1=2 d2=- d3=- d4=- d5=- d6=- d7=-
+skq alloc=1 tail=0 q=0 gq=0 tfh=1 tft=1 tsh=1000 tst=1000 sk=0
+tbFilm add=0
+skq alloc=1 tail=0 q=1 gq=1 tfh=1 tft=0 tsh=1000 tst=0 sk=0
+skf ns=1000 fmt=6 pts=1000 sr=48000 ch=2 ls0=2000 d0=0 d1=0 d2=- d3=- d4=- d5=- d6=- d7=-
+skf ns=900 fmt=6 pts=1000 sr=48000 ch=2 ls0=1800 d0=200 d1=200 d2=- d3=- d4=- d5=- d6=- d7=-
+skq alloc=1 tail=0 q=1 gq=1 tfh=1 tft=0 tsh=1000 tst=100 sk=1
+tbFilm qs=900
+skt ns=900 fmt=6 pts=1000 sr=48000 ch=2 ls0=1800 d0=200 d1=200 d2=- d3=- d4=- d5=- d6=- d7=-
+skq alloc=1 tail=0 q=0 gq=0 tfh=1 tft=1 tsh=1000 tst=1000 sk=0
+negpts add=0
+skq alloc=1 tail=0 q=1 gq=1 tfh=1 tft=0 tsh=1000 tst=0 sk=0
+skf ns=1000 fmt=6 pts=-1000 sr=48000 ch=2 ls0=2000 d0=0 d1=0 d2=- d3=- d4=- d5=- d6=- d7=-
+skf ns=900 fmt=6 pts=-900 sr=48000 ch=2 ls0=1800 d0=200 d1=200 d2=- d3=- d4=- d5=- d6=- d7=-
+skq alloc=1 tail=0 q=1 gq=1 tfh=1 tft=0 tsh=1000 tst=100 sk=1
+negpts qs=900
+skt ns=900 fmt=6 pts=-900 sr=48000 ch=2 ls0=1800 d0=200 d1=200 d2=- d3=- d4=- d5=- d6=- d7=-
+skq alloc=1 tail=0 q=0 gq=0 tfh=1 tft=1 tsh=1000 tst=1000 sk=0
+skip0 add=0
+skq alloc=1 tail=0 q=1 gq=1 tfh=1 tft=0 tsh=1000 tst=0 sk=0
+skf ns=1000 fmt=6 pts=1000 sr=48000 ch=2 ls0=2000 d0=0 d1=0 d2=- d3=- d4=- d5=- d6=- d7=-
+skf ns=1000 fmt=6 pts=1000 sr=48000 ch=2 ls0=2000 d0=0 d1=0 d2=- d3=- d4=- d5=- d6=- d7=-
+skq alloc=1 tail=0 q=1 gq=1 tfh=1 tft=0 tsh=1000 tst=0 sk=1
+skip0 qs=1000
+skt ns=1000 fmt=6 pts=1000 sr=48000 ch=2 ls0=2000 d0=0 d1=0 d2=- d3=- d4=- d5=- d6=- d7=-
+skq alloc=1 tail=0 q=0 gq=0 tfh=1 tft=1 tsh=1000 tst=1000 sk=0
+skip999 add=0
+skq alloc=1 tail=0 q=1 gq=1 tfh=1 tft=0 tsh=1000 tst=0 sk=0
+skf ns=1000 fmt=6 pts=1000 sr=48000 ch=2 ls0=2000 d0=0 d1=0 d2=- d3=- d4=- d5=- d6=- d7=-
+skf ns=1 fmt=6 pts=1999 sr=48000 ch=2 ls0=2 d0=1998 d1=1998 d2=- d3=- d4=- d5=- d6=- d7=-
+skq alloc=1 tail=0 q=1 gq=1 tfh=1 tft=0 tsh=1000 tst=999 sk=1
+skip999 qs=1
+skt ns=1 fmt=6 pts=1999 sr=48000 ch=2 ls0=2 d0=1998 d1=1998 d2=- d3=- d4=- d5=- d6=- d7=-
+skq alloc=1 tail=0 q=0 gq=0 tfh=1 tft=1 tsh=1000 tst=1000 sk=0
+skipall add=0
+skq alloc=1 tail=0 q=1 gq=1 tfh=1 tft=0 tsh=1000 tst=0 sk=0
+skf ns=1000 fmt=6 pts=1000 sr=48000 ch=2 ls0=2000 d0=0 d1=0 d2=- d3=- d4=- d5=- d6=- d7=-
+skf ns=0 fmt=6 pts=2000 sr=48000 ch=2 ls0=0 d0=2000 d1=2000 d2=- d3=- d4=- d5=- d6=- d7=-
+skq alloc=1 tail=0 q=1 gq=1 tfh=1 tft=0 tsh=1000 tst=1000 sk=1
+skipall qs=0
+skt ns=0 fmt=6 pts=2000 sr=48000 ch=2 ls0=0 d0=2000 d1=2000 d2=- d3=- d4=- d5=- d6=- d7=-
+skq alloc=1 tail=0 q=0 gq=0 tfh=1 tft=1 tsh=1000 tst=1000 sk=0
+skipover add=0
+skq alloc=1 tail=0 q=1 gq=1 tfh=1 tft=0 tsh=1000 tst=0 sk=0
+skf ns=1000 fmt=6 pts=1000 sr=48000 ch=2 ls0=2000 d0=0 d1=0 d2=- d3=- d4=- d5=- d6=- d7=-
+skf ns=-5 fmt=6 pts=2005 sr=48000 ch=2 ls0=-10 d0=2010 d1=2010 d2=- d3=- d4=- d5=- d6=- d7=-
+skq alloc=1 tail=0 q=1 gq=1 tfh=1 tft=0 tsh=1000 tst=1005 sk=1
+skipover qs=18446744073709551611
+skt ns=-5 fmt=6 pts=2005 sr=48000 ch=2 ls0=-10 d0=2010 d1=2010 d2=- d3=- d4=- d5=- d6=- d7=-
+skq alloc=1 tail=0 q=0 gq=0 tfh=1 tft=1 tsh=1000 tst=1000 sk=0
+ch0 add=0
+skq alloc=1 tail=0 q=1 gq=1 tfh=1 tft=0 tsh=1000 tst=0 sk=0
+skf ns=1000 fmt=6 pts=1000 sr=48000 ch=0 ls0=2000 d0=- d1=- d2=- d3=- d4=- d5=- d6=- d7=-
+skf ns=900 fmt=6 pts=1100 sr=48000 ch=0 ls0=1800 d0=- d1=- d2=- d3=- d4=- d5=- d6=- d7=-
+skq alloc=1 tail=0 q=1 gq=1 tfh=1 tft=0 tsh=1000 tst=100 sk=1
+ch0 qs=900
+skt ns=900 fmt=6 pts=1100 sr=48000 ch=0 ls0=1800 d0=- d1=- d2=- d3=- d4=- d5=- d6=- d7=-
+skq alloc=1 tail=0 q=0 gq=0 tfh=1 tft=1 tsh=1000 tst=1000 sk=0
+fmtnone add=0
+skq alloc=1 tail=0 q=1 gq=1 tfh=1 tft=0 tsh=1000 tst=0 sk=0
+skf ns=1000 fmt=-1 pts=1000 sr=48000 ch=2 ls0=0 d0=0 d1=- d2=- d3=- d4=- d5=- d6=- d7=-
+skf ns=900 fmt=-1 pts=1100 sr=48000 ch=2 ls0=0 d0=0 d1=- d2=- d3=- d4=- d5=- d6=- d7=-
+skq alloc=1 tail=0 q=1 gq=1 tfh=1 tft=0 tsh=1000 tst=100 sk=1
+fmtnone qs=900
+skt ns=900 fmt=-1 pts=1100 sr=48000 ch=2 ls0=0 d0=0 d1=- d2=- d3=- d4=- d5=- d6=- d7=-
+skq alloc=1 tail=0 q=0 gq=0 tfh=1 tft=1 tsh=1000 tst=1000 sk=0
+ptsmax add=0
+skq alloc=1 tail=0 q=1 gq=1 tfh=1 tft=0 tsh=1000 tst=0 sk=0
+skf ns=1000 fmt=6 pts=9223372036854775807 sr=48000 ch=2 ls0=2000 d0=0 d1=0 d2=- d3=- d4=- d5=- d6=- d7=-
+skf ns=900 fmt=6 pts=-9223372036854775709 sr=48000 ch=2 ls0=1800 d0=200 d1=200 d2=- d3=- d4=- d5=- d6=- d7=-
+skq alloc=1 tail=0 q=1 gq=1 tfh=1 tft=0 tsh=1000 tst=100 sk=1
+ptsmax qs=900
+skt ns=900 fmt=6 pts=-9223372036854775709 sr=48000 ch=2 ls0=1800 d0=200 d1=200 d2=- d3=- d4=- d5=- d6=- d7=-
+skq alloc=1 tail=0 q=0 gq=0 tfh=1 tft=1 tsh=1000 tst=1000 sk=0
+== skip_life ==
+sl1 ns=900 fmt=6 pts=5100 sr=48000 ch=2 ls0=1800 d0=200 d1=200 d2=- d3=- d4=- d5=- d6=- d7=-
+slq alloc=1 tail=0 q=1 gq=1 tfh=1 tft=0 tsh=1000 tst=100 sk=1
+sl1 ns=700 fmt=6 pts=5300 sr=48000 ch=2 ls0=1400 d0=600 d1=600 d2=- d3=- d4=- d5=- d6=- d7=-
+slq alloc=1 tail=0 q=1 gq=1 tfh=1 tft=0 tsh=1000 tst=300 sk=1
+slt ns=700 fmt=6 pts=5300 sr=48000 ch=2 ls0=1400 d0=600 d1=600 d2=- d3=- d4=- d5=- d6=- d7=-
+sl2takeA ns=100 fmt=6 pts=1000 sr=48000 ch=2 ls0=200 d0=0 d1=0 d2=- d3=- d4=- d5=- d6=- d7=-
+sl2 ns=150 fmt=6 pts=2050 sr=48000 ch=2 ls0=300 d0=100 d1=100 d2=- d3=- d4=- d5=- d6=- d7=-
+slq alloc=8 tail=1 q=2 gq=2 tfh=3 tft=1 tsh=600 tst=150 sk=1
+sl2takeB ns=150 fmt=6 pts=2050 sr=48000 ch=2 ls0=300 d0=100 d1=100 d2=- d3=- d4=- d5=- d6=- d7=-
+sl2takeC ns=300 fmt=6 pts=3000 sr=48000 ch=2 ls0=600 d0=0 d1=0 d2=- d3=- d4=- d5=- d6=- d7=-
+slq alloc=8 tail=3 q=0 gq=0 tfh=3 tft=3 tsh=600 tst=600 sk=0
+sl3 ns=90 fmt=6 pts=1010 sr=48000 ch=2 ls0=180 d0=20 d1=20 d2=- d3=- d4=- d5=- d6=- d7=-
+sl3 ns=200 fmt=6 pts=2000 sr=48000 ch=2 ls0=400 d0=0 d1=0 d2=- d3=- d4=- d5=- d6=- d7=-
+slq alloc=8 tail=0 q=2 gq=2 tfh=2 tft=0 tsh=300 tst=10 sk=1
+sl3 qs=290
+sl3t ns=90 fmt=6 pts=1010 sr=48000 ch=2 ls0=180 d0=20 d1=20 d2=- d3=- d4=- d5=- d6=- d7=-
+sl3t ns=200 fmt=6 pts=2000 sr=48000 ch=2 ls0=400 d0=0 d1=0 d2=- d3=- d4=- d5=- d6=- d7=-
+slq alloc=8 tail=2 q=0 gq=0 tfh=2 tft=2 tsh=300 tst=300 sk=0
+== free ==
+fr_before alloc=8 tail=0 q=3 gq=3 tfh=3 tft=0 tsh=60 tst=0 sk=0
+fr_after alloc=8 tail=3 q=0 gq=0 tfh=3 tft=3 tsh=60 tst=60 sk=0
+fr_twice alloc=8 tail=3 q=0 gq=0 tfh=3 tft=3 tsh=60 tst=60 sk=0
+fr_reinit alloc=1 tail=3 q=0 gq=0 tfh=3 tft=3 tsh=60 tst=60 sk=0
+fr_q alloc=1 tail=3 q=1 gq=1 tfh=4 tft=3 tsh=67 tst=60 sk=0
+fr_t ns=7 fmt=6 pts=7000 sr=48000 ch=2 ls0=14 d0=0 d1=0 d2=- d3=- d4=- d5=- d6=- d7=-
+fr_zero alloc=0 tail=0 q=0 gq=-1 tfh=0 tft=0 tsh=0 tst=0 sk=0
+== video ==
+vq alloc=1 tail=0 q=1 gq=1 tfh=1 tft=0 tsh=0 tst=0 sk=0
+vq alloc=8 tail=0 q=2 gq=2 tfh=2 tft=0 tsh=0 tst=0 sk=0
+vq alloc=8 tail=0 q=3 gq=3 tfh=3 tft=0 tsh=0 tst=0 sk=0
+vqs=0
+vt ns=0 fmt=0 pts=5000 sr=0 ch=0 ls0=64 d0=0 d1=- d2=- d3=- d4=- d5=- d6=- d7=-
+vq alloc=8 tail=1 q=2 gq=2 tfh=3 tft=1 tsh=0 tst=0 sk=0
+vt ns=0 fmt=0 pts=5001 sr=0 ch=0 ls0=64 d0=0 d1=- d2=- d3=- d4=- d5=- d6=- d7=-
+vq alloc=8 tail=2 q=1 gq=1 tfh=3 tft=2 tsh=0 tst=0 sk=0
+vt ns=0 fmt=0 pts=5002 sr=0 ch=0 ls0=64 d0=0 d1=- d2=- d3=- d4=- d5=- d6=- d7=-
+vq alloc=8 tail=3 q=0 gq=0 tfh=3 tft=3 tsh=0 tst=0 sk=0
+== neg ==
+ng alloc=1 tail=0 q=1 gq=1 tfh=1 tft=0 tsh=18446744073709551611 tst=0 sk=0
+ng qs=18446744073709551611
+ngt ns=-5 fmt=6 pts=1000 sr=48000 ch=2 ls0=64 d0=0 d1=0 d2=- d3=- d4=- d5=- d6=- d7=-
+ng alloc=1 tail=0 q=0 gq=0 tfh=1 tft=1 tsh=18446744073709551611 tst=18446744073709551611 sk=0
+== wrap ==
+wp alloc=1 tail=0 q=1 gq=1 tfh=1 tft=0 tsh=2147483646 tst=0 sk=0
+wpf ns=2147483646 fmt=4 pts=0 sr=48000 ch=2147483647 ls0=8 d0=0 d1=- d2=- d3=- d4=- d5=- d6=- d7=-
+wpf ns=1 fmt=4 pts=2147483645 sr=48000 ch=2147483647 ls0=-16 d0=-68719476712 d1=- d2=- d3=- d4=- d5=- d6=- d7=-
+wp alloc=1 tail=0 q=1 gq=1 tfh=1 tft=0 tsh=2147483646 tst=2147483645 sk=1
+wp qs=1
+wpt ns=1 fmt=4 pts=2147483645 sr=48000 ch=2147483647 ls0=-16 d0=-68719476712 d1=- d2=- d3=- d4=- d5=- d6=- d7=-
+wp alloc=1 tail=0 q=0 gq=0 tfh=1 tft=1 tsh=2147483646 tst=2147483646 sk=0
+== reinit ==
+ri_before alloc=8 tail=1 q=1 gq=1 tfh=2 tft=1 tsh=30 tst=10 sk=0
+ri_after alloc=1 tail=1 q=1 gq=1 tfh=2 tft=1 tsh=30 tst=10 sk=0
+ri_g max=18446744073709551615 q=1
+endg max=18446744073709551615 q=0
+end
